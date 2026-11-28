@@ -20,10 +20,15 @@ on the paper account through the TWS bridge. What matters now, newest first:
 - **The POP automation: built 11-28 at the operator's "yes, lets start", never yet run against a
   real TWS.** In the bridge (`tools/tws-bridge/src/auto.ts` decides, `src/watch.ts` sells; README
   "Automation"), switched in the dashboard's TWS panel: Off / Watch only / On (kept in the
-  bridge's `state.json`). Every yellow POP whose alert falls in 04:00–05:00 New York gets the
-  stop entry 5% above the alert, $400, take-profit +20%, stop −10%; at most 5 waiting or held at
-  once ($2,000), 5 filled trades a day, one trade per ticker a day, first come first served, no
-  buy waiting past 05:00, paper accounts only (`auto.paperOnly`, its own lock). The exit watch
+  bridge's `state.json`). Every yellow POP whose alert falls in one of the day's ranges
+  (`auto.windows` in the bridge's `config.json`; one by default, 04:00–05:00 New York, $400 a
+  buy, a $2,000 budget = 5 trades) gets the stop entry 5% above the alert, take-profit +20%, stop
+  −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
+  range's budget; at most 5 buys wait at once (`auto.maxWaiting`), whatever has filled; when a
+  range has its trades, its buys still waiting are cancelled** (a range can end up to 4 trades
+  over, when waiting buys fill before the cancel lands; they were told). One trade per ticker a
+  day over all ranges, first come first served, no buy waiting past its range's end, at most 60
+  buys placed a day, paper accounts only (`auto.paperOnly`, its own lock). The exit watch
   sells at the bid when the take-profit's price traded without filling it (after 1.5 s, only
   while the bid is above cost) or the stop is due and has not sold everything (after 1 s, if the
   bid is still at or under the stop), moving the sell down every 2 s; Off, Watch only and Halt
@@ -36,7 +41,11 @@ on the paper account through the TWS bridge. What matters now, newest first:
   The bridge hears the alerts through the server's new read-only stream `GET /api/tv/feed`
   (`docs/vwap-setup.md` §22.11), set up by the dashboard. The four defaults were mine, proposed
   and accepted with "yes, lets start": first come first served; a slot back when a waiting buy
-  expires; five filled trades a day with no separate loss limit; one trade per ticker. **Agreed
+  expires; five filled trades a day with no separate loss limit; one trade per ticker (the
+  second and third were replaced by the counting above). The times in `config.json` are New
+  York's: their 14:00–15:00 is `"04:00"`–`"05:00"`, their 17:30–19:00 is `"07:30"`–`"09:00"` in
+  winter. They are thinking of 10 × $200 instead of 5 × $400: one number, a range's `amountUsd`.
+  **Agreed
   plan: one morning on Watch only, then On, on paper for two to three weeks.** The README's
   points 22–30 are what to look for on those mornings. Memory `pop_automation_plan.md`.
 - **What the measurements say about buying a POP** (`research/ema-vwap/pop_entry_study.py`,
@@ -386,6 +395,27 @@ Yahoo + SEC + halts).
 These are the detailed notes behind START HERE, kept verbatim.
 
 **2026-11-28 (Sat), later — THE POP AUTOMATION BUILT (`a4af920` bridge, `e691e83` server + dashboard).**
+- **Last that evening: ranges of the day, and counting by fills.** The operator asked "do we stop entering when we create 5
+  orders (no matter filled or not), or we count only filled buy orders?" (as built: five waiting or held at once, five
+  filled a day), then "so, we can place 10-20 trades at 14:01, but stop when 5 of them filled (and cancel the rest)?" (no,
+  as built), then: "yes, lets do that, with 5 waiting. Also, maybe I should start with 10 trades by $200? And, also, I'd
+  like to have a multiple groups of time ranges (default 1 range) … There would be default 1st group, with the current
+  values". Built in the bridge: `auto.windows`, 1 to 8 ranges of `{ start, end, amountUsd, budgetUsd }` (New York
+  `"HH:MM"`, may touch, may not overlap; a range's trades = `budgetUsd ÷ amountUsd`); `auto.maxWaiting` 5 (buys waiting at
+  once, whatever has filled; a held position no longer takes a place); `auto.maxOrdersPerDay` 60. A buy counts in the
+  range it was placed in. When a range's filled buys reach its number, `AutoTrader.onOrderChanged` cancels that range's
+  buys still waiting (`Bridge.cancelAutoWaiting(why, only)`, log line `auto_range_full`); those can fill before the cancel
+  lands, so a range can end with up to `maxWaiting − 1` trades more than its budget pays for (told to the operator; the
+  budget is an aim, the hard limits are one order's size and the 60 a day). `auto.windowStart` / `windowEnd` / `amountUsd`
+  / `budgetUsd` / `maxTrades` are gone and refused at the start; their `config.json` was rewritten to the new shape (one
+  range, the current values) and checked to load. `/auto` gained `windows` (each range with its counts) and
+  `rule.max_waiting`; the panel shows one line per range in their time. The independent test-writer repaired 79 tests to
+  the new rules and added `test/ranges.test.ts`; no disagreement with the described behaviour this round. 569 bridge
+  tests. Not handled, by choice: a bridge that stops between a range's last fill and its cancel leaves that range's
+  waiting buys until they expire (5 minutes at most); `today.slots_free` does not look at the 60-a-day limit (`blocked`
+  does). An isolated copy booted with two ranges on its own ports. Near miss of mine: a stop command for that copy
+  written as a pattern that also matched the operator's running helper was refused by the permission check before it
+  ran; stop a copy by its process id only.
 - **Later the same evening: the exit they chose, built.** Shown the three candidates, the operator: "I would prefer 1 and
   2". Measured together first (`pop_exit_study.py` table 14, alerts at $0.50 and over): +1.9% / +5.4% a trade against
   +1.2% / +1.0% as built, +0.9% / +3.6% under the worst order inside a candle; where the stop moves (+5% to +15%) is inside

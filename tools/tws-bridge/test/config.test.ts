@@ -7,13 +7,13 @@ import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   AUTO_DEFAULTS,
-  autoSlots,
   ConfigError,
   defaultConfig,
   loadOrCreateConfig,
   minutesOfDay,
   persistHalted,
   validateConfig,
+  windowTrades,
 } from "../src/config.js";
 import type { AutoConfig, Config } from "../src/config.js";
 
@@ -346,12 +346,11 @@ test("order.amountUsd may not be above limits.maxNotionalUsd", () => {
 
 /** The operator's rule (2026-11-28), as the defaults hold it. */
 const AUTO_RULE: AutoConfig = {
-  windowStart: "04:00",
-  windowEnd: "05:00",
-  amountUsd: 400,
-  budgetUsd: 2000,
-  maxTrades: 5,
-  maxOrdersPerDay: 30,
+  // One range: 04:00 to 05:00 New York, $400 a buy, $2,000 of buys that may fill (5 trades).
+  windows: [{ start: "04:00", end: "05:00", amountUsd: 400, budgetUsd: 2000 }],
+  // "with 5 waiting"
+  maxWaiting: 5,
+  maxOrdersPerDay: 60,
   entryStopPct: 5,
   entryStopLimitPct: 1,
   entryValidSec: 300,
@@ -391,13 +390,29 @@ test("auto: the defaults are the operator's rule, and a config.json without an a
   assert.equal(fs.readFileSync(file, "utf8"), before);
 });
 
+test("auto: each config has its own copy of the default ranges", () => {
+  const one = defaultConfig(TOKEN);
+  const two = defaultConfig(TOKEN);
+  const first = one.auto.windows[0];
+  assert.ok(first !== undefined);
+  first.amountUsd = 999;
+  first.end = "06:00";
+  one.auto.windows.push({ start: "07:00", end: "08:00", amountUsd: 100, budgetUsd: 100 });
+  assert.deepEqual(AUTO_DEFAULTS.windows, [{ start: "04:00", end: "05:00", amountUsd: 400, budgetUsd: 2000 }]);
+  assert.deepEqual(two.auto.windows, AUTO_DEFAULTS.windows);
+  // A config.json without windows also gets a copy of its own.
+  const loaded = validateConfig(withChange((c) => delete c.auto));
+  loaded.auto.windows[0]!.budgetUsd = 1;
+  assert.equal(AUTO_DEFAULTS.windows[0]?.budgetUsd, 2000);
+});
+
 test("auto: each of its keys may be there without the others", () => {
   const values: Partial<AutoConfig> = {
-    windowStart: "04:15",
-    windowEnd: "06:30",
-    amountUsd: 250,
-    budgetUsd: 1000,
-    maxTrades: 3,
+    windows: [
+      { start: "04:15", end: "05:00", amountUsd: 250, budgetUsd: 1000 },
+      { start: "09:30", end: "10:30", amountUsd: 600, budgetUsd: 1800 },
+    ],
+    maxWaiting: 3,
     maxOrdersPerDay: 12,
     entryStopPct: 4,
     entryStopLimitPct: 0.5,
@@ -432,24 +447,34 @@ test("auto: an unknown key is a typo and refused; the section must be an object"
   assertRefused(withChange((c) => (c.auto = null)), /^auto must be an object$/);
   assertRefused(withChange((c) => (c.auto = [])), /^auto must be an object$/);
   // Its keys belong in it, not at the top or in `order`.
-  assertRefused(withChange((c) => (c.windowStart = "04:00")), /^windowStart is not a known setting$/);
-  assertRefused(withChange((c) => (c.order.budgetUsd = 2000)), /^order\.budgetUsd is not a known setting$/);
+  assertRefused(withChange((c) => (c.windows = [])), /^windows is not a known setting$/);
+  assertRefused(withChange((c) => (c.order.maxWaiting = 5)), /^order\.maxWaiting is not a known setting$/);
+});
+
+test("auto: the settings the ranges replaced are refused as unknown, each one", () => {
+  const old: Array<[string, unknown]> = [
+    ["windowStart", "04:00"],
+    ["windowEnd", "05:00"],
+    ["amountUsd", 400],
+    ["budgetUsd", 2000],
+    ["maxTrades", 5],
+  ];
+  for (const [key, value] of old) {
+    assertRefused(withChange((c) => (c.auto = { [key]: value })), new RegExp(`^auto\\.${key} is not a known setting$`));
+    // Also beside the new ones.
+    assertRefused(withChange((c) => (c.auto = { ...JSON.parse(JSON.stringify(AUTO_RULE)), [key]: value })), new RegExp(`^auto\\.${key} is not a known setting$`));
+  }
 });
 
 test("auto: its numbers, times and switch are checked", () => {
   const refused: Array<[Partial<Record<keyof AutoConfig, unknown>>, RegExp]> = [
-    [{ windowStart: "4:00" }, /^auto\.windowStart must be a New York time of day as "HH:MM"$/],
-    [{ windowStart: "24:00" }, /^auto\.windowStart must be a New York time/],
-    [{ windowEnd: "05:60" }, /^auto\.windowEnd must be a New York time/],
-    [{ windowEnd: 5 }, /^auto\.windowEnd must be a New York time/],
-    [{ amountUsd: 0 }, /^auto\.amountUsd must be above 0$/],
-    [{ amountUsd: "400" }, /^auto\.amountUsd must be a number$/],
-    [{ budgetUsd: 0 }, /^auto\.budgetUsd must be above 0$/],
-    [{ maxTrades: 0 }, /^auto\.maxTrades must be at least 1$/],
-    [{ maxTrades: 51 }, /^auto\.maxTrades must be at most 50$/],
-    [{ maxTrades: 2.5 }, /^auto\.maxTrades must be a whole number$/],
+    [{ maxWaiting: 0 }, /^auto\.maxWaiting must be at least 1$/],
+    [{ maxWaiting: 51 }, /^auto\.maxWaiting must be at most 50$/],
+    [{ maxWaiting: 2.5 }, /^auto\.maxWaiting must be a whole number$/],
+    [{ maxWaiting: "5" }, /^auto\.maxWaiting must be a number$/],
     [{ maxOrdersPerDay: 0 }, /^auto\.maxOrdersPerDay must be at least 1$/],
-    [{ maxOrdersPerDay: 201 }, /^auto\.maxOrdersPerDay must be at most 200$/],
+    [{ maxOrdersPerDay: 501 }, /^auto\.maxOrdersPerDay must be at most 500$/],
+    [{ maxOrdersPerDay: 60.5 }, /^auto\.maxOrdersPerDay must be a whole number$/],
     [{ entryStopPct: 0 }, /^auto\.entryStopPct must be above 0$/],
     [{ entryStopPct: 50.5 }, /^auto\.entryStopPct must be at most 50$/],
     [{ entryStopLimitPct: 0.05 }, /^auto\.entryStopLimitPct must be at least 0\.1$/],
@@ -478,11 +503,11 @@ test("auto: its numbers, times and switch are checked", () => {
 
   // The edges are allowed.
   const allowed: Array<Partial<AutoConfig>> = [
-    { windowStart: "00:00", windowEnd: "23:59" },
-    { maxTrades: 1 },
-    { maxTrades: 50 },
+    { windows: [{ start: "00:00", end: "23:59", amountUsd: 400, budgetUsd: 400 }] },
+    { maxWaiting: 1 },
+    { maxWaiting: 50 },
     { maxOrdersPerDay: 1 },
-    { maxOrdersPerDay: 200 },
+    { maxOrdersPerDay: 500 },
     { entryStopPct: 50 },
     { entryStopLimitPct: 0.1 },
     { entryStopLimitPct: 20 },
@@ -501,47 +526,107 @@ test("auto: its numbers, times and switch are checked", () => {
   for (const change of allowed) assert.deepEqual(problemsOf(withChange((c) => (c.auto = change))), [], JSON.stringify(change));
 });
 
-test("auto: its hour must open before it closes, on one New York day", () => {
-  assertRefused(
-    withChange((c) => (c.auto = { windowStart: "05:00", windowEnd: "04:00" })),
-    /^auto\.windowStart \(05:00\) must be before auto\.windowEnd \(04:00\)/,
+/** A range as config.json holds it, with a change. */
+function range(change: Record<string, unknown> = {}): Record<string, unknown> {
+  return { start: "04:00", end: "05:00", amountUsd: 400, budgetUsd: 2000, ...change };
+}
+
+test("auto.windows: a list of 1 to 8 ranges", () => {
+  const listProblem = /^auto\.windows must be a list of 1 to 8 ranges, each \{ "start", "end", "amountUsd", "budgetUsd" \}$/;
+  assertRefused(withChange((c) => (c.auto = { windows: [] })), listProblem);
+  const nine = Array.from({ length: 9 }, (_, i) => range({ start: `0${i}:00`, end: `0${i}:30` }));
+  assertRefused(withChange((c) => (c.auto = { windows: nine })), listProblem);
+  assertRefused(withChange((c) => (c.auto = { windows: range() })), listProblem);
+  assertRefused(withChange((c) => (c.auto = { windows: "04:00-05:00" })), listProblem);
+  assertRefused(withChange((c) => (c.auto = { windows: null })), listProblem);
+  const eight = nine.slice(0, 8);
+  assert.deepEqual(problemsOf(withChange((c) => (c.auto = { windows: eight }))), []);
+  assert.equal(validateConfig(withChange((c) => (c.auto = { windows: eight }))).auto.windows.length, 8);
+  // Kept in the order config.json has them.
+  const twoWays = [range({ start: "09:30", end: "10:00" }), range()];
+  assert.deepEqual(
+    validateConfig(withChange((c) => (c.auto = { windows: twoWays }))).auto.windows.map((window) => window.start),
+    ["09:30", "04:00"],
   );
-  assertRefused(withChange((c) => (c.auto = { windowStart: "04:00", windowEnd: "04:00" })), /^auto\.windowStart \(04:00\) must be before auto\.windowEnd \(04:00\)/);
-  // An hour across midnight is not one day's.
-  assertRefused(withChange((c) => (c.auto = { windowStart: "23:30", windowEnd: "00:30" })), /must be before auto\.windowEnd/);
-  // Only the start set: against the default end.
-  assertRefused(withChange((c) => (c.auto = { windowStart: "06:00" })), /^auto\.windowStart \(06:00\) must be before auto\.windowEnd \(05:00\)/);
-  assert.deepEqual(problemsOf(withChange((c) => (c.auto = { windowStart: "04:59" }))), []);
-  assert.deepEqual(problemsOf(withChange((c) => (c.auto = { windowStart: "09:30", windowEnd: "16:00" }))), []);
 });
 
-test("auto: the budget must pay for at least one buy", () => {
-  assertRefused(withChange((c) => (c.auto = { budgetUsd: 399 })), /^auto\.budgetUsd \(399\) is under auto\.amountUsd \(400\)/);
-  assertRefused(withChange((c) => (c.auto = { amountUsd: 2500 })), /^auto\.budgetUsd \(2000\) is under auto\.amountUsd \(2500\)/);
-  assert.deepEqual(problemsOf(withChange((c) => (c.auto = { budgetUsd: 400 }))), []);
+test("auto.windows: each range has its four settings, and no other", () => {
+  for (const key of ["start", "end", "amountUsd", "budgetUsd"]) {
+    const partial = range();
+    delete partial[key];
+    assertRefused(withChange((c) => (c.auto = { windows: [partial] })), new RegExp(`^auto\\.windows\\[0\\]\\.${key} is missing$`));
+  }
+  assertRefused(withChange((c) => (c.auto = { windows: [range(), range({ start: "06:00", end: "07:00", amount: 5 })] })), /^auto\.windows\[1\]\.amount is not a known setting$/);
+  assertRefused(withChange((c) => (c.auto = { windows: [range({ maxTrades: 5 })] })), /^auto\.windows\[0\]\.maxTrades is not a known setting$/);
+  assertRefused(withChange((c) => (c.auto = { windows: [range(), "06:00-07:00"] })), /^auto\.windows\[1\] must be an object$/);
+  assertRefused(withChange((c) => (c.auto = { windows: [null] })), /^auto\.windows\[0\] must be an object$/);
 });
 
-test("auto: auto.amountUsd above limits.maxNotionalUsd is not a config error (the buy is refused when tried)", () => {
+test("auto.windows: times, amounts and budgets are checked range by range", () => {
+  const refused: Array<[Record<string, unknown>, RegExp]> = [
+    [{ start: "4:00" }, /^auto\.windows\[0\]\.start must be a New York time of day as "HH:MM"$/],
+    [{ start: 400 }, /^auto\.windows\[0\]\.start must be a New York time of day as "HH:MM"$/],
+    [{ end: "24:00" }, /^auto\.windows\[0\]\.end must be a New York time of day as "HH:MM"$/],
+    [{ end: "05:60" }, /^auto\.windows\[0\]\.end must be a New York time/],
+    [{ start: "05:00", end: "04:00" }, /^auto\.windows\[0\]\.start \(05:00\) must be before its end \(04:00\)/],
+    [{ start: "04:00", end: "04:00" }, /^auto\.windows\[0\]\.start \(04:00\) must be before its end \(04:00\)/],
+    // A range across midnight is not one New York day's.
+    [{ start: "23:30", end: "00:30" }, /^auto\.windows\[0\]\.start \(23:30\) must be before its end \(00:30\)/],
+    [{ amountUsd: 0 }, /^auto\.windows\[0\]\.amountUsd must be above 0$/],
+    [{ amountUsd: "400" }, /^auto\.windows\[0\]\.amountUsd must be a number$/],
+    [{ budgetUsd: 0 }, /^auto\.windows\[0\]\.budgetUsd must be above 0$/],
+    [{ budgetUsd: 399 }, /^auto\.windows\[0\]\.budgetUsd \(399\) is under its amountUsd \(400\)/],
+    [{ amountUsd: 2500 }, /^auto\.windows\[0\]\.budgetUsd \(2000\) is under its amountUsd \(2500\)/],
+  ];
+  for (const [change, problem] of refused) assertRefused(withChange((c) => (c.auto = { windows: [range(change)] })), problem);
+  // The second range is named as the second.
+  assertRefused(withChange((c) => (c.auto = { windows: [range(), range({ start: "07:00", end: "08:00", budgetUsd: 100 })] })), /^auto\.windows\[1\]\.budgetUsd \(100\) is under its amountUsd \(400\)/);
+  // A budget of one buy, and the whole day, are allowed.
+  assert.deepEqual(problemsOf(withChange((c) => (c.auto = { windows: [range({ budgetUsd: 400 })] }))), []);
+  assert.deepEqual(problemsOf(withChange((c) => (c.auto = { windows: [range({ start: "00:00", end: "23:59" })] }))), []);
+});
+
+test("auto.windows: two ranges may touch, never overlap, in whatever order they are written", () => {
+  const ok = (windows: Array<Record<string, unknown>>): void => assert.deepEqual(problemsOf(withChange((c) => (c.auto = { windows }))), [], JSON.stringify(windows));
+  const overlap = (windows: Array<Record<string, unknown>>, problem: RegExp): void => assertRefused(withChange((c) => (c.auto = { windows })), problem);
+  // Touching: one ends where the next starts.
+  ok([range(), range({ start: "05:00", end: "06:00" })]);
+  ok([range({ start: "05:00", end: "06:00" }), range()]);
+  ok([range(), range({ start: "09:30", end: "11:00", amountUsd: 600, budgetUsd: 1200 }), range({ start: "05:00", end: "05:30" })]);
+  // Overlapping, and every way of it.
+  overlap([range(), range({ start: "04:30", end: "05:30" })], /^auto\.windows\[0\] and auto\.windows\[1\] overlap: an alert must belong to one range$/);
+  overlap([range({ start: "07:00", end: "08:00" }), range({ start: "04:00", end: "07:01" })], /^auto\.windows\[1\] and auto\.windows\[0\] overlap/);
+  overlap([range(), range({ start: "04:00", end: "04:30" })], /overlap/); // the same start
+  overlap([range({ start: "04:00", end: "06:00" }), range({ start: "04:30", end: "04:45" })], /overlap/); // one inside the other
+  overlap([range(), range()], /overlap/); // the same range twice
+  // A third range overlapping only the first is found too.
+  overlap(
+    [range({ start: "04:00", end: "06:00" }), range({ start: "06:00", end: "07:00" }), range({ start: "05:00", end: "05:30" })],
+    /overlap/,
+  );
+});
+
+test("windowTrades: the buys that may fill in a range a day, floor(budgetUsd / amountUsd)", () => {
+  const trades = (budgetUsd: number, amountUsd: number): number => windowTrades({ start: "04:00", end: "05:00", amountUsd, budgetUsd });
+  assert.equal(windowTrades(AUTO_RULE.windows[0]!), 5);
+  assert.equal(trades(2000, 400), 5);
+  assert.equal(trades(1999, 400), 4);
+  assert.equal(trades(400, 400), 1);
+  assert.equal(trades(1000, 300), 3);
+  assert.equal(trades(0.3, 0.1), 3); // 0.3 / 0.1 is 2.9999999999999996
+  assert.equal(trades(1800, 600), 3);
+});
+
+test("auto: a range's amountUsd above limits.maxNotionalUsd is not a config error (the buy is refused when tried)", () => {
   const config = validateConfig(
     withChange((c) => {
-      c.auto = { amountUsd: 1500, budgetUsd: 3000 };
+      c.auto = { windows: [range({ amountUsd: 1500, budgetUsd: 3000 })] };
       c.limits.maxNotionalUsd = 1000;
     }),
   );
-  assert.deepEqual([config.auto.amountUsd, config.limits.maxNotionalUsd], [1500, 1000]);
+  assert.deepEqual([config.auto.windows[0]?.amountUsd, config.limits.maxNotionalUsd], [1500, 1000]);
   // Unlike order.amountUsd, which is.
   assertRefused(withChange((c) => (c.order.amountUsd = 1500)), /order\.amountUsd \(1500\) is above limits\.maxNotionalUsd/);
-});
-
-test("autoSlots: how many buys the budget pays for, waiting or held at once", () => {
-  const slots = (budgetUsd: number, amountUsd: number): number => autoSlots({ ...AUTO_RULE, budgetUsd, amountUsd });
-  assert.equal(autoSlots(AUTO_RULE), 5);
-  assert.equal(slots(2000, 400), 5);
-  assert.equal(slots(1999, 400), 4);
-  assert.equal(slots(400, 400), 1);
-  assert.equal(slots(1000, 300), 3);
-  assert.equal(slots(0.3, 0.1), 3); // 0.3 / 0.1 is 2.9999999999999996
-  assert.equal(slots(1200, 400), 3);
 });
 
 test("minutesOfDay: HH:MM as minutes after midnight, else null", () => {

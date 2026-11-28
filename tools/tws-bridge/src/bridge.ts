@@ -281,8 +281,10 @@ export interface AutoBuy {
   alertId: string;
   /** How many seconds the buy waits at most: `auto.entryValidSec`. */
   validSec: number;
+  /** Dollars for this buy: the `amountUsd` of the range of the day the alert fell in. */
+  amountUsd: number;
   /**
-   * The end of the automation's hour: the buy never waits past it. It is an instant, not a
+   * The end of that range: the buy never waits past it. It is an instant, not a
    * number of seconds, because the order's own time is worked out when it is sent, which is a
    * moment (a contract lookup, a turn in the line) after it was decided.
    */
@@ -312,11 +314,14 @@ export interface AutoBlocker {
   text: string;
 }
 
-/** The settings a buy of the automation is planned with: `auto` over the ones a click uses. */
-export function autoOrderConfig(order: OrderConfig, auto: AutoConfig, validSec: number): OrderConfig {
+/**
+ * The settings a buy of the automation is planned with: `auto` over the ones a click uses, and
+ * the dollars of the range of the day the buy belongs to.
+ */
+export function autoOrderConfig(order: OrderConfig, auto: AutoConfig, validSec: number, amountUsd: number): OrderConfig {
   return {
     ...order,
-    amountUsd: auto.amountUsd,
+    amountUsd,
     entryStopPct: auto.entryStopPct,
     entryStopLimitPct: auto.entryStopLimitPct,
     entryValidSec: validSec,
@@ -582,6 +587,7 @@ export class Bridge {
   onOrderChanged: ((record: OrderRecord) => void) | null = null;
   onLinkUp: (() => void) | null = null;
   onLinkDown: (() => void) | null = null;
+  private readonly orderListeners = new Set<(record: OrderRecord) => void>();
 
   /** Contract id → ticker, for what the display groups show. A contract id never changes hands. */
   private readonly conidTickers = new Map<number, string>();
@@ -897,12 +903,14 @@ export class Bridge {
    * position by then, and the exit watch's). Returns the buys it asked TWS to cancel; none while
    * TWS is not connected (the buys then end at their own time, a few minutes at most).
    */
-  cancelAutoWaiting(why: string): number[] {
+  cancelAutoWaiting(why: string, only?: (record: OrderRecord) => boolean): number[] {
     const asked: number[] = [];
     if (!this.link.isReady()) return asked;
     for (const record of this.book.all()) {
       if (record.source !== "auto" || record.filled_qty > 0) continue;
       if (isDone(record.status) || record.status === "PendingCancel") continue;
+      // `only`: the buys of one range of the day, when that range has had its trades.
+      if (only !== undefined && !only(record)) continue;
       try {
         this.cancelBuy(record, false, why);
         asked.push(record.order_id);
@@ -1155,7 +1163,7 @@ export class Bridge {
     const { auto, order } = this.config;
     return {
       source: "auto",
-      order: autoOrderConfig(order, auto, buy.validSec),
+      order: autoOrderConfig(order, auto, buy.validSec, buy.amountUsd),
       maxOrdersPerDay: auto.maxOrdersPerDay,
       paperOnly: auto.paperOnly,
       notAfterMs: buy.notAfterMs,
@@ -2814,8 +2822,20 @@ export class Bridge {
   }
 
   private changed(record: OrderRecord): void {
-    if (this.onOrderChanged === null) return;
-    this.tell("the order listener", () => this.onOrderChanged?.(record));
+    if (this.onOrderChanged !== null) this.tell("the order listener", () => this.onOrderChanged?.(record));
+    for (const listener of [...this.orderListeners]) this.tell("an order listener", () => listener(record));
+  }
+
+  /**
+   * One more listener for "an order changed", beside the exit watch's `onOrderChanged`: the
+   * automation's own, which counts a range's trades and cancels its waiting buys when it has had
+   * them. Returns the way to take it off again.
+   */
+  addOrderListener(listener: (record: OrderRecord) => void): () => void {
+    this.orderListeners.add(listener);
+    return () => {
+      this.orderListeners.delete(listener);
+    };
   }
 
   private onAccounts(accounts: string[]): void {

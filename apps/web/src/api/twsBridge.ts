@@ -266,6 +266,8 @@ export interface AutoRule {
   max_alert_age_sec: number;
   // An alert under this price is not bought (0 = no floor). Missing on a bridge from before it.
   min_price?: number;
+  // The most buys waiting at once (missing on a bridge from before the ranges).
+  max_waiting?: number;
   // The exit rule since 2026-11-28 (missing on a bridge from before it: the take-profit sells
   // everything and the stop stays where it was put): the part of the position the take-profit
   // sells (0.5 = half), the gain at which the stop goes to the entry (0 = never), and how far
@@ -277,12 +279,31 @@ export interface AutoRule {
   exit_watch: { tp_grace_ms: number; stop_grace_ms: number; resell_ms: number };
 }
 
+// One range of the day the automation buys in: its times (New York's as set, and today's
+// instants), its money, and today's count of its buys.
+export interface AutoWindowStatus {
+  start: string;
+  end: string;
+  start_at: string;
+  end_at: string;
+  open: boolean;
+  amount_usd: number;
+  budget_usd: number;
+  max_trades: number;   // budget ÷ amount: the buys that may fill in it in a day
+  placed: number;
+  trades: number;       // filled, at least in part
+  waiting: number;
+}
+
 export interface AutoStatus {
   mode: AutoMode;
   blocked: AutoBlocked | null;
   blocked_text: string | null;     // the same in plain words, from the bridge: shown as is
   // "04:00", "05:00" in New York; start_at / end_at are today's instants (ISO), what the page shows
   window: { start: string; end: string; tz: 'America/New_York'; start_at: string; end_at: string; open: boolean };
+  // Every range of the day it buys in, each with its own money and today's counts (2026-11-28;
+  // missing on a bridge from before the ranges, where `window` is the only one).
+  windows?: AutoWindowStatus[];
   rule: AutoRule;
   feed: {
     paired: boolean;

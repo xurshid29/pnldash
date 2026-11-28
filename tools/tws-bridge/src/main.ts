@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AutoTrader } from "./auto.js";
 import { Bridge } from "./bridge.js";
-import { autoSlots, ConfigError, loadOrCreateConfig, persistHalted } from "./config.js";
+import { ConfigError, loadOrCreateConfig, minutesOfDay, persistHalted, windowTrades } from "./config.js";
 import type { Config } from "./config.js";
 import { errorMessage } from "./errors.js";
 import { AlertFeed } from "./feed.js";
@@ -13,7 +13,7 @@ import { TwsLink } from "./link.js";
 import { formatUsd } from "./order.js";
 import { createBridgeServer, listenOnLoopback } from "./server.js";
 import { loadState, saveState } from "./state.js";
-import { systemClock } from "./time.js";
+import { nyDate, nyInstant, systemClock } from "./time.js";
 import { ExitWatch } from "./watch.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -128,9 +128,18 @@ async function main(): Promise<void> {
   const a = config.auto;
   const autoMode =
     auto.mode === "on" ? "ON: it places orders by itself" : auto.mode === "watch" ? "WATCH ONLY: it places nothing" : "off";
+  // Each range in New York's time, as it is set, and on this computer's clock, as it is lived.
+  const today = nyDate(Date.now());
+  const here = (hhmm: string): string => new Date(nyInstant(today, minutesOfDay(hhmm) ?? 0)).toTimeString().slice(0, 5);
+  const ranges = a.windows
+    .map(
+      (w) =>
+        `${w.start}-${w.end} New York (${here(w.start)}-${here(w.end)} here): ${formatUsd(w.amountUsd)} a buy, ` +
+        `${windowTrades(w)} trades (${formatUsd(w.budgetUsd)})`,
+    )
+    .join("; ");
   console.log(
-    `  auto     ${autoMode}. Yellow POPs ${a.windowStart}-${a.windowEnd} New York, buy if >= +${a.entryStopPct}%, ` +
-      `${formatUsd(a.amountUsd)} x ${autoSlots(a)}, at most ${a.maxTrades} trades a day, ` +
+    `  auto     ${autoMode}. Yellow POPs, ${ranges}. At most ${a.maxWaiting} buys waiting at once, buy if >= +${a.entryStopPct}%, ` +
       `take-profit +${a.takeProfitPct}%${a.takeProfitPortion < 1 ? ` on ${Math.round(a.takeProfitPortion * 100)}% of the shares` : ""}, ` +
       `stop -${a.stopPct}%` +
       `${a.stopToEntryAtPct > 0 ? `, to the entry at +${a.stopToEntryAtPct}%` : ""}` +

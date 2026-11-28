@@ -3571,7 +3571,10 @@ bridge), $400 each, 5 a day, take-profit +20%, stop −10%, and "some background
 when the price passes the take-profit or the stop without filling it. The automation itself lives
 in the local TWS bridge (`tools/tws-bridge`, its README section "Automation"; `CLAUDE.md` has the
 summary). Orders still never touch this server. What the server gained is the one thing the
-bridge needs to work with no browser open: a way to hear the setups.
+bridge needs to work with no browser open: a way to hear the setups. (Later the same day the
+hour became the first of a list of ranges in the bridge's `config.json`, each with its own
+dollars a buy and budget, and only buys that fill count against a range; the bridge's README has
+the rule as it stands.)
 
 **`GET /api/tv/feed[?since=<ISO>]`** (`services/tv-feed.ts`): a Server-Sent-Events stream of
 every setup `deliverTvSetup` handles, whatever its mode (announced, quiet or logged), each as

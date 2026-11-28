@@ -327,7 +327,7 @@ test("auto: a waiting buy that ended with nothing filled, cancelled or expired, 
 
 // ---------------------------------------------------------------- the budget
 
-test("auto: never more than 5 buys waiting or held at once; a waiting buy that ends unfilled gives its slot back", async (t) => {
+test("auto: never more than 5 buys waiting at once, whatever has filled or is held; a waiting buy that ends unfilled gives its place back", async (t) => {
   const a = await autoRig(t, { world: knowMoreTickers });
   const ids: number[] = [];
   for (const ticker of TICKERS.slice(0, 5)) ids.push(await placeOne(a, pop(a.clock.now, { ticker })));
@@ -335,35 +335,41 @@ test("auto: never more than 5 buys waiting or held at once; a waiting buy that e
   assert.deepEqual([today.placed, today.waiting, today.held, today.slots_free], [5, 5, 0, 0]);
   assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[5] }))), skipped("no_slot"));
 
-  // Held counts as waiting does: two of them fill, the sixth is still refused.
+  // Two of them fill: they wait no more, and two more may go out though the two are held.
   boughtAll(a, ids[0] ?? 0);
   boughtAll(a, ids[1] ?? 0);
   today = a.auto.status().today;
-  assert.deepEqual([today.trades, today.held, today.waiting, today.slots_free], [2, 2, 3, 0]);
-  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[5] }))), skipped("no_slot"));
+  assert.deepEqual([today.trades, today.held, today.waiting, today.slots_free], [2, 2, 3, 2]);
+  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[5] }))), PLACED);
+  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[6] }))), PLACED);
+  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[7] }))), skipped("no_slot"));
 
-  // A waiting buy ends with nothing filled: its slot is free again, for one buy.
+  // A waiting buy ends with nothing filled: its place is free again, for one buy.
   a.clock.now += 20 * SEC;
   endedUnfilled(a, ids[4] ?? 0);
   assert.equal(a.auto.status().today.slots_free, 1);
-  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[5] }))), PLACED);
-  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[6] }))), skipped("no_slot"));
-  assert.equal(a.world.allPlaced().length, 18);
+  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[7] }))), PLACED);
+  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[8] }))), skipped("no_slot"));
+  assert.equal(a.world.allPlaced().length, 24);
 });
 
-test("auto: a trade that has closed does not give its slot back for the day", async (t) => {
+test("auto: a trade takes no waiting place, held or closed: the next buy goes out", async (t) => {
   const a = await autoRig(t, { world: knowMoreTickers });
   const ids: number[] = [];
   for (const ticker of TICKERS.slice(0, 5)) ids.push(await placeOne(a, pop(a.clock.now, { ticker })));
   boughtAll(a, ids[0] ?? 0);
   soldAtTarget(a, ids[0] ?? 0);
-  const today = a.auto.status().today;
-  assert.deepEqual([today.trades, today.held, today.waiting, today.slots_free], [1, 0, 4, 0]);
+  let today = a.auto.status().today;
+  assert.deepEqual([today.trades, today.held, today.waiting, today.slots_free], [1, 0, 4, 1]);
   a.clock.now += 20 * SEC;
-  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[5] }))), skipped("no_slot"));
+  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[5] }))), PLACED);
+  boughtAll(a, ids[1] ?? 0); // held, not sold
+  today = a.auto.status().today;
+  assert.deepEqual([today.trades, today.held, today.waiting, today.slots_free], [2, 1, 4, 1]);
+  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[6] }))), PLACED);
 });
 
-test("auto: 5 trades a day: a buy still waiting counts against the trades left, and the sixth trade is day_full", async (t) => {
+test("auto: the range's 5 trades: with 4 filled, 5 more may still wait; the fifth fill makes it day_full", async (t) => {
   const a = await autoRig(t, { world: knowMoreTickers });
   // Four trades, each bought and sold.
   for (const ticker of TICKERS.slice(0, 4)) {
@@ -371,32 +377,37 @@ test("auto: 5 trades a day: a buy still waiting counts against the trades left, 
     boughtAll(a, id);
     soldAtTarget(a, id);
   }
-  // The fifth waits: the day's last trade is spoken for.
-  const fifth = await placeOne(a, pop(a.clock.now, { ticker: TICKERS[4] }));
+  // Nothing waits: up to 5 may go out, though only one more trade is left in the range.
+  const more: number[] = [];
+  for (const ticker of TICKERS.slice(4, 9)) more.push(await placeOne(a, pop(a.clock.now, { ticker })));
   let today = a.auto.status().today;
-  assert.deepEqual([today.trades, today.waiting, today.held, today.slots_free], [4, 1, 0, 0]);
-  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[5] }))), skipped("no_slot"));
+  assert.deepEqual([today.trades, today.waiting, today.held, today.slots_free], [4, 5, 0, 0]);
+  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: "ZZZZ" }))), skipped("no_slot"));
 
-  // It fills and is sold: five trades, nothing open, and the day is full.
-  boughtAll(a, fifth);
-  soldAtTarget(a, fifth);
+  // One of them fills: five trades, the range is done for the day.
+  boughtAll(a, more[0] ?? 0);
   today = a.auto.status().today;
-  assert.deepEqual([today.trades, today.waiting, today.held], [5, 0, 0]);
-  assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker: TICKERS[5] }))), skipped("day_full"));
+  assert.equal(today.trades, 5);
+  const full = await a.send(pop(a.clock.now, { ticker: "ZZZZ" }));
+  assert.deepEqual(verdict(full), skipped("day_full"));
+  assert.match(full?.text ?? "", /^5 of 5 trades filled in this range \(04:00–05:00\)$/);
   assert.deepEqual(blocked(a), ["day_full", true]);
-  assert.equal(a.world.allPlaced().length, 15);
+  assert.equal(a.auto.status().today.slots_free, 0);
+  assert.equal(a.world.allPlaced().length, 27);
 });
 
-test("auto: at most 30 buys placed a day, filled or not", async (t) => {
-  const a = await autoRig(t);
-  for (let i = 1; i <= 30; i += 1) {
+test("auto: at most 60 buys placed a day, filled or not", async (t) => {
+  const a = await autoRig(t, { now: OPEN });
+  for (let i = 1; i <= 60; i += 1) {
     const id = await placeOne(a, pop(a.clock.now));
     endedUnfilled(a, id);
     a.clock.now += 11 * SEC; // past the ticker's duplicate window
     assert.equal(a.auto.status().today.placed, i);
   }
   assert.deepEqual(verdict(await a.send(pop(a.clock.now))), skipped("daily_limit"));
-  assert.equal(a.world.allPlaced().length, 90);
+  assert.equal(a.world.allPlaced().length, 180);
+  assert.deepEqual(blocked(a), ["day_full", true]);
+  assert.match(a.auto.status().blocked_text ?? "", /^60 buys placed today \(the limit is 60\)/);
 });
 
 test("auto: clicked orders count against none of its limits", async (t) => {
@@ -522,8 +533,8 @@ test("auto: TWS refusing the buy, or another refusal of the bridge, is failed wi
   const a = await autoRig(t);
   const unknown = await a.send(pop(W0, { ticker: "ZZZZ" }));
   assert.deepEqual([unknown?.action, unknown?.reason, unknown?.text], ["failed", "unknown_ticker", "TWS knows no US stock ZZZZ"]);
-  // A buy over the bridge's dollar limit (auto.amountUsd above limits.maxNotionalUsd).
-  const big = await autoRig(t, { config: (c) => (c.auto.amountUsd = 1200) });
+  // A buy over the bridge's dollar limit (its range's amountUsd above limits.maxNotionalUsd).
+  const big = await autoRig(t, { config: (c) => (c.auto.windows = [{ start: "04:00", end: "05:00", amountUsd: 1200, budgetUsd: 2400 }]) });
   const tooLarge = await big.send(pop(W0));
   assert.deepEqual([tooLarge?.action, tooLarge?.reason], ["failed", "too_large"]);
   assert.match(tooLarge?.text ?? "", /above maxNotionalUsd \(\$1000\)/);
@@ -575,14 +586,14 @@ test("auto: switching the mode forgets watch only's imagined buys", async (t) =>
   }
 });
 
-test("auto: watch only counts the buys it would have placed against the 30 a day", async (t) => {
-  const a = await autoRig(t, { mode: "watch", now: OPEN, world: knowMoreTickers });
-  // Five at a time, each imagined for its 300 s: six rounds make 30 by 04:30.
-  for (let round = 0; round < 6; round += 1) {
+test("auto: watch only counts the buys it would have placed against the 60 a day", async (t) => {
+  const a = await autoRig(t, { mode: "watch", now: OPEN, world: knowMoreTickers, config: (c) => (c.auto.entryValidSec = 60) });
+  // Five at a time, each imagined for its 60 s: twelve rounds make 60 by 04:12.
+  for (let round = 0; round < 12; round += 1) {
     for (const ticker of TICKERS.slice(0, 5)) assert.deepEqual(verdict(await a.send(pop(a.clock.now, { ticker }))), WOULD);
-    a.clock.now += 300 * SEC;
+    a.clock.now += 60 * SEC;
   }
-  assert.equal(a.auto.status().today.placed, 30);
+  assert.equal(a.auto.status().today.placed, 60);
   assert.deepEqual(verdict(await a.send(pop(a.clock.now))), skipped("daily_limit"));
   assert.deepEqual(a.world.allPlaced(), []);
 });
@@ -806,8 +817,8 @@ test("auto: status: today's window in New York, the day's counts, and the decisi
   const status = a.auto.status();
   assert.deepEqual(status.window, { start: "04:00", end: "05:00", tz: "America/New_York", start_at: iso(OPEN), end_at: iso(CLOSE), open: true });
   assert.deepEqual(
-    [status.rule.stage, status.rule.amount_usd, status.rule.budget_usd, status.rule.slots, status.rule.max_trades, status.rule.max_orders, status.rule.max_alert_age_sec],
-    ["pop", 400, 2000, 5, 5, 30, 60],
+    [status.rule.stage, status.rule.amount_usd, status.rule.budget_usd, status.rule.slots, status.rule.max_trades, status.rule.max_waiting, status.rule.max_orders, status.rule.max_alert_age_sec],
+    ["pop", 400, 2000, 5, 5, 5, 60, 60],
   );
   assert.deepEqual(status.decisions, []);
 
@@ -820,7 +831,8 @@ test("auto: status: today's window in New York, the day's counts, and the decisi
   const late = pop(W0 - 2 * MIN, { ticker: "PENY" });
   await a.send(late);
   const after = a.auto.status();
-  assert.deepEqual(after.today, { date: "2026-11-25", strong_pops: 3, weak_pops: 1, placed: 2, trades: 1, waiting: 1, held: 1, slots_free: 3 });
+  // The waiting places: 5 less the one waiting (a held trade takes none).
+  assert.deepEqual(after.today, { date: "2026-11-25", strong_pops: 3, weak_pops: 1, placed: 2, trades: 1, waiting: 1, held: 1, slots_free: 4 });
   assert.deepEqual(after.decisions.map((decision) => decision.alert_id), [late.id, filled.id, waiting.id]);
 
   // At most 100 are kept, the newest.
@@ -924,9 +936,10 @@ test("auto: the documented limit: after a restart on a later day, a position of 
   const a = current;
   boughtAll(a, await placeOne(a, pop(W0)));
   assert.equal(a.auto.status().today.held, 1);
-  // Without a restart, the next day still counts it: the book in memory keeps every day's orders.
+  // Without a restart, the next day still counts it as held (the book in memory keeps every day's
+  // orders); held takes no waiting place.
   a.clock.now = W0 + DAY;
-  assert.deepEqual([a.auto.status().today.held, a.auto.status().today.slots_free], [1, 4]);
+  assert.deepEqual([a.auto.status().today.held, a.auto.status().today.slots_free], [1, 5]);
   a.auto.close();
 
   // The next morning the bridge is started again; the 150 shares and their exits are still in TWS.

@@ -67,7 +67,7 @@ let alerts = 0;
 
 function autoBuy(r: Rig, overrides: Partial<AutoBuy> = {}): AutoBuy {
   alerts += 1;
-  return { ticker: "ABCD", alertPrice: 2.5, alertAt: iso(r.clock.now), alertId: `pop-w${alerts}`, validSec: 300, notAfterMs: CLOSE, ...overrides };
+  return { ticker: "ABCD", alertPrice: 2.5, alertAt: iso(r.clock.now), alertId: `pop-w${alerts}`, validSec: 300, amountUsd: 400, notAfterMs: CLOSE, ...overrides };
 }
 
 /** The automation's order, placed, taken by TWS and bought in full at 2.64: the account holds 150 ABCD. */

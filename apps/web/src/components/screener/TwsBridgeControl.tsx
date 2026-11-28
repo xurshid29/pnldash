@@ -95,14 +95,34 @@ function autoHours(a: AutoStatus): { start: string; end: string } {
 // this page closed.
 function autoConfirmText(a: AutoStatus, s: BridgeStatus): string {
   const r = a.rule;
-  const h = autoHours(a);
   const account = r.paper_only || s.paper_only || s.tws.paper ? 'the paper account' : 'your LIVE account';
   const floor = minPriceText(r.min_price);
-  return `The helper will place orders by itself on ${account}: every ${r.strong_only ? 'yellow ' : ''}POP between ${h.start} and ${h.end}`
-    + `${floor != null ? ` priced ${floor} or more` : ''}, `
+  const ranges = autoRanges(a);
+  const when = ranges.map((w) => `${w.start}–${w.end} (${usd(w.amount_usd)} each, until ${w.max_trades} have filled)`).join(' and ');
+  const waiting = typeof r.max_waiting === 'number' ? `at most ${r.max_waiting} waiting at a time; ` : '';
+  return `The helper will place orders by itself on ${account}: every ${r.strong_only ? 'yellow ' : ''}POP in ${when}`
+    + `${floor != null ? `, priced ${floor} or more` : ''}; `
     + `a waiting buy ${r.entry_stop_pct}% above the alert's price (cancelled after ${waitText(r.entry_valid_sec)} if the price does not get there), `
-    + `${usd(r.amount_usd)} each, at most ${r.slots} at a time and ${r.max_trades} trades a day; `
-    + `${exitsText(r)}. It runs while the helper runs, also with this page closed.`;
+    + `${waiting}${exitsText(r)}. It runs while the helper runs, also with this page closed.`;
+}
+
+// The ranges of the day on the operator's clock, with their money and today's counts. A bridge
+// from before the ranges has one, told by `window` and the rule.
+function autoRanges(a: AutoStatus): Array<{ start: string; end: string; open: boolean; amount_usd: number; budget_usd: number; max_trades: number; trades: number; waiting: number }> {
+  if (Array.isArray(a.windows) && a.windows.length > 0) {
+    return a.windows.map((w) => ({
+      start: bridgeClock(w.start_at, false) ?? `${w.start} New York`,
+      end: bridgeClock(w.end_at, false) ?? `${w.end} New York`,
+      open: w.open,
+      amount_usd: w.amount_usd,
+      budget_usd: w.budget_usd,
+      max_trades: w.max_trades,
+      trades: w.trades,
+      waiting: w.waiting,
+    }));
+  }
+  const h = autoHours(a);
+  return [{ start: h.start, end: h.end, open: a.window.open, amount_usd: a.rule.amount_usd, budget_usd: a.rule.budget_usd, max_trades: a.rule.max_trades, trades: a.today.trades, waiting: a.today.waiting }];
 }
 
 // What it would do right now, in one line: the bridge's own reason when it would place nothing.
@@ -133,21 +153,30 @@ function exitsText(r: AutoStatus['rule']): string {
   return `take-profit +${r.take_profit_pct}%${share}${trail} · stop −${r.stop_pct}%${even}`;
 }
 
-// "$400 × 5 = $2,000 · buy if ≥ +5% (5 min) · take-profit +20% · stop −10% · 14:00–15:00 · $0.50 and over"
+// The rule that is the same in every range:
+// "buy if ≥ +5% (5 min) · 5 waiting at most · take-profit +20% on half, … · $0.50 and over"
 function autoRuleLine(a: AutoStatus): string {
   const r = a.rule;
-  const h = autoHours(a);
   const floor = minPriceText(r.min_price);
-  return `${usd(r.amount_usd)} × ${r.slots} = ${usd(r.budget_usd)} · buy if ≥ +${r.entry_stop_pct}% (${waitText(r.entry_valid_sec)}) · `
-    + `${exitsText(r)} · ${h.start}–${h.end}${floor != null ? ` · ${floor} and over` : ''}`;
+  const waiting = typeof r.max_waiting === 'number' ? ` · ${r.max_waiting} waiting at most` : '';
+  return `buy if ≥ +${r.entry_stop_pct}% (${waitText(r.entry_valid_sec)})${waiting} · ${exitsText(r)}${floor != null ? ` · ${floor} and over` : ''}`;
 }
 
-// "Today: 2 of 5 trades · 1 waiting · 1 held · 12 yellow and 30 gray POPs seen"
+// One line per range of the day: "14:00–15:00 · $400 × 5 = $2,000 · 2 of 5 filled, 3 waiting"
+function autoRangeLines(a: AutoStatus): Array<{ text: string; open: boolean }> {
+  return autoRanges(a).map((w) => ({
+    open: w.open,
+    text: `${w.start}–${w.end} · ${usd(w.amount_usd)} × ${w.max_trades} = ${usd(w.budget_usd)} · `
+      + `${w.trades} of ${w.max_trades} filled${w.waiting > 0 ? `, ${w.waiting} waiting` : ''}`,
+  }));
+}
+
+// "Today: 1 held · 12 yellow and 30 gray POPs seen"
 function autoTodayLine(a: AutoStatus): string {
   const t = a.today;
   const n = t.strong_pops + t.weak_pops;
   const pops = `${t.strong_pops} yellow${t.weak_pops > 0 ? ` and ${t.weak_pops} gray` : ''} POP${n === 1 ? '' : 's'} seen`;
-  return `Today: ${t.trades} of ${a.rule.max_trades} trades · ${t.waiting} waiting · ${t.held} held · ${pops}`;
+  return `Today: ${t.held} held · ${pops}`;
 }
 
 // Whether the helper hears the server's alerts.
@@ -220,6 +249,10 @@ function AutomationBlock({ bridge, status }: { bridge: TwsBridge; status: Bridge
         </Popconfirm>
       </div>
       <div style={{ fontSize: 12, fontWeight: 600, color: BRIDGE_TONE[now.tone] }}>{now.text}</div>
+      {/* The ranges of the day, each with its money and where it stands; the open one stands out. */}
+      {autoRangeLines(auto).map((w, i) => (
+        <div key={i} style={{ fontSize: 11, fontWeight: w.open ? 600 : 400 }}>{w.text}</div>
+      ))}
       <div style={{ fontSize: 11 }}>{autoRuleLine(auto)}</div>
       <div style={{ fontSize: 11 }}>{autoTodayLine(auto)}</div>
       {line(feed.text, feed.tone)}

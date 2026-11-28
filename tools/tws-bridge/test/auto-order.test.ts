@@ -25,7 +25,7 @@ let alerts = 0;
 
 function autoBuy(r: Rig, overrides: Partial<AutoBuy> = {}): AutoBuy {
   alerts += 1;
-  return { ticker: "ABCD", alertPrice: 2.5, alertAt: iso(r.clock.now), alertId: `pop-o${alerts}`, validSec: 300, notAfterMs: CLOSE, ...overrides };
+  return { ticker: "ABCD", alertPrice: 2.5, alertAt: iso(r.clock.now), alertId: `pop-o${alerts}`, validSec: 300, amountUsd: 400, notAfterMs: CLOSE, ...overrides };
 }
 
 /** The automation's bracket: the take-profit for half of the shares (auto.takeProfitPortion 0.5), the buy and the stop for all. */
@@ -138,7 +138,7 @@ test("auto order: the automation's settings do not change what a click on Buy if
     c.auto.takeProfitPct = 30;
     c.auto.stopPct = 15;
     c.auto.stopLimitOffsetPct = 5;
-    c.auto.amountUsd = 300;
+    for (const range of c.auto.windows) range.amountUsd = 300;
   };
   const r = await rig(t, { config: odd }); // 10:00 New York, outside the automation's hour
   const order = await r.bridge.order(buy({ entry: "stop" }));
@@ -208,16 +208,20 @@ test("auto order: it waits until the sooner of now + validSec and notAfterMs (on
 
 // --------------------------------------------------------------- the rails
 
-test("auto order: a buy above limits.maxNotionalUsd (auto.amountUsd 1200) is refused too_large when tried", async (t) => {
-  const r = await rig(t, {
-    now: W0,
-    config: (c) => {
-      c.auto.amountUsd = 1200;
-      c.auto.budgetUsd = 2400;
-    },
-  });
-  await refuses(r.bridge.autoOrder(autoBuy(r)), 422, "too_large", /^the order is \$1199\.66 \(451 × 2\.66, sized from \$1200\), above maxNotionalUsd \(\$1000\)$/);
+test("auto order: a buy above limits.maxNotionalUsd (a range's amountUsd 1200) is refused too_large when tried", async (t) => {
+  const r = await rig(t, { now: W0 });
+  await refuses(r.bridge.autoOrder(autoBuy(r, { amountUsd: 1200 })), 422, "too_large", /^the order is \$1199\.66 \(451 × 2\.66, sized from \$1200\), above maxNotionalUsd \(\$1000\)$/);
   assert.deepEqual(r.world.allPlaced(), []);
+});
+
+test("auto order: it is sized with the amount the buy carries (its range's), and nothing else", async (t) => {
+  const r = await rig(t, { now: W0 });
+  const small = await r.bridge.autoOrder(autoBuy(r, { amountUsd: 250 }));
+  assert.deepEqual([small.sent.qty, small.sizing], [93, { mode: "usd", amount_usd: 250 }]); // 250 / 2.66 = 93.98
+  r.clock.now += 11 * SEC;
+  const big = await r.bridge.autoOrder(autoBuy(r, { ticker: "WXYZ", amountUsd: 800 }));
+  assert.deepEqual([big.sent.qty, big.sent.take_profit_qty, big.sizing], [300, 150, { mode: "usd", amount_usd: 800 }]); // 800 / 2.66 = 300.75
+  assert.deepEqual(r.bridge.autoPlan(autoBuy(r, { amountUsd: 600 })).plan.qty, 225); // 600 / 2.66 = 225.56
 });
 
 test("auto order: the clicks' and the automation's daily counts are kept apart, each against its own limit", async (t) => {
@@ -420,9 +424,9 @@ test("auto order: the book reads source back from the log; a line without it is 
 test("autoOrderConfig: the automation's settings over the click's, the alert's stop never used, the click's left as they were", () => {
   const order = { ...defaultConfig(TOKEN).order, takeProfitPct: 7, stopPct: 3, useAlertStop: true, amountUsd: 250, entryValidSec: 60, entryStopPct: 2 };
   const before = { ...order };
-  assert.deepEqual(autoOrderConfig(order, AUTO_DEFAULTS, 120), {
+  assert.deepEqual(autoOrderConfig(order, AUTO_DEFAULTS, 120, 375), {
     ...order,
-    amountUsd: 400,
+    amountUsd: 375,
     entryStopPct: 5,
     entryStopLimitPct: 1,
     entryValidSec: 120,
@@ -467,7 +471,7 @@ test("planOrder: the take-profit's own size is floor(qty × portion), at least o
 
 test("auto order: the bridge's record and log say the take-profit's own size; a click's is all of it", async (t) => {
   const r = await rig(t, { now: W0 });
-  const record = await r.bridge.autoOrder({ ticker: "ABCD", alertPrice: 2.5, alertAt: iso(W0), alertId: "pop-size", validSec: 300, notAfterMs: CLOSE });
+  const record = await r.bridge.autoOrder({ ticker: "ABCD", alertPrice: 2.5, alertAt: iso(W0), alertId: "pop-size", validSec: 300, amountUsd: 400, notAfterMs: CLOSE });
   assert.deepEqual([record.sent.qty, record.sent.take_profit_qty, record.sent.stop_own], [150, 75, false]);
   const line = r.journal.ofType("order_placed")[0] as { sent?: Record<string, unknown> } | undefined;
   assert.deepEqual([line?.sent?.["take_profit_qty"], line?.sent?.["stop_own"]], [75, false]);

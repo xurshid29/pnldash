@@ -80,20 +80,40 @@ export interface LimitsConfig {
  * file takes its value from {@link AUTO_DEFAULTS}. Whether the automation runs at all is not a
  * setting here: it is switched from the dashboard (off / watch only / on) and kept in state.json.
  */
-export interface AutoConfig {
+/**
+ * One range of the day the automation buys in, with its own money (the operator, 2026-11-28:
+ * "multiple groups of time ranges … start, end, budget, amountUsd"). The ranges of a day do not
+ * overlap, and each counts its own trades.
+ */
+export interface AutoWindow {
   /**
-   * The hour it buys in, New York time, "HH:MM": an alert from `windowStart` up to (not
-   * including) `windowEnd`. No buy waits past `windowEnd`; exits keep working after it.
+   * New York time, "HH:MM": an alert from `start` up to (not including) `end`. No buy waits past
+   * `end`; exits keep working after it. New York's clock, so that a range stays where it is in
+   * the US session when the clocks change there.
    */
-  windowStart: string;
-  windowEnd: string;
-  /** Dollars per buy. */
+  start: string;
+  end: string;
+  /** Dollars per buy in this range. */
   amountUsd: number;
-  /** The most that may be out at once: `budgetUsd / amountUsd` buys waiting or held (the slots). */
+  /**
+   * The dollars of buys that may fill in this range in one day: `budgetUsd / amountUsd` trades
+   * (see {@link windowTrades}). Once that many have filled, the range is done for the day and
+   * its buys that are still waiting are cancelled.
+   */
   budgetUsd: number;
-  /** The most buys that may fill in one New York day. */
-  maxTrades: number;
-  /** The most buys it may place in one New York day, filled or not. */
+}
+
+export interface AutoConfig {
+  /** The ranges it buys in. Left out of config.json: one, the first the operator named (04:00–05:00 New York, $400, $2,000). */
+  windows: AutoWindow[];
+  /**
+   * The most buys waiting at once (placed, nothing filled yet), whatever has filled. A buy that
+   * ends unfilled frees its place. Several waiting buys can fill in the same moment, before the
+   * cancel that follows a range's last trade reaches them: a range can end up with as many as
+   * `maxWaiting − 1` trades more than its budget pays for.
+   */
+  maxWaiting: number;
+  /** The most buys it may place in one New York day, filled or not, over all ranges. */
   maxOrdersPerDay: number;
   /** The waiting buy triggers this many percent above the alert's price. */
   entryStopPct: number;
@@ -135,12 +155,9 @@ export interface AutoConfig {
 }
 
 export const AUTO_DEFAULTS: AutoConfig = {
-  windowStart: "04:00",
-  windowEnd: "05:00",
-  amountUsd: 400,
-  budgetUsd: 2000,
-  maxTrades: 5,
-  maxOrdersPerDay: 30,
+  windows: [{ start: "04:00", end: "05:00", amountUsd: 400, budgetUsd: 2000 }],
+  maxWaiting: 5,
+  maxOrdersPerDay: 60,
   entryStopPct: 5.0,
   entryStopLimitPct: 1.0,
   entryValidSec: 300,
@@ -158,10 +175,13 @@ export const AUTO_DEFAULTS: AutoConfig = {
   resellMs: 2000,
 };
 
-/** How many buys may be waiting or held at once: what the budget pays for. */
-export function autoSlots(auto: AutoConfig): number {
-  return Math.floor(auto.budgetUsd / auto.amountUsd + 1e-9);
+/** How many buys may fill in a range in one day: what its budget pays for. */
+export function windowTrades(window: AutoWindow): number {
+  return Math.floor(window.budgetUsd / window.amountUsd + 1e-9);
 }
+
+/** The most ranges a day may have. */
+export const MAX_AUTO_WINDOWS = 8;
 
 /** "HH:MM" as minutes after midnight, or null when it is not a time of day. */
 export function minutesOfDay(text: string): number | null {
@@ -231,7 +251,8 @@ export function defaultConfig(token: string): Config {
       entryValidSec: OPTIONAL_ORDER_DEFAULTS.entryValidSec,
     },
     limits: { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 },
-    auto: { ...AUTO_DEFAULTS },
+    // Its own copy of the ranges: a config changed after it is made must not change the defaults.
+    auto: { ...AUTO_DEFAULTS, windows: AUTO_DEFAULTS.windows.map((window) => ({ ...window })) },
   };
 }
 
@@ -457,23 +478,55 @@ export function validateConfig(raw: unknown): Config {
   const autoKeys = Object.keys(AUTO_DEFAULTS);
   const auto = "auto" in root ? c.section(root["auto"], "auto", [], autoKeys) : {};
   const D = AUTO_DEFAULTS;
-  const time = (key: "windowStart" | "windowEnd"): string => {
-    const value = key in auto ? auto[key] : D[key];
-    if (typeof value !== "string" || minutesOfDay(value) === null) {
-      c.problems.push(`auto.${key} must be a New York time of day as "HH:MM"`);
-      return D[key];
+  // The ranges of the day. Left out: the default one. Given: a list of one to MAX_AUTO_WINDOWS,
+  // each with all four of its settings (a range half-written is a mistake, not a default).
+  let autoWindows: AutoWindow[] = D.windows.map((window) => ({ ...window }));
+  if ("windows" in auto) {
+    const list = auto["windows"];
+    autoWindows = [];
+    if (!Array.isArray(list) || list.length < 1 || list.length > MAX_AUTO_WINDOWS) {
+      c.problems.push(`auto.windows must be a list of 1 to ${MAX_AUTO_WINDOWS} ranges, each { "start", "end", "amountUsd", "budgetUsd" }`);
+    } else {
+      list.forEach((item, index) => {
+        const where = `auto.windows[${index}]`;
+        const range = c.section(item, where, ["start", "end", "amountUsd", "budgetUsd"]);
+        const time = (key: "start" | "end"): string => {
+          const value = range[key];
+          if (key in range && (typeof value !== "string" || minutesOfDay(value) === null)) {
+            c.problems.push(`${where}.${key} must be a New York time of day as "HH:MM"`);
+          }
+          return typeof value === "string" ? value : "";
+        };
+        const start = time("start");
+        const end = time("end");
+        const from = minutesOfDay(start);
+        const to = minutesOfDay(end);
+        if (from !== null && to !== null && from >= to) {
+          c.problems.push(`${where}.start (${start}) must be before its end (${end}), both on the same New York day`);
+        }
+        const amountUsd = c.number(range, where, "amountUsd", { above: 0 });
+        const budgetUsd = c.number(range, where, "budgetUsd", { above: 0 });
+        if (budgetUsd < amountUsd) {
+          c.problems.push(`${where}.budgetUsd (${budgetUsd}) is under its amountUsd (${amountUsd}): it pays for no buy at all`);
+        }
+        autoWindows.push({ start, end, amountUsd, budgetUsd });
+      });
+      // One alert belongs to one range: two ranges may touch (one ends where the next starts), not overlap.
+      const byStart = autoWindows
+        .map((window, index) => ({ index, from: minutesOfDay(window.start), to: minutesOfDay(window.end) }))
+        .filter((w): w is { index: number; from: number; to: number } => w.from !== null && w.to !== null)
+        .sort((a, b) => a.from - b.from);
+      for (let i = 1; i < byStart.length; i += 1) {
+        const before = byStart[i - 1];
+        const after = byStart[i];
+        if (before !== undefined && after !== undefined && after.from < before.to) {
+          c.problems.push(`auto.windows[${before.index}] and auto.windows[${after.index}] overlap: an alert must belong to one range`);
+        }
+      }
     }
-    return value;
-  };
-  const windowStart = time("windowStart");
-  const windowEnd = time("windowEnd");
-  if ((minutesOfDay(windowStart) ?? 0) >= (minutesOfDay(windowEnd) ?? 0)) {
-    c.problems.push(`auto.windowStart (${windowStart}) must be before auto.windowEnd (${windowEnd}), both on the same New York day`);
   }
-  const autoAmountUsd = c.number(auto, "auto", "amountUsd", { above: 0 }, D.amountUsd);
-  const autoBudgetUsd = c.number(auto, "auto", "budgetUsd", { above: 0 }, D.budgetUsd);
-  const autoMaxTrades = c.number(auto, "auto", "maxTrades", { integer: true, min: 1, max: 50 }, D.maxTrades);
-  const autoMaxOrders = c.number(auto, "auto", "maxOrdersPerDay", { integer: true, min: 1, max: 200 }, D.maxOrdersPerDay);
+  const autoMaxWaiting = c.number(auto, "auto", "maxWaiting", { integer: true, min: 1, max: 50 }, D.maxWaiting);
+  const autoMaxOrders = c.number(auto, "auto", "maxOrdersPerDay", { integer: true, min: 1, max: 500 }, D.maxOrdersPerDay);
   // A waiting buy needs a trigger above the alert: 0 is not "off" here, the dashboard's switch is.
   const autoEntryStopPct = c.number(auto, "auto", "entryStopPct", { above: 0, max: 50 }, D.entryStopPct);
   const autoEntryStopLimitPct = c.number(auto, "auto", "entryStopLimitPct", { min: 0.1, max: 20 }, D.entryStopLimitPct);
@@ -495,22 +548,16 @@ export function validateConfig(raw: unknown): Config {
   const stopGraceMs = c.number(auto, "auto", "stopGraceMs", { integer: true, min: 0, max: 60000 }, D.stopGraceMs);
   // Not under a second: every move of a sell is a message to TWS.
   const resellMs = c.number(auto, "auto", "resellMs", { integer: true, min: 1000, max: 60000 }, D.resellMs);
-  // auto.amountUsd above limits.maxNotionalUsd is not refused here, unlike order.amountUsd: an
-  // owner who lowers the limit for their clicks must not find the bridge unable to start over an
-  // automation that is switched off. Such a buy is refused when it is tried, and says why.
-  if (autoBudgetUsd < autoAmountUsd) {
-    c.problems.push(`auto.budgetUsd (${autoBudgetUsd}) is under auto.amountUsd (${autoAmountUsd}): it pays for no buy at all`);
-  }
+  // A range's amountUsd above limits.maxNotionalUsd is not refused here, unlike order.amountUsd:
+  // an owner who lowers the limit for their clicks must not find the bridge unable to start over
+  // an automation that is switched off. Such a buy is refused when it is tried, and says why.
 
   if (c.problems.length > 0) throw new ConfigError(c.problems);
 
   return {
     auto: {
-      windowStart,
-      windowEnd,
-      amountUsd: autoAmountUsd,
-      budgetUsd: autoBudgetUsd,
-      maxTrades: autoMaxTrades,
+      windows: autoWindows,
+      maxWaiting: autoMaxWaiting,
       maxOrdersPerDay: autoMaxOrders,
       entryStopPct: autoEntryStopPct,
       entryStopLimitPct: autoEntryStopLimitPct,

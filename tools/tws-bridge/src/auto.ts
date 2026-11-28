@@ -1,8 +1,8 @@
 import { isDone } from "./book.js";
 import type { OrderRecord } from "./book.js";
 import type { AutoBlocker, AutoBuy } from "./bridge.js";
-import { autoSlots, minutesOfDay } from "./config.js";
-import type { AutoConfig, Config } from "./config.js";
+import { minutesOfDay, windowTrades } from "./config.js";
+import type { AutoConfig, AutoWindow, Config } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
 import type { FeedSetup, FeedStatus } from "./feed.js";
 import type { Journal, JournalFields } from "./journal.js";
@@ -86,15 +86,25 @@ export interface AutoStatus {
   /** Why no order would be placed right now; null = the next yellow POP is bought. */
   blocked: AutoBlocked | null;
   blocked_text: string | null;
-  /** The hour it buys in: the New York times as set, and today's (New York date) instants. */
+  /**
+   * The range of the day it is in now; outside every range, the next one of today, or the last.
+   * The New York times as set, and today's (New York date) instants. (Before there were several
+   * ranges this was the only one: a page that knows no `windows` still reads this.)
+   */
   window: { start: string; end: string; tz: "America/New_York"; start_at: string; end_at: string; open: boolean };
+  /** Every range of the day, in the order of config.json, with its money and where it stands today. */
+  windows: AutoWindowStatus[];
   rule: {
     stage: "pop";
     strong_only: true;
+    /** The dollars a buy, the budget and the trades of the range `window` names. */
     amount_usd: number;
     budget_usd: number;
+    /** The same as `max_trades` (kept for a page from before the ranges). */
     slots: number;
     max_trades: number;
+    /** The most buys waiting at once. */
+    max_waiting: number;
     max_orders: number;
     entry_stop_pct: number;
     entry_limit_pct: number;
@@ -119,7 +129,7 @@ export interface AutoStatus {
     date: string;
     strong_pops: number;
     weak_pops: number;
-    /** Buys the automation placed today, filled or not. */
+    /** Buys the automation placed today, filled or not, over all ranges. */
     placed: number;
     /** Those that filled at least in part. */
     trades: number;
@@ -127,10 +137,29 @@ export interface AutoStatus {
     waiting: number;
     /** Orders of the automation that still hold shares. */
     held: number;
+    /** How many more buys could be waiting right now: 0 outside every range and in a range that has had its trades. */
     slots_free: number;
   };
   /** Today's decisions, newest first. */
   decisions: AutoDecision[];
+}
+
+/** One range of the day in `GET /auto`. */
+export interface AutoWindowStatus {
+  /** New York times as set, and today's instants. */
+  start: string;
+  end: string;
+  start_at: string;
+  end_at: string;
+  open: boolean;
+  amount_usd: number;
+  budget_usd: number;
+  /** `budget_usd / amount_usd`: the buys that may fill in it in a day. */
+  max_trades: number;
+  /** Today in this range: buys placed, buys that filled at least in part, buys still waiting. */
+  placed: number;
+  trades: number;
+  waiting: number;
 }
 
 /** The alert feed as the automation uses it (`AlertFeed` in src/feed.ts). */
@@ -150,8 +179,10 @@ export interface AutoHost {
   autoBlocker(): AutoBlocker | null;
   autoPlan(buy: AutoBuy): { plan: OrderPlan; goodUntilMs: number };
   autoOrder(buy: AutoBuy): Promise<OrderRecord>;
-  /** Cancels the automation's buys that are still waiting with nothing filled; returns their order ids. */
-  cancelAutoWaiting(why: string): number[];
+  /** Cancels the automation's buys that are still waiting with nothing filled (all, or those `only` picks); returns their order ids. */
+  cancelAutoWaiting(why: string, only?: (record: OrderRecord) => boolean): number[];
+  /** Told after anything changed on an order: how a range learns that its last trade has filled. */
+  addOrderListener(listener: (record: OrderRecord) => void): () => void;
 }
 
 export interface AutoOptions {
@@ -168,12 +199,27 @@ export interface AutoOptions {
   say?: (message: string) => void;
 }
 
-interface Counts {
+/** One range of the day as instants, with today's count of the automation's buys placed in it. */
+interface Range {
+  window: AutoWindow;
+  startMs: number;
+  endMs: number;
+  open: boolean;
+  /** `budgetUsd / amountUsd`. */
+  maxTrades: number;
+  placed: number;
+  trades: number;
+  waiting: number;
+}
+
+/** The day as it stands: its ranges, the one that is open now, and the totals over all of them. */
+interface Day {
+  ranges: Range[];
+  open: Range | null;
   placed: number;
   trades: number;
   waiting: number;
   held: number;
-  free: number;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -262,7 +308,8 @@ export class AutoTrader {
    * have placed is remembered here for as long as it would have waited, as if it never filled.
    * That is the most buys the rule could have had out, which is what a watch-only morning is for.
    */
-  private imagined: Array<{ ticker: string; untilMs: number }> = [];
+  private imagined: Array<{ ticker: string; atMs: number; untilMs: number }> = [];
+  private readonly unlisten: () => void;
   /** How many buys "watch only" would have placed today: they count against the day's limit as placed ones would. */
   private wouldPlaced = 0;
   /** Alerts are decided one at a time, in the order they came. */
@@ -280,6 +327,7 @@ export class AutoTrader {
     this.say = options.say ?? (() => undefined);
     this.day = nyDate(this.clock());
     this.restore();
+    this.unlisten = this.bridge.addOrderListener((record) => this.onOrderChanged(record));
     this.feed = options.feed((setup) => this.onSetup(setup));
     this.applyFeed();
   }
@@ -287,6 +335,7 @@ export class AutoTrader {
   /** Ends the feed. Orders already in TWS stay in TWS, and the exit watch is its own to stop. */
   close(): void {
     this.closed = true;
+    this.unlisten();
     this.feed.stop();
   }
 
@@ -305,29 +354,48 @@ export class AutoTrader {
     const now = this.clock();
     this.rollDay(now);
     const { auto } = this;
-    const window = this.windowAt(now);
-    const counts = this.counts(now);
+    const day = this.dayAt(now);
     const feed = this.feed.status();
-    const blocked = this.blockedNow(window.open, counts, feed);
+    const blocked = this.blockedNow(day, feed);
+    // The range to name where one is named: the open one; outside every range the next of today, or the last.
+    const shown =
+      day.open ??
+      [...day.ranges].sort((a, b) => a.startMs - b.startMs).find((range) => range.startMs > now) ??
+      day.ranges.reduce((last, range) => (range.startMs > last.startMs ? range : last));
+    const free = day.open === null || day.open.trades >= day.open.maxTrades ? 0 : Math.max(0, auto.maxWaiting - day.waiting);
     return {
       mode: this.mode,
       blocked: blocked?.code ?? null,
       blocked_text: blocked?.text ?? null,
       window: {
-        start: auto.windowStart,
-        end: auto.windowEnd,
+        start: shown.window.start,
+        end: shown.window.end,
         tz: "America/New_York",
-        start_at: new Date(window.startMs).toISOString(),
-        end_at: new Date(window.endMs).toISOString(),
-        open: window.open,
+        start_at: new Date(shown.startMs).toISOString(),
+        end_at: new Date(shown.endMs).toISOString(),
+        open: shown.open,
       },
+      windows: day.ranges.map((range) => ({
+        start: range.window.start,
+        end: range.window.end,
+        start_at: new Date(range.startMs).toISOString(),
+        end_at: new Date(range.endMs).toISOString(),
+        open: range.open,
+        amount_usd: range.window.amountUsd,
+        budget_usd: range.window.budgetUsd,
+        max_trades: range.maxTrades,
+        placed: range.placed,
+        trades: range.trades,
+        waiting: range.waiting,
+      })),
       rule: {
         stage: "pop",
         strong_only: true,
-        amount_usd: auto.amountUsd,
-        budget_usd: auto.budgetUsd,
-        slots: autoSlots(auto),
-        max_trades: auto.maxTrades,
+        amount_usd: shown.window.amountUsd,
+        budget_usd: shown.window.budgetUsd,
+        slots: shown.maxTrades,
+        max_trades: shown.maxTrades,
+        max_waiting: auto.maxWaiting,
         max_orders: auto.maxOrdersPerDay,
         entry_stop_pct: auto.entryStopPct,
         entry_limit_pct: auto.entryStopLimitPct,
@@ -348,11 +416,11 @@ export class AutoTrader {
         date: this.day,
         strong_pops: this.strongPops,
         weak_pops: this.weakPops,
-        placed: counts.placed,
-        trades: counts.trades,
-        waiting: counts.waiting,
-        held: counts.held,
-        slots_free: Math.max(0, counts.free),
+        placed: day.placed,
+        trades: day.trades,
+        waiting: day.waiting,
+        held: day.held,
+        slots_free: free,
       },
       decisions: [...this.decisions],
     };
@@ -516,12 +584,13 @@ export class AutoTrader {
       plan: null,
     });
 
-    // Its hour: by the alert's own time and by the clock now.
-    const window = this.windowAt(now);
+    // Its hours: one range of the day, by the alert's own time and by the clock now.
+    const day = this.dayAt(now);
+    const range = day.open;
     const alertMs = Date.parse(setup.at);
     if (!Number.isFinite(alertMs)) return skip("no_time", "the alert carries no time");
-    if (alertMs < window.startMs || alertMs >= window.endMs || !window.open) {
-      return skip("outside_hours", `outside its hours (${auto.windowStart}–${auto.windowEnd} New York)`);
+    if (range === null || alertMs < range.startMs || alertMs >= range.endMs) {
+      return skip("outside_hours", `outside its hours (${this.hoursWords()} New York)`);
     }
     const ageSec = Math.round((now - alertMs) / 1000);
     if (now - alertMs > auto.maxAlertAgeSec * 1000) {
@@ -547,29 +616,24 @@ export class AutoTrader {
       return skip("ticker_open", `an order for ${ticker} is already working or held`);
     }
 
-    // The day and the budget.
-    const counts = this.counts(now);
-    const slots = autoSlots(auto);
-    if (counts.trades >= auto.maxTrades) {
-      return skip("day_full", `${counts.trades} of ${auto.maxTrades} trades done today`);
+    // The range's trades, and how many buys may wait at once. Only buys that have filled count
+    // against the range (the operator, 2026-11-28: place them, "stop when 5 of them filled (and
+    // cancel the rest)"); a buy that is waiting takes one of the waiting places, whatever has
+    // filled, and gives it back when it ends unfilled.
+    if (range.trades >= range.maxTrades) {
+      return skip("day_full", `${range.trades} of ${plural(range.maxTrades, "trade")} filled in this range (${range.window.start}–${range.window.end})`);
     }
-    if (counts.placed >= auto.maxOrdersPerDay) {
-      return skip("daily_limit", `${counts.placed} buys placed today (the limit is ${auto.maxOrdersPerDay})`);
+    if (day.placed >= auto.maxOrdersPerDay) {
+      return skip("daily_limit", `${day.placed} buys placed today (the limit is ${auto.maxOrdersPerDay})`);
     }
-    if (counts.waiting + counts.held >= slots) {
-      return skip("no_slot", `no free slot: ${counts.waiting} waiting, ${counts.held} held (${plural(slots, "slot")})`);
-    }
-    if (counts.trades + counts.waiting >= auto.maxTrades) {
-      return skip(
-        "no_slot",
-        `the day's last trades are already waiting: ${counts.trades} done, ${counts.waiting} waiting (${auto.maxTrades} a day)`,
-      );
+    if (day.waiting >= auto.maxWaiting) {
+      return skip("no_slot", `${plural(day.waiting, "buy is", "buys are")} waiting already (at most ${auto.maxWaiting} at once)`);
     }
 
-    // No buy waits past the end of the hour.
-    const validSec = Math.min(auto.entryValidSec, Math.floor((window.endMs - now) / 1000));
+    // No buy waits past the end of the range.
+    const validSec = Math.min(auto.entryValidSec, Math.floor((range.endMs - now) / 1000));
     if (validSec < MIN_VALID_SEC) {
-      return skip("window_closing", `its hour ends in ${Math.max(0, validSec)} s: too late for a waiting buy`);
+      return skip("window_closing", `its range ends in ${Math.max(0, validSec)} s: too late for a waiting buy`);
     }
 
     const buy: AutoBuy = {
@@ -578,18 +642,19 @@ export class AutoTrader {
       alertAt: setup.at,
       alertId: setup.id,
       validSec: auto.entryValidSec,
-      notAfterMs: window.endMs,
+      amountUsd: range.window.amountUsd,
+      notAfterMs: range.endMs,
     };
 
     if (mode === "watch") {
       try {
         const { plan, goodUntilMs } = this.bridge.autoPlan(buy);
-        this.imagined.push({ ticker, untilMs: goodUntilMs });
+        this.imagined.push({ ticker, atMs: now, untilMs: goodUntilMs });
         this.wouldPlaced += 1;
         return {
           action: "would_place",
           reason: "would_place",
-          text: `would buy ${this.describe(plan, validSec)}`,
+          text: `would buy ${this.describe(plan, validSec, buy.amountUsd)}`,
           order_id: null,
           plan: this.planOf(plan, goodUntilMs),
         };
@@ -609,7 +674,7 @@ export class AutoTrader {
         reason: "placed",
         text:
           `buys if ≥ ${formatPrice(sent.trigger ?? sent.limit)}: ${sent.qty.toLocaleString("en-US")} shares ` +
-          `(${formatUsd(auto.amountUsd)})` +
+          `(${formatUsd(buy.amountUsd)})` +
           (sent.take_profit === null ? "" : `, take-profit ${formatPrice(sent.take_profit)}${this.forWords(sent.take_profit_qty, sent.qty)}`) +
           (sent.stop === null ? "" : `, stop ${formatPrice(sent.stop)}`) +
           `, waits ${this.waitWords(validSec)}`,
@@ -641,10 +706,10 @@ export class AutoTrader {
     };
   }
 
-  private describe(plan: OrderPlan, validSec: number): string {
+  private describe(plan: OrderPlan, validSec: number, amountUsd: number): string {
     return (
       `if ≥ ${formatPrice(plan.trigger ?? plan.limit)}: ${plan.qty.toLocaleString("en-US")} shares ` +
-      `(${formatUsd(this.auto.amountUsd)})` +
+      `(${formatUsd(amountUsd)})` +
       (plan.takeProfit === null ? "" : `, take-profit ${formatPrice(plan.takeProfit)}${this.forWords(plan.takeProfitQty, plan.qty)}`) +
       (plan.stop === null ? "" : `, stop ${formatPrice(plan.stop)}`) +
       `, waiting ${this.waitWords(validSec)}`
@@ -673,42 +738,94 @@ export class AutoTrader {
 
   // ------------------------------------------------------- the day's state
 
-  /** Today's hour as instants, and whether it is open now. */
-  private windowAt(now: number): { startMs: number; endMs: number; open: boolean } {
-    const date = nyDate(now);
-    const startMs = nyInstant(date, minutesOfDay(this.auto.windowStart) ?? 0);
-    const endMs = nyInstant(date, minutesOfDay(this.auto.windowEnd) ?? 0);
-    return { startMs, endMs, open: now >= startMs && now < endMs };
+  /** The ranges of the New York day `ms` falls on, as instants, in the order of config.json. */
+  private rangesOn(ms: number): Array<{ window: AutoWindow; startMs: number; endMs: number }> {
+    const date = nyDate(ms);
+    return this.auto.windows.map((window) => ({
+      window,
+      startMs: nyInstant(date, minutesOfDay(window.start) ?? 0),
+      endMs: nyInstant(date, minutesOfDay(window.end) ?? 0),
+    }));
   }
 
   /**
-   * Where the day stands, from the bridge's book: the automation's own orders only. A trade is a
-   * buy that filled at least in part; a waiting buy is one still working with nothing filled.
-   * `free` is how many more buys may go out now: never more waiting or held than the budget pays
-   * for, and never more waiting than the day has trades left.
+   * Where the day stands, from the bridge's book: the automation's own orders only, each counted
+   * in the range of the day it was placed in. A trade is a buy that filled at least in part; a
+   * waiting buy is one still working with nothing filled. In "watch only" the buys it would have
+   * placed count as waiting until the time they would have stopped waiting.
    */
-  private counts(now: number): Counts {
+  private dayAt(now: number): Day {
+    const ranges: Range[] = this.rangesOn(now).map((range) => ({
+      ...range,
+      open: now >= range.startMs && now < range.endMs,
+      maxTrades: windowTrades(range.window),
+      placed: 0,
+      trades: 0,
+      waiting: 0,
+    }));
+    const of = (ms: number): Range | undefined => ranges.find((range) => ms >= range.startMs && ms < range.endMs);
+    const today = this.bridge.orders().filter((record) => record.source === "auto");
     let trades = 0;
     let waiting = 0;
-    const today = this.bridge.orders().filter((record) => record.source === "auto");
     for (const record of today) {
-      if (record.filled_qty > 0) trades += 1;
-      else if (!isDone(record.status)) waiting += 1;
+      const range = of(Date.parse(record.placed_at));
+      const traded = record.filled_qty > 0;
+      const waits = !traded && !isDone(record.status);
+      if (traded) trades += 1;
+      if (waits) waiting += 1;
+      if (range === undefined) continue;
+      range.placed += 1;
+      if (traded) range.trades += 1;
+      if (waits) range.waiting += 1;
     }
-    // A position kept from an earlier day still holds its dollars.
-    const held = this.bridge.allOrders().filter((record) => record.source === "auto" && record.held_qty > 0).length;
     let placed = today.length;
     if (this.mode === "watch") {
       this.imagined = this.imagined.filter((buy) => buy.untilMs > now);
-      waiting += this.imagined.length;
+      for (const buy of this.imagined) {
+        waiting += 1;
+        const range = of(buy.atMs);
+        if (range !== undefined) range.waiting += 1;
+      }
       placed += this.wouldPlaced;
     }
-    const { auto } = this;
-    const free = Math.min(autoSlots(auto) - waiting - held, auto.maxTrades - trades - waiting, auto.maxOrdersPerDay - placed);
-    return { placed, trades, waiting, held, free };
+    // A position kept from an earlier day is still a position.
+    const held = this.bridge.allOrders().filter((record) => record.source === "auto" && record.held_qty > 0).length;
+    return { ranges, open: ranges.find((range) => range.open) ?? null, placed, trades, waiting, held };
   }
 
-  private blockedNow(windowOpen: boolean, counts: Counts, feed: FeedStatus): { code: AutoBlocked; text: string } | null {
+  /** "04:00–05:00" or "04:00–05:00, 07:30–09:00": the ranges as set. */
+  private hoursWords(): string {
+    return this.auto.windows.map((window) => `${window.start}–${window.end}`).join(", ");
+  }
+
+  /**
+   * An order changed. When a range has had its trades, its buys that are still waiting are
+   * cancelled: they were placed so that enough of them would fill, and enough have. Several can
+   * fill in the same moment, before this cancel reaches TWS: a range can end with more trades
+   * than its budget pays for, by `maxWaiting − 1` at most. The operator's choice (2026-11-28).
+   */
+  private onOrderChanged(record: OrderRecord): void {
+    if (this.closed || record.source !== "auto" || !(record.filled_qty > 0)) return;
+    const placedMs = Date.parse(record.placed_at);
+    if (!Number.isFinite(placedMs)) return;
+    const range = this.rangesOn(placedMs).find((candidate) => placedMs >= candidate.startMs && placedMs < candidate.endMs);
+    if (range === undefined) return;
+    const within = (other: OrderRecord): boolean => {
+      const ms = Date.parse(other.placed_at);
+      return other.source === "auto" && ms >= range.startMs && ms < range.endMs;
+    };
+    const inRange = this.bridge.allOrders().filter(within);
+    const trades = inRange.filter((other) => other.filled_qty > 0).length;
+    const maxTrades = windowTrades(range.window);
+    if (trades < maxTrades) return;
+    const waiting = inRange.filter((other) => other.filled_qty === 0 && !isDone(other.status) && other.status !== "PendingCancel");
+    if (waiting.length === 0) return;
+    const hours = `${range.window.start}–${range.window.end}`;
+    const cancelled = this.bridge.cancelAutoWaiting(`the range ${hours} has its ${plural(maxTrades, "trade")}`, within);
+    this.journal.write("auto_range_full", { start: range.window.start, end: range.window.end, trades, max_trades: maxTrades, cancelled });
+  }
+
+  private blockedNow(day: Day, feed: FeedStatus): { code: AutoBlocked; text: string } | null {
     const { auto } = this;
     if (this.mode === "off") return { code: "off", text: "The automation is off." };
     if (this.mode === "watch") {
@@ -725,17 +842,24 @@ export class AutoTrader {
     if (feed.state !== "connected") {
       return { code: "no_feed", text: `No alerts are coming in: ${feed.error ?? "connecting to the server"}.` };
     }
-    if (!windowOpen) {
+    const range = day.open;
+    if (range === null) {
       return {
         code: "outside_hours",
-        text: `Outside its hours (${auto.windowStart}–${auto.windowEnd} New York): it buys nothing now. Open positions are still watched.`,
+        text: `Outside its hours (${this.hoursWords()} New York): it buys nothing now. Open positions are still watched.`,
       };
     }
-    if (counts.trades >= auto.maxTrades) {
-      return { code: "day_full", text: `${counts.trades} of ${auto.maxTrades} trades done today: it buys nothing more.` };
+    if (range.trades >= range.maxTrades) {
+      return {
+        code: "day_full",
+        text: `${range.trades} of ${plural(range.maxTrades, "trade")} filled in this range (${range.window.start}–${range.window.end}): it buys nothing more in it.`,
+      };
     }
-    if (counts.free <= 0) {
-      return { code: "no_slot", text: `No free slot right now: ${counts.waiting} waiting, ${counts.held} held.` };
+    if (day.placed >= auto.maxOrdersPerDay) {
+      return { code: "day_full", text: `${day.placed} buys placed today (the limit is ${auto.maxOrdersPerDay}): it buys nothing more today.` };
+    }
+    if (day.waiting >= auto.maxWaiting) {
+      return { code: "no_slot", text: `${plural(day.waiting, "buy is", "buys are")} waiting (at most ${auto.maxWaiting} at once): the next goes out when one fills or ends.` };
     }
     return null;
   }
@@ -775,7 +899,10 @@ export class AutoTrader {
         this.wouldPlaced += 1;
         const until = decision.plan?.good_until ?? null;
         const untilMs = until === null ? Number.NaN : Date.parse(until);
-        if (Number.isFinite(untilMs) && untilMs > now) this.imagined.push({ ticker: decision.ticker, untilMs });
+        const atMs = Date.parse(decision.at);
+        if (Number.isFinite(untilMs) && untilMs > now) {
+          this.imagined.push({ ticker: decision.ticker, atMs: Number.isFinite(atMs) ? atMs : now, untilMs });
+        }
       }
     }
     if (this.decisions.length > MAX_DECISIONS) this.decisions.length = MAX_DECISIONS;

@@ -350,7 +350,7 @@ let autoBuys = 0;
 /** One buy of the automation as `bridge.autoOrder` takes it: ABCD at 2.50, alerted now, a fresh alert id. */
 export function autoBuyNow(r: Rig, overrides: Partial<AutoBuy> = {}): AutoBuy {
   autoBuys += 1;
-  return { ticker: "ABCD", alertPrice: 2.5, alertAt: iso(r.clock.now), alertId: `pop-s${autoBuys}`, validSec: 300, notAfterMs: HOUR_END, ...overrides };
+  return { ticker: "ABCD", alertPrice: 2.5, alertAt: iso(r.clock.now), alertId: `pop-s${autoBuys}`, validSec: 300, amountUsd: 400, notAfterMs: HOUR_END, ...overrides };
 }
 
 /**
