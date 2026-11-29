@@ -160,7 +160,13 @@ on the paper account through the TWS bridge. What matters now, newest first:
   14 trades and a pop in a wide one (over 9.6%) lost 4.9% in both halves; a POP candle that does
   not close over the upper line loses in both samples.** Fourteen trades a group, replica POPs.
   Suggested to them: read it again on the real alerts (the readings can be taken off the candles
-  afterwards), and only then put it in the alert and the automation. Nothing built. Offered and not used: IBKR's own price history (their claude.ai connector)
+  afterwards), and only then put it in the alert and the automation. **Their answer: "yes, let's
+  add them. And, save this to somewhere so we can apply whenever we want it". Done:
+  `pop_live_study.py` now reads the band's width before the pop and the POP candle's close
+  against the upper line for every real alert (table 2b, cuts fixed at 6.8 / 9.6; the trade list
+  carries both), and the rule with its three build steps (script v51, server, bridge) is
+  `docs/vwap-setup.md` §22.12 (memory `bb_filter_plan.md`). Not built, not switched on: report
+  table 2b at each rerun, build it when it holds or when they say so.** Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
@@ -223,7 +229,10 @@ on the paper account through the TWS bridge. What matters now, newest first:
   against a real TWS:** Chase, a stop entry expiring unfilled (what TWS reports at the GTD
   time), a part-filled buy, the clean-up of an exit left on a flat position. The focus step
   (TWS's windows following a row) was removed from the dashboard at their request.
-- **Open, in order:** (1) the operator restarts the bridge from the updated folder, reloads the
+- **Open, in order:** (0) **every week or two: `export-pops.sql` → `pop_live_study.py` with the
+  operator's settings on its command line (`docs/vwap-setup.md` §22.12 has the two commands), and
+  tell them what the real alerts say: the rule's trades, table 2b (the Bollinger filter they had
+  saved), the script's RVol against the list's;** (1) the operator restarts the bridge from the updated folder, reloads the
   dashboard, and runs the automation on Watch only for one pre-market, then On (read the bridge's
   log with them after each: `auto_decision`, `auto_watch`, `auto_sell`, and the seconds from an
   alert's time to `placed_at`; since 11-29 also which POPs the two conditions skipped, and

@@ -125,7 +125,42 @@ def place(a):
         return None
     a['rows'], a['i'] = rows, best[0]
     a['t'] = (lambda et: et.hour * 60 + et.minute)(datetime.datetime.fromtimestamp(rows[best[0]][0], ET))
+    a['bw'], a['over'] = band_at(a['ticker'], a['day'], rows[best[0]][0])
     return best[0]
+
+
+# The Bollinger band at the alert (BB 20, 2 on the 1m closes, as the operator's chart draws it), from
+# the week's candles so that it carries over the days as the chart's does. Two readings, the ones
+# pop_band_study.py tables 18–19 found on the replica's POPs (2026-11-29) and docs/vwap-setup.md
+# §22.12 keeps as a rule to apply: how wide the band stood three candles before the POP candle
+# (upper line to lower, in % of its middle), and where the POP candle closed against the upper
+# line (%; above 0 = over it). The cuts are the replica's and are not refitted here: narrow under
+# NARROW, wide over WIDE.
+NARROW, WIDE = 6.8, 9.6
+BANDS = {}
+
+
+def band_at(tk, day, start):
+    mon = day - datetime.timedelta(days=day.weekday())
+    if (tk, mon) not in BANDS:
+        if (tk, mon) not in WEEKS:
+            WEEKS[(tk, mon)] = yahoo_week(tk, mon)
+        rows = [r for r in WEEKS[(tk, mon)]
+                if 240 <= (lambda et: et.hour * 60 + et.minute)(datetime.datetime.fromtimestamp(r[0], ET)) <= 1199]
+        closes = [r[4] for r in rows]
+        up, mid = [None] * len(rows), [None] * len(rows)
+        for i in range(19, len(rows)):
+            w = closes[i - 19:i + 1]
+            mid[i] = statistics.fmean(w)
+            up[i] = mid[i] + 2 * statistics.pstdev(w)
+        BANDS[(tk, mon)] = ({r[0]: i for i, r in enumerate(rows)}, up, mid, closes)
+    index, up, mid, closes = BANDS[(tk, mon)]
+    k = index.get(start)
+    if k is None:
+        return None, None
+    width = 200 * (up[k - 3] - mid[k - 3]) / mid[k - 3] if k >= 3 and up[k - 3] is not None and mid[k - 3] else None
+    over = (closes[k] / up[k] - 1) * 100 if up[k] else None
+    return width, over
 
 
 def enter_stop(a, off):
@@ -237,6 +272,22 @@ print(line("as the automation is set (ranges and conditions)", POOL, want=lambda
 print(line("on the Momentum list, all day", POOL, want=lambda a: a['on_list']))
 print(line("off the list, all day", POOL, want=lambda a: not a['on_list']))
 
+print(f"\n2b) The band at the alert (BB 20, 2 on 1m closes; narrow = under {NARROW}% wide three candles before the POP candle, wide = over {WIDE}%), "
+      f"the rule as set, all day and inside the ranges")
+print(HEAD)
+narrow = lambda a: a['bw'] is not None and a['bw'] < NARROW
+wide = lambda a: a['bw'] is not None and a['bw'] > WIDE
+over_line = lambda a: a['over'] is not None and a['over'] > 0
+for where, place_ in (("all day", lambda a: True), ("in the ranges", in_range)):
+    print(line(f"{where}: narrow band before the pop", POOL, want=lambda a: place_(a) and narrow(a)))
+    print(line(f"{where}: middle", POOL, want=lambda a: place_(a) and a['bw'] is not None and not narrow(a) and not wide(a)))
+    print(line(f"{where}: wide band before the pop", POOL, want=lambda a: place_(a) and wide(a)))
+    print(line(f"{where}: the POP candle closes over the upper line", POOL, want=lambda a: place_(a) and over_line(a)))
+    print(line(f"{where}: …at or under it", POOL, want=lambda a: place_(a) and a['over'] is not None and not over_line(a)))
+    print(line(f"{where}: the filter (not wide, and over the line)", POOL, want=lambda a: place_(a) and a['bw'] is not None and not wide(a) and over_line(a)))
+    print(line(f"{where}: the filter and the two conditions", POOL, want=lambda a: place_(a) and conditions(a) and a['bw'] is not None and not wide(a) and over_line(a)))
+print(f"   no band at the alert (fewer than 23 candles in the week before it): {sum(1 for a in POOL if a['bw'] is None)} of {len(POOL)} alerts")
+
 print("\n3) The buy stop at other offsets (every yellow alert, all day)")
 print(HEAD)
 for off in (3, 5, 6, 7, 8, 10):
@@ -245,13 +296,15 @@ for off in (3, 5, 6, 7, 8, 10):
 clock = lambda a, k: datetime.datetime.fromtimestamp(a['rows'][k][0], TZ).strftime('%H:%M')
 print(f"\n4) Every trade of every yellow alert, all day, times in {args.tz} (the candle's minute). range = inside the automation's ranges; "
       f"cond = passes its conditions; a stop's result has {args.slip:g}% of slippage in it.")
-print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'pop %':>6} {'list':>5} {'range':>6} {'cond':>5} | {'bought':>6} {'at':>8} | {'half +10%':>9} | {'out':>6} {'at':>8} {'how':<26} | {'result':>7}")
+print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'pop %':>6} {'list':>5} {'range':>6} {'cond':>5} {'band':>6} {'over':>6} | {'bought':>6} {'at':>8} | {'half +10%':>9} | {'out':>6} {'at':>8} {'how':<26} | {'result':>7}")
 def show(trs):
     for t in sorted(trs, key=lambda t: t['a']['rows'][t['a']['i']][0]):
         a = t['a']
         day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+        band = f"{a['bw']:>5.1f}%" if a['bw'] is not None else f"{'—':>6}"
+        line_ = f"{a['over']:>+5.1f}%" if a['over'] is not None else f"{'—':>6}"
         print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {a['ran']:>5.1f}% {'on' if a['on_list'] else 'off':>5} "
-              f"{'yes' if in_range(a) else 'no':>6} {'yes' if conditions(a) else 'no':>5} | {clock(a, t['j']):>6} {t['E']:>8.4g} | "
+              f"{'yes' if in_range(a) else 'no':>6} {'yes' if conditions(a) else 'no':>5} {band} {line_} | {clock(a, t['j']):>6} {t['E']:>8.4g} | "
               f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>9} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<26} | {t['pct']:>+6.1f}%")
 
 

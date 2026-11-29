@@ -3611,3 +3611,83 @@ README): over the whole day it is about break-even before costs, and its own hou
 cases in our bars to judge. The paper run is its measurement. The rows to grade it with are the
 POPs' own (`weak`, `vol_x`, `tv_rv1`, `on_screen`) against the bridge's log (`auto_decision`,
 `fill`, `auto_sell`).
+
+### 22.12 The Bollinger filter for the POP: measured, saved, not built (2026-11-29)
+
+The operator, on seven 1m charts with the whole Bollinger band drawn (MNDR, UFG, TRUG, NUR, RETO,
+NIVF, WETO): "I'm sure BB can provide good enter and exit signal". Measured the same evening
+(`research/ema-vwap/pop_band_study.py` tables 18–19, the README there), and at their word kept
+here "so we can apply whenever we want it". This section is the rule and the way to switch it
+on; nothing of it runs yet.
+
+**The band.** BB(20, 2) on the 1m closes, as the operator's chart draws it ("BB 20 SMA close
+2"): middle line = the SMA of the last 20 closes, upper line = middle + 2 population standard
+deviations. On an extended-hours chart it carries over the night.
+
+**The two readings, taken at the POP candle's close** (the moment the alert fires):
+
+- **`bb_w`, how wide the band stood before the pop**: (upper − lower) ÷ middle × 100, read
+  **three candles before the POP candle** (the pop's own candles would widen it).
+- **`bb_over`, where the POP candle closed against the upper line**: (close ÷ upper − 1) × 100
+  at the POP candle; above 0 = it closed over the line.
+
+**The rule to apply** (cuts fixed on 2026-11-29 from the replica's thirds; do not refit them on
+a handful of new trades):
+
+1. **Skip a POP whose band was wide: `bb_w` over 9.6.** (The strict form keeps only the narrow
+   ones, `bb_w` under 6.8.)
+2. **Skip a POP whose candle did not close over the upper line: `bb_over` at or under 0.**
+
+**What stands behind it** (the rule as set that evening: buy stop +7%, a quarter at +10%, the
+stop to the entry at +10%, the rest trailing 20%; the replica's POPs on Yahoo's 1m candles, 19
+days, whose band is the chart's own):
+
+| | trades | end in profit | avg |
+|---|---:|---:|---:|
+| narrow before the pop (`bb_w` under 6.8) | 14 | 64% | +26.1% |
+| middle | 14 | 64% | +1.9% |
+| wide (`bb_w` over 9.6) | 15 | 33% | −4.9%, both halves negative |
+| the POP candle closes over the upper line | 31 | 55% | +11.5% |
+| …at or under it | 10 | 50% | −2.9% |
+
+Fourteen trades a group, on a replica of the script (it sees about one real yellow POP in seven,
+`research/ema-vwap/README.md`). The second reading says the same on the longer sample of our own
+candles (+3.8% against −0.9%); the first cannot be read there, that band not being the chart's.
+**So it is a lead and not a proven rule.** The band as the way *out* of a trade was measured
+with it and is not part of this: it makes the result steadier and smaller (README, table 18).
+
+**How it is being checked.** `research/ema-vwap/pop_live_study.py` reads both off the candles
+after the fact for every real POP alert (table 2b: narrow / middle / wide, over the line or
+not, "the filter" = not wide and over the line; the trade list carries `band` and `over`):
+
+    # outside 07:00–11:00 New York is not needed, the export is small
+    ssh root@<droplet> '… psql … -q -f -' < research/ema-vwap/export-pops.sql > data/pops_live.csv
+    python pop_live_study.py data/pops_live.csv --candles data/yahoo1m \
+        --off 7 --half 10 --lock 10 --portion 0.25 --ranges "04:00-05:00,07:00-09:30,09:30-16:00"
+
+Run it every week or two (Yahoo keeps 1m candles for 30 days; what is fetched stays in
+`data/yahoo1m/`). When table 2b says on real alerts what the table above says, apply it.
+
+**To apply it** (three places, in this order; about a day's work with its checks):
+
+1. **The script (a new version, v51).** In section 9 (POP and BACK) compute the band on the
+   chart's own 1m candles (`ta.sma(close, 20)`, `ta.stdev(close, 20)`: no request, no new
+   input: a reading only, as v50's RVol was) and put the two readings in the POP's message
+   after `rvol5`: `| bbw 5.2 | bbo 3.1` (the width three candles before; the close against the
+   upper line; one decimal). Plots, if any, go last. Compile-check through the TradingView MCP,
+   then the operator pastes it and recreates the 1m alert. `pinesim.simulate_pop` gets the same
+   two.
+2. **The server.** `parseTvMessage` reads `bbw` / `bbo` into `bb_w` / `bb_over` (with the POP's
+   other fields in `popFields`, the stored fields list, `verify-tv-setups.ts`). They then ride
+   to the bridge by themselves in the feed's copy of `setup`. No rule on the server.
+3. **The bridge.** Two settings beside `auto.minRanPct`, off by default: `auto.maxBandWidthPct`
+   (9.6; a POP with a wider band is skipped, code `wide_band`) and `auto.needCloseOverBand`
+   (true; a POP whose `bb_over` is at or under 0 is skipped, code `under_band`); an alert that
+   carries no reading is skipped while a rule is on, as with `minRanPct`. Both readings go in
+   every `auto_decision` line whether or not a rule is on. Tests in `test/auto.test.ts` beside
+   those of `minRanPct`; the panel's rule line names them (`conditionsText`).
+
+A shorter road that needs no new script: the bridge asks TWS for the last 30 one-minute candles
+of the stock when the alert arrives and works the two readings out itself. It costs a second or
+so before the buy goes out and leans on TWS's history being there before the open, which is why
+the script is the first choice.

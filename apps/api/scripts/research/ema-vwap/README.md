@@ -1322,5 +1322,11 @@ articles on these stocks, 10% are published in the half hour from 08:00 New York
 readings) and Yahoo keeps 1m candles for 30 days: run `export-pops.sql` and this script again
 every week or two (`--candles data/yahoo1m` keeps what was fetched), and the questions of the
 sections above can be asked of the real signal. Table 4 lists every trade with its times, to look
-up on a chart. What it asks for is more days of true candles: the study can be run again as they
+up on a chart. Table 2b (since 2026-11-29) reads the Bollinger band at each real alert off the
+candles: how wide it stood three candles before the POP candle, and where the POP candle closed
+against the upper line, with the cuts of table 19 fixed (narrow under 6.8%, wide over 9.6%). It
+is the check of the filter kept in `docs/vwap-setup.md` §22.12; the settings of the operator's
+file are given on the command line (`--off 7 --half 10 --lock 10 --portion 0.25 --ranges
+"04:00-05:00,07:00-09:30,09:30-16:00"`). On the one session there is (11-27) the groups have
+four or five trades each and say nothing yet. What it asks for is more days of true candles: the study can be run again as they
 accumulate, the cached weeks staying in `data/yahoo1m/`.
