@@ -1136,6 +1136,15 @@ trades); on Yahoo's candles over 19 days 10 POPs and 3 trades. About one POP a d
 stocks of the list, and nothing to tell the stretch from zero. The real alerts will say how many
 there are off the list.
 
+**The first minutes after the open** (table 14 again; the operator: "too often price jumps up
+when market opens at 19:30 and drop hard after 2-5 minutes"). The rule as set, the replica's POPs
+on our candles (76 days): alerts of 09:30–09:35 New York gave 21 trades, 52% ending in profit,
++2.1% a trade, 43% stopped out; alerts of 09:35–11:00 gave 23 trades, 57%, +2.2%, 43%. No
+difference to see, and none on Yahoo's candles either (5 and 9 trades). The first five minutes
+are about half the range's trades; of the 26 real yellow alerts of 11-27 inside the range, 10
+fell in the first five minutes and 16 in the first ten. The range's start was left at 09:30;
+the paper run's trades are to be read by the minute after the open.
+
 **From here** the real alerts accumulate by themselves (every POP alert is stored with its
 readings) and Yahoo keeps 1m candles for 30 days: run `export-pops.sql` and this script again
 every week or two (`--candles data/yahoo1m` keeps what was fetched), and the questions of the

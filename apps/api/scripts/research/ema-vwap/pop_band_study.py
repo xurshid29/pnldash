@@ -617,7 +617,11 @@ def report(pops, n_days, cut, full=True):
     print("\n14) The rule as set (buy stop +7%, half at +10%, to the entry at +10%, the rest trailing 20%) by the hour of the alert (New York)")
     print(f"  {'':<16}{'POPs':>5} | {'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'−10% stop':>10} | {'first half':>16} {'second half':>16}")
     SET = (('stop', 7.0), ('built', 10.0, 10.0, 10.0))
+    # The opening minutes apart (the operator, 2026-11-29: "too often price jumps up when market
+    # opens at 19:30 and drop hard after 2-5 minutes"; 19:30 theirs is 09:30 New York).
     for name, lo, hi in (("04:00–05:00", 240, 300), ("05:00–07:00", 300, 420), ("07:00–09:30", 420, 570), ("09:30–11:00", 570, 660),
+                         ("  09:30–09:33", 570, 573), ("  09:33–09:36", 573, 576), ("  09:36–09:40", 576, 580), ("  09:40–09:50", 580, 590),
+                         ("  09:50–11:00", 590, 660), ("  09:30–09:35", 570, 575), ("  09:35–11:00", 575, 660), ("  09:40–11:00", 580, 660),
                          ("11:00–16:00", 660, 960), ("16:00–17:00", 960, 1020), ("17:00–18:00", 1020, 1080), ("18:00–18:30", 1080, 1110),
                          ("18:30–20:00", 1110, 1200), ("16:00–20:00", 960, 1200)):
         n_pops = sum(1 for p in pops if lo <= p['t'] < hi)
