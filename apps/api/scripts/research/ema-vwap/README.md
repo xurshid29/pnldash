@@ -967,6 +967,26 @@ days take-profits come first on 34% of the true fills, not on the 37–43% our c
 same POPs. The two conditions still sort on true candles (19 trades: 58% end above the entry
 against 34% of all), on a sample too small to lean on.
 
+**A lower take-profit behind the waiting buy** (table 9; the operator: "if we keep waiting buy
++5% + current exit and lower TP percentage? 10% maybe, or 15%"). True candles, 19 days, 53
+trades / our candles, 76 days, 150 trades (the second too good on fills, as above):
+
+| exit behind the buy stop +5% | end above the entry | avg | median | after costs |
+|---|---|---|---|---|
+| as built, half at +10%, the rest trailing 20% | 51% / 53% | +3.5% / +2.8% | +2.5% / +3.2% | +2.2% / +1.4% |
+| as built, half at +15% | 40% / 43% | +3.9% / +3.1% | −1.0% / −1.0% | +2.6% / +1.8% |
+| as built, half at +20% (now) | 34% / 36% | +4.2% / +3.3% | −1.0% / −1.3% | +3.0% / +2.1% |
+| as built, half at +30% | 25% / 27% | +4.3% / +3.5% | −1.0% / −2.1% | +3.1% / +2.3% |
+| all the shares at +10%, stop −10% | 51% / 54% | −0.1% / +0.1% | | −1.2% / −0.9% |
+| all the shares at +20%, stop −10% | 36% / 41% | +0.2% / +1.1% | | −0.9% / +0.0% |
+| the band exit (true candles only) | 49% | +3.9% | −0.8% | +2.4% |
+
+Where the half is sold moves the share of trades that end in profit a great deal (a quarter at
++30%, a half at +10%) and the average hardly at all (about 0.7 of a point between +10% and
++20%, in both samples): the money is the trailing half's either way. Selling everything at a
+lower target is what loses it. Half at +10% keeps the dependence on a few trades and on one half
+of the days that the exit as built has; the band exit is the one that does not.
+
 **Limits.** Nineteen days, 53 to 58 trades, three of them carrying the averages; one source of
 candles; POPs our bars found (a name must be 23 candles on the Momentum screen first). Nothing
 built from it. What it asks for is more days of true candles: the study can be run again as they

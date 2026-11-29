@@ -100,7 +100,11 @@ on the paper account through the TWS bridge. What matters now, newest first:
   band exit behind the waiting buy is the interesting one: 49%, +3.9%, positive in both halves
   and without its best three**, where the exit as built is +4.2% but one half and a few trades.
   Too few days to act on; nothing built; told to them, with the offer to run it again as true
-  candles accumulate.
+  candles accumulate. Their follow-up, "if we keep waiting buy +5% + current exit and lower TP
+  percentage? 10% maybe, or 15%" (table 9): selling the half at +10% in place of +20% takes the
+  trades that end in profit from 34% to 51% (true candles; 36% to 53% on ours) for about 0.7 of
+  a point less a trade; selling everything at a lower target loses the result. It is one number
+  in their file (`auto.takeProfitPct`); **not changed, offered**.
 - **What the measurements say about buying a POP** (`research/ema-vwap/pop_entry_study.py`,
   README; 76 days): bought at the alert it loses; a buy stop 3–5% above the alert is about
   break-even before costs and a loss after a 1%-a-side commission; **the stock's RVol sorts the

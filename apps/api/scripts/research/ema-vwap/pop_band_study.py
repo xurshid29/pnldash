@@ -297,6 +297,21 @@ def exit_built(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0):
     return banked + size * (run[-1][4] / E - 1) * 100, 'end', len(run) - 1 - j, sells + 1
 
 
+def exit_plain(p, j, E, same, tp=20.0, sl=10.0):
+    """A take-profit for all the shares and a stop, whichever a later candle reaches first → (%, how, candles held)."""
+    run = p['run']
+    stop, target = E * (1 - sl / 100), E * (1 + tp / 100)
+    if same <= stop:
+        return -sl - args.slip, 'sl', 0
+    for k in range(j + 1, len(run)):
+        o, h, l, c = run[k][1:5]
+        if l <= stop:
+            return (min(stop, o) * (1 - args.slip / 100) / E - 1) * 100, 'sl', k - j
+        if h >= target:
+            return tp, 'tp', k - j
+    return (run[-1][4] / E - 1) * 100, 'end', len(run) - 1 - j
+
+
 def commission_pct(E, sells):
     one = lambda value: min(max(1.0, 0.005 * value / E), 0.01 * value) if value > 0 else 0.0
     return 100 * (one(args.amount) + sells * one(args.amount / max(1, sells))) / args.amount
@@ -331,6 +346,12 @@ def trade(p, entry, exit_):
     if exit_ == 'band':
         pct, how, held = exit_band(p, j, E, filled_inside=entry == 'stop')
         sells, market_out = 1, 1 if how != '10% under the line' else 0
+    elif isinstance(exit_, tuple) and exit_[0] == 'plain':      # ('plain', take-profit %): all the shares at one target
+        pct, how, held = exit_plain(p, j, E, same, tp=exit_[1])
+        sells, market_out = 1, 0
+    elif isinstance(exit_, tuple):                               # ('built', the half's take-profit %, the stop to the entry at %)
+        pct, how, held, sells = exit_built(p, j, E, same, half=exit_[1], lock=exit_[2])
+        market_out = 0
     else:
         pct, how, held, sells = exit_built(p, j, E, same)
         market_out = 0
@@ -339,7 +360,7 @@ def trade(p, entry, exit_):
 
 
 def trades_of(pops, rule, lo=240, hi=1200, want=lambda p: True):
-    entry, exit_ = RULES[rule]
+    entry, exit_ = RULES[rule] if isinstance(rule, str) else rule
     seen, out = set(), []
     for p in pops:
         if not lo <= p['t'] < hi or not want(p):
@@ -417,6 +438,26 @@ def report(pops, n_days, cut, full=True):
             fee = statistics.fmean(t['pct'] - t['net'] for t in trs)
             print(f"  {rule:<44}{len(trs):>4} {statistics.fmean(t['pct'] for t in trs):>+7.2f}% {statistics.fmean(t['crossed'] for t in trs):>+15.2f}% "
                   f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+14.2f}%")
+    # ---- 9: the operator's next question (2026-11-29): "if we keep waiting buy +5% + current exit
+    # and lower TP percentage? 10% maybe, or 15%". The take-profit of the exit as built sells half;
+    # the same targets for all the shares stand beside it, and the band exit for the comparison.
+    print("\n9) The waiting buy with a lower take-profit (all day, every yellow POP). With costs = commission, and the spread where the exit is a market order.")
+    print(f"  {'':<52}{'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'no best3':>9} {'costs':>8} {'min':>4} | {'first half':>16} {'second half':>16}")
+    TPS = [(f"as built, half at +{x}%, the rest trailing 20%{' (now)' if x == 20 else ''}", ('stop', ('built', float(x), 10.0))) for x in (10, 15, 20, 30)]
+    TPS += [("half at +10%, the stop to the entry at +5%", ('stop', ('built', 10.0, 5.0)))]
+    TPS += [(f"all the shares at +{x}%, stop −10%", ('stop', ('plain', float(x)))) for x in (5, 10, 15, 20)]
+    TPS += [("the band exit", ('stop', 'band'))]
+    for label, spec in TPS:
+        trs = trades_of(pops, spec)
+        if not trs:
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        fee = statistics.fmean(t['pct'] - t['net'] for t in trs)
+        g = lambda part: f"{statistics.fmean(t['pct'] for t in part):>+7.2f}% ({len(part):>3})" if part else f"{'—':>14}"
+        a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
+        print(f"  {label:<52}{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+              f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
+              f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+7.2f}% {statistics.median(t['held'] for t in trs):>4.0f} | {g(a):>16} {g(b):>16}")
     if not full:
         return
     # ---- 7: by hour
