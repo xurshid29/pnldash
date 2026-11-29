@@ -1201,7 +1201,7 @@ tighter the better, which is the coarse candle's flattery.
 (`--grid`: 540 combinations of the conditions, the buy stop, the take-profit, the part sold
 there, the stop's move to the entry and the trail; dollars a day after IBKR's fixed commission at
 $400 a trade; two periods that share no day: A, Yahoo's candles 11-02 → 11-27, 19 days; B, our
-candles 08-14 → 10-30, 55 days). The best of 540 on a few dozen trades is mostly luck, so the
+candles 08-14 → 10-30, 56 days). The best of 540 on a few dozen trades is mostly luck, so the
 settings are read by their averages over every combination that has them, and a combination only
 by standing well in both periods:
 
