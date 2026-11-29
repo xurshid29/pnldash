@@ -20,8 +20,19 @@ on the paper account through the TWS bridge. What matters now, newest first:
   settings). **The script's 9.6 and the bridge's `maxBandWidthPct` are two numbers: change them
   together.** v51 was pasted, its 1m alert recreated and the helper restarted late 11-29 their
   time (the helper's log: started with the limit at 9.6, mode Watch only, TWS not running then).
-  The operator pastes v52 when told it is checked; the alert does not need recreating for the
-  filter to work (the message is v51's), only to keep one version everywhere.
+  v52 is pasted (their word, 11-30); the alert does not need recreating for the filter to work
+  (the message is v51's), only to keep one version everywhere.
+- **⚠ The band limit does not hold outside the days it was found on (measured 11-30, research
+  README "The band limit on the 56 days before").** Asked whether the $0.50 floor can go
+  ("after these filters and changing the trade amount, should/can we remove 0.5 minPrice?"):
+  no. Four trades under $0.50 in 75 days pass the conditions, all lost; commission there is at
+  IBKR's 1% cap per order (about 2% of a trade, whatever the amount); on the real alerts of
+  11-27 the floor's removal adds four trades at −4.6% to five at +3.5%. The same table read the
+  band limit on period B for the first time: it takes out 17 trades that made +$744 there (one
+  runner) and keeps 19 that lost $433; on 11-27's real alerts the wide group was no worse. Told
+  to them with the advice to set `maxBandWidthPct` 0 for the paper run so both groups are
+  traded and graded by the orange mark and the logged `bb_w`. **Their decision is pending:
+  read `auto.maxBandWidthPct` in their file (with the loader) before saying which is on.**
 - **The Bollinger filter is built and switched on (11-29, "amazing, I like this idea. I want it
   to be enabled now, not to wait").** Script v51 puts `| bbw … | bbo …` in the POP's and the
   BACK's message (BB(20, 2) on 1m closes: the band's width three candles before the POP candle,
