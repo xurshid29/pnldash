@@ -1010,6 +1010,13 @@ against the 10% stop: the trades both stop lose about five points less each (23 
 that fills the buy only its close is asked (the order of its high and low is not known), which
 flatters a tight stop a little. Left at 10%.
 
+**"what if +15% and -15%?"** (table 11). Half at +15% with a stop −15%, the rest of the exit as
+built: 45% / 46% end above the entry, +4.2% / +2.5% a trade, median −1.0% in both, 32% / 36%
+stopped out; against the pair as set (+10% / −10%): 51% / 53%, +3.5% / +2.8%, median +2.5% /
++3.2%, 43% stopped out. The average is higher in one sample and lower in the other, fewer trades
+end in profit, and a stopped trade costs about 16% in place of 11%. The same pair for all the
+shares, nothing trailing, loses (47% / 49%, −0.5% a trade). Left as set.
+
 **Limits.** Nineteen days, 53 to 58 trades, three of them carrying the averages; one source of
 candles; POPs our bars found (a name must be 23 candles on the Momentum screen first). Nothing
 built from it. What it asks for is more days of true candles: the study can be run again as they

@@ -346,8 +346,8 @@ def trade(p, entry, exit_):
     if exit_ == 'band':
         pct, how, held = exit_band(p, j, E, filled_inside=entry == 'stop')
         sells, market_out = 1, 1 if how != '10% under the line' else 0
-    elif isinstance(exit_, tuple) and exit_[0] == 'plain':      # ('plain', take-profit %): all the shares at one target
-        pct, how, held = exit_plain(p, j, E, same, tp=exit_[1])
+    elif isinstance(exit_, tuple) and exit_[0] == 'plain':      # ('plain', take-profit %[, stop %]): all the shares at one target
+        pct, how, held = exit_plain(p, j, E, same, tp=exit_[1], sl=exit_[2] if len(exit_) > 2 else 10.0)
         sells, market_out = 1, 0
     elif isinstance(exit_, tuple):                               # ('built', the half's take-profit %, the stop to the entry at %[, the stop %])
         pct, how, held, sells = exit_built(p, j, E, same, half=exit_[1], lock=exit_[2], sl=exit_[3] if len(exit_) > 3 else 10.0)
@@ -491,6 +491,26 @@ def report(pops, n_days, cut, full=True):
               f"{len(cut_short)} are stopped by the 5% stop only"
               + (f", and with the 10% stop those went on to {statistics.fmean(w['pct'] for w, _ in cut_short):+.1f}% on average "
                  f"({sum(1 for w, _ in cut_short if w['pct'] > 0)} of them ended in profit)." if cut_short else "."))
+    # ---- 11: "what if +15% and -15%?" (the operator, next). The half's take-profit against the
+    # stop, the rest of the exit as built (the stop to the entry at +10%, the other half trailing
+    # 20%); and the same pair for all the shares, with nothing trailing.
+    print("\n11) The take-profit and the stop together (the stop to the entry at +10%, the other half trailing 20%)")
+    print(f"  {'':<52}{'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'no best3':>9} {'costs':>8} {'stopped':>8} {'min':>4} | {'first half':>16} {'second half':>16}")
+    GRID = [(f"half at +{tp}%, stop −{sl}%{' (set)' if (tp, sl) == (10, 10) else ''}", ('stop', ('built', float(tp), 10.0, float(sl))))
+            for sl in (10, 15) for tp in (10, 15, 20)]
+    GRID += [(f"all the shares at +{tp}%, stop −{sl}%", ('stop', ('plain', float(tp), float(sl)))) for tp, sl in ((15, 15), (10, 10), (15, 10))]
+    for label, spec in GRID:
+        trs = trades_of(pops, spec)
+        if not trs:
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        fee = statistics.fmean(t['pct'] - t['net'] for t in trs)
+        g = lambda part: f"{statistics.fmean(t['pct'] for t in part):>+7.2f}% ({len(part):>3})" if part else f"{'—':>14}"
+        a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
+        print(f"  {label:<52}{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+              f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
+              f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+7.2f}% {100 * sum(t['how'] in ('stop', 'sl') for t in trs) / len(trs):>7.0f}% "
+              f"{statistics.median(t['held'] for t in trs):>4.0f} | {g(a):>16} {g(b):>16}")
     if not full:
         return
     # ---- 7: by hour
