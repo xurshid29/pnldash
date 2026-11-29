@@ -2615,7 +2615,30 @@ POP_RV_SKIP, POP_RV_KEEP, POP_RV_MIN = 2, 20, 3   # v50's literals: ppRvDays >= 
 POP_RV_1M, POP_RV_5M = 390, 78                    # …and the regular day's 1-minute and 5-minute slices
 
 
-def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None):
+def pop_band(closes, n=20, mult=2.0, back=3):
+    """The script's v51 band readings, per candle, as its section 9 computes them on the chart's own closes:
+        ppBbMid = ta.sma(close, 20);  ppBbDev = ta.stdev(close, 20)     (the whole sample's deviation, Pine's default)
+        ppBbW   = ppBbMid[3] > 0 ? 4 * ppBbDev[3] / ppBbMid[3] * 100 : na                    (`bbw`)
+        ppBbO   = ppBbMid + 2 * ppBbDev > 0 ? (close / (ppBbMid + 2 * ppBbDev) - 1) * 100 : na   (`bbo`)
+    → [(bb_w, bb_over)] with None for na: the band's width three candles back, upper line to lower in % of
+    its middle, and the candle's close against the upper line in %. No band until 20 closes exist, so no
+    width until 23."""
+    mid, dev = [None] * len(closes), [None] * len(closes)
+    for i in range(n - 1, len(closes)):
+        w = closes[i - n + 1:i + 1]
+        mid[i] = sum(w) / n
+        dev[i] = (sum((x - mid[i]) ** 2 for x in w) / n) ** 0.5
+    out = []
+    for i, c in enumerate(closes):
+        k = i - back
+        width = 2 * mult * dev[k] / mid[k] * 100 if k >= 0 and mid[k] is not None and mid[k] > 0 else None
+        upper = mid[i] + mult * dev[i] if mid[i] is not None else None
+        over = (c / upper - 1) * 100 if upper is not None and upper > 0 else None
+        out.append((width, over))
+    return out
+
+
+def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, band=False):
     """The script's POP and BACK section (v48, with v49's volume test and v50's RVol), statement for
     statement, on the bars of the setup's own timeframe, a 1-minute chart (dicts with 't', 'o', 'h',
     'l', 'c' and the volume 'v'; the script's ppRun is taken as true).
@@ -2626,9 +2649,13 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None):
       {'kind': 'back', 't', 'close', 'stop', 'basis', 'ran_pct', 'vol_x', 'rv1', 'rv5', 'back_n', 'since', 'green', 'weak'}
     `vol_x` is None where the script's message has no `vol`, and `rv1` / `rv5` (the POP candle's RVol 1m
     and 5m, %, not rounded) None where it has no `rvol1` / `rvol5`; a weak alert's `pop_n` / `back_n` is
-    the count as it stood."""
+    the count as it stood.
+    `band=True` (v51) adds 'bb_w' and 'bb_over' to every alert: the band's two readings at the POP candle
+    (pop_band; the message's `| bbw 5.2 | bbo 3.1`, printed to one decimal), a BACK carrying its POP's."""
     p = dict(POP_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
+    bands = pop_band(closes) if band else None                              # ppBbW, ppBbO per candle
+    pop_bb = (None, None)                                                   # ppPopBbW, ppPopBbO
     basis = sma_series(closes, p['len'])                                    # ppB
     hist = macd_hist_series(closes, p['fast'], p['slow'], p['sig'])         # ppHist
     volume = [b.get('v') for b in bars]                                     # volume; None = na
@@ -2697,6 +2724,8 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None):
                         popped, waiting, touched, pop_bar = True, True, False, i
                         pop_vol = vol_x
                         pop_rv1, pop_rv5 = rv1, rv5                         # ppPopRv1, ppPopRv5
+                        if band:
+                            pop_bb = bands[i]                               # ppPopBbW, ppPopBbO
                         weak = bool(p['vol_on']) and not surge
                         if in_window and gainer:
                             pop_fire = True
@@ -2727,7 +2756,44 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None):
         if back_fire:
             out.append({'kind': 'back', 't': b['t'], 'close': c, 'stop': stop, 'basis': pb, 'ran_pct': ran, 'vol_x': pop_vol,
                         'rv1': pop_rv1, 'rv5': pop_rv5, 'back_n': back_n, 'since': age, 'green': green, 'weak': weak})
+        if band and (pop_fire or back_fire):
+            for alert in out[-(int(pop_fire) + int(back_fire)):]:
+                alert['bb_w'], alert['bb_over'] = pop_bb
     return out
+
+
+def selftest_pop_band():
+    """The v51 band readings on a tape worked out by hand: 30 flat closes of 1.00 with one of 1.02 among them, then a
+    pop. With `band` off the alerts are the ones they were."""
+    import datetime as dt
+    t0 = dt.datetime(2026, 11, 27, 9, 30, tzinfo=ET)
+    closes = [1.0] * 24 + [1.02] + [1.0] * 5 + [1.15, 1.25]
+    bars = [{'t': t0 + dt.timedelta(minutes=i), 'o': closes[i - 1] if i else c, 'h': max(c, closes[i - 1] if i else c),
+             'l': min(c, closes[i - 1] if i else c), 'c': c, 'v': 1000.0 if i < 30 else 50000.0} for i, c in enumerate(closes)]
+    plain = simulate_pop(bars)
+    with_band = simulate_pop(bars, band=True)
+    same = [{k: v for k, v in a.items() if k not in ('bb_w', 'bb_over')} for a in with_band] == plain and len(plain) >= 1
+    pop = next((a for a in with_band if a['kind'] == 'pop'), None)
+    i = closes.index(1.15)                              # the POP candle: its high is 15% over a basis near 1.01
+    # by hand: three candles before it the last 20 closes are nineteen of 1.00 and one of 1.02
+    mid3 = (19 * 1.0 + 1.02) / 20
+    dev3 = ((19 * (1.0 - mid3) ** 2 + (1.02 - mid3) ** 2) / 20) ** 0.5
+    width = 4 * dev3 / mid3 * 100
+    w = closes[i - 19:i + 1]
+    mid = sum(w) / 20
+    dev = (sum((x - mid) ** 2 for x in w) / 20) ** 0.5
+    over = (closes[i] / (mid + 2 * dev) - 1) * 100
+    readings = pop_band(closes)
+    ok = (same and pop is not None and pop['t'] == bars[i]['t']
+          and abs(pop['bb_w'] - width) < 1e-9 and abs(pop['bb_over'] - over) < 1e-9 and 1.7 < width < 1.8 and over > 0
+          and readings[18] == (None, None) and readings[19][0] is None and readings[19][1] is not None      # a band at 20 closes,
+          and readings[21][0] is None and readings[22][0] is not None                                       # its width three later
+          and abs(readings[22][0] - 0.0) < 1e-12 and abs(readings[22][1] - 0.0) < 1e-12)                    # flat closes: no width, on the line
+    print(f"POP band (v51): on a hand-made tape the POP at candle {i} reads bbw {pop['bb_w']:.2f} and bbo {pop['bb_over']:+.2f} "
+          f"(by hand {width:.2f} and {over:+.2f}); no band before 20 closes and no width before 23; the alerts without `band` "
+          f"are {'unchanged' if same else 'CHANGED'}" if pop else "POP band (v51): no POP on the hand-made tape",
+          '→', 'OK' if ok else 'UNEXPECTED')
+    return ok
 
 
 def pop_rule_direct(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None):
@@ -3775,4 +3841,4 @@ def selftest_pop():
 
 if __name__ == '__main__':
     raise SystemExit(0 if (selftest() & selftest_pullback() & selftest_breakout() & selftest_vb() & selftest_rsi() & selftest_ema()
-                           & selftest_turn() & selftest_pop()) else 1)
+                           & selftest_turn() & selftest_pop() & selftest_pop_band()) else 1)

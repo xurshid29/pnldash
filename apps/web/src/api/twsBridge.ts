@@ -272,6 +272,10 @@ export interface AutoRule {
   // above its basis, in percent, and the least RVol 1m a stock of the Momentum list must show.
   min_ran_pct?: number;
   min_rvol1?: number;
+  // The Bollinger filter (2026-11-29; 0 / false or missing = not asked): the widest the band may
+  // have stood before the pop, in percent, and whether the POP candle must close over its upper line.
+  max_band_width_pct?: number;
+  need_close_over_band?: boolean;
   // The exit rule since 2026-11-28 (missing on a bridge from before it: the take-profit sells
   // everything and the stop stays where it was put): the part of the position the take-profit
   // sells (0.5 = half), the gain at which the stop goes to the entry (0 = never), and how far

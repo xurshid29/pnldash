@@ -65,6 +65,9 @@ export interface AutoDecision {
   on_list: boolean | null;
   /** The list's own RVol 1m of the stock at the alert (percent); null off the list. Another scale than `rvol1`. */
   list_rvol1: number | null;
+  /** The Bollinger band at the POP as the script read it (v51): its width three candles before, %, and the POP candle's close against its upper line, %. */
+  bb_w: number | null;
+  bb_over: number | null;
   /** The mode at the decision. */
   mode: AutoMode;
   action: AutoAction;
@@ -133,6 +136,10 @@ export interface AutoStatus {
     min_ran_pct: number;
     /** A POP on a list stock whose list RVol 1m is under this many percent is not bought; 0 = no such rule. */
     min_rvol1: number;
+    /** A POP whose band stood wider than this before the pop is not bought; 0 = no such rule. */
+    max_band_width_pct: number;
+    /** A POP whose candle did not close over the band's upper line is not bought. */
+    need_close_over_band: boolean;
     paper_only: boolean;
     exit_watch: { tp_grace_ms: number; stop_grace_ms: number; resell_ms: number };
   };
@@ -293,6 +300,9 @@ export function decisionFromJournal(event: JournalFields): AutoDecision | null {
     ran_pct: finite(event["ran_pct"]),
     on_list: typeof event["on_list"] === "boolean" ? event["on_list"] : null,
     list_rvol1: finite(event["list_rvol1"]),
+    // The two below are missing from a line written before the band's readings: null then.
+    bb_w: finite(event["bb_w"]),
+    bb_over: finite(event["bb_over"]),
     mode,
     action,
     reason,
@@ -427,6 +437,8 @@ export class AutoTrader {
         min_price: auto.minPrice,
         min_ran_pct: auto.minRanPct,
         min_rvol1: auto.minRvol1,
+        max_band_width_pct: auto.maxBandWidthPct,
+        need_close_over_band: auto.needCloseOverBand,
         paper_only: auto.paperOnly,
         exit_watch: { tp_grace_ms: auto.tpGraceMs, stop_grace_ms: auto.stopGraceMs, resell_ms: auto.resellMs },
       },
@@ -579,6 +591,8 @@ export class AutoTrader {
       ran_pct: finite(setup.setup["ran_pct"]),
       on_list: typeof setup.setup["on_screen"] === "boolean" ? setup.setup["on_screen"] : null,
       list_rvol1: finite(setup.setup["rv1"]),
+      bb_w: finite(setup.setup["bb_w"]),
+      bb_over: finite(setup.setup["bb_over"]),
       mode,
       ...outcome,
     };
@@ -643,6 +657,28 @@ export class AutoTrader {
       if (listRvol !== null && listRvol < auto.minRvol1) {
         return skip("low_rvol", `the stock's RVol 1m is ${Math.round(listRvol).toLocaleString("en-US")}% (it needs ${auto.minRvol1.toLocaleString("en-US")}%)`);
       }
+    }
+    // The Bollinger filter (the operator, 2026-11-29: "I want it to be enabled now, not to wait";
+    // docs/vwap-setup.md §22.12). The script (v51) sends the band's two readings with the POP: how
+    // wide it stood three candles before, and where the POP candle closed against its upper line.
+    // A pop inside a band already wide lost in the measurement, and so did one that did not close
+    // over the line. An alert without a reading (a script older than v51 in the alert) is not
+    // bought while a rule is on: the rule is there to be kept, and the words say what is missing.
+    if (auto.maxBandWidthPct > 0) {
+      const width = finite(setup.setup["bb_w"]);
+      if (width === null) {
+        return skip("wide_band", `the alert does not say how wide the band was (script v51 must be in the 1-minute alert; the limit is ${auto.maxBandWidthPct}%)`);
+      }
+      if (width > auto.maxBandWidthPct + 1e-9) {
+        return skip("wide_band", `the band was ${width}% wide before the pop (the limit is ${auto.maxBandWidthPct}%)`);
+      }
+    }
+    if (auto.needCloseOverBand) {
+      const over = finite(setup.setup["bb_over"]);
+      if (over === null) {
+        return skip("under_band", "the alert does not say where the POP candle closed against the band (script v51 must be in the 1-minute alert)");
+      }
+      if (!(over > 0)) return skip("under_band", `the POP candle closed ${over}% against the band's upper line, not over it`);
     }
 
     // One trade per ticker a day, and never a second order beside one that is working or held.

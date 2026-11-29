@@ -147,6 +147,8 @@ async function main(): Promise<void> {
       `${a.minPrice > 0 ? `, alerts from ${formatUsd(a.minPrice)}` : ""}` +
       `${a.minRanPct > 0 ? `, pops from ${a.minRanPct}% above the basis` : ""}` +
       `${a.minRvol1 > 0 ? `, list stocks from RVol 1m ${a.minRvol1.toLocaleString("en-US")}%` : ""}` +
+      `${a.maxBandWidthPct > 0 ? `, the band no wider than ${a.maxBandWidthPct}% before the pop` : ""}` +
+      `${a.needCloseOverBand ? ", the POP candle closed over the band" : ""}` +
       `${a.paperOnly ? ", paper accounts only" : ", LIVE ACCOUNTS ALLOWED (auto.paperOnly is off)"}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );

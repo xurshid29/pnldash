@@ -1,5 +1,5 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v50 (2026-11-28). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v51 (2026-11-29). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
@@ -30,6 +30,9 @@
 // candles before them, and so is its BACK; every POP and BACK carries the reading (`| vol 34.5x`).
 // v50 puts the stock's RVol in the POP's and the BACK's message (`| rvol1 14250 | rvol5 9800`, in
 // percent, section 9): a reading only, with no input and no rule of its own (two hidden plots).
+// v51 puts the Bollinger band's two readings at the POP in the same two messages (`| bbw 5.2 | bbo
+// 3.1`, section 9): how wide the band (20, 2) stood three candles before the POP candle, and where
+// the POP candle closed against its upper line. Readings only: no input, no plot, no rule here.
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
 //   PULLBACK  a close back within 5% above the line after a bar high ≥15% above it → be ready
@@ -1909,6 +1912,24 @@ ppRvSum1 = math.sum(volume, ppRvOk1 ? int(60 / chartSec) : 1)
 ppRvSum5 = math.sum(volume, ppRvOk5 ? int(300 / chartSec) : 1)
 float ppRv1 = ppRvOk1 and ppRvAdv > 0 ? ppRvSum1 / (ppRvAdv / 390) * 100 : na
 float ppRv5 = ppRvOk5 and ppRvAdv > 0 ? ppRvSum5 / (ppRvAdv / 78) * 100 : na
+// v51, the Bollinger band at the POP. Operator, 11-29, on seven 1m charts with the band drawn,
+// after it was measured (research/ema-vwap/pop_band_study.py, tables 18–19: a pop out of a narrow
+// band paid, a pop inside a band already wide lost, and so did a POP candle that did not close
+// over the upper line): "I want it to be enabled now, not to wait". The band is the chart's own
+// "BB 20 SMA close 2": its middle the SMA of the last 20 closes, its upper line the middle plus 2
+// standard deviations (of the whole sample, as ta.stdev counts).
+//   bbw = how wide the band stood before the pop: upper line to lower, in % of the middle, three
+//         candles before this one (the pop's own candles widen it)
+//   bbo = where this candle closed against the upper line, in % (above 0 = over it)
+// Readings only: both messages carry `| bbw 5.2 | bbo 3.1` after `rvol5` (a BACK carries its
+// POP's), one decimal, and nothing is decided by them here: the operator's own program reads them
+// (docs/vwap-setup.md §22.12). No input, no request, no plot. No band until the chart has 20
+// candles, no width until it has 23.
+//   POP MNDR 0.84 | sVWAP 0.62 (+35.5%) | sma 15 0.59 (+42.4%) | ran 43.5% | vol 27.6x | rvol1 48210 | rvol5 11975 | bbw 5.2 | bbo 3.1 | candle 1 | pop 1 | day high +44% | vwap 30s | tf 1
+ppBbMid  = ta.sma(close, 20)
+ppBbDev  = ta.stdev(close, 20)
+float ppBbW = ppBbMid[3] > 0 ? 4 * ppBbDev[3] / ppBbMid[3] * 100 : na
+float ppBbO = ppBbMid + 2 * ppBbDev > 0 ? (close / (ppBbMid + 2 * ppBbDev) - 1) * 100 : na
 ppB      = ta.sma(close, ppLen)
 [ppMacdLine, ppSignalLine, ppHist] = ta.macd(close, ppFast, ppSlow, ppSig)
 ppGreen  = ppHist > 0
@@ -1926,6 +1947,8 @@ var float ppPopVol  = na      // the POP's volume reading (ppVolX at the POP can
 var float ppPopRv1  = na      // the stock's RVol 1m at the POP candle, % (v50)
 var float ppPopRv5  = na      // the stock's RVol 5m at the POP candle, % (v50)
 var bool  ppWeak    = false   // the run's POP failed the volume test: it and its BACK are weak
+var float ppPopBbW  = na      // the band's width three candles before the POP candle, % (v51)
+var float ppPopBbO  = na      // the POP candle's close against the band's upper line, % (v51)
 if newDay
     ppPopN    := 0
     ppBackN   := 0
@@ -1960,6 +1983,8 @@ if ppRun and not na(ppB) and not na(ppB[1])
                 ppPopVol  := ppVolX
                 ppPopRv1  := ppRv1
                 ppPopRv5  := ppRv5
+                ppPopBbW  := ppBbW
+                ppPopBbO  := ppBbO
                 ppWeak    := ppVolOn and not ppSurge
                 if inWindow and (not ppGainOn or gainer)
                     ppPopFire := true
@@ -2002,6 +2027,10 @@ ppMsg(bool isBack) =>
         msg += " | rvol1 " + str.tostring(math.round(ppPopRv1))
     if not na(ppPopRv5)
         msg += " | rvol5 " + str.tostring(math.round(ppPopRv5))
+    if not na(ppPopBbW)
+        msg += " | bbw " + str.tostring(math.round(ppPopBbW, 1))
+    if not na(ppPopBbO)
+        msg += " | bbo " + str.tostring(math.round(ppPopBbO, 1))
     msg += " | candle " + ppTf
     if isBack
         msg += " | back " + str.tostring(ppBackN) + " | since " + str.tostring(ppAge) + " | green " + (ppGreen ? "1" : "0")

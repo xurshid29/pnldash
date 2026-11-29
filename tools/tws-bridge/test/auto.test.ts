@@ -143,6 +143,8 @@ test("auto: watch only: the rule is applied, the decision is would_place with it
     ran_pct: null,
     on_list: null,
     list_rvol1: null,
+    bb_w: null,
+    bb_over: null,
     mode: "watch",
     action: "would_place",
     reason: "would_place",
@@ -1185,6 +1187,76 @@ test("auto: the list's RVol: with minRvol1 a list stock under it is not bought, 
   assert.deepEqual(verdict(await off.send(pop(W0, list(10)))), PLACED);
 });
 
+test("auto: the Bollinger filter: with maxBandWidthPct a POP out of a wider band is not bought, at the limit it is; an alert without the reading is not bought; 0 is no rule", async (t) => {
+  const band = (w: unknown, over: unknown = 3.1) => ({ setup: { vol_x: 34.5, tv_rv1: 48210, ran_pct: 14, bb_w: w, bb_over: over } });
+  const a = await autoRig(t, { config: (config) => (config.auto.maxBandWidthPct = 9.6) });
+  assert.equal(a.auto.status().rule.max_band_width_pct, 9.6);
+  assert.equal(a.auto.status().rule.need_close_over_band, false);
+  const wide = await a.send(pop(W0, band(9.7)));
+  assert.deepEqual(verdict(wide), skipped("wide_band"));
+  assert.match(wide?.text ?? "", /the band was 9\.7% wide before the pop \(the limit is 9\.6%\)/);
+  assert.deepEqual([wide?.bb_w, wide?.bb_over], [9.7, 3.1]);
+  assert.deepEqual(a.world.allPlaced(), []);
+  // Skipped for its band, the ticker is free: the next pop of it, out of a band at the limit, is bought.
+  const at = await a.send(pop(W0 + SEC, band(9.6)));
+  assert.deepEqual(verdict(at), PLACED);
+  assert.deepEqual([at?.bb_w, at?.bb_over], [9.6, 3.1]);
+
+  // The rule is on and the alert does not say (a script before v51 in the alert): not bought, and the words say why.
+  const b = await autoRig(t, { config: (config) => (config.auto.maxBandWidthPct = 9.6) });
+  const silent = await b.send(pop(W0));
+  assert.deepEqual(verdict(silent), skipped("wide_band"));
+  assert.match(silent?.text ?? "", /does not say how wide the band was \(script v51 must be in the 1-minute alert/);
+  assert.deepEqual(verdict(await b.send(pop(W0 + SEC, band("4.2")))), skipped("wide_band"));
+  assert.deepEqual(b.world.allPlaced(), []);
+
+  // A narrow band, and one of no width at all, are bought; the close against the line is not asked by this rule.
+  const c = await autoRig(t, { config: (config) => (config.auto.maxBandWidthPct = 9.6) });
+  assert.deepEqual(verdict(await c.send(pop(W0, band(0, -4)))), PLACED);
+  assert.deepEqual(verdict(await c.send(pop(W0 + SEC, { ticker: "WXYZ", ...band(4.9, null) }))), PLACED);
+
+  // Watch only says the same and holds no place for it.
+  const w = await autoRig(t, { mode: "watch", config: (config) => (config.auto.maxBandWidthPct = 9.6) });
+  assert.deepEqual(verdict(await w.send(pop(W0, band(20)))), skipped("wide_band"));
+  assert.equal(w.auto.status().today.waiting, 0);
+  assert.deepEqual(verdict(await w.send(pop(W0 + SEC, band(5)))), WOULD);
+
+  // By default there is no such rule: a wide band is bought, and so is an alert that does not say.
+  const off = await autoRig(t);
+  assert.equal(off.auto.status().rule.max_band_width_pct, 0);
+  assert.deepEqual(verdict(await off.send(pop(W0, band(40)))), PLACED);
+  assert.deepEqual(verdict(await off.send(pop(W0 + SEC, { ticker: "WXYZ" }))), PLACED);
+});
+
+test("auto: the Bollinger filter: with needCloseOverBand a POP candle that closed at or under the upper line is not bought; the order of the rules", async (t) => {
+  const band = (w: unknown, over: unknown) => ({ setup: { vol_x: 34.5, ran_pct: 14, on_screen: true, rv1: 30_000, bb_w: w, bb_over: over } });
+  const a = await autoRig(t, { config: (config) => (config.auto.needCloseOverBand = true) });
+  assert.equal(a.auto.status().rule.need_close_over_band, true);
+  const under = await a.send(pop(W0, band(5, -2.4)));
+  assert.deepEqual(verdict(under), skipped("under_band"));
+  assert.match(under?.text ?? "", /closed -2\.4% against the band's upper line, not over it/);
+  assert.deepEqual(verdict(await a.send(pop(W0 + SEC, band(5, 0)))), skipped("under_band"));
+  assert.deepEqual(a.world.allPlaced(), []);
+  assert.deepEqual(verdict(await a.send(pop(W0 + 2 * SEC, band(5, 0.1)))), PLACED);
+  // An alert that does not say is not bought while the rule is on; the width is not asked by this rule.
+  const b = await autoRig(t, { config: (config) => (config.auto.needCloseOverBand = true) });
+  const silent = await b.send(pop(W0, band(5, null)));
+  assert.deepEqual(verdict(silent), skipped("under_band"));
+  assert.match(silent?.text ?? "", /does not say where the POP candle closed against the band/);
+  assert.deepEqual(verdict(await b.send(pop(W0 + SEC, band(50, 2)))), PLACED);
+
+  // All four conditions: the pop's size, the list's RVol, the band's width, the close over the line, in that order.
+  const all = await autoRig(t, {
+    config: (config) => ((config.auto.minRanPct = 12), (config.auto.minRvol1 = 12_000), (config.auto.maxBandWidthPct = 9.6), (config.auto.needCloseOverBand = true)),
+  });
+  const mk = (ran: number, rv1: number, w: number, over: number) => ({ setup: { vol_x: 34.5, ran_pct: ran, on_screen: true, rv1, bb_w: w, bb_over: over } });
+  assert.deepEqual(verdict(await all.send(pop(W0, mk(10.5, 500, 20, -1)))), skipped("small_pop"));
+  assert.deepEqual(verdict(await all.send(pop(W0 + SEC, mk(14, 500, 20, -1)))), skipped("low_rvol"));
+  assert.deepEqual(verdict(await all.send(pop(W0 + 2 * SEC, mk(14, 30_000, 20, -1)))), skipped("wide_band"));
+  assert.deepEqual(verdict(await all.send(pop(W0 + 3 * SEC, mk(14, 30_000, 6, -1)))), skipped("under_band"));
+  assert.deepEqual(verdict(await all.send(pop(W0 + 4 * SEC, mk(14, 30_000, 6, 2.5)))), PLACED);
+});
+
 test("auto: a decision read back from the log keeps the alert's readings, and one from before them reads null", () => {
   const line = {
     at: iso(W0), alert_id: "x", alert_at: iso(W0), ticker: "ABCD", price: 2.5, vol_x: 34.5, rvol1: 48210, rvol5: 11975,
@@ -1195,6 +1267,10 @@ test("auto: a decision read back from the log keeps the alert's readings, and on
   const { rvol5: _a, ran_pct: _b, on_list: _c, list_rvol1: _d, ...older } = line;
   const old = decisionFromJournal(older);
   assert.deepEqual([old?.rvol5, old?.ran_pct, old?.on_list, old?.list_rvol1, old?.rvol1], [null, null, null, null, 48210]);
+  // The band's two readings (script v51): kept when the line has them, null on a line from before.
+  assert.deepEqual([back?.bb_w, back?.bb_over], [null, null]);
+  const banded = decisionFromJournal({ ...line, bb_w: 5.2, bb_over: -1.4 });
+  assert.deepEqual([banded?.bb_w, banded?.bb_over], [5.2, -1.4]);
 });
 
 test("auto: a ticker is the same ticker in any case: the decision names it as the book does", async (t) => {

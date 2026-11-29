@@ -10,9 +10,22 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v50 (2026-11-28).** The snapshot below describes
+**⚠ Newer than this snapshot — the script is at v51 (2026-11-29).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **The Bollinger filter is built and switched on (11-29, "amazing, I like this idea. I want it
+  to be enabled now, not to wait").** Script v51 puts `| bbw … | bbo …` in the POP's and the
+  BACK's message (BB(20, 2) on 1m closes: the band's width three candles before the POP candle,
+  and the POP candle's close against the upper line; readings only, no input or plot, so no Reset
+  settings), the server passes them through (`bb_w` / `bb_over`, `popBandFields()`), and the
+  bridge has `auto.maxBandWidthPct` (**9.6 in the operator's file**; 0 = off, 6.8 = the strict
+  narrow-only form) and `auto.needCloseOverBand` (built, left off). **An alert without a reading
+  is skipped too** ("the alert does not say how wide the band was"), so until the operator has
+  pasted v51 and recreated the 1-minute alert, and restarted the helper, the automation buys
+  nothing. It was switched on before any real alert confirmed it (the evidence is 14 replica
+  trades a group, `docs/vwap-setup.md` §22.12): at each `pop_live_study.py` rerun say what table
+  2b shows, and say so plainly if the real alerts do not agree. To take it out: `maxBandWidthPct`
+  0 and a helper restart.
 - **Where things stand (11-28):** the operator runs v49 in both alerts until they paste v50 and
   recreate them; both alerts have the VWAP + BB cross and the EMA / band cross switched off (POP /
   BACK, TURN and PULLBACK on). They trade POPs on paper with the bridge's buttons, and **the
@@ -165,8 +178,8 @@ on the paper account through the TWS bridge. What matters now, newest first:
   `pop_live_study.py` now reads the band's width before the pop and the POP candle's close
   against the upper line for every real alert (table 2b, cuts fixed at 6.8 / 9.6; the trade list
   carries both), and the rule with its three build steps (script v51, server, bridge) is
-  `docs/vwap-setup.md` §22.12 (memory `bb_filter_plan.md`). Not built, not switched on: report
-  table 2b at each rerun, build it when it holds or when they say so.** Offered and not used: IBKR's own price history (their claude.ai connector)
+  `docs/vwap-setup.md` §22.12 (memory `bb_filter_plan.md`).** Built and switched on the same day
+  at their word (the first bullet above). Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
@@ -231,8 +244,11 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (TWS's windows following a row) was removed from the dashboard at their request.
 - **Open, in order:** (0) **every week or two: `export-pops.sql` → `pop_live_study.py` with the
   operator's settings on its command line (`docs/vwap-setup.md` §22.12 has the two commands), and
-  tell them what the real alerts say: the rule's trades, table 2b (the Bollinger filter they had
-  saved), the script's RVol against the list's;** (1) the operator restarts the bridge from the updated folder, reloads the
+  tell them what the real alerts say: the rule's trades, table 2b (the Bollinger filter, which is
+  switched on since 11-29 without that confirmation), the script's RVol against the list's;** (0b) **the operator pastes
+  script v51, recreates the 1-minute alert and restarts the helper: until then every POP is skipped as `wide_band`
+  ("the alert does not say how wide the band was"); then check the first `auto_decision` lines carry `bb_w` / `bb_over`
+  and compare one `bb_w` with the chart;** (1) the operator restarts the bridge from the updated folder, reloads the
   dashboard, and runs the automation on Watch only for one pre-market, then On (read the bridge's
   log with them after each: `auto_decision`, `auto_watch`, `auto_sell`, and the seconds from an
   alert's time to `placed_at`; since 11-29 also which POPs the two conditions skipped, and
@@ -544,6 +560,27 @@ Yahoo + SEC + halts).
 ## Session log (newest first)
 
 These are the detailed notes behind START HERE, kept verbatim.
+
+**2026-11-29 (Sun), later — THE BOLLINGER FILTER BUILT AND SWITCHED ON (SCRIPT v51).**
+- After the plan was saved they asked how a narrow band before the pop is caught (answered: the script reads the band's
+  width three candles before the POP candle and sends it; the bridge compares). Then: "amazing, I like this idea. I want
+  it to be enabled now, not to wait". Built in one change:
+  - **Script v51** (`apps/web/src/tv/mvwap-bb-setup.pine`, section 9): `ppBbMid` / `ppBbDev` = SMA and stdev of 20
+    closes; `ppBbW` = 4 × dev ÷ mid × 100 three candles back; `ppBbO` = close ÷ upper − 1 in %; kept at the POP
+    (`ppPopBbW` / `ppPopBbO`) and sent as `| bbw 5.4 | bbo 1.8` after `rvol5` on POP and BACK. No input, no plot, no
+    request: no Reset settings. Compile-checked on TradingView's compiler through the MCP (valid; the six warnings are
+    the old inline-checkbox ones).
+  - **Server**: `parseTvMessage` reads `bbw` / `bbo` (JSON `bb_w` / `bb_over` too), `popBandFields()` puts them on the
+    alert, the row and so the feed; nothing is decided from them. `verify-tv-setups.ts` pins v51 (1,009 checks).
+    `pinesim.pop_band` + `simulate_pop(band=True)` replicate the reading.
+  - **Bridge**: `auto.maxBandWidthPct` (0 = off) → skip `wide_band` when the alert's `bb_w` is over it **or missing**
+    (fail closed: an alert from an older script is not bought); `auto.needCloseOverBand` → skip `under_band` when
+    `bb_over` ≤ 0. Both in `/auto`'s `rule`, the start-up line, the panel's rule line, and each `auto_decision`
+    (`bb_w`, `bb_over`). 575 tests.
+  - **Their file**: `maxBandWidthPct` 9.6. The close-over-the-line half is left off (my choice, told to them: one new
+    condition at a time, and the width is the half with the larger gap in the measurement); 6.8 is the strict form.
+- Told to them: paste v51 and recreate the 1-minute alert, then restart the helper; until both are done nothing is
+  bought; this was switched on from 14 replica trades a group, so the weekly real-alert rerun is the check.
 
 **2026-11-29 (Sun) — $200 A BUY, AND THE POPS BY THE STOCK'S GRADE AND BY THE HOUR.**
 - "OK, set amountUsd to 200 in my config": the automation's one range in their `config.json` is $200 a buy, $2,000 = 10

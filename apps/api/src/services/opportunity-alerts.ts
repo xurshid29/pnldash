@@ -92,6 +92,11 @@ export interface TvSetupInfo {
   // stored row's `rv1`), which is the dashboard's own RVol for the ticker: another number.
   tv_rv1?: number | null;     // over the last minute
   tv_rv5?: number | null;     // over the last 5 minutes
+  // v51 POP and BACK (popBandFields): the Bollinger band at the POP candle as the script read it
+  // (a BACK carries its POP's; null = the message had no such piece). Readings for the operator's
+  // bridge and for grading; no page shows them.
+  bb_w?: number | null;       // the band's width three candles before the POP candle, % of its middle
+  bb_over?: number | null;    // the POP candle's close against the upper line, % (above 0 = over it)
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

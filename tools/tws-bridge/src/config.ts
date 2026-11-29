@@ -156,6 +156,18 @@ export interface AutoConfig {
    * A stock that is not on the list has no such reading: the rule does not apply to it.
    */
   minRvol1: number;
+  /**
+   * The Bollinger filter (2026-11-29, docs/vwap-setup.md §22.12). A POP is bought only when the
+   * band (20, 2, on the 1m candles) stood no wider than this three candles before the POP candle:
+   * upper line to lower, in percent of its middle (the alert's `bbw`, script v51). 0 = no such
+   * rule. While it is set, an alert that carries no reading is not bought.
+   */
+  maxBandWidthPct: number;
+  /**
+   * A POP is bought only when its candle closed over the band's upper line (the alert's `bbo`
+   * above 0, script v51). While it is set, an alert that carries no reading is not bought.
+   */
+  needCloseOverBand: boolean;
   /** The automation's own lock: it places nothing on an account that is not a paper one. By hand only. */
   paperOnly: boolean;
   /** The take-profit's price has traded and the take-profit has not filled this long after: sell at the bid. */
@@ -183,6 +195,8 @@ export const AUTO_DEFAULTS: AutoConfig = {
   minPrice: 0.5,
   minRanPct: 0,
   minRvol1: 0,
+  maxBandWidthPct: 0,
+  needCloseOverBand: false,
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -559,6 +573,8 @@ export function validateConfig(raw: unknown): Config {
   const autoMinPrice = c.number(auto, "auto", "minPrice", { min: 0, max: 10000 }, D.minPrice);
   const autoMinRanPct = c.number(auto, "auto", "minRanPct", { min: 0, max: 1000 }, D.minRanPct);
   const autoMinRvol1 = c.number(auto, "auto", "minRvol1", { min: 0, max: 100_000_000 }, D.minRvol1);
+  const autoMaxBandWidthPct = c.number(auto, "auto", "maxBandWidthPct", { min: 0, max: 1000 }, D.maxBandWidthPct);
+  const autoNeedCloseOverBand = "needCloseOverBand" in auto ? c.boolean(auto, "auto", "needCloseOverBand") : D.needCloseOverBand;
   const autoPaperOnly = "paperOnly" in auto ? c.boolean(auto, "auto", "paperOnly") : D.paperOnly;
   const tpGraceMs = c.number(auto, "auto", "tpGraceMs", { integer: true, min: 0, max: 60000 }, D.tpGraceMs);
   const stopGraceMs = c.number(auto, "auto", "stopGraceMs", { integer: true, min: 0, max: 60000 }, D.stopGraceMs);
@@ -588,6 +604,8 @@ export function validateConfig(raw: unknown): Config {
       minPrice: autoMinPrice,
       minRanPct: autoMinRanPct,
       minRvol1: autoMinRvol1,
+      maxBandWidthPct: autoMaxBandWidthPct,
+      needCloseOverBand: autoNeedCloseOverBand,
       paperOnly: autoPaperOnly,
       tpGraceMs,
       stopGraceMs,

@@ -30,7 +30,7 @@ import {
   parseStageList, DEFAULT_ANNOUNCED, TV_STAGE_ORDER, pastCap, gradeAtLeast, tfMinutes, stageSwitch, readStoredStages, storedStages,
   emaByBand, emaFields, EMA_BAND_LABEL, readStoredRules, emaLineStage, storedSetupFields, storedStage,
   EMA_STAGES, LINE_CROSS_STAGES, TV_STAGE_LABEL, turnFields, vbFields, VB_STAGES, PULLBACK_STAGES,
-  popFields, BASIS_STAGES, POP_STAGES, WEAK_STAGES, isWeak, popFreeOfList, momentumRuleText,
+  popFields, popBandFields, BASIS_STAGES, POP_STAGES, WEAK_STAGES, isWeak, popFreeOfList, momentumRuleText,
   type TvSetupSignal,
 } from '../src/services/tv-setups.js';
 import * as tvSetups from '../src/services/tv-setups.js';
@@ -1988,6 +1988,8 @@ console.log('POP off the Momentum list: the volume floor (2026-11-27)');
 // on the line with the volume reading. A reading only: no gate verdict, cap, list rule or TV_SETUP number looks at them.
 // The two messages are the examples in the script's comments (checked against them in the Contract section below).
 const POP_RV_MSG = 'POP MNDR 0.84 | sVWAP 0.62 (+35.5%) | sma 15 0.59 (+42.4%) | ran 43.5% | vol 27.6x | rvol1 48210 | rvol5 11975 | candle 1 | pop 1 | day high +44% | vwap 30s | tf 1';
+// v51: the POP with the band's two readings after `rvol5` (the script's example, section 9's comments)
+const POP_BB_MSG = 'POP MNDR 0.84 | sVWAP 0.62 (+35.5%) | sma 15 0.59 (+42.4%) | ran 43.5% | vol 27.6x | rvol1 48210 | rvol5 11975 | bbw 5.2 | bbo 3.1 | candle 1 | pop 1 | day high +44% | vwap 30s | tf 1';
 const BACK_RV_MSG = 'BACK MNDR 0.97 | stop 0.93 | sVWAP 0.9 (+7.8%) | sma 15 0.96 (+1.0%) | ran 91.2% | vol 27.6x | rvol1 48210 | rvol5 11975 | candle 1 | back 1 | since 9 | green 1 | day high +88% | vwap 30s | tf 1';
 console.log('POP and BACK: the stock\'s RVol (v50, 2026-11-28)');
 {
@@ -2274,6 +2276,68 @@ console.log('POP and BACK: the stock\'s RVol (v50, 2026-11-28)');
           return h === formatTvSetupAlert(s, 'X', null) && !h.includes('RVol') && !h.includes('48,210'); }));
 }
 
+console.log('POP and BACK: the Bollinger band at the POP (v51, 2026-11-29)');
+{
+  // The operator, on charts with the band drawn, after it was measured (research/ema-vwap/pop_band_study.py): "I want it
+  // to be enabled now, not to wait". The script sends two readings with every POP and BACK, `| bbw 5.2 | bbo 3.1` after
+  // `rvol5`: how wide the band (20, 2) stood three candles before the POP candle, and where the POP candle closed against
+  // its upper line. The server passes them on (bb_w, bb_over) and decides nothing by them: the bridge does.
+  const here = dirname(fileURLToPath(import.meta.url));
+  const pine = readFileSync(resolve(here, '../../web/src/tv/mvwap-bb-setup.pine'), 'utf8');
+  const pollerSrc = readFileSync(resolve(here, '../src/services/poller.ts'), 'utf8');
+  const tvSetupsSrc = readFileSync(resolve(here, '../src/services/tv-setups.ts'), 'utf8');
+  const bb = parseTvMessage(POP_BB_MSG);
+  const rv = parseTvMessage(POP_RV_MSG);
+  const with_ = (text: string) => parseTvMessage(POP_RV_MSG.replace(' | candle 1', `${text} | candle 1`));
+  const PB_MSG = 'PULLBACK SAIQ 6.2 | sVWAP 6.16 (+0.7%) | mVWAP 4.1 (+51.2%) | line session | touch 2 | peak +17% | day high +336% | vol 0.6x | run -9.6% | tf 1';
+  check('v51: the POP example parses — `bbw 5.2` into bb_w, `bbo 3.1` into bb_over, and every other field as the same message without them',
+    bb?.stage === 'pop' && bb.bb_w === 5.2 && bb.bb_over === 3.1 && rv != null && rv.bb_w === null && rv.bb_over === null
+      && Object.keys(bb).length === Object.keys(rv).length
+      && (Object.keys(bb) as Array<keyof TvSetupSignal>).every((k) => k === 'bb_w' || k === 'bb_over' || bb[k] === rv[k]), JSON.stringify(bb));
+  check('v51: `bbo` is signed (a POP candle that closed under the upper line), and both read whole numbers and a bare decimal',
+    with_(' | bbw 12 | bbo -2.4')?.bb_w === 12 && with_(' | bbw 12 | bbo -2.4')?.bb_over === -2.4
+      && with_(' | bbw 0.4 | bbo +0.4')?.bb_w === 0.4 && with_(' | bbw 0.4 | bbo +0.4')?.bb_over === 0.4
+      && with_(' | bbw .4 | bbo -.4')?.bb_w === 0.4 && with_(' | bbw .4 | bbo -.4')?.bb_over === -0.4
+      && with_(' | bbw 0 | bbo 0')?.bb_w === 0 && with_(' | bbw 0 | bbo 0')?.bb_over === 0);
+  check('v51: one piece or neither reads the missing one null; a number that is not a plain one is no reading; the rest of the message parses as before',
+    with_(' | bbw 5.2')?.bb_w === 5.2 && with_(' | bbw 5.2')?.bb_over === null && with_(' | bbo 3.1')?.bb_w === null && with_(' | bbo 3.1')?.bb_over === 3.1
+      && [' | bbw x', ' | bbw 5,2', ' | bbw 5.2%', ' | bbw -3', ' | bbo 3.1%', ' | bbo up', ' | bbw'].every((t) => {
+        const s = with_(t); return s != null && s.bb_w === null && s.bb_over === null && s.tv_rv1 === 48210 && s.tv_rv5 === 11975 && s.pop_n === 1; }));
+  check('v51: a BACK carries its POP\'s two; no other stage\'s message has them, and the band cross\'s `| bb 30S | mid …` is not read as one',
+    parseTvMessage(BACK_RV_MSG.replace(' | candle 1', ' | bbw 7.5 | bbo -1.2 | candle 1'))?.bb_w === 7.5
+      && parseTvMessage(BACK_RV_MSG.replace(' | candle 1', ' | bbw 7.5 | bbo -1.2 | candle 1'))?.bb_over === -1.2
+      && [PB_MSG, TURN_MSG, 'EMA OMH 8.09 | sVWAP 8.01 (+1.0%) | upper 8.13 (-0.5%) | bb 30S | mid 8.02 (+0.9%) | line session | candle 1 | cross 1 | under 12 | flips 1 | vwap 30s | tf 30S']
+        .every((m) => { const s = parseTvMessage(m); return s != null && s.bb_w === null && s.bb_over === null; }));
+  check('v51: the JSON bodies read the same — by the signal\'s names (bb_w, bb_over) or the message\'s short ones (bbw, bbo), a number or a numeric string; the signal\'s name wins',
+    parseTvMessage({ stage: 'pop', ticker: 'MNDR', bbw: 5.2, bbo: '-1.5' })?.bb_w === 5.2 && parseTvMessage({ stage: 'pop', ticker: 'MNDR', bbw: 5.2, bbo: '-1.5' })?.bb_over === -1.5
+      && parseTvMessage({ stage: 'pop', ticker: 'MNDR', bb_w: 6, bbw: 9, bb_over: 1, bbo: 2 })?.bb_w === 6
+      && parseTvMessage({ stage: 'pop', ticker: 'MNDR', bb_w: 6, bbw: 9, bb_over: 1, bbo: 2 })?.bb_over === 1
+      && parseTvMessage({ stage: 'pop', ticker: 'MNDR' })?.bb_w === null && parseTvMessage({ stage: 'pop', ticker: 'MNDR', bbw: 'wide' })?.bb_w === null);
+  check('v51: popBandFields gives a POP and a BACK both keys (null when the message had none) and every other stage nothing; popFields is as it was',
+    JSON.stringify(popBandFields(bb!)) === '{"bb_w":5.2,"bb_over":3.1}' && JSON.stringify(popBandFields(rv!)) === '{"bb_w":null,"bb_over":null}'
+      && JSON.stringify(popBandFields(parseTvMessage(BACK_RV_MSG)!)) === '{"bb_w":null,"bb_over":null}'
+      && [PB_MSG, TURN_MSG].every((m) => Object.keys(popBandFields(parseTvMessage(m)!)).length === 0)
+      && !('bb_w' in popFields(bb!)) && !('bb_over' in popFields(bb!)));
+  const deliver = pollerSrc.slice(pollerSrc.indexOf('  deliverTvSetup(sig: TvSetupSignal'), pollerSrc.indexOf('  private pushOpportunityAlerts('));
+  check('v51: the poller puts them in the live alert\'s setup (which the bridge feed copies) and in the row, through popBandFields alone, and decides nothing by them',
+    (deliver.match(/\.\.\.popBandFields\(sig\),/g) ?? []).length === 2 && !/\bbb_(?:w|over)\b/.test(deliver.split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n'))
+      && !/\bbb_(?:w|over)\b\s*(?:[<>]=?|===|!==)/.test(tvSetupsSrc));
+  const code = pine.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  const bbLines = code.split('\n').filter((l) => /\bpp(?:Pop)?Bb[A-Z]\w*\b/.test(l)).map((l) => l.replace(/\s*\/\/.*$/, '').trimEnd());
+  check('v51: the script — the band (20, 2) on the chart\'s closes, its width three candles back and the close against its upper line; kept at the POP and read by the message alone, one decimal; no input, no request, no plot',
+    JSON.stringify(bbLines) === JSON.stringify([
+      'ppBbMid  = ta.sma(close, 20)', 'ppBbDev  = ta.stdev(close, 20)',
+      'float ppBbW = ppBbMid[3] > 0 ? 4 * ppBbDev[3] / ppBbMid[3] * 100 : na',
+      'float ppBbO = ppBbMid + 2 * ppBbDev > 0 ? (close / (ppBbMid + 2 * ppBbDev) - 1) * 100 : na',
+      'var float ppPopBbW  = na', 'var float ppPopBbO  = na',
+      '                ppPopBbW  := ppBbW', '                ppPopBbO  := ppBbO',
+      '    if not na(ppPopBbW)', '        msg += " | bbw " + str.tostring(math.round(ppPopBbW, 1))',
+      '    if not na(ppPopBbO)', '        msg += " | bbo " + str.tostring(math.round(ppPopBbO, 1))'])
+      && (pine.match(/input\.\w+\(/g) ?? []).length === (pine.replace(/ppBb\w*/g, '').match(/input\.\w+\(/g) ?? []).length
+      && code.trimEnd().endsWith('plot(ppOn ? ppRv5 : na, "RVol 5m, % (v50)", color.gray, display = display.data_window)'),
+    bbLines.join(' ¦ '));
+}
+
 console.log('Contract — the Pine script still emits what the parser reads');
 {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -2312,7 +2376,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // (the header: the script's version, and since v48 five setups — v47 had "Four setups … the EMA cross, TURN)",
     // before it "Three setups … the EMA cross)"; v49 is the same day's second version, v48 until then; v50 (2026-11-28),
     // 'Script version: v49 (2026-11-26)' until then)
-    'Script version: v50 (2026-11-28)', 'Five setups in one script (PULLBACK, the VWAP + BB cross, the EMA cross, TURN, POP with its BACK)', '"RETEST "', '" | stop "', '" | retest "',
+    // v51 (2026-11-29): 'Script version: v50 (2026-11-28)' until then
+    'Script version: v51 (2026-11-29)', 'Five setups in one script (PULLBACK, the VWAP + BB cross, the EMA cross, TURN, POP with its BACK)', '"RETEST "', '" | stop "', '" | retest "',
     // v49's paragraph in the header: the POP's volume test, the weak POP and BACK, the reading in every POP / BACK message
     '// v49 gives the POP a volume test (section 9): a POP is weak (gray, `| weak`, not announced) when',
     '// the biggest of its candle and the two before it traded under 10 times the average of the 20',
@@ -2431,8 +2496,10 @@ console.log('Contract — the Pine script still emits what the parser reads');
   // right before the setups' walkthrough. v50: the version is v50 (2026-11-28), and v50's paragraph comes between v49's
   // and the walkthrough. (Until v50 this check pinned 'Script version: v49 (2026-11-26). ', no 'Script version: v48', and
   // v49's paragraph followed directly by '// 1) PULLBACK (v10): '.)
-  check('v49 / v50: the header says v50 (2026-11-28), once, and carries v49\'s paragraph after v48\'s, then v50\'s, right before the walkthrough of the setups',
-    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v50 (2026-11-28). ')
+  // v51: the version is v51 (2026-11-29), and v51's paragraph comes between v50's and the walkthrough (until v51 this
+  // check pinned 'Script version: v50 (2026-11-28). ' and v50's paragraph followed directly by '// 1) PULLBACK (v10): ').
+  check('v49 / v50 / v51: the header says v51 (2026-11-29), once, and carries v49\'s paragraph after v48\'s, then v50\'s, then v51\'s, right before the walkthrough of the setups',
+    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v51 (2026-11-29). ')
       && (pine.match(/Script version: v\d+/g) ?? []).length === 1 && !pine.includes('Script version: v49') && !pine.includes('Script version: v48')
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') > 0
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') < pine.indexOf('// v49 gives the POP a volume test (section 9)')
@@ -2441,7 +2508,10 @@ console.log('Contract — the Pine script still emits what the parser reads');
         + '// the biggest of its candle and the two before it traded under 10 times the average of the 20\n'
         + '// candles before them, and so is its BACK; every POP and BACK carries the reading (`| vol 34.5x`).\n'
         + '// v50 puts the stock\'s RVol in the POP\'s and the BACK\'s message (`| rvol1 14250 | rvol5 9800`, in\n'
-        + '// percent, section 9): a reading only, with no input and no rule of its own (two hidden plots).\n// 1) PULLBACK (v10): '));
+        + '// percent, section 9): a reading only, with no input and no rule of its own (two hidden plots).\n'
+        + '// v51 puts the Bollinger band\'s two readings at the POP in the same two messages (`| bbw 5.2 | bbo\n'
+        + '// 3.1`, section 9): how wide the band (20, 2) stood three candles before the POP candle, and where\n'
+        + '// the POP candle closed against its upper line. Readings only: no input, no plot, no rule here.\n// 1) PULLBACK (v10): '));
   // v40: the EMA's own crosses, bounce and marks read the EMA whichever line is chosen (only emOk switches them)
   check('v40: the EMA\'s block still reads the EMA, and its marks carry no band switch', !pine.includes('emSig') && !pine.includes('emUseBb')
     && pine.includes('bool emX1 = emSession and emS.crossUp(emHS, emLive[1], svwap[1])') && pine.includes('bool emX4 = emSession and emS.crossUp(emHS, emLive, svwap)')
@@ -2631,14 +2701,14 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // check below expected the same list without its last "pop","back"; the second, v49's three as the last five's end
     // (`examples.slice(-5)`); the third read v49's three as `examples.slice(-3)`.
     check('v47 / v48 / v49 / v50: every example message in the script\'s comments parses, each to its own stage (the EMA example about the band to BAND; v48: the POP\'s and the BACK\'s; v49: a POP, a weak POP and a BACK with the volume reading; v50: a POP and a BACK with the RVol readings, last)',
-      JSON.stringify(examples.map((m) => parseTvMessage(m)?.stage ?? null)) === '["pullback","cross","retest","ema","band","bounce","turn","pop","back","pop","pop","back","pop","back"]',
+      JSON.stringify(examples.map((m) => parseTvMessage(m)?.stage ?? null)) === '["pullback","cross","retest","ema","band","bounce","turn","pop","back","pop","pop","back","pop","back","pop"]',   // v51: one more POP, last
       examples.map((m) => `${m.split(' ')[0]}→${parseTvMessage(m)?.stage ?? 'null'}`).join(' '));
     check('v48 / v49 / v50: …the POP examples and the BACK examples there are the messages pinned above: v48\'s two (still there, without `vol`), v49\'s three (without `rvol`), then v50\'s two',
-      examples.filter((m) => m.startsWith('POP ')).join('\n') === [POP_MSG, POP_VOL_MSG, POP_WEAK_MSG, POP_RV_MSG].join('\n')
+      examples.filter((m) => m.startsWith('POP ')).join('\n') === [POP_MSG, POP_VOL_MSG, POP_WEAK_MSG, POP_RV_MSG, POP_BB_MSG].join('\n')
         && examples.filter((m) => m.startsWith('BACK ')).join('\n') === [BACK_MSG, BACK_VOL_MSG, BACK_RV_MSG].join('\n')
-        && examples.slice(-7).join('\n') === [POP_MSG, BACK_MSG, POP_VOL_MSG, POP_WEAK_MSG, BACK_VOL_MSG, POP_RV_MSG, BACK_RV_MSG].join('\n'),
+        && examples.slice(-8).join('\n') === [POP_MSG, BACK_MSG, POP_VOL_MSG, POP_WEAK_MSG, BACK_VOL_MSG, POP_RV_MSG, BACK_RV_MSG, POP_BB_MSG].join('\n'),   // v51's POP is the last
       examples.filter((m) => /^(POP|BACK) /.test(m)).join(' ¦ '));
-    const exRv = examples.slice(-2).map((m) => parseTvMessage(m));
+    const exRv = examples.slice(-3, -1).map((m) => parseTvMessage(m));   // v50's two (v51's one comes after them)
     check('v50: …the two new examples read to the right fields: `rvol1` 48210 and `rvol5` 11975 (tv_rv1 / tv_rv5, not rv1), `vol` 27.6, not weak, `pop 1` / `back 1`, every other field as the messages pinned above',
       JSON.stringify(exRv.map((s) => [s?.stage, s?.ticker, s?.vol_x, s?.tv_rv1, s?.tv_rv5, s?.weak])) === '[["pop","MNDR",27.6,48210,11975,false],["back","MNDR",27.6,48210,11975,false]]'
         && JSON.stringify(exRv[0]) === JSON.stringify(parseTvMessage(POP_RV_MSG)) && JSON.stringify(exRv[1]) === JSON.stringify(parseTvMessage(BACK_RV_MSG))
@@ -2646,8 +2716,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
         && exRv.every((s) => s != null && !('rv1' in s) && s.candle_tf === '1' && s.tf === '1' && s.vwap_src === '30s' && s.sma_len === 15),
       JSON.stringify(exRv.map((s) => [s?.stage, s?.ticker, s?.vol_x, s?.tv_rv1, s?.tv_rv5, s?.weak])));
     check('v50: …and every older example reads no RVol (they carry no `rvol1` / `rvol5`)',
-      examples.length === 14 && examples.slice(0, -2).every((m) => { const s = parseTvMessage(m); return s != null && s.tv_rv1 === null && s.tv_rv5 === null; }));
-    const exVol = examples.slice(-5, -2).map((m) => parseTvMessage(m));
+      examples.length === 15 && examples.slice(0, -3).every((m) => { const s = parseTvMessage(m); return s != null && s.tv_rv1 === null && s.tv_rv5 === null; }));
+    const exVol = examples.slice(-6, -3).map((m) => parseTvMessage(m));
     check('v49: …the three new examples read to the right fields: `vol` 212.4 / 6.2 / 212.4 (the weak one\'s was 5 until the reading was redefined), weak no / yes / no, each number as its own (`pop 1`, `pop 1`, `back 1`)',
       JSON.stringify(exVol.map((s) => [s?.stage, s?.ticker, s?.vol_x, s?.weak])) === '[["pop","RAYA",212.4,false],["pop","RAYA",6.2,true],["back","RAYA",212.4,false]]'
         && exVol[0]?.pop_n === 1 && exVol[0]?.ran_pct === 31.5 && exVol[0]?.price === 0.58 && exVol[0]?.day_gain === 29
@@ -2737,6 +2807,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
     check('v48 / v49 / v50: one POP per run — it uses up the run whether or not the filters let it send; (v49) the reading and the weak flag, (v50) the RVol readings, are set there, before the filters; only a sent one that is not weak takes a day\'s number',
       pop.includes('\n        if not ppPopped\n            if ppRan >= ppUp\n                ppPopped  := true\n                ppWaiting := true\n                ppTouched := false\n'
         + '                ppPopBar  := bar_index\n                ppPopVol  := ppVolX\n                ppPopRv1  := ppRv1\n                ppPopRv5  := ppRv5\n'
+        + '                ppPopBbW  := ppBbW\n                ppPopBbO  := ppBbO\n'   // v51: the band's two readings, kept there too
         + '                ppWeak    := ppVolOn and not ppSurge\n'
         + '                if inWindow and (not ppGainOn or gainer)\n                    ppPopFire := true\n'
         + '                    if not ppWeak\n                        ppPopN += 1\n'));
@@ -2794,6 +2865,11 @@ console.log('Contract — the Pine script still emits what the parser reads');
       '// its POP\'s), nothing is decided by it here. No input, no request; two plots, the script\'s last,']) {
       check(`v50: script has ${part.replace(/\n\s+/g, ' ⏎ ')}`, pine.includes(part));
     }
+    // v51: the band at the POP, right after the RVol block and right before the basis
+    const bbBlock = 'ppBbMid  = ta.sma(close, 20)\n'
+      + 'ppBbDev  = ta.stdev(close, 20)\n'
+      + 'float ppBbW = ppBbMid[3] > 0 ? 4 * ppBbDev[3] / ppBbMid[3] * 100 : na\n'
+      + 'float ppBbO = ppBbMid + 2 * ppBbDev > 0 ? (close / (ppBbMid + 2 * ppBbDev) - 1) * 100 : na\n';
     const rvBlock = 'var ppRvSess = array.new<float>()\n'
       + 'var float ppRvRth  = 0.0\n'
       + 'var int   ppRvDays = 0\n'
@@ -2814,7 +2890,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
       + 'float ppRv1 = ppRvOk1 and ppRvAdv > 0 ? ppRvSum1 / (ppRvAdv / 390) * 100 : na\n'
       + 'float ppRv5 = ppRvOk5 and ppRvAdv > 0 ? ppRvSum5 / (ppRvAdv / 78) * 100 : na\n';
     check('v50: the RVol block, line for line — the last 20 counted sessions\' regular-hours volume (the sessions before the second day boundary left out, an empty one not counted), their average with 3 or more, the chart\'s volume over the last 1 and 5 minutes where its timeframe divides them, and the two readings in percent (÷ 390 and ÷ 78 of the average day); right after the volume test, right before the basis',
-      popBare.includes('\nppSurge   = not na(ppVolBase) and (ppVolBase > 0 ? ppVolTop / ppVolBase >= ppVolMin : ppVolTop > 0)\n' + rvBlock + 'ppB      = ta.sma(close, ppLen)\n'));
+      popBare.includes('\nppSurge   = not na(ppVolBase) and (ppVolBase > 0 ? ppVolTop / ppVolBase >= ppVolMin : ppVolTop > 0)\n' + rvBlock + bbBlock + 'ppB      = ta.sma(close, ppLen)\n'));   // v51: the band's four lines stand between the two
     const rvHelpers = /\bppRv(?:Sess|Rth|Days|Adv|Ok[15]|Sum[15])\b/;
     check('v50: …its helpers (ppRvSess, ppRvRth, ppRvDays, ppRvAdv, ppRvOk1/5, ppRvSum1/5) are named in that block alone, and it reads no input, makes no request and sends no alert',
       popBare.split('\n').filter((l) => rvHelpers.test(l)).length === rvBlock.split('\n').filter((l) => rvHelpers.test(l)).length
@@ -2857,6 +2933,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
       body.includes('\n    msg += " | ran " + str.tostring(ppRan, "#.0") + "%"\n    if not na(ppPopVol)\n        msg += " | vol " + str.tostring(ppPopVol, "#.#") + "x"\n'
         + '    if not na(ppPopRv1)\n        msg += " | rvol1 " + str.tostring(math.round(ppPopRv1))\n'
         + '    if not na(ppPopRv5)\n        msg += " | rvol5 " + str.tostring(math.round(ppPopRv5))\n'
+        + '    if not na(ppPopBbW)\n        msg += " | bbw " + str.tostring(math.round(ppPopBbW, 1))\n'   // v51: then the band's two, one decimal
+        + '    if not na(ppPopBbO)\n        msg += " | bbo " + str.tostring(math.round(ppPopBbO, 1))\n'
         + '    msg += " | candle " + ppTf\n    if isBack\n        msg += " | back "') && (body.match(/" \| vol "/g) ?? []).length === 1
         && (body.match(/" \| rvol1 "/g) ?? []).length === 1 && (body.match(/" \| rvol5 "/g) ?? []).length === 1 && (body.match(/rvol/g) ?? []).length === 2);
     check('v49: `| weak` comes right after `pop N` (a POP) or `green N` (a BACK) and right before `day high`, for a weak POP and the BACK after it alike',

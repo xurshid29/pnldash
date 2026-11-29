@@ -3612,13 +3612,16 @@ cases in our bars to judge. The paper run is its measurement. The rows to grade 
 POPs' own (`weak`, `vol_x`, `tv_rv1`, `on_screen`) against the bridge's log (`auto_decision`,
 `fill`, `auto_sell`).
 
-### 22.12 The Bollinger filter for the POP: measured, saved, not built (2026-11-29)
+### 22.12 The Bollinger filter for the POP: measured, saved, then built (script v51, 2026-11-29)
 
 The operator, on seven 1m charts with the whole Bollinger band drawn (MNDR, UFG, TRUG, NUR, RETO,
 NIVF, WETO): "I'm sure BB can provide good enter and exit signal". Measured the same evening
-(`research/ema-vwap/pop_band_study.py` tables 18–19, the README there), and at their word kept
-here "so we can apply whenever we want it". This section is the rule and the way to switch it
-on; nothing of it runs yet.
+(`research/ema-vwap/pop_band_study.py` tables 18–19, the README there), kept here at their word
+"so we can apply whenever we want it", and an hour later: **"I want it to be enabled now, not to
+wait"**. So it is built as the three steps at the end of this section say, with the first rule
+on in their bridge (`auto.maxBandWidthPct` 9.6) and the second built and left off
+(`auto.needCloseOverBand`). It was switched on before the real alerts could confirm it: the
+check below still runs, and what it shows decides whether the rule stays.
 
 **The band.** BB(20, 2) on the 1m closes, as the operator's chart draws it ("BB 20 SMA close
 2"): middle line = the SMA of the last 20 closes, upper line = middle + 2 population standard
@@ -3668,24 +3671,33 @@ not, "the filter" = not wide and over the line; the trade list carries `band` an
 Run it every week or two (Yahoo keeps 1m candles for 30 days; what is fetched stays in
 `data/yahoo1m/`). When table 2b says on real alerts what the table above says, apply it.
 
-**To apply it** (three places, in this order; about a day's work with its checks):
+**As built** (the same day; three places):
 
-1. **The script (a new version, v51).** In section 9 (POP and BACK) compute the band on the
-   chart's own 1m candles (`ta.sma(close, 20)`, `ta.stdev(close, 20)`: no request, no new
-   input: a reading only, as v50's RVol was) and put the two readings in the POP's message
-   after `rvol5`: `| bbw 5.2 | bbo 3.1` (the width three candles before; the close against the
-   upper line; one decimal). Plots, if any, go last. Compile-check through the TradingView MCP,
-   then the operator pastes it and recreates the 1m alert. `pinesim.simulate_pop` gets the same
-   two.
-2. **The server.** `parseTvMessage` reads `bbw` / `bbo` into `bb_w` / `bb_over` (with the POP's
-   other fields in `popFields`, the stored fields list, `verify-tv-setups.ts`). They then ride
-   to the bridge by themselves in the feed's copy of `setup`. No rule on the server.
+1. **The script, v51.** Section 9 (POP and BACK) computes the band on the chart's own 1m candles
+   (`ppBbMid = ta.sma(close, 20)`, `ppBbDev = ta.stdev(close, 20)`; `ppBbW` = `4 × ppBbDev[3] ÷
+   ppBbMid[3] × 100`, `ppBbO` = close against `ppBbMid + 2 × ppBbDev`), keeps the two at the POP
+   candle and puts them in the POP's and the BACK's message after `rvol5`: `| bbw 5.2 | bbo
+   3.1`, one decimal, each left out when there is no reading (no band until 20 candles, no width
+   until 23). Readings only: no input (so no Reset settings), no request, no plot, no rule in
+   the script. Compile-checked through the TradingView MCP; the operator pastes it and recreates
+   the 1m alert (the POP comes from that one). `pinesim.pop_band` is the same arithmetic and
+   `simulate_pop(band=True)` attaches it (`selftest_pop_band`).
+2. **The server.** `parseTvMessage` reads `bbw` / `bbo` into `bb_w` / `bb_over` (a plain number,
+   `bbo` signed; JSON bodies by either name), and `popBandFields` puts them in a POP's and a
+   BACK's live alert and stored row, beside `popFields` and apart from it: they ride to the
+   bridge in the feed's copy of `setup`, no page reads them back, and the server decides nothing
+   by them (`verify-tv-setups.ts`, section "the Bollinger band at the POP (v51)").
 3. **The bridge.** Two settings beside `auto.minRanPct`, off by default: `auto.maxBandWidthPct`
-   (9.6; a POP with a wider band is skipped, code `wide_band`) and `auto.needCloseOverBand`
-   (true; a POP whose `bb_over` is at or under 0 is skipped, code `under_band`); an alert that
-   carries no reading is skipped while a rule is on, as with `minRanPct`. Both readings go in
-   every `auto_decision` line whether or not a rule is on. Tests in `test/auto.test.ts` beside
-   those of `minRanPct`; the panel's rule line names them (`conditionsText`).
+   (the operator's: 9.6; a POP out of a wider band is skipped, code `wide_band`) and
+   `auto.needCloseOverBand` (off in their file; a POP whose `bb_over` is at or under 0 is
+   skipped, code `under_band`). **An alert that carries no reading is skipped while a rule is
+   on**, with words that say script v51 must be in the 1-minute alert: until the operator has
+   pasted v51 and recreated that alert, the automation buys nothing. Both readings are in every
+   `auto_decision` line whether or not a rule is on; the panel's rule line names the rules. The
+   strict form is one number (`maxBandWidthPct` 6.8).
+
+**To take it out again:** `"maxBandWidthPct": 0` in the bridge's `config.json` (and
+`"needCloseOverBand": false`); the readings keep coming and keep being logged.
 
 A shorter road that needs no new script: the bridge asks TWS for the last 30 one-minute candles
 of the stock when the alert arrives and works the two readings out itself. It costs a second or

@@ -269,6 +269,12 @@ export interface TvSetupSignal {
   // dashboard's own RVol 1m, attached by the poller): another number. A reading only.
   tv_rv1?: number | null;     // over the last minute: its volume ÷ (the average regular-hours day ÷ 390) × 100
   tv_rv5?: number | null;     // over the last 5 minutes: their volume ÷ (the average regular-hours day ÷ 78) × 100
+  // v51 (2026-11-29): the Bollinger band (20, 2, on the chart's 1m closes) at the POP candle, as
+  // the script read it (a BACK carries its POP's): `| bbw 5.2 | bbo 3.1`. Null = the message has
+  // no such piece. Readings only here: the operator's bridge decides by them (docs/vwap-setup.md
+  // §22.12). Not the band cross's `bb_mid` / `bb_tf`, which are another band's.
+  bb_w?: number | null;       // how wide the band stood three candles before the POP candle: upper to lower, % of its middle
+  bb_over?: number | null;    // where the POP candle closed against the upper line, % (above 0 = over it)
 }
 export type TvBounceFrom = 'ema' | 'vwap' | 'ema+vwap';
 
@@ -490,6 +496,14 @@ export function popFields(sig: TvSetupSignal): {
   return {};
 }
 
+// v51 (2026-11-29): the band's two readings at the POP (`bb_w`, `bb_over`), for a POP's and a
+// BACK's row and live alert, beside popFields and apart from it: they are for the operator's
+// bridge (the feed carries the alert's setup) and for grading the rows, and no page reads them
+// back, so they are not among the stored fields storedSetupFields copies.
+export function popBandFields(sig: TvSetupSignal): { bb_w?: number | null; bb_over?: number | null } {
+  return sig.stage === 'pop' || sig.stage === 'back' ? { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null } : {};
+}
+
 // A stored tv_setup row's stage-specific fields (what vbFields / emaFields / turnFields / popFields
 // put in its meta) → the same fields for the alert's setup info, each kept only when the row has it. GET
 // /api/screener/alerts builds a reloaded page's rows from this. Until 2026-11-16 that endpoint
@@ -685,6 +699,9 @@ function fromJson(o: Record<string, unknown>): TvMessageAsSent | null {
     // v50: the signal's names, or the message's short ones; never `rv1` (a stored row's dashboard RVol)
     tv_rv1: toNum(o.tv_rv1 ?? o.rvol1),
     tv_rv5: toNum(o.tv_rv5 ?? o.rvol5),
+    // v51: the band's readings at the POP, by the signal's names or the message's short ones
+    bb_w: toNum(o.bb_w ?? o.bbw),
+    bb_over: toNum(o.bb_over ?? o.bbo),
     basis: toNum(o.basis),
   };
 }
@@ -823,6 +840,12 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
   // there is no word start before their "v".
   const rvol1 = /\|\s*rvol1\s+(\d+(?:\.\d+)?)\s*(?=\||$)/i.exec(text);
   const rvol5 = /\|\s*rvol5\s+(\d+(?:\.\d+)?)\s*(?=\||$)/i.exec(text);
+  // v51 POP / BACK: "| bbw 5.2 | bbo 3.1" — the Bollinger band at the POP: its width three candles
+  // before, %, and the POP candle's close against the upper line, % (signed: "-2.0" = under it).
+  // Read like the RVol pieces: after a "|", by the whole name and a space, a plain number that runs
+  // to the next "|" or the end. The band cross's `| bb 30S` is another piece (`bb` then a space).
+  const bbw = /\|\s*bbw\s+(\d*\.?\d+)\s*(?=\||$)/i.exec(text);
+  const bbo = /\|\s*bbo\s+([-+]?\d*\.?\d+)\s*(?=\||$)/i.exec(text);
   return {
     stage: STAGES[head[1].toLowerCase()],
     ticker,
@@ -873,6 +896,8 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     back_n: toNum(backN?.[1]),
     tv_rv1: toNum(rvol1?.[1]),
     tv_rv5: toNum(rvol5?.[1]),
+    bb_w: toNum(bbw?.[1]),
+    bb_over: toNum(bbo?.[1]),
     basis: toNum(bsLine?.[1]),
   };
 }

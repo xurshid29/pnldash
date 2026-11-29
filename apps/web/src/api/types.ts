@@ -446,6 +446,11 @@ export interface TvSetupInfo {
   // our Finviz snapshots, which only names on the Momentum screen have — a different number.
   tv_rv1?: number | null;     // RVol 1m (TradingView), %
   tv_rv5?: number | null;     // RVol 5m (TradingView), %
+  // v51: the Bollinger band (20, 2) at the POP candle, sent with every POP and BACK of a live
+  // alert (not kept for a reloaded row): how wide it stood three candles before, in % of its
+  // middle, and where the POP candle closed against its upper line, in %. The TWS helper reads them.
+  bb_w?: number | null;
+  bb_over?: number | null;
   on_screen: boolean;
   notified: boolean;          // false = same stage already announced from another timeframe
 }
