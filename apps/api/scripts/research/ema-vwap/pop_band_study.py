@@ -277,35 +277,71 @@ def exit_band(p, j, E, filled_inside=False):
     return (run[-1][4] / E - 1) * 100, 'end', len(run) - 1 - j
 
 
-def exit_built(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0):
-    """The automation's exit (careful order) → (%, how, candles held, sell orders)."""
+# The candle that fills a buy stop (`inside`). The buy fills at the trigger while the candle is on
+# its way up, so the candle's high comes at or after the fill: it counts for the take-profit, for
+# the stop's move to the entry and for the trail. Its low may have come before the fill, so the
+# low is not asked; the close is, against the stop as the high left it. (Until 2026-11-29 only
+# the close was asked there. The operator found the gap on BBCI 11-27: bought at 2.856 in a
+# candle that went on to 3.29, +15%, which the study then called a stop-out a minute later.)
+# A candle that opens at or above the trigger is bought at its open: all of it is after the fill.
+def built_trace(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside=False):
+    """The automation's exit (careful order) → dict(pct, how, held, sells, half_k, exit_k, exit_px)."""
     run = p['run']
     stop = E * (1 - sl / 100)
-    if same <= stop:
-        return -sl - args.slip, 'stop', 0, 1
-    hi, size, banked, sells = E, 1.0, 0.0, 0
-    for k in range(j + 1, len(run)):
-        o, h, l, c = run[k][1:5]
-        if l <= stop:
-            return banked + size * (min(stop, o) * (1 - args.slip / 100) / E - 1) * 100, ('stop' if stop < E * 0.9999 else 'moved stop'), k - j, sells + 1
+    hi, size, banked, sells, half_k = E, 1.0, 0.0, 0, None
+    kind = lambda: 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
+
+    def moved(h, k):
+        nonlocal hi, size, banked, sells, half_k, stop
         if size == 1.0 and h >= E * (1 + half / 100):
-            banked, size, sells = 0.5 * half, 0.5, 1
+            banked, size, sells, half_k = 0.5 * half, 0.5, 1, k
         hi = max(hi, h)
         gained = (hi / E - 1) * 100
         if gained >= lock:
             stop = max(stop, E)
         if gained >= half:
             stop = max(stop, hi * (1 - trail / 100))
-    return banked + size * (run[-1][4] / E - 1) * 100, 'end', len(run) - 1 - j, sells + 1
+
+    start = j + 1
+    if inside and run[j][1] >= E * 0.99999:
+        start = j                                   # bought at the open: the whole candle is after the fill
+    else:
+        if inside:
+            moved(run[j][2], j)
+        if same <= stop:
+            return dict(pct=banked + size * (stop * (1 - args.slip / 100) / E - 1) * 100, how=kind(), held=0, sells=sells + 1,
+                        half_k=half_k, exit_k=j, exit_px=stop)
+    for k in range(start, len(run)):
+        o, h, l, c = run[k][1:5]
+        if l <= stop:
+            level = min(stop, o)
+            return dict(pct=banked + size * (level * (1 - args.slip / 100) / E - 1) * 100, how=kind(), held=k - j, sells=sells + 1,
+                        half_k=half_k, exit_k=k, exit_px=level)
+        moved(h, k)
+    return dict(pct=banked + size * (run[-1][4] / E - 1) * 100, how='held to the end of the day', held=len(run) - 1 - j, sells=sells + 1,
+                half_k=half_k, exit_k=len(run) - 1, exit_px=run[-1][4])
 
 
-def exit_plain(p, j, E, same, tp=20.0, sl=10.0):
-    """A take-profit for all the shares and a stop, whichever a later candle reaches first → (%, how, candles held)."""
+def exit_built(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside=False):
+    """The automation's exit → (%, how, candles held, sell orders). `how`: 'stop' (the first one), 'moved stop', 'end'."""
+    t = built_trace(p, j, E, same, sl, half, lock, trail, inside)
+    how = 'stop' if t['how'] == 'stop' else ('end' if t['how'].startswith('held') else 'moved stop')
+    return t['pct'], how, t['held'], t['sells']
+
+
+def exit_plain(p, j, E, same, tp=20.0, sl=10.0, inside=False):
+    """A take-profit for all the shares and a stop, whichever comes first → (%, how, candles held)."""
     run = p['run']
     stop, target = E * (1 - sl / 100), E * (1 + tp / 100)
-    if same <= stop:
-        return -sl - args.slip, 'sl', 0
-    for k in range(j + 1, len(run)):
+    start = j + 1
+    if inside and run[j][1] >= E * 0.99999:
+        start = j
+    else:
+        if inside and run[j][2] >= target:          # the fill candle's high: after the fill, so the target is taken first
+            return tp, 'tp', 0
+        if same <= stop:
+            return -sl - args.slip, 'sl', 0
+    for k in range(start, len(run)):
         o, h, l, c = run[k][1:5]
         if l <= stop:
             return (min(stop, o) * (1 - args.slip / 100) / E - 1) * 100, 'sl', k - j
@@ -315,27 +351,8 @@ def exit_plain(p, j, E, same, tp=20.0, sl=10.0):
 
 
 def trace_built(p, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0):
-    """exit_built again, keeping where things happened: the candle the half sold on, and the candle, level and kind of the end."""
-    run = p['run']
-    stop = E * (1 - sl / 100)
-    if same <= stop:
-        return dict(pct=-sl - args.slip, how='stop', half_k=None, exit_k=j, exit_px=stop)
-    hi, size, banked, half_k = E, 1.0, 0.0, None
-    for k in range(j + 1, len(run)):
-        o, h, l, c = run[k][1:5]
-        if l <= stop:
-            level = min(stop, o)
-            how = 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
-            return dict(pct=banked + size * (level * (1 - args.slip / 100) / E - 1) * 100, how=how, half_k=half_k, exit_k=k, exit_px=level)
-        if size == 1.0 and h >= E * (1 + half / 100):
-            banked, size, half_k = 0.5 * half, 0.5, k
-        hi = max(hi, h)
-        gained = (hi / E - 1) * 100
-        if gained >= lock:
-            stop = max(stop, E)
-        if gained >= half:
-            stop = max(stop, hi * (1 - trail / 100))
-    return dict(pct=banked + size * (run[-1][4] / E - 1) * 100, how='held to the end of the day', half_k=half_k, exit_k=len(run) - 1, exit_px=run[-1][4])
+    """The exit as set behind a buy stop, keeping where things happened (the half's candle; the end's candle, level and kind)."""
+    return built_trace(p, j, E, same, sl, half, lock, trail, inside=True)
 
 
 def commission_pct(E, sells):
@@ -379,13 +396,13 @@ def trade(p, entry, exit_):
         pct, how, held = exit_band(p, j, E, filled_inside=entry == 'stop')
         sells, market_out = 1, 1 if how != '10% under the line' else 0
     elif isinstance(exit_, tuple) and exit_[0] == 'plain':      # ('plain', take-profit %[, stop %]): all the shares at one target
-        pct, how, held = exit_plain(p, j, E, same, tp=exit_[1], sl=exit_[2] if len(exit_) > 2 else 10.0)
+        pct, how, held = exit_plain(p, j, E, same, tp=exit_[1], sl=exit_[2] if len(exit_) > 2 else 10.0, inside=entry == 'stop')
         sells, market_out = 1, 0
     elif isinstance(exit_, tuple):                               # ('built', the half's take-profit %, the stop to the entry at %[, the stop %])
-        pct, how, held, sells = exit_built(p, j, E, same, half=exit_[1], lock=exit_[2], sl=exit_[3] if len(exit_) > 3 else 10.0)
+        pct, how, held, sells = exit_built(p, j, E, same, half=exit_[1], lock=exit_[2], sl=exit_[3] if len(exit_) > 3 else 10.0, inside=entry == 'stop')
         market_out = 0
     else:
-        pct, how, held, sells = exit_built(p, j, E, same)
+        pct, how, held, sells = exit_built(p, j, E, same, inside=entry == 'stop')
         market_out = 0
     return dict(ticker=p['ticker'], day=p['day'], t=p['t'], E=E, pct=pct, how=how, held=held,
                 net=pct - commission_pct(E, sells), crossed=pct - args.cross * (market_in + market_out), p=p)
@@ -629,19 +646,6 @@ if args.candles:
     # ---- 8: the waiting buy on the two kinds of candle. A true candle's high holds every print of
     # the minute; ours is the highest of about three snapshots, so a spike between two of them is
     # not in it. A buy stop that such a spike fills is a fill our bars never showed.
-    def plain(p, j, E, same, tp=20.0, sl=10.0):
-        run = p['run']
-        stop, target = E * (1 - sl / 100), E * (1 + tp / 100)
-        if same <= stop:
-            return -sl - args.slip, 'sl'
-        for k in range(j + 1, len(run)):
-            o, h, l, c = run[k][1:5]
-            if l <= stop:
-                return (min(stop, o) * (1 - args.slip / 100) / E - 1) * 100, 'sl'
-            if h >= target:
-                return tp, 'tp'
-        return (run[-1][4] / E - 1) * 100, 'end'
-
     print(f"\n8) The buy stop +{args.off:g}% on the two kinds of candle, the same {len(TRUE)} POPs (every one, not one a day); the outcome is always read on the true candles")
     print(f"   {'':<46}{'POPs':>5} {'TP first':>9} {'+20/−10 avg':>12} {'as built avg':>13} {'median':>8} {'band exit avg':>14}")
     groups = (("filled on both kinds", lambda a, b: a and b), ("filled on the true candles only (a spike)", lambda a, b: a and not b),
@@ -656,7 +660,7 @@ if args.candles:
                 rows_.append(None)
                 continue
             j, E, same = e_true
-            rows_.append((plain(p, j, E, same), exit_built(p, j, E, same)[0], exit_band(p, j, E, filled_inside=True)[0]))
+            rows_.append((exit_plain(p, j, E, same, inside=True)[:2], exit_built(p, j, E, same, half=10.0, inside=True)[0], exit_band(p, j, E, filled_inside=True)[0]))
         done = [r for r in rows_ if r is not None]
         if not done:
             print(f"   {label:<46}{len(rows_):>5}")

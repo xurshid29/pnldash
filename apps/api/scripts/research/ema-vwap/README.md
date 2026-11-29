@@ -1072,6 +1072,39 @@ list RVol 1m under 12,000%. One session says nothing about the rule; it is the f
 days that will. The buy stop at other offsets on those alerts: no order either (−1.1% at +5%,
 +0.5% at +6%, −1.1% at +7%, −0.1% at +8%, on 11 to 15 trades).
 
+**Two faults the operator found by looking the six in-range trades up on their charts** (the
+same evening; both scripts corrected, the figures in this section are from before):
+
+1. **The minute the buy fills.** The studies asked only that candle's close. But a buy stop
+   fills while the candle is on its way up, so the candle's high comes at or after the fill:
+   BBCI was bought at 2.856 in a candle that went on to 3.29, which sells the half at +10% and
+   takes the stop to the entry, +4.5% where the study said −10.9%. `built_trace` / `play` now
+   count the fill candle's high (and still ask only its close against the stop, its low being
+   possibly from before the fill). With it the rule as set reads, on the replica's POPs and
+   Yahoo's candles (19 days), 57% of trades ending in profit and +4.4% a trade (it was 51% and
+   +3.5%); every table of `pop_band_study.py` moves the same way by a few points, none changes
+   its order.
+2. **Yahoo's pre-market candles carry prints TradingView does not show.** BNAI's "fill" at
+   9.23 was a high that is not on the operator's chart (the stock never passed 8.92): no trade.
+   MNDR's 14:08 low under 0.91 is not there either. A fill or a stop read off Yahoo before the
+   open cannot be trusted. TradingView's own candles (the MCP's `get-ohlcv`) are regular
+   session only: they confirm POM (the +5% trigger 3.591 touched at 3.60, stopped the minute
+   after), BBCI, XLAB and VEEA (both bought, neither the stop nor +10% reached by the close).
+   So the 09:30–11:00 range can be checked against TradingView's candles; the 04:00–05:00 range
+   has no trustworthy candles here, and the paper run's own fills are its measure.
+
+The day again, inside the ranges, with both corrected: five trades at +5% (MNDR −10.9%, POM
+−10.9%, BBCI +4.5%, XLAB about −3% and VEEA about +4% still open at the close), −3.3% a trade.
+
+**The buy stop's offset again** (the operator, on those charts: MNDR and POM "+8% could save
+us"). That day, inside the ranges: at +8% three trades, all in profit (MNDR bought 0.906 two
+candles later, +4.5%; BBCI +4.5%; VEEA about +1% open); POM, XLAB and BNAI not bought. A +5%
+trigger is within reach of the next candle's wick; +7% to +8% asks for a second push. Over the
+replica's POPs on Yahoo's candles (19 days, corrected): the share ending in profit is the same at
+every offset (57% at +5%, 58% at +7% and +8%), the average +4.4% / +6.2% / +5.6%, the trades 53
+/ 40 / 36. On all the real alerts of 11-27: 15 trades, 67% and +0.9% at +5%; 11 trades, 73% and
++1.3% at +8%. A lean toward 7–8% everywhere, proof nowhere; fewer trades for certain.
+
 **From here** the real alerts accumulate by themselves (every POP alert is stored with its
 readings) and Yahoo keeps 1m candles for 30 days: run `export-pops.sql` and this script again
 every week or two (`--candles data/yahoo1m` keeps what was fetched), and the questions of the

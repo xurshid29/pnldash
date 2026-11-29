@@ -97,7 +97,19 @@ on the paper account through the TWS bridge. What matters now, newest first:
   on Yahoo's true candles. One session so far (as the automation is set: 5 trades, 1 in profit),
   which says nothing yet. **Run it again every week or two; that, and the paper run, are what to
   decide on.** The conditions, ranges and take-profit set in their file today rest on the
-  replica's slice: told to them.
+  replica's slice: told to them. **They then checked the six in-range trades of that session on
+  their charts and found two more faults, both fixed in the scripts:** (1) the studies asked
+  only the close of the candle that fills the buy, though its high comes after the fill (BBCI:
+  bought 2.856 in a candle that reached 3.29: +4.5%, not −10.9%); (2) Yahoo's pre-market candles
+  carry prints TradingView does not show (BNAI's "fill" never happened; a false low on MNDR), so
+  a pre-market fill or stop read off Yahoo cannot be trusted. TradingView's own 1m candles
+  through the MCP (`get-ohlcv`, RFC3339 windows, `summary: true` for a window's high and low) are
+  regular session only: use them to check anything in 09:30–16:00 New York before showing it to
+  the operator. Their point from those charts, "+8% could save us" (MNDR, POM): on that day
+  yes (three trades, all in profit, against five at −3.3%); over the replica's 19 days a lean
+  to 7–8% and no proof. **Proposed to them: `auto.entryStopPct` 8 for the paper run; not set
+  until they say.** Offered and not used: IBKR's own price history (their claude.ai connector)
+  for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
   snapshots. Against Yahoo's true 1m candles for the same 142 yellow POPs (11-02 → 11-27) the buy

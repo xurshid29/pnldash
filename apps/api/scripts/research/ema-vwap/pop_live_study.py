@@ -135,18 +135,22 @@ def enter_stop(a, off):
 
 
 def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0):
-    """The exit as set (careful order) → dict(pct, how, half_k, exit_k, exit_px)."""
+    """The exit as set (careful order) → dict(pct, how, half_k, exit_k, exit_px).
+
+    The candle that fills the buy: the buy fills at the trigger while the candle is on its way up,
+    so the candle's high comes at or after the fill and counts for the take-profit, the stop's
+    move to the entry and the trail; its low may have come before, so only the close is asked
+    against the stop as the high left it. A candle that opens at or above the trigger is bought
+    at its open, and all of it is after the fill. (The operator found the gap on BBCI 11-27:
+    bought at 2.856 in a candle that went on to 3.29.)
+    """
     rows = a['rows']
     stop = E * (1 - sl / 100)
-    if same <= stop:
-        return dict(pct=-sl - args.slip, how='stop', half_k=None, exit_k=j, exit_px=stop)
     hi, size, banked, half_k = E, 1.0, 0.0, None
-    for k in range(j + 1, len(rows)):
-        o, h, l, c = rows[k][1:5]
-        if l <= stop:
-            level = min(stop, o)
-            how = 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
-            return dict(pct=banked + size * (level * (1 - args.slip / 100) / E - 1) * 100, how=how, half_k=half_k, exit_k=k, exit_px=level)
+    kind = lambda: 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
+
+    def moved(h, k):
+        nonlocal hi, size, banked, half_k, stop
         if size == 1.0 and h >= E * (1 + half / 100):
             banked, size, half_k = 0.5 * half, 0.5, k
         hi = max(hi, h)
@@ -155,6 +159,20 @@ def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0):
             stop = max(stop, E)
         if gained >= half:
             stop = max(stop, hi * (1 - trail / 100))
+
+    start = j + 1
+    if rows[j][1] >= E * 0.99999:
+        start = j
+    else:
+        moved(rows[j][2], j)
+        if same <= stop:
+            return dict(pct=banked + size * (stop * (1 - args.slip / 100) / E - 1) * 100, how=kind(), half_k=half_k, exit_k=j, exit_px=stop)
+    for k in range(start, len(rows)):
+        o, h, l, c = rows[k][1:5]
+        if l <= stop:
+            level = min(stop, o)
+            return dict(pct=banked + size * (level * (1 - args.slip / 100) / E - 1) * 100, how=kind(), half_k=half_k, exit_k=k, exit_px=level)
+        moved(h, k)
     return dict(pct=banked + size * (rows[-1][4] / E - 1) * 100, how='held to the end of the day', half_k=half_k, exit_k=len(rows) - 1, exit_px=rows[-1][4])
 
 
