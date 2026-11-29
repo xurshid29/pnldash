@@ -2638,7 +2638,16 @@ def pop_band(closes, n=20, mult=2.0, back=3):
     return out
 
 
-def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, band=False):
+def pop_wide(bb_w, band_max):
+    """The script's v52 flag for the POP's mark: `ppWide := ppBandMax > 0 and not na(ppBbW) and math.round(ppBbW, 1) >
+    ppBandMax + 1e-9`. The width is taken as the message prints it (one decimal, a half rounding up), so the mark's colour
+    and the automation's rule on the message's `bbw` agree; no reading or a limit of 0 = not wide."""
+    if not band_max or band_max <= 0 or bb_w is None:
+        return False
+    return int(bb_w * 10 + 0.5) / 10 > band_max + 1e-9      # a width is never negative, so int() is the floor
+
+
+def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, band=False, band_max=None):
     """The script's POP and BACK section (v48, with v49's volume test and v50's RVol), statement for
     statement, on the bars of the setup's own timeframe, a 1-minute chart (dicts with 't', 'o', 'h',
     'l', 'c' and the volume 'v'; the script's ppRun is taken as true).
@@ -2651,7 +2660,9 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
     and 5m, %, not rounded) None where it has no `rvol1` / `rvol5`; a weak alert's `pop_n` / `back_n` is
     the count as it stood.
     `band=True` (v51) adds 'bb_w' and 'bb_over' to every alert: the band's two readings at the POP candle
-    (pop_band; the message's `| bbw 5.2 | bbo 3.1`, printed to one decimal), a BACK carrying its POP's."""
+    (pop_band; the message's `| bbw 5.2 | bbo 3.1`, printed to one decimal), a BACK carrying its POP's.
+    With `band_max` (v52's ppBandMax, the script's 9.6) each alert also gets 'wide' (pop_wide): the POP's mark is
+    orange when it is true and the POP is not weak. Nothing else of an alert depends on it."""
     p = dict(POP_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
     bands = pop_band(closes) if band else None                              # ppBbW, ppBbO per candle
@@ -2759,6 +2770,8 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
         if band and (pop_fire or back_fire):
             for alert in out[-(int(pop_fire) + int(back_fire)):]:
                 alert['bb_w'], alert['bb_over'] = pop_bb
+                if band_max is not None:
+                    alert['wide'] = pop_wide(pop_bb[0], band_max)
     return out
 
 
@@ -2784,6 +2797,19 @@ def selftest_pop_band():
     dev = (sum((x - mid) ** 2 for x in w) / 20) ** 0.5
     over = (closes[i] / (mid + 2 * dev) - 1) * 100
     readings = pop_band(closes)
+    # v52: the mark's colour. The width here is 1.74, printed 1.7: wide over a limit of 1.6, not over 1.7 (the printed
+    # number decides, as the automation's rule does), never with the limit at 0, and the alerts are otherwise the same.
+    def wide_at(limit):
+        alerts = simulate_pop(bars, band=True, band_max=limit)
+        rest = [{k: v for k, v in a.items() if k != 'wide'} for a in alerts]
+        return next(a['wide'] for a in alerts if a['kind'] == 'pop') if rest == with_band else None
+    wide_ok = (wide_at(1.6) is True and wide_at(1.7) is False and wide_at(9.6) is False and wide_at(0) is False
+               and all('wide' not in a for a in with_band)
+               and pop_wide(None, 9.6) is False and pop_wide(9.64, 9.6) is False and pop_wide(9.65, 9.6) is True
+               and pop_wide(9.7, 9.6) is True and pop_wide(50.0, 0) is False and pop_wide(50.0, None) is False)
+    if not wide_ok:
+        print("POP band (v52): the wide flag is not what the script's line gives → UNEXPECTED")
+        return False
     ok = (same and pop is not None and pop['t'] == bars[i]['t']
           and abs(pop['bb_w'] - width) < 1e-9 and abs(pop['bb_over'] - over) < 1e-9 and 1.7 < width < 1.8 and over > 0
           and readings[18] == (None, None) and readings[19][0] is None and readings[19][1] is not None      # a band at 20 closes,
@@ -2791,7 +2817,8 @@ def selftest_pop_band():
           and abs(readings[22][0] - 0.0) < 1e-12 and abs(readings[22][1] - 0.0) < 1e-12)                    # flat closes: no width, on the line
     print(f"POP band (v51): on a hand-made tape the POP at candle {i} reads bbw {pop['bb_w']:.2f} and bbo {pop['bb_over']:+.2f} "
           f"(by hand {width:.2f} and {over:+.2f}); no band before 20 closes and no width before 23; the alerts without `band` "
-          f"are {'unchanged' if same else 'CHANGED'}" if pop else "POP band (v51): no POP on the hand-made tape",
+          f"are {'unchanged' if same else 'CHANGED'}; (v52) its mark is orange over a limit of 1.6 and yellow at 1.7 or with "
+          f"the limit at 0, by the width as printed" if pop else "POP band (v51): no POP on the hand-made tape",
           '→', 'OK' if ok else 'UNEXPECTED')
     return ok
 

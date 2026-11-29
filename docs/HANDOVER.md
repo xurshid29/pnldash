@@ -10,9 +10,18 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v51 (2026-11-29).** The snapshot below describes
+**⚠ Newer than this snapshot — the script is at v52 (2026-11-30).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **v52 (11-30) colours the POP's mark by the Bollinger filter** ("maybe, change the POP mark
+  color based on this filter on TV?"): a POP that is not weak and came out of a band wider than
+  the script's new last input (`ppBandMax`, 9.6; 0 = every POP yellow) is orange, the rest
+  yellow. Colour only (same plot, no message piece, no server or bridge change, no Reset
+  settings). **The script's 9.6 and the bridge's `maxBandWidthPct` are two numbers: change them
+  together.** v51 was pasted, its 1m alert recreated and the helper restarted late 11-29 their
+  time (the helper's log: started with the limit at 9.6, mode Watch only, TWS not running then).
+  The operator pastes v52 when told it is checked; the alert does not need recreating for the
+  filter to work (the message is v51's), only to keep one version everywhere.
 - **The Bollinger filter is built and switched on (11-29, "amazing, I like this idea. I want it
   to be enabled now, not to wait").** Script v51 puts `| bbw … | bbo …` in the POP's and the
   BACK's message (BB(20, 2) on 1m closes: the band's width three candles before the POP candle,
@@ -560,6 +569,20 @@ Yahoo + SEC + halts).
 ## Session log (newest first)
 
 These are the detailed notes behind START HERE, kept verbatim.
+
+**2026-11-30 (Mon, their night) — v51 IS IN; v52 COLOURS THE POP'S MARK BY THE BAND.**
+- "nice. v51 pasted, alert recreated, helper restarted. One question here, does it add any settings to it?" (a
+  screenshot of the POP group's fourteen inputs). Answered: none; the limit is the helper's `maxBandWidthPct`. Read the
+  helper's log for them: restarted 18:34 UTC with the limit at 9.6, mode Watch only, TWS not listening on 7497 at that
+  moment. Corrected an earlier sentence of mine: the panel shows the band's width only in a skip's words; a POP that is
+  bought or would be has it in the log's `auto_decision` line alone.
+- "maybe, change the POP mark color based on this filter on TV?" Built as **script v52**: a new last input `ppBandMax`
+  (9.6, 0 = off, in the POP group), a flag `ppWide` set at the POP (`math.round(ppBbW, 1) > ppBandMax + 1e-9`, the
+  bridge's comparison on the number the message prints), and the yellow mark's colour becomes
+  `ppWide ? color.orange : color.yellow`. Same plot (42 still), 88 inputs, no message piece, nothing on the server or in
+  the bridge. `verify-tv-setups.ts` pins it (1,012 checks), `pinesim.pop_wide` replicates the flag. Told to them: the
+  script's limit and the helper's are two numbers; orange = skipped for the band, yellow can still be skipped for
+  another reason; both colours can be changed in the Style tab.
 
 **2026-11-29 (Sun), later — THE BOLLINGER FILTER BUILT AND SWITCHED ON (SCRIPT v51).**
 - After the plan was saved they asked how a narrow band before the pop is caught (answered: the script reads the band's

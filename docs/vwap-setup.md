@@ -3612,7 +3612,7 @@ cases in our bars to judge. The paper run is its measurement. The rows to grade 
 POPs' own (`weak`, `vol_x`, `tv_rv1`, `on_screen`) against the bridge's log (`auto_decision`,
 `fill`, `auto_sell`).
 
-### 22.12 The Bollinger filter for the POP: measured, saved, then built (script v51, 2026-11-29)
+### 22.12 The Bollinger filter for the POP: measured, saved, then built (script v51, 2026-11-29; the mark's colour, v52, 11-30)
 
 The operator, on seven 1m charts with the whole Bollinger band drawn (MNDR, UFG, TRUG, NUR, RETO,
 NIVF, WETO): "I'm sure BB can provide good enter and exit signal". Measured the same evening
@@ -3698,6 +3698,21 @@ Run it every week or two (Yahoo keeps 1m candles for 30 days; what is fetched st
 
 **To take it out again:** `"maxBandWidthPct": 0` in the bridge's `config.json` (and
 `"needCloseOverBand": false`); the readings keep coming and keep being logged.
+
+**The mark's colour (script v52, 2026-11-30).** The operator, with v51 pasted: "maybe, change the
+POP mark color based on this filter on TV?". A POP that is not weak and came out of a band wider
+than the script's new last input (`ppBandMax`, "POP: a pop out of a Bollinger band (20, 2) wider
+than this % is drawn orange, not yellow", default 9.6, 0 = every POP yellow) is drawn **orange**;
+the others stay yellow, the weak ones gray. It is the same plot with one of two colours
+(`ppWide ? color.orange : color.yellow`), so there is no new plot and the Style tab shows both
+colours on "POP (v48)". The flag is set at the POP from the width as the message prints it (one
+decimal), the same number and the same comparison as the bridge's rule, so with the two limits
+equal an orange POP is one the automation skips for its band and a yellow one is not (it can
+still be skipped for another reason: its hours, its size, the list's RVol, a full range). **The
+two limits are separate numbers:** the script's input colours the mark, the bridge's
+`maxBandWidthPct` decides the buy; change one and the other has to be changed by hand. Colour
+only: no message piece, no change to the alert, the server or the bridge; a new last input, so
+no Reset settings. `pinesim.pop_wide` is the flag (`simulate_pop(band=True, band_max=…)`).
 
 A shorter road that needs no new script: the bridge asks TWS for the last 30 one-minute candles
 of the stock when the alert arrives and works the two readings out itself. It costs a second or
