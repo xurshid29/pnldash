@@ -57,6 +57,14 @@ export interface AutoDecision {
   /** The POP's own volume reading, and the stock's RVol 1m as the script read it (percent), when the alert carries them. */
   vol_x: number | null;
   rvol1: number | null;
+  /** The stock's RVol 5m as the script read it (percent). */
+  rvol5: number | null;
+  /** How far the run's high was above its basis at the POP, percent (the alert's `ran`). */
+  ran_pct: number | null;
+  /** Whether the stock was on the server's Momentum list at the alert; null when the alert does not say. */
+  on_list: boolean | null;
+  /** The list's own RVol 1m of the stock at the alert (percent); null off the list. Another scale than `rvol1`. */
+  list_rvol1: number | null;
   /** The mode at the decision. */
   mode: AutoMode;
   action: AutoAction;
@@ -121,6 +129,10 @@ export interface AutoStatus {
     max_alert_age_sec: number;
     /** An alert under this price is not bought; 0 = no floor. */
     min_price: number;
+    /** A POP whose run's high is under this many percent above its basis is not bought; 0 = every POP. */
+    min_ran_pct: number;
+    /** A POP on a list stock whose list RVol 1m is under this many percent is not bought; 0 = no such rule. */
+    min_rvol1: number;
     paper_only: boolean;
     exit_watch: { tp_grace_ms: number; stop_grace_ms: number; resell_ms: number };
   };
@@ -276,6 +288,11 @@ export function decisionFromJournal(event: JournalFields): AutoDecision | null {
     price: finite(event["price"]),
     vol_x: finite(event["vol_x"]),
     rvol1: finite(event["rvol1"]),
+    // The four below are missing from a line written before 2026-11-29: null then.
+    rvol5: finite(event["rvol5"]),
+    ran_pct: finite(event["ran_pct"]),
+    on_list: typeof event["on_list"] === "boolean" ? event["on_list"] : null,
+    list_rvol1: finite(event["list_rvol1"]),
     mode,
     action,
     reason,
@@ -408,6 +425,8 @@ export class AutoTrader {
         trail_pct: auto.trailPct,
         max_alert_age_sec: auto.maxAlertAgeSec,
         min_price: auto.minPrice,
+        min_ran_pct: auto.minRanPct,
+        min_rvol1: auto.minRvol1,
         paper_only: auto.paperOnly,
         exit_watch: { tp_grace_ms: auto.tpGraceMs, stop_grace_ms: auto.stopGraceMs, resell_ms: auto.resellMs },
       },
@@ -556,6 +575,10 @@ export class AutoTrader {
       price: setup.price,
       vol_x: finite(setup.setup["vol_x"]),
       rvol1: finite(setup.setup["tv_rv1"]),
+      rvol5: finite(setup.setup["tv_rv5"]),
+      ran_pct: finite(setup.setup["ran_pct"]),
+      on_list: typeof setup.setup["on_screen"] === "boolean" ? setup.setup["on_screen"] : null,
+      list_rvol1: finite(setup.setup["rv1"]),
       mode,
       ...outcome,
     };
@@ -602,6 +625,24 @@ export class AutoTrader {
     // at its 1% cap each way, and a tick is a large part of the price.
     if (auto.minPrice > 0 && price < auto.minPrice - 1e-9) {
       return skip("under_min_price", `its price ${formatPrice(price)} is under the floor of ${formatPrice(auto.minPrice)}`);
+    }
+    // The operator's two conditions (2026-11-29), measured first (research/ema-vwap/
+    // signal_hours_study.py): a pop that barely made the script's 10% and a stock with little
+    // relative volume were the trades that lost. The pop's size is in every POP message, so an
+    // alert without it is not bought while the rule is on. The RVol is the server's own figure
+    // for a stock on its Momentum list; a stock off the list has none, and the rule leaves it be.
+    if (auto.minRanPct > 0) {
+      const ran = finite(setup.setup["ran_pct"]);
+      if (ran === null) return skip("small_pop", `the alert does not say how far the pop went (it needs ${auto.minRanPct}% above its basis)`);
+      if (ran < auto.minRanPct - 1e-9) {
+        return skip("small_pop", `the pop is ${ran}% above its basis (it needs ${auto.minRanPct}%)`);
+      }
+    }
+    if (auto.minRvol1 > 0) {
+      const listRvol = finite(setup.setup["rv1"]);
+      if (listRvol !== null && listRvol < auto.minRvol1) {
+        return skip("low_rvol", `the stock's RVol 1m is ${Math.round(listRvol).toLocaleString("en-US")}% (it needs ${auto.minRvol1.toLocaleString("en-US")}%)`);
+      }
     }
 
     // One trade per ticker a day, and never a second order beside one that is working or held.

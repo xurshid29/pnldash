@@ -144,6 +144,18 @@ export interface AutoConfig {
   maxAlertAgeSec: number;
   /** An alert whose price is under this many dollars is not bought. 0 = no floor. */
   minPrice: number;
+  /**
+   * A POP is bought only when its run's high is at least this many percent above its basis (the
+   * alert's `ran`). The script's own floor is 10. 0 = every POP. An alert that carries no `ran`
+   * is not bought while this is set.
+   */
+  minRanPct: number;
+  /**
+   * A POP on a stock of the server's Momentum list is bought only when the list's RVol 1m of
+   * that stock is at least this many percent at the alert (the feed's `rv1`). 0 = no such rule.
+   * A stock that is not on the list has no such reading: the rule does not apply to it.
+   */
+  minRvol1: number;
   /** The automation's own lock: it places nothing on an account that is not a paper one. By hand only. */
   paperOnly: boolean;
   /** The take-profit's price has traded and the take-profit has not filled this long after: sell at the bid. */
@@ -169,6 +181,8 @@ export const AUTO_DEFAULTS: AutoConfig = {
   trailPct: 20.0,
   maxAlertAgeSec: 60,
   minPrice: 0.5,
+  minRanPct: 0,
+  minRvol1: 0,
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -543,6 +557,8 @@ export function validateConfig(raw: unknown): Config {
   if (autoTrailPct > 0 && autoTrailPct < 5) c.problems.push("auto.trailPct must be 0 (no trailing) or at least 5");
   const autoMaxAlertAgeSec = c.number(auto, "auto", "maxAlertAgeSec", { integer: true, min: 5, max: 600 }, D.maxAlertAgeSec);
   const autoMinPrice = c.number(auto, "auto", "minPrice", { min: 0, max: 10000 }, D.minPrice);
+  const autoMinRanPct = c.number(auto, "auto", "minRanPct", { min: 0, max: 1000 }, D.minRanPct);
+  const autoMinRvol1 = c.number(auto, "auto", "minRvol1", { min: 0, max: 100_000_000 }, D.minRvol1);
   const autoPaperOnly = "paperOnly" in auto ? c.boolean(auto, "auto", "paperOnly") : D.paperOnly;
   const tpGraceMs = c.number(auto, "auto", "tpGraceMs", { integer: true, min: 0, max: 60000 }, D.tpGraceMs);
   const stopGraceMs = c.number(auto, "auto", "stopGraceMs", { integer: true, min: 0, max: 60000 }, D.stopGraceMs);
@@ -570,6 +586,8 @@ export function validateConfig(raw: unknown): Config {
       trailPct: autoTrailPct,
       maxAlertAgeSec: autoMaxAlertAgeSec,
       minPrice: autoMinPrice,
+      minRanPct: autoMinRanPct,
+      minRvol1: autoMinRvol1,
       paperOnly: autoPaperOnly,
       tpGraceMs,
       stopGraceMs,

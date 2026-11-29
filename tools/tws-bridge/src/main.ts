@@ -145,6 +145,8 @@ async function main(): Promise<void> {
       `${a.stopToEntryAtPct > 0 ? `, to the entry at +${a.stopToEntryAtPct}%` : ""}` +
       `${a.takeProfitPortion < 1 && a.trailPct > 0 ? `, then trailing ${a.trailPct}%` : ""}` +
       `${a.minPrice > 0 ? `, alerts from ${formatUsd(a.minPrice)}` : ""}` +
+      `${a.minRanPct > 0 ? `, pops from ${a.minRanPct}% above the basis` : ""}` +
+      `${a.minRvol1 > 0 ? `, list stocks from RVol 1m ${a.minRvol1.toLocaleString("en-US")}%` : ""}` +
       `${a.paperOnly ? ", paper accounts only" : ", LIVE ACCOUNTS ALLOWED (auto.paperOnly is off)"}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );

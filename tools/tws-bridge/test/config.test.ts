@@ -365,6 +365,9 @@ const AUTO_RULE: AutoConfig = {
   maxAlertAgeSec: 60,
   // "maybe we ignore below $0.5?" (the same day, after the build)
   minPrice: 0.5,
+  // The two conditions of 2026-11-29 are off unless config.json sets them.
+  minRanPct: 0,
+  minRvol1: 0,
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -425,6 +428,8 @@ test("auto: each of its keys may be there without the others", () => {
     trailPct: 35,
     maxAlertAgeSec: 30,
     minPrice: 1.25,
+    minRanPct: 12,
+    minRvol1: 12000,
     paperOnly: false,
     tpGraceMs: 500,
     stopGraceMs: 0,
@@ -491,6 +496,11 @@ test("auto: its numbers, times and switch are checked", () => {
     [{ maxAlertAgeSec: 601 }, /^auto\.maxAlertAgeSec must be at most 600$/],
     [{ minPrice: -0.01 }, /^auto\.minPrice must be at least 0$/],
     [{ minPrice: "0.5" }, /^auto\.minPrice must be a number$/],
+    [{ minRanPct: -1 }, /^auto\.minRanPct must be at least 0$/],
+    [{ minRanPct: 1001 }, /^auto\.minRanPct must be at most 1000$/],
+    [{ minRanPct: "12" }, /^auto\.minRanPct must be a number$/],
+    [{ minRvol1: -1 }, /^auto\.minRvol1 must be at least 0$/],
+    [{ minRvol1: "12000" }, /^auto\.minRvol1 must be a number$/],
     [{ paperOnly: "false" }, /^auto\.paperOnly must be true or false$/],
     [{ paperOnly: 0 }, /^auto\.paperOnly must be true or false$/],
     [{ tpGraceMs: -1 }, /^auto\.tpGraceMs must be at least 0$/],
@@ -518,6 +528,10 @@ test("auto: its numbers, times and switch are checked", () => {
     { maxAlertAgeSec: 600 },
     // 0 = no floor
     { minPrice: 0 },
+    // 0 = the rule is off
+    { minRanPct: 0, minRvol1: 0 },
+    { minRanPct: 12.5, minRvol1: 12000 },
+    { minRanPct: 1000 },
     { tpGraceMs: 0, stopGraceMs: 0 },
     { tpGraceMs: 60_000, stopGraceMs: 60_000 },
     { resellMs: 1000 },

@@ -2138,8 +2138,12 @@ console.log('POP and BACK: the stock\'s RVol (v50, 2026-11-28)');
       deliver.length > 2000 && (deliver.match(/\.\.\.popFields\(sig\),/g) ?? []).length === 2 && !/\btv_rv[15]\s*:/.test(bare(deliver))
         && deliver.includes('chg: alert.change_pct, grade: alert.grade, float_m: alert.float_m, rv1: alert.rel_vol_1min,')
         && deliver.includes('      rel_vol_1min: row?.rel_vol_1min ?? null,\n'));
-    check('v50: `rv1` is used where it was and nowhere new — in code, the two rows that write it (the poller\'s opportunity alerts and its tv_setup rows) and the one route line that reads it; none in tv-setups.ts or opportunity-alerts.ts code',
-      JSON.stringify(bare(pollerSrc).match(/\brv1\b[^,\n]*/g)) === JSON.stringify(['rv1: a.rel_vol_1min', 'rv1: alert.rel_vol_1min'])
+    // 2026-11-29: a third write, on purpose: the bridge feed's copy of `setup` carries the dashboard's
+    // own figures of the stock (`rv1`, `rv5`, `grade`, `chg`, `float_m`) for the automation's RVol
+    // rule. It is the same number as the row's `rv1`, still not the script's `tv_rv1`.
+    check('v50: `rv1` is used where it was and in the bridge feed\'s copy of the setup (2026-11-29) — in code, the two rows that write it (the poller\'s opportunity alerts and its tv_setup rows), the feed\'s copy, and the one route line that reads it; none in tv-setups.ts or opportunity-alerts.ts code',
+      JSON.stringify(bare(pollerSrc).match(/\brv1\b[^,\n]*/g)) === JSON.stringify(['rv1: a.rel_vol_1min', 'rv1: alert.rel_vol_1min', 'rv1: alert.rel_vol_1min'])
+        && deliver.includes('          ...alert.setup,\n          rv1: alert.rel_vol_1min, rv5: row?.rel_vol_5min ?? null,\n          grade: alert.grade, chg: alert.change_pct, float_m: alert.float_m,\n')
         && JSON.stringify(bare(screenerSrc).match(/\brv1\b[^,\n]*/g)) === JSON.stringify(['rv1)'])
         && bare(screenerSrc).includes('rel_vol_1min: num(m.rv1),')
         && !/\brv1\b/.test(bare(tvSetupsSrc)) && !/\brv1\b/.test(bare(oppSrc)) && !/\brv1\b/.test(bare(tvSrc)));

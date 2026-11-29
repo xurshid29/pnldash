@@ -4017,10 +4017,19 @@ class PollerService {
     // 2026-11-28: the read-only feed for the operator's own program (services/tv-feed.ts,
     // GET /api/tv/feed) gets every setup that reaches here, whatever the mode, with the gate's
     // reason. A fault in the feed must never cost the row, the dashboard or the phone.
+    // 2026-11-29: the feed's copy of `setup` also says what the dashboard knows of the stock at
+    // this moment, all null when it is not on the Momentum list (`on_screen` false): `rv1` / `rv5`
+    // (our own RVol 1m / 5m, percent; the row's `rv1`, not the script's `tv_rv1`), `grade`, `chg`
+    // and `float_m`. The automation's RVol rule reads `rv1` (research/ema-vwap/signal_hours_study.py).
     try {
       publishFeedSetup({
         id: alert.id, ticker: alert.ticker, at: alert.at, stage: sig.stage, price: alert.price,
-        mode, why: why ?? null, setup: { ...alert.setup },
+        mode, why: why ?? null,
+        setup: {
+          ...alert.setup,
+          rv1: alert.rel_vol_1min, rv5: row?.rel_vol_5min ?? null,
+          grade: alert.grade, chg: alert.change_pct, float_m: alert.float_m,
+        },
       });
     } catch (err) {
       console.error('[tv-feed] publish failed (delivery continues):', err instanceof Error ? err.message : err);

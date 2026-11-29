@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { decisionFromJournal } from "../src/auto.js";
 import type { AutoDecision } from "../src/auto.js";
 import type { FeedSetup } from "../src/feed.js";
 import { FileJournal, MemoryJournal } from "../src/journal.js";
@@ -137,6 +138,11 @@ test("auto: watch only: the rule is applied, the decision is would_place with it
     price: 2.5,
     vol_x: 34.5,
     rvol1: 48210,
+    // The test alert carries none of these four.
+    rvol5: null,
+    ran_pct: null,
+    on_list: null,
+    list_rvol1: null,
     mode: "watch",
     action: "would_place",
     reason: "would_place",
@@ -1093,6 +1099,102 @@ test("auto: an alert under the price floor ($0.50) is not bought; at the floor i
   // Switched off in config.json.
   const none = await autoRig(t, { config: (config) => ((config.auto.minPrice = 0), (config.limits.maxShares = 50_000)) });
   assert.deepEqual(verdict(await none.send(pop(W0, { price: 0.3 }))), PLACED);
+});
+
+test("auto: the pop's size: with minRanPct a POP under it is not bought, at it is; an alert that does not say is not bought; 0 buys every POP", async (t) => {
+  const size = (ran: unknown) => ({ setup: { vol_x: 34.5, tv_rv1: 48210, ran_pct: ran } });
+  const a = await autoRig(t, { config: (config) => (config.auto.minRanPct = 12) });
+  assert.equal(a.auto.status().rule.min_ran_pct, 12);
+  const under = await a.send(pop(W0, size(11.9)));
+  assert.deepEqual(verdict(under), skipped("small_pop"));
+  assert.match(under?.text ?? "", /11\.9% above its basis \(it needs 12%\)/);
+  assert.equal(under?.ran_pct, 11.9);
+  assert.deepEqual(a.world.allPlaced(), []);
+  // Skipped for its size, the ticker is free for a bigger pop later.
+  const at = await a.send(pop(W0 + SEC, size(12)));
+  assert.deepEqual(verdict(at), PLACED);
+  assert.equal(at?.ran_pct, 12);
+
+  // The rule is on and the alert does not say (no field, or not a number): not bought.
+  const b = await autoRig(t, { config: (config) => (config.auto.minRanPct = 12) });
+  const silent = await b.send(pop(W0));
+  assert.deepEqual(verdict(silent), skipped("small_pop"));
+  assert.match(silent?.text ?? "", /does not say how far the pop went/);
+  assert.deepEqual(verdict(await b.send(pop(W0 + SEC, size("15")))), skipped("small_pop"));
+  assert.deepEqual(b.world.allPlaced(), []);
+
+  // Watch only says the same and holds no place for it.
+  const w = await autoRig(t, { mode: "watch", config: (config) => (config.auto.minRanPct = 12) });
+  assert.deepEqual(verdict(await w.send(pop(W0, size(10.2)))), skipped("small_pop"));
+  assert.equal(w.auto.status().today.waiting, 0);
+  assert.deepEqual(verdict(await w.send(pop(W0 + SEC, size(18)))), WOULD);
+
+  // The price floor is asked first, the hours before both.
+  assert.deepEqual(verdict(await a.send(pop(W0 + 2 * SEC, { ticker: "WXYZ", price: 0.3, ...size(10.2) }))), skipped("under_min_price"));
+  const late = await autoRig(t, { now: CLOSE + MIN, config: (config) => (config.auto.minRanPct = 12) });
+  assert.deepEqual(verdict(await late.send(pop(CLOSE + MIN, size(10.2)))), skipped("outside_hours"));
+
+  // By default the rule is off: the smallest pop is bought, and so is one that does not say.
+  const off = await autoRig(t);
+  assert.equal(off.auto.status().rule.min_ran_pct, 0);
+  assert.deepEqual(verdict(await off.send(pop(W0, size(10)))), PLACED);
+  assert.deepEqual(verdict(await off.send(pop(W0 + SEC, { ticker: "WXYZ" }))), PLACED);
+});
+
+test("auto: the list's RVol: with minRvol1 a list stock under it is not bought, at it is; a stock with no reading is bought as before", async (t) => {
+  const list = (rv1: unknown, onList: unknown = true) => ({ setup: { vol_x: 34.5, tv_rv1: 48210, tv_rv5: 11975, on_screen: onList, rv1 } });
+  const a = await autoRig(t, { config: (config) => (config.auto.minRvol1 = 12_000) });
+  assert.equal(a.auto.status().rule.min_rvol1, 12_000);
+  const under = await a.send(pop(W0, list(11_500)));
+  assert.deepEqual(verdict(under), skipped("low_rvol"));
+  assert.match(under?.text ?? "", /RVol 1m is 11,500% \(it needs 12,000%\)/);
+  assert.deepEqual([under?.on_list, under?.list_rvol1, under?.rvol1, under?.rvol5], [true, 11_500, 48210, 11975]);
+  // A hair under the line is under it.
+  assert.deepEqual(verdict(await a.send(pop(W0, list(11_999.6)))), skipped("low_rvol"));
+  assert.deepEqual(a.world.allPlaced(), []);
+  // At the line it is bought (the same ticker: a skip does not use it up).
+  const at = await a.send(pop(W0 + SEC, list(12_000)));
+  assert.deepEqual(verdict(at), PLACED);
+  assert.deepEqual([at?.on_list, at?.list_rvol1], [true, 12_000]);
+
+  // No reading: off the list (null), a server from before the field (none), or not a number. The rule leaves them be.
+  const b = await autoRig(t, { config: (config) => (config.auto.minRvol1 = 12_000) });
+  const offList = await b.send(pop(W0, list(null, false)));
+  assert.deepEqual(verdict(offList), PLACED);
+  assert.deepEqual([offList?.on_list, offList?.list_rvol1], [false, null]);
+  const old = await b.send(pop(W0 + SEC, { ticker: "WXYZ" }));
+  assert.deepEqual(verdict(old), PLACED);
+  assert.deepEqual([old?.on_list, old?.list_rvol1], [null, null]);
+  assert.deepEqual(verdict(await b.send(pop(W0 + 2 * SEC, { ticker: "QQQQ", ...list("900") }))), PLACED);
+
+  // Watch only says the same.
+  const w = await autoRig(t, { mode: "watch", config: (config) => (config.auto.minRvol1 = 12_000) });
+  assert.deepEqual(verdict(await w.send(pop(W0, list(500)))), skipped("low_rvol"));
+  assert.equal(w.auto.status().today.waiting, 0);
+
+  // Both rules: the pop's size is asked first.
+  const both = await autoRig(t, { config: (config) => ((config.auto.minRanPct = 12), (config.auto.minRvol1 = 12_000)) });
+  const mk = (ran: number, rv1: number) => ({ setup: { vol_x: 34.5, ran_pct: ran, on_screen: true, rv1 } });
+  assert.deepEqual(verdict(await both.send(pop(W0, mk(10.5, 500)))), skipped("small_pop"));
+  assert.deepEqual(verdict(await both.send(pop(W0 + SEC, mk(14, 500)))), skipped("low_rvol"));
+  assert.deepEqual(verdict(await both.send(pop(W0 + 2 * SEC, mk(14, 30_000)))), PLACED);
+
+  // By default the rule is off: a list stock with almost no RVol is bought.
+  const off = await autoRig(t);
+  assert.equal(off.auto.status().rule.min_rvol1, 0);
+  assert.deepEqual(verdict(await off.send(pop(W0, list(10)))), PLACED);
+});
+
+test("auto: a decision read back from the log keeps the alert's readings, and one from before them reads null", () => {
+  const line = {
+    at: iso(W0), alert_id: "x", alert_at: iso(W0), ticker: "ABCD", price: 2.5, vol_x: 34.5, rvol1: 48210, rvol5: 11975,
+    ran_pct: 14.2, on_list: true, list_rvol1: 15_300, mode: "on", action: "skipped", reason: "low_rvol", text: "words", order_id: null, plan: null,
+  };
+  const back = decisionFromJournal(line);
+  assert.deepEqual([back?.rvol5, back?.ran_pct, back?.on_list, back?.list_rvol1], [11975, 14.2, true, 15_300]);
+  const { rvol5: _a, ran_pct: _b, on_list: _c, list_rvol1: _d, ...older } = line;
+  const old = decisionFromJournal(older);
+  assert.deepEqual([old?.rvol5, old?.ran_pct, old?.on_list, old?.list_rvol1, old?.rvol1], [null, null, null, null, 48210]);
 });
 
 test("auto: a ticker is the same ticker in any case: the decision names it as the book does", async (t) => {

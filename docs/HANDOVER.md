@@ -22,8 +22,10 @@ on the paper account through the TWS bridge. What matters now, newest first:
   "Automation"), switched in the dashboard's TWS panel: Off / Watch only / On (kept in the
   bridge's `state.json`). Every yellow POP whose alert falls in one of the day's ranges
   (`auto.windows` in the bridge's `config.json`; one by default, 04:00–05:00 New York, $400 a
-  buy, a $2,000 budget = 5 trades) gets the stop entry 5% above the alert, take-profit +20%, stop
-  −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
+  buy, a $2,000 budget = 5 trades; **the operator's since 11-29: two ranges, 04:00–05:00 and
+  09:30–11:00, $200 a buy and $2,000 each, with the pop 12% or more above its basis and, for a
+  stock on the Momentum list, RVol 1m 12,000% or more**) gets the stop entry 5% above the alert,
+  take-profit +20%, stop −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
   range's budget; at most 5 buys wait at once (`auto.maxWaiting`), whatever has filled; when a
   range has its trades, its buys still waiting are cancelled** (a range can end up to 4 trades
   over, when waiting buys fill before the cancel lands; they were told). One trade per ticker a
@@ -70,11 +72,17 @@ on the paper account through the TWS bridge. What matters now, newest first:
   stock's RVol 1m at the alert 12,000% and over (49% all day on 81 trades against 24% under it;
   it carries most of what the hour showed) and a pop 12% or more above its basis (45% against
   29%); both together 52% all day, 59% in the opening hour on 29 trades.** All read on the data
-  they were found on. Not built; proposed to the operator: `ran` is in every POP message so the
-  bridge could read it today; the RVol needs the dashboard's figure in the feed or a threshold
-  on the script's `rvol1` once v50 rows exist. **The range is not changed yet**: they wrote "we
-  should change our current range to 19:30–21:00 maybe", and I asked whether to replace 14:00–15:00
-  or add a second range (my suggestion: add).
+  they were found on. **Built the same day at their word** ("yes, add it please"; "maybe we do
+  both rvols?"): `auto.minRanPct` and `auto.minRvol1` in the bridge (off by default; their
+  `config.json` has 12 and 12000), the feed's copy of `setup` carrying the dashboard's `rv1` /
+  `rv5` / `grade` / `chg` / `float_m`, and every decision's log line carrying `ran_pct`,
+  `on_list`, `list_rvol1` beside the script's `rvol1` / `rvol5`. The RVol rule applies to a stock
+  on the Momentum list only; one off the list has no reading and is bought as before. **Their
+  config now has two ranges, 04:00–05:00 and 09:30–11:00 New York (14:00–15:00 and 19:30–21:00
+  their time), $200 a buy and $2,000 each** ("It helps us to compare the ranges"). v50 is pasted
+  (their word, 11-29); no row carries `tv_rv1` yet (no session since). **Next on this: after a
+  week or two of decisions, read `rvol1` against `list_rvol1` and the outcomes from the bridge's
+  log, and propose a threshold on the script's figure, which covers stocks off the list.**
 - **What the measurements say about buying a POP** (`research/ema-vwap/pop_entry_study.py`,
   README; 76 days): bought at the alert it loses; a buy stop 3–5% above the alert is about
   break-even before costs and a loss after a 1%-a-side commission; **the stock's RVol sorts the
@@ -113,9 +121,11 @@ on the paper account through the TWS bridge. What matters now, newest first:
 - **Open, in order:** (1) the operator restarts the bridge from the updated folder, reloads the
   dashboard, and runs the automation on Watch only for one pre-market, then On (read the bridge's
   log with them after each: `auto_decision`, `auto_watch`, `auto_sell`, and the seconds from an
-  alert's time to `placed_at`); (2) they paste v50 and recreate both alerts (not needed by the
-  automation, but each trade then carries its RVol); (3) their paper test of Chase and of a "Buy
-  if ≥" left to expire (README's checklist); (4) `tv_rv1` against `rv1` on the first v50 rows;
+  alert's time to `placed_at`; since 11-29 also which POPs the two conditions skipped, and
+  `rvol1` against `list_rvol1` on each decision); (2) v50 is pasted (their word, 11-29): check
+  the first session's POP rows carry `tv_rv1`; (3) their paper test of Chase and of a "Buy
+  if ≥" left to expire (README's checklist); (4) `tv_rv1` against `rv1` on the first v50 rows,
+  then a threshold on the script's RVol for the automation (it covers stocks off the list);
   (5) grade the live POP / BACK rows by `vol_x`, RVol, `on_screen` and hour against the bridge's
   log, the automation's trades first; (6) older items in the
   session log (the 30s-vs-1m year-line check, 11 watchlist symbols on non-US listings, the
@@ -449,6 +459,21 @@ These are the detailed notes behind START HERE, kept verbatim.
   from the high, distance above VWAP, which POP of the day and the POP's own volume reading are noise. RVol ≥ 12,000%
   all day equals the opening hour's 49% on 81 trades in place of 51. The range was left as it is: their "maybe", and the
   choice between replacing 04:00–05:00 and adding 09:30–11:00 is theirs (asked).
+- Their decisions on it: "1 - yes, lets add it as a second range, with the same dollar amount. It helps us to compare the
+  ranges; 2 - yes, add it please; 3 - maybe we do both rvols? Will it help? (btw, v50 already pasted)". Built: bridge
+  `auto.minRanPct` (the alert's `ran_pct` must be at least it; an alert that does not say is not bought while it is set;
+  skip code `small_pop`) and `auto.minRvol1` (the feed's `rv1`, the dashboard's RVol 1m, must be at least it when the
+  alert carries one; skip code `low_rvol`; no reading = the rule does not apply), both 0 by default, asked after the
+  price floor; `AutoDecision` gained `rvol5`, `ran_pct`, `on_list`, `list_rvol1` (null on a line from before); `/auto`
+  rule `min_ran_pct` / `min_rvol1`; the panel's rule line and the On confirm name them. Server: the feed's copy of
+  `setup` adds `rv1`, `rv5`, `grade`, `chg`, `float_m` from the Momentum row (null off the list); the dashboard's alert
+  is unchanged; `verify-tv-setups.ts`'s check that pins where `rv1` is written was widened on purpose. Checked first that
+  the server's reading fits the study's: with the last snapshot of the POP's minute in place of the highest
+  (`signal_hours_study.py --rv last`) the result is the same (49% on 81). I read "do both rvols" as both of the routes I
+  had offered: the dashboard's RVol as the rule now, the script's logged to set its own threshold later; told them so,
+  with `minRvol1: 0` as the way to switch it off. Their `config.json`: a second range 09:30–11:00, `minRanPct` 12,
+  `minRvol1` 12000 (loaded with the bridge's own loader; an isolated copy booted with it). 572 bridge tests (the three
+  new ones mine, no independent pass this time: two skips before any order is planned).
 - The rows export (08-14 → 11-27, with the RVol columns), the grades and the VWAP are in this session's scratchpad
   (`pb/rows/`), which a reboot clears: re-export with the SQL files (outside 07:00–11:00 ET).
 

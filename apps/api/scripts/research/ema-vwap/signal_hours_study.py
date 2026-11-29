@@ -57,10 +57,13 @@ ap.add_argument('--wait', type=int, default=20, help='BACK: within N candles of 
 ap.add_argument('--tol', type=float, default=1.0, help='BACK: a low within this %% above the basis is the touch')
 ap.add_argument('--slip', type=float, default=1.0)
 ap.add_argument('--cut', default='2026-10-09')
+ap.add_argument('--rv', choices=['max', 'last'], default='max',
+                help="the stock's RVol 1m of a candle: the highest of its snapshots, or the last one (what the server holds when the alert arrives)")
 args = ap.parse_args()
 CUT = datetime.date.fromisoformat(args.cut)
 MAX_GAP = 3
 HAVE_VWAP = args.vwap != '-'
+RV1 = "max(rv1)" if args.rv == 'max' else "arg_max(rv1, ts) filter (where rv1 is not null)"
 
 con = duckdb.connect()
 con.execute(f"create table raw as select * from read_csv_auto('{args.rows}', header=true)")
@@ -79,7 +82,7 @@ with t as (
   from raw r left join vw v on v.ticker = r.ticker and v.ts = r.ts)
 select ticker, cast(et as date) as day, hour(et) * 60 + minute(et) as tmin,
        arg_min(price, ts) as o, max(price) as h, min(price) as l, arg_max(price, ts) as c,
-       arg_max(chg, ts) as chg, arg_max(volume, ts) as vol, max(rv1) as rv1, arg_max(flt, ts) as flt,
+       arg_max(chg, ts) as chg, arg_max(volume, ts) as vol, {RV1} as rv1, arg_max(flt, ts) as flt,
        arg_max(vwap, ts) filter (where vwap is not null and vwap > 0) as vw
 from t
 where hour(et) * 60 + minute(et) between 240 and 1199 and isodow(et) < 6

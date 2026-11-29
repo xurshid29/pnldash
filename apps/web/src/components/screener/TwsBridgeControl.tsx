@@ -100,8 +100,9 @@ function autoConfirmText(a: AutoStatus, s: BridgeStatus): string {
   const ranges = autoRanges(a);
   const when = ranges.map((w) => `${w.start}–${w.end} (${usd(w.amount_usd)} each, until ${w.max_trades} have filled)`).join(' and ');
   const waiting = typeof r.max_waiting === 'number' ? `at most ${r.max_waiting} waiting at a time; ` : '';
+  const only = conditionsText(r);
   return `The helper will place orders by itself on ${account}: every ${r.strong_only ? 'yellow ' : ''}POP in ${when}`
-    + `${floor != null ? `, priced ${floor} or more` : ''}; `
+    + `${floor != null ? `, priced ${floor} or more` : ''}${only.length > 0 ? `, with ${only.join(' and ')}` : ''}; `
     + `a waiting buy ${r.entry_stop_pct}% above the alert's price (cancelled after ${waitText(r.entry_valid_sec)} if the price does not get there), `
     + `${waiting}${exitsText(r)}. It runs while the helper runs, also with this page closed.`;
 }
@@ -143,6 +144,15 @@ function minPriceText(min: number | undefined): string | null {
   return typeof min === 'number' && min > 0 ? `$${min.toFixed(2)}` : null;
 }
 
+// The conditions a POP must meet beyond being yellow, in words; empty when none is set:
+// ["the pop 12%+ above its basis", "RVol 1m 12,000%+ for a list stock"].
+function conditionsText(r: AutoStatus['rule']): string[] {
+  const out: string[] = [];
+  if (typeof r.min_ran_pct === 'number' && r.min_ran_pct > 0) out.push(`the pop ${r.min_ran_pct}%+ above its basis`);
+  if (typeof r.min_rvol1 === 'number' && r.min_rvol1 > 0) out.push(`RVol 1m ${r.min_rvol1.toLocaleString('en-US')}%+ for a list stock`);
+  return out;
+}
+
 // The exits in words, from the rule: "take-profit +20% on half, the rest trails 20% under the
 // high · stop −10%, to the entry at +10%". A bridge from before the rule: "take-profit +20% · stop −10%".
 function exitsText(r: AutoStatus['rule']): string {
@@ -159,7 +169,8 @@ function autoRuleLine(a: AutoStatus): string {
   const r = a.rule;
   const floor = minPriceText(r.min_price);
   const waiting = typeof r.max_waiting === 'number' ? ` · ${r.max_waiting} waiting at most` : '';
-  return `buy if ≥ +${r.entry_stop_pct}% (${waitText(r.entry_valid_sec)})${waiting} · ${exitsText(r)}${floor != null ? ` · ${floor} and over` : ''}`;
+  const only = conditionsText(r).map((c) => ` · ${c}`).join('');
+  return `buy if ≥ +${r.entry_stop_pct}% (${waitText(r.entry_valid_sec)})${waiting} · ${exitsText(r)}${floor != null ? ` · ${floor} and over` : ''}${only}`;
 }
 
 // One line per range of the day: "14:00–15:00 · $400 × 5 = $2,000 · 2 of 5 filled, 3 waiting"

@@ -16,7 +16,9 @@ export interface FeedSetup {
   price: number | null;
   mode: 'notify' | 'quiet' | 'log';
   why: 'muted' | 'capped' | 'offlist' | 'weak' | null;
-  setup: Record<string, unknown>;   // the alert's `setup` object
+  // The alert's `setup` object, and (2026-11-29) what the dashboard knows of the stock at the
+  // alert: `rv1` / `rv5` (our RVol 1m / 5m, percent), `grade`, `chg`, `float_m`; null off the list.
+  setup: Record<string, unknown>;
 }
 
 export const FEED = {

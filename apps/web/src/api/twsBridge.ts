@@ -268,6 +268,10 @@ export interface AutoRule {
   min_price?: number;
   // The most buys waiting at once (missing on a bridge from before the ranges).
   max_waiting?: number;
+  // The two conditions of 2026-11-29 (0 or missing = not asked): the least a POP's run must be
+  // above its basis, in percent, and the least RVol 1m a stock of the Momentum list must show.
+  min_ran_pct?: number;
+  min_rvol1?: number;
   // The exit rule since 2026-11-28 (missing on a bridge from before it: the take-profit sells
   // everything and the stop stays where it was put): the part of the position the take-profit
   // sells (0.5 = half), the gain at which the stop goes to the entry (0 = never), and how far

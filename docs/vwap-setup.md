@@ -3584,7 +3584,12 @@ every setup `deliverTvSetup` handles, whatever its mode (announced, quiet or log
 
 `id` is the id the dashboard's alert carries (the bridge's one-order-per-alert rule goes by it, so
 a card and the automation mean the same alert), `setup` the alert's own `setup` object (`weak`,
-`vol_x`, `tv_rv1`, …), `mode` / `why` the gate's verdict. On connect it sends `hello`, then
+`vol_x`, `tv_rv1`, `ran_pct`, `on_screen`, …), `mode` / `why` the gate's verdict. Since 2026-11-29
+the feed's copy of `setup` also carries what the dashboard knows of the stock at that moment:
+`rv1` and `rv5` (our own RVol 1m / 5m in percent, the row's `rv1`; not the script's `tv_rv1`,
+which is on another scale), `grade`, `chg` and `float_m`, all null for a stock that is not on the
+Momentum list. The automation's RVol rule reads `rv1` (`auto.minRvol1` in the bridge; measured in
+`research/ema-vwap/signal_hours_study.py`). The dashboard's own alert is unchanged. On connect it sends `hello`, then
 replays the kept setups newer than `since` (none given: the last 2 minutes; at most the last 10,
 which is all that is kept, in memory), then the live ones, with a comment line every 15 s.
 A message the gate drops as a duplicate or a flood never reaches `deliverTvSetup` and so never
