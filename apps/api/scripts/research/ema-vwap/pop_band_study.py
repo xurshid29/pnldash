@@ -66,6 +66,8 @@ ap.add_argument('--cut', default='2026-10-09')
 ap.add_argument('--candles', default='', help="a folder for Yahoo's 1m candles (fetched once, one file per ticker-week): the rule on true candles")
 ap.add_argument('--candles-from', default='2026-11-02', help='the Monday the true candles start at (Yahoo keeps 1m candles for 30 days)')
 ap.add_argument('--list', default='', help='tickers whose yellow POPs are printed one by one')
+ap.add_argument('--grid', action='store_true', help='with --candles: every combination of the settings, on two periods that do not overlap')
+ap.add_argument('--grid-amount', type=float, default=400.0, help='dollars a trade for --grid')
 ap.add_argument('--news', default='', help='the news export (export-news.sql, .csv or .csv.gz): adds the tables on news before the POP')
 ap.add_argument('--trades', action='store_true', help='with --candles: every trade of the rule as set, with its times, to look up on a chart')
 ap.add_argument('--tz', default='Asia/Tashkent', help='the clock of --trades')
@@ -853,6 +855,79 @@ if args.candles:
               f"{sum(1 for x in spikes if x < 0)} of {len(spikes)} closed under it.")
     if args.list:
         listing(TRUE, "Yellow POPs of the named tickers on TRUE candles (New York time)")
+    if args.grid:
+        # "What are the most profitable settings, with $2000/$400? (btw, not 'all trails')" (the operator,
+        # 2026-11-29). Every combination of the settings on two periods that share no day: A, Yahoo's
+        # candles from --candles-from on; B, our candles before it. Dollars a day after IBKR's fixed
+        # commission on --grid-amount a trade. A combination that is the best of several hundred on a
+        # few dozen trades is mostly luck, so the settings are read two ways: each setting's average
+        # over every combination that has it (a setting that is better in both periods is worth
+        # something), and the combinations by the sum of their two ranks.
+        start = datetime.date.fromisoformat(args.candles_from)
+        A, B = TRUE, [p for p in POPS if p['day'] < start]
+        nA, nB = len(days), sum(1 for d in DAYS if d < start)
+        amount = args.grid_amount
+
+        def fee_usd(t):
+            shares = amount / t['E']
+            one = lambda value, sh: min(max(1.0, 0.005 * sh), 0.01 * value) if value > 0 else 0.0
+            return one(amount, shares) + sum(one(amount * f, shares * f) for f, _ in (t['legs'] or [(1.0, True)]))
+
+        CONDS = (("no conditions", lambda p: True), ("both conditions", both),
+                 ("both, float under 15M", lambda p: both(p) and (p['flt'] is None or p['flt'] < 15)))
+        rows_ = []
+        for cname, cond in CONDS:
+            for off in (5.0, 6.0, 7.0, 8.0):
+                for tp in (10.0, 15.0, 20.0):
+                    for portion in (0.5, 1 / 3, 0.25):
+                        for lock in sorted({10.0, tp}):
+                            for trail in (15.0, 20.0, 25.0):
+                                spec = (('stop', off), ('built', tp, lock, 10.0, portion, trail))
+                                cells = []
+                                for pool, nd in ((A, nA), (B, nB)):
+                                    trs = trades_of(pool, spec, want=cond)
+                                    usd = sum(amount * t['pct'] / 100 - fee_usd(t) for t in trs)
+                                    cells.append(dict(n=len(trs), win=100 * sum(t['pct'] > 0 for t in trs) / len(trs) if trs else 0.0,
+                                                      avg=statistics.fmean(t['pct'] for t in trs) if trs else 0.0, day=usd / nd))
+                                rows_.append(dict(cond=cname, off=off, tp=tp, portion=portion, lock=lock, trail=trail, A=cells[0], B=cells[1]))
+        for key in ('A', 'B'):
+            for rank, r in enumerate(sorted(rows_, key=lambda r: -r[key]['day'])):
+                r['rank' + key] = rank + 1
+        frac = lambda x: {0.5: 'half', 1 / 3: 'a third', 0.25: 'a quarter'}[x]
+        print(f"\n\n{'=' * 150}\nEVERY COMBINATION ({len(rows_)}): dollars a day after commission at ${amount:g} a trade. "
+              f"A = Yahoo's candles, {days[0]} → {days[-1]} ({nA} days); B = our candles, {DAYS[0]} → the day before ({nB} days). All day, one trade per ticker a day.")
+        print("\nG1) Each setting by itself: the average dollars a day over every combination that has it")
+        print(f"  {'':<34}{'A $/day':>9} {'B $/day':>9}")
+        for title, field, show in (("conditions", 'cond', str), ("the buy stop above the alert", 'off', lambda x: f"+{x:g}%"),
+                                   ("the take-profit", 'tp', lambda x: f"+{x:g}%"), ("sold at the take-profit", 'portion', frac),
+                                   ("the stop to the entry at", 'lock', lambda x: f"+{x:g}%"), ("the rest trails", 'trail', lambda x: f"{x:g}%")):
+            print(f"  {title}")
+            for value in dict.fromkeys(r[field] for r in rows_):
+                part = [r for r in rows_ if r[field] == value]
+                print(f"    {show(value):<32}{statistics.fmean(r['A']['day'] for r in part):>+8.2f}$ {statistics.fmean(r['B']['day'] for r in part):>+8.2f}$")
+
+        def grid_line(r):
+            return (f"  {r['cond']:<22} +{r['off']:g}%  +{r['tp']:>2g}%  {frac(r['portion']):<10} +{r['lock']:>2g}%  {r['trail']:>2g}% | "
+                    f"{r['A']['n']:>3} {r['A']['win']:>4.0f}% {r['A']['avg']:>+6.2f}% {r['A']['day']:>+7.2f}$ #{r['rankA']:<3} | "
+                    f"{r['B']['n']:>3} {r['B']['win']:>4.0f}% {r['B']['avg']:>+6.2f}% {r['B']['day']:>+7.2f}$ #{r['rankB']:<3}")
+
+        head = (f"  {'conditions':<22} {'buy':>4} {'TP':>5}  {'sold':<10} {'entry':>4} {'trail':>4} | {'A: n':>3} {'win':>5} {'avg':>7} {'$/day':>8} {'rank':<4} | "
+                f"{'B: n':>3} {'win':>5} {'avg':>7} {'$/day':>8} {'rank':<4}")
+        print("\nG2) The combinations that rank best in both periods (by the sum of the two ranks)")
+        print(head)
+        for r in sorted(rows_, key=lambda r: r['rankA'] + r['rankB'])[:15]:
+            print(grid_line(r))
+        print("\nG3) Around the operator's settings (both conditions, buy +7%, half at +10%, to the entry at +10%, trail 20%): the buy stop, the take-profit and the part sold")
+        print(head)
+        for r in sorted(rows_, key=lambda r: (r['off'], r['tp'], -r['portion'])):
+            if r['cond'] == 'both conditions' and r['off'] in (5.0, 7.0) and r['tp'] in (10.0, 20.0) and r['lock'] == 10.0 and r['trail'] == 20.0:
+                print(grid_line(r))
+        print("\nG4) The best five of each period alone (what picking by one period would have chosen, and where it stands in the other)")
+        print(head)
+        for key in ('rankA', 'rankB'):
+            for r in sorted(rows_, key=lambda r: r[key])[:5]:
+                print(grid_line(r))
+            print()
     if args.trades:
         # Every trade of the rule as set (buy stop +5%, half at +10%, stop −10% and to the entry at
         # +10%, the rest trailing 20%), one per ticker a day, to be looked up on a chart. Times on

@@ -1197,6 +1197,43 @@ the gain is in the half that had them), so the swings grow with it. The trail's 
 the best on Yahoo's candles (10%: +2.3%, 15%: +4.1%, 25%: +5.6%, 30%: +4.5%); on our candles the
 tighter the better, which is the coarse candle's flattery.
 
+**"What are the most profitable settings, with $2000/$400? (btw, not 'all trails')"**
+(`--grid`: 540 combinations of the conditions, the buy stop, the take-profit, the part sold
+there, the stop's move to the entry and the trail; dollars a day after IBKR's fixed commission at
+$400 a trade; two periods that share no day: A, Yahoo's candles 11-02 → 11-27, 19 days; B, our
+candles 08-14 → 10-30, 55 days). The best of 540 on a few dozen trades is mostly luck, so the
+settings are read by their averages over every combination that has them, and a combination only
+by standing well in both periods:
+
+| setting | its values, A $/day / B $/day |
+|---|---|
+| conditions | none 37 / 4 · both 43 / 7 · both and float under 15M 45 / 9 |
+| buy stop above the alert | +5% 46 / 11 · +6% 42 / 8 · +7% 44 / 4 · +8% 35 / 4 |
+| take-profit | +10% 40 / 7 · +15% 41 / 6 · +20% 43 / 7 |
+| sold at the take-profit | half 36 / 5 · a third 43 / 7 · a quarter 47 / 8 |
+| stop to the entry at | +10% 43 / 8 · +15% 40 / 5 · +20% 40 / 6 |
+| the rest trails | 15% 38 / 8 · 20% 47 / 7 · 25% 40 / 5 |
+
+With both conditions, the stop to the entry at +10% and a 20% trail:
+
+| buy stop, take-profit, sold | A: $/day, in profit | B: $/day, in profit |
+|---|---|---|
+| +7%, +10%, half (the operator's file) | $35, 61% | $4, 52% |
+| +7%, +10%, a quarter | $50, 61% | $6, 45% |
+| +5%, +10%, half | $42, 68% | $10, 59% |
+| +5%, +10%, a quarter | $58, 68% | $15, 59% |
+| +5%, +20%, a quarter | $62, 58% | $17, 44% |
+
+So, on the replica: the conditions on, the least sold at the take-profit (a quarter here; the
+operator ruled out selling nothing), the stop to the entry at +10%, a 20% trail, and the buy stop
+at +5%. Where the take-profit stands is again no money either way; +10% keeps more trades in
+profit. The buy stop is the one setting where this and the operator's own charts disagree: on
+the real alerts of 11-27 a +5% trigger was filled by the next candle's wick twice (MNDR, POM) and
++7–8% was the better day. Period B cannot see such fills at all (our candles miss them), so its
+lean to +5% is worth little; period A has it too, by less ($58 against $50). The paper run's
+fills will say. About one trade a day in either period (the replica sees one real POP in seven),
+so the dollars are a floor on the count and no forecast.
+
 **News at 18:00 the operator's time** ("too often news comes at 18:00"). So it does: of the
 articles on these stocks, 10% are published in the half hour from 08:00 New York, 9% from 08:30,
 8% from 09:00, 9.5% from 16:00. The rule as set on alerts of 08:00–09:30: 7 trades, 5 in profit

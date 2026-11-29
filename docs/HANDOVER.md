@@ -132,7 +132,14 @@ on the paper account through the TWS bridge. What matters now, newest first:
   the average in both samples, +7.7% against +6.2% and +3.0% against +2.3%, with the share in
   profit unchanged: `auto.takeProfitPortion`). Their remark that news comes at 18:00 their time
   holds (08:00 New York is the busiest half hour, 10% of articles). **Proposed: a third at +10%;
-  not set until they say.** Offered and not used: IBKR's own price history (their claude.ai connector)
+  not set until they say.** Then "what are the most profitable settings, with $2000/$400? (btw,
+  not 'all trails')": `pop_band_study.py --grid`, 540 combinations on two periods that share no
+  day. By each setting's average and by standing in both periods: both conditions on, a quarter
+  sold at the take-profit, the stop to the entry at +10%, trail 20%, the take-profit's level no
+  money either way, and the buy stop at +5% ($58 a day against $50 at +7% on Yahoo's candles at
+  $400 a trade; their file as it stands: $35). The +5% is where the replica and their own charts
+  of the one real day disagree (said so). **Told; nothing set until they choose** (their file:
+  $200 a buy, $1,000 a range, buy +7%, half at +10%). Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
