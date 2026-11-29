@@ -223,12 +223,22 @@ clock = lambda a, k: datetime.datetime.fromtimestamp(a['rows'][k][0], TZ).strfti
 print(f"\n4) Every trade of every yellow alert, all day, times in {args.tz} (the candle's minute). range = inside the automation's ranges; "
       f"cond = passes its conditions; a stop's result has {args.slip:g}% of slippage in it.")
 print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'pop %':>6} {'list':>5} {'range':>6} {'cond':>5} | {'bought':>6} {'at':>8} | {'half +10%':>9} | {'out':>6} {'at':>8} {'how':<26} | {'result':>7}")
-for t in sorted(trades(POOL), key=lambda t: t['a']['rows'][t['a']['i']][0]):
-    a = t['a']
-    day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
-    print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {a['ran']:>5.1f}% {'on' if a['on_list'] else 'off':>5} "
-          f"{'yes' if in_range(a) else 'no':>6} {'yes' if conditions(a) else 'no':>5} | {clock(a, t['j']):>6} {t['E']:>8.4g} | "
-          f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>9} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<26} | {t['pct']:>+6.1f}%")
+def show(trs):
+    for t in sorted(trs, key=lambda t: t['a']['rows'][t['a']['i']][0]):
+        a = t['a']
+        day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+        print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {a['ran']:>5.1f}% {'on' if a['on_list'] else 'off':>5} "
+              f"{'yes' if in_range(a) else 'no':>6} {'yes' if conditions(a) else 'no':>5} | {clock(a, t['j']):>6} {t['E']:>8.4g} | "
+              f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>9} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<26} | {t['pct']:>+6.1f}%")
+
+
+show(trades(POOL))
+print("\n4b) …and the trades inside the automation's ranges only (the first yellow alert of a ticker inside a range that fills)")
+show(trades(POOL, want=in_range))
+# The yellow alerts inside the ranges that gave no trade: the buy stop was not reached, or the ticker had traded.
+quiet = [a for a in POOL if in_range(a) and enter_stop(a, args.off) is None]
+print(f"   yellow alerts inside the ranges whose buy stop was not reached: {len(quiet)}: "
+      + ', '.join(f"{a['ticker']} {datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ):%H:%M}" for a in quiet))
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
