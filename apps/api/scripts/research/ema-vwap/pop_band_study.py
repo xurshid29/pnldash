@@ -349,8 +349,8 @@ def trade(p, entry, exit_):
     elif isinstance(exit_, tuple) and exit_[0] == 'plain':      # ('plain', take-profit %): all the shares at one target
         pct, how, held = exit_plain(p, j, E, same, tp=exit_[1])
         sells, market_out = 1, 0
-    elif isinstance(exit_, tuple):                               # ('built', the half's take-profit %, the stop to the entry at %)
-        pct, how, held, sells = exit_built(p, j, E, same, half=exit_[1], lock=exit_[2])
+    elif isinstance(exit_, tuple):                               # ('built', the half's take-profit %, the stop to the entry at %[, the stop %])
+        pct, how, held, sells = exit_built(p, j, E, same, half=exit_[1], lock=exit_[2], sl=exit_[3] if len(exit_) > 3 else 10.0)
         market_out = 0
     else:
         pct, how, held, sells = exit_built(p, j, E, same)
@@ -458,6 +458,39 @@ def report(pops, n_days, cut, full=True):
         print(f"  {label:<52}{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
               f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
               f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+7.2f}% {statistics.median(t['held'] for t in trs):>4.0f} | {g(a):>16} {g(b):>16}")
+    # ---- 10: "what if we do stop 5%, not 10%?" (the operator, after setting the half's take-profit
+    # to +10%). The waiting buy fills 5% above the alert, so a stop 5% under the fill stands at the
+    # alert's own price: the stock has only to come back to where the POP fired. On the candle
+    # that fills the buy the order of its high and low is not known; only its close is asked
+    # there, which flatters a tight stop a little.
+    print("\n10) The stop behind the waiting buy: the exit as set on 2026-11-29 (half at +10%, the stop to the entry at +10%, the rest trailing 20%)")
+    print(f"  {'':<52}{'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'no best3':>9} {'costs':>8} {'stopped':>8} {'min':>4} | {'first half':>16} {'second half':>16}")
+    STOPS = [(f"stop −{x:g}%{' (now)' if x == 10 else ''}", ('stop', ('built', 10.0, 10.0, float(x)))) for x in (3, 5, 7.5, 10, 15)]
+    STOPS += [(f"stop −{x:g}%, half at +20% (before today)", ('stop', ('built', 20.0, 10.0, float(x)))) for x in (5, 10)]
+    for label, spec in STOPS:
+        trs = trades_of(pops, spec)
+        if not trs:
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        fee = statistics.fmean(t['pct'] - t['net'] for t in trs)
+        g = lambda part: f"{statistics.fmean(t['pct'] for t in part):>+7.2f}% ({len(part):>3})" if part else f"{'—':>14}"
+        a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
+        print(f"  {label:<52}{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+              f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
+              f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+7.2f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>7.0f}% "
+              f"{statistics.median(t['held'] for t in trs):>4.0f} | {g(a):>16} {g(b):>16}")
+    # Of the trades the 10% stop lets live, how many a 5% stop would have cut, and what they went on to make.
+    wide, tight = trades_of(pops, ('stop', ('built', 10.0, 10.0, 10.0))), trades_of(pops, ('stop', ('built', 10.0, 10.0, 5.0)))
+    by_key = {(t['ticker'], t['day'], t['t']): t for t in tight}
+    cut_short = [(w, by_key[(w['ticker'], w['day'], w['t'])]) for w in wide
+                 if (w['ticker'], w['day'], w['t']) in by_key and by_key[(w['ticker'], w['day'], w['t'])]['how'] == 'stop' and w['how'] != 'stop']
+    saved = [(w, by_key[(w['ticker'], w['day'], w['t'])]) for w in wide
+             if (w['ticker'], w['day'], w['t']) in by_key and by_key[(w['ticker'], w['day'], w['t'])]['how'] == 'stop' and w['how'] == 'stop']
+    if cut_short or saved:
+        print(f"   The 5% stop against the 10% one, trade by trade: {len(saved)} trades are stopped by both (the 5% stop loses about 5 points less on each); "
+              f"{len(cut_short)} are stopped by the 5% stop only"
+              + (f", and with the 10% stop those went on to {statistics.fmean(w['pct'] for w, _ in cut_short):+.1f}% on average "
+                 f"({sum(1 for w, _ in cut_short if w['pct'] > 0)} of them ended in profit)." if cut_short else "."))
     if not full:
         return
     # ---- 7: by hour

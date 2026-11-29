@@ -987,6 +987,29 @@ Where the half is sold moves the share of trades that end in profit a great deal
 lower target is what loses it. Half at +10% keeps the dependence on a few trades and on one half
 of the days that the exit as built has; the band exit is the one that does not.
 
+The operator took it: `auto.takeProfitPct` is 10 in their file since 2026-11-29.
+
+**The stop** (table 10; the operator, next: "what if we do stop 5%, not 10%?"). The exit as set
+that day (half at +10%, the stop to the entry at +10%, the rest trailing 20%), true candles /
+our candles:
+
+| stop | end above the entry | avg | median | stopped out |
+|---|---|---|---|---|
+| −3% | 36% / 33% | +3.2% / +2.0% | −4.0% / −4.0% | 64% / 67% |
+| −5% | 38% / 38% | +3.6% / +2.5% | −5.9% / −5.9% | 62% / 61% |
+| −7.5% | 43% / 48% | +3.6% / +2.8% | −8.4% / −2.9% | 55% / 49% |
+| −10% (set) | 51% / 53% | +3.5% / +2.8% | +2.5% / +3.2% | 43% / 43% |
+| −15% | 55% / 60% | +3.8% / +2.3% | +4.5% / +4.3% | 32% / 36% |
+
+The average is the same from −5% to −10% in both samples; what changes is how the trades end. A
+stop 5% under a fill that is 5% above the alert stands at the alert's own price, so the stock
+has only to come back to where the POP fired: six trades in ten are stopped out. Trade by trade
+against the 10% stop: the trades both stop lose about five points less each (23 of 53 / 65 of
+150), and the trades only the 5% stop takes out (10 / 26) went on, with the 10% stop, to +5.5% /
++7.3% on average, 7 of 10 and 23 of 26 of them ending in profit. The two cancel. On the candle
+that fills the buy only its close is asked (the order of its high and low is not known), which
+flatters a tight stop a little. Left at 10%.
+
 **Limits.** Nineteen days, 53 to 58 trades, three of them carrying the averages; one source of
 candles; POPs our bars found (a name must be 23 candles on the Momentum screen first). Nothing
 built from it. What it asks for is more days of true candles: the study can be run again as they

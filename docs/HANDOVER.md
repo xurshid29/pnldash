@@ -24,8 +24,8 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`auto.windows` in the bridge's `config.json`; one by default, 04:00–05:00 New York, $400 a
   buy, a $2,000 budget = 5 trades; **the operator's since 11-29: two ranges, 04:00–05:00 and
   09:30–11:00, $200 a buy and $2,000 each, with the pop 12% or more above its basis and, for a
-  stock on the Momentum list, RVol 1m 12,000% or more**) gets the stop entry 5% above the alert,
-  take-profit +20%, stop −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
+  stock on the Momentum list, RVol 1m 12,000% or more, and the take-profit at +10%**) gets the
+  stop entry 5% above the alert, take-profit +20% (theirs: +10%), stop −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
   range's budget; at most 5 buys wait at once (`auto.maxWaiting`), whatever has filled; when a
   range has its trades, its buys still waiting are cancelled** (a range can end up to 4 trades
   over, when waiting buys fill before the cancel lands; they were told). One trade per ticker a
@@ -103,8 +103,12 @@ on the paper account through the TWS bridge. What matters now, newest first:
   candles accumulate. Their follow-up, "if we keep waiting buy +5% + current exit and lower TP
   percentage? 10% maybe, or 15%" (table 9): selling the half at +10% in place of +20% takes the
   trades that end in profit from 34% to 51% (true candles; 36% to 53% on ours) for about 0.7 of
-  a point less a trade; selling everything at a lower target loses the result. It is one number
-  in their file (`auto.takeProfitPct`); **not changed, offered**.
+  a point less a trade; selling everything at a lower target loses the result. **Set at their
+  word ("ok, lets do it"): `auto.takeProfitPct` is 10 in their `config.json` since 11-29** (the
+  code's default stays 20; the stop still goes to the entry at +10% and the rest trails 20%).
+  Then "what if we do stop 5%, not 10%?" (table 10): the same money on average (+3.6% against
+  +3.5% on true candles), 38% of trades ending in profit in place of 51%, six in ten stopped
+  out; a 5% stop under a +5% entry stands at the alert's own price. Told; the stop stays 10%.
 - **What the measurements say about buying a POP** (`research/ema-vwap/pop_entry_study.py`,
   README; 76 days): bought at the alert it loses; a buy stop 3–5% above the alert is about
   break-even before costs and a loss after a 1%-a-side commission; **the stock's RVol sorts the
