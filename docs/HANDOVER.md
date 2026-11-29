@@ -23,7 +23,7 @@ on the paper account through the TWS bridge. What matters now, newest first:
   bridge's `state.json`). Every yellow POP whose alert falls in one of the day's ranges
   (`auto.windows` in the bridge's `config.json`; one by default, 04:00–05:00 New York, $400 a
   buy, a $2,000 budget = 5 trades; **the operator's since 11-29: two ranges, 04:00–05:00 and
-  09:30–11:00, $200 a buy and $2,000 each, with the pop 12% or more above its basis and, for a
+  09:30–11:00, $200 a buy and $1,000 each (5 trades), with the pop 12% or more above its basis and, for a
   stock on the Momentum list, RVol 1m 12,000% or more, the take-profit at +10% and the waiting
   buy 7% above the alert**) gets the stop entry 5% above the alert (theirs: 7%), take-profit +20%
   (theirs: +10%), stop −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
@@ -118,7 +118,12 @@ on the paper account through the TWS bridge. What matters now, newest first:
   quarter of the profit in both replica samples), with the entry a toss-up. **Their choice
   ("ok, set the entry to 7% and keep the exit"): `auto.entryStopPct` 7 in their `config.json`
   since 11-29; the exit unchanged (half at +10%, stop −10% and to the entry at +10%, the rest
-  trailing 20%). Their clicks' "Buy if ≥" stays +5% (`order.entryStopPct`).** Offered and not used: IBKR's own price history (their claude.ai connector)
+  trailing 20%). Their clicks' "Buy if ≥" stays +5% (`order.entryStopPct`).** Last that day
+  they asked about after-hours ranges (02:00–03:00 and 04:00–04:30 their time) with a close of
+  open positions around 04:50; told what there is (13 replica trades in 76 days after hours,
+  about zero; thin; the timed close would be a build and needs TWS running), they decided "we
+  don't need to enable AH and times close" and **set both ranges to $1,000 / $200 (5 trades
+  each)**. Not built, not wanted for now: after-hours ranges, a close on the clock. Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
