@@ -22,12 +22,17 @@ on the paper account through the TWS bridge. What matters now, newest first:
   time (the helper's log: started with the limit at 9.6, mode Watch only, TWS not running then).
   v52 is pasted (their word, 11-30); the alert does not need recreating for the filter to work
   (the message is v51's), only to keep one version everywhere.
-- **Decided 11-30 (their words: "ok, we don't need BK for now … regarding the band limit … we
-  need to enable it"):** the touch BK is not built, and **the band limit stays on at 9.6**,
-  against the advice to set it to 0 for the paper run. Their file has 9.6 and the running helper
-  loaded it (started 11-29 18:34 UTC, mode Watch only, TWS not running then). So the wide-band
-  POPs are not traded: grade them from the candles (`pop_live_study.py` table 2b) at each rerun
-  and tell them plainly what it shows.
+- **Decided 11-30:** "ok, we don't need BK for now" (the touch BK is not built), and after one
+  turn where they wanted the band limit kept on: **"let's disable it and run the helper in
+  watch only mode, and collect the data, after that we can enable it". Their file now has
+  `maxBandWidthPct` 0** (checked with the loader; the script's `ppBandMax` stays 9.6, so orange
+  on the chart now only means "wide band", not "skipped"). The helper is on Watch only (their
+  panel; I do not switch it) and needs a restart to read the file; Watch only plans from the
+  alert's price and needs no TWS, only the alert feed ("Alerts: connected" in the panel). **Owed
+  after a week or two of alerts: read the `auto_decision` lines (`bb_w` on each, `would_place` /
+  skipped) with `pop_live_study.py` table 2b, tell them how the wide-band POPs did against the
+  rest, and only then propose the limit again.** Watch only places nothing, so the grading is
+  from the candles, not from fills.
 - **The BK at the touch of the line: measured 11-30, not built (see the bullet above).**
   They kept the $0.50 floor, then asked for the BKs after a yellow POP under the same settings,
   and "can we make it work as a pullback, so fire bk when price touches the line, not when candle
