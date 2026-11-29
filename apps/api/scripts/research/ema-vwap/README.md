@@ -767,3 +767,75 @@ without the best five.
 
 **Built from it:** the floor (`auto.minPrice`, 0.5 by default) and the exit (`auto.takeProfitPortion`
 0.5, `auto.stopToEntryAtPct` 10, `auto.trailPct` 20), in the bridge.
+
+## pop_grade_study.py: which stocks? The Momentum grade, and the hour (2026-11-29)
+
+The operator: "I think we need to improve our backtesting/measurement, with choosing the suitable
+stocks (maybe A and A+ stocks), not every momentum ones". Every POP study above took every name on
+the Momentum screen. This one gives each yellow POP the grade its stock showed on the dashboard
+at the alert (`screener_results.grade`, stored since 2026-10-01, exported by `export-grades.sql`
+and joined to the rows by ticker and time) and asks whether the better grades are the better
+trades.
+
+    python pop_grade_study.py rows.csv.gz grades.csv.gz
+    python pop_grade_study.py rows.csv.gz - --cut 2026-10-09      # the hour table over every day, no grades
+
+42 days (10-01 → 11-27), 317 yellow POPs priced $0.50 and over, 74 trades of the automation's
+kind (buy stop +5%, one trade per ticker a day). "TP first" is the plain bracket, +20% / −10%;
+"as built" is the operator's exit of 11-28.
+
+**A yellow POP is an A stock already.** Of all graded Momentum rows 11% are A+, A or A−. Of the
+yellow POPs 77% are, and 94% are B+ or better: the pop itself lifts the grade (acceleration and a
+volume burst are two of its nine parts; on 65% of the POPs the grade was higher at the alert than
+three candles before). So the grade leaves little to cut away: B and lower is 19 POPs, 4 trades.
+
+**The letter at the alert does not sort them.**
+
+| buys only | trades | TP first | plain avg | as built avg | median | as built without its best 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| every yellow POP | 74 | 35% | +0.10% | +4.77% | −2.7% | +1.36% |
+| A+ | 16 | 50% | +4.44% | +8.74% | +4.0% | −0.58% |
+| A | 23 | 26% | −2.71% | +3.98% | −10.9% | −5.71% |
+| A− | 18 | 39% | +1.44% | +0.21% | −2.5% | −4.31% |
+| B+ | 17 | 29% | −1.40% | +6.70% | −3.2% | −4.29% |
+| A+ and A | 39 | 36% | +0.22% | +5.93% | −2.3% | +0.19% |
+| A+, A and A− | 56 | 38% | +0.84% | +4.42% | −2.1% | +0.44% |
+
+"A and A+" keeps half the trades and reads like all of them. A+ alone reads better, in both
+halves of the days (38% / 62% take-profits first on 8 trades each), but it is 16 trades, and 12 of
+them are between 07:00 and 11:00 New York: the time of day is one of the grade's parts. Inside
+those hours the letters do not sort (A+ 58%, A 30%, A− 50%, B+ and lower 50%, on 12 / 10 / 8 / 8
+trades), and outside them A+ is 1 of 4. The grade three candles before the pop has no order at
+all (A 47%, A− 20%, B+ 53%, B 31%).
+
+**The hour of the alert sorts them more than the grade does.** Over every day of the export (76
+days, 150 trades at $0.50 and over; first half before 10-09 / second half from it):
+
+| alert at (New York) | trades | TP first | plain avg | as built avg | TP first by half | plain avg by half |
+|---|---:|---:|---:|---:|---|---|
+| 04:00–05:00 | 2 | 2 of 2 | | | | |
+| 05:00–07:00 | 6 | 0% | −11.74% | −8.36% | 0 of 2 / 0 of 4 | |
+| 07:00–09:30 | 33 | 36% | +0.14% | +4.92% | 29% / 50% | −2.67% / +5.05% |
+| **09:30–11:00** | 51 | **49%** | **+3.96%** | +6.25% | **48% / 50%** | **+3.68% / +4.46%** |
+| 11:00–16:00 | 39 | 33% | +0.34% | +2.62% | 33% / 33% | +1.23% / −0.42% |
+| 16:00–20:00 | 19 | 26% | −1.32% | −3.18% | 31% / 17% | −0.01% / −4.16% |
+
+The first hour and a half of the regular session is the one stretch that reads the same in both
+halves, and well above the 37–40% of take-profits the bracket needs after costs. 07:00–09:30 is
+good in the later half and bad in the earlier one. The hours were not tuned: they are the
+buckets of `pop_exit_study.py` table 8 with the pre-market split at 07:00, and the grade's own
+fit (August, another label) gave 09:30–11:00 its most points for the time of day.
+
+**Limits.** 74 trades with a grade, 150 in all; the hours are cut from the same data they are
+read on; names already on the Momentum screen only. A stock that is not on the screen has no
+grade, and on the first live morning 10 of 12 strong POPs were such stocks, so the grade cannot
+be the automation's condition for the POPs of its own hour (04:00–05:00, 2 trades in these
+bars). Commission in "net" is on $200 a trade since the operator's change of 11-29: it averages
+1.25% of the trade on these 74, where $400 a trade (`--amount 400`) is 0.82%, because each order
+costs at least $1 and the half exit makes three of them.
+
+By the grade's score in four equal groups (18 to 20 trades each, lowest first) take-profits come
+first on 17% / 39% / 33% / 50%: the lowest quarter is the worst, the rest is not in order.
+
+**Not built.** Nothing in the automation reads the grade. If a second range is added, the data
+points at 09:30–11:00 New York rather than at the pre-market; the operator's to decide.

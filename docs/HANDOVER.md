@@ -48,6 +48,18 @@ on the paper account through the TWS bridge. What matters now, newest first:
   **Agreed
   plan: one morning on Watch only, then On, on paper for two to three weeks.** The README's
   points 22–30 are what to look for on those mornings. Memory `pop_automation_plan.md`.
+- **Which stocks (11-29, `research/ema-vwap/pop_grade_study.py`, README):** the operator asked
+  for the measurements to take "the suitable stocks (maybe A and A+ stocks), not every momentum
+  ones". Measured on the 42 days the grade is stored for: a yellow POP is an A stock already (77%
+  A-tier at the alert, 94% B+ or better: the pop lifts the grade), "A and A+ only" reads like all
+  of them (36% against 35% take-profits first), A+ alone better (50%, 16 trades) but 12 of those
+  are in 07:00–11:00 New York and inside those hours the letters do not sort. **The hour sorts
+  more than the grade: alerts at 09:30–11:00 New York took profit first on 49% of 51 trades, the
+  same in both halves of 76 days (+4% a trade on the plain bracket); the pre-market is mixed and
+  the rest of the day about zero or under.** Nothing built from it; told to the operator, with
+  09:30–11:00 (19:30–21:00 their time in winter) as the range the data points at if they add one.
+  Their automation's buy is $200 since 11-29 (10 trades in the range; commission then 1.25% of a
+  trade against 0.82% at $400).
 - **What the measurements say about buying a POP** (`research/ema-vwap/pop_entry_study.py`,
   README; 76 days): bought at the alert it loses; a buy stop 3–5% above the alert is about
   break-even before costs and a loss after a 1%-a-side commission; **the stock's RVol sorts the
@@ -393,6 +405,24 @@ Yahoo + SEC + halts).
 ## Session log (newest first)
 
 These are the detailed notes behind START HERE, kept verbatim.
+
+**2026-11-29 (Sun) — $200 A BUY, AND THE POPS BY THE STOCK'S GRADE AND BY THE HOUR.**
+- "OK, set amountUsd to 200 in my config": the automation's one range in their `config.json` is $200 a buy, $2,000 = 10
+  trades (checked with the bridge's own loader; their clicks stay $400, `order.amountUsd`). They restart the helper.
+- "I think we need to improve our backtesting/measurement, with choosing the suitable stocks (maybe A and A+ stocks), not
+  every momentum ones". Measured, nothing built: `research/ema-vwap/export-grades.sql` (the stored grade of every Momentum
+  row since 10-01, 8.4M rows, joined to the rows export by ticker and time) and `pop_grade_study.py` (README section).
+  42 days, 317 yellow POPs at $0.50 and over, 74 trades of the automation's kind. 77% of yellow POPs are A-tier at the
+  alert and 94% B+ or better (11% and 23% of all graded rows): the pop itself lifts the grade, so there is little to cut
+  away. Take-profits first (+20% / −10%): all 35%, A+ 50% (16 trades), A 26%, A− 39%, B+ 29%, "A+ and A" 36%. A+'s edge
+  is in both halves but 12 of its 16 trades are in 07:00–11:00 New York, and inside those hours the letters do not sort;
+  the grade three candles before the pop has no order. **By the hour over all 76 days (150 trades): 09:30–11:00 New York
+  49% take-profits first on 51 trades, 48% / 50% by half, plain bracket +3.7% / +4.5% a trade; 07:00–09:30 29% / 50%
+  (unstable); 11:00–16:00 33%; after hours 26%; 05:00–07:00 0 of 6; 04:00–05:00 has 2 trades.** Hours not tuned (the exit
+  study's buckets with the pre-market split at 07:00), still cut and read on the same data. Told to the operator with the
+  limit that a stock off the Momentum screen has no grade, which is most POPs of their 04:00–05:00 hour.
+- The rows export (08-14 → 11-27, with the RVol columns) and the grades are in this session's scratchpad (`pb/rows/`),
+  which a reboot clears: re-export with the two SQL files (outside 07:00–11:00 ET).
 
 **2026-11-28 (Sat), later — THE POP AUTOMATION BUILT (`a4af920` bridge, `e691e83` server + dashboard).**
 - **Last that evening: ranges of the day, and counting by fills.** The operator asked "do we stop entering when we create 5
