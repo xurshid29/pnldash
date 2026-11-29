@@ -899,6 +899,48 @@ if args.candles:
                 key = (t['day'], t['t'] < 300)
                 busiest[key] = busiest.get(key, 0) + 1
         print(f"  (the most trades one range had in a day, with both conditions: {max(busiest.values()) if busiest else 0}; the budget is 5)")
+
+        # The hours. "yes, profit is the aim, lets measure that range too" (07:00–16:00 New York, 17:00–02:00
+        # the operator's). The same settings and conditions under other hours; a range buys at most five
+        # trades a day (the first five alerts of the day that fill), as its budget has it.
+        HOURS_SETS = (("04:00–05:00 and 09:30–11:00 (as set)", ((240, 300), (570, 660))),
+                      ("09:30–11:00 alone", ((570, 660),)),
+                      ("07:00–11:00", ((420, 660),)),
+                      ("07:00–16:00 (the one asked about)", ((420, 960),)),
+                      ("07:00–09:30 and 09:30–16:00, two budgets", ((420, 570), (570, 960))),
+                      ("09:30–16:00", ((570, 960),)),
+                      ("04:00–16:00", ((240, 960),)),
+                      ("07:00–20:00", ((420, 1200),)),
+                      ("04:00–20:00 (all day)", ((240, 1200),)))
+        print(f"\nThe same settings and both conditions, by the hours it trades in (at most 5 trades a range a day)")
+        print(f"  {'':<44} | {'A: n':>4} {'win':>5} {'avg':>8} {'$ a day':>8} {'30 days':>9} {'no best1':>9} {'cut':>4} | {'B: n':>4} {'win':>5} {'avg':>8} {'$ a day':>8} {'30 days':>9} {'no best1':>9} {'cut':>4} | {'B by half: 30 days':>22}")
+        for name, ranges in HOURS_SETS:
+            inside = lambda p, ranges=ranges: any(lo <= p['t'] < hi for lo, hi in ranges)
+            cells, halves_b = [], ''
+            for key, pool, nd in (('A', A, nA), ('B', B, nB)):
+                trs = trades_of(pool, SPEC, want=lambda p: inside(p) and both(p))
+                kept, cut_n, seen = [], 0, {}
+                for t in sorted(trs, key=lambda t: (t['day'], t['t'])):
+                    r_ix = next(i for i, (lo, hi) in enumerate(ranges) if lo <= t['t'] < hi)
+                    k = (t['day'], r_ix)
+                    seen[k] = seen.get(k, 0) + 1
+                    if seen[k] <= 5:
+                        kept.append(t)
+                    else:
+                        cut_n += 1
+                usd = sorted((amount * t['pct'] / 100 - fee(t) for t in kept), reverse=True)
+                if not kept:
+                    cells.append(f"{0:>4}{'':<51}")
+                    continue
+                cells.append(f"{len(kept):>4} {100 * sum(t['pct'] > 0 for t in kept) / len(kept):>4.0f}% {statistics.fmean(t['pct'] for t in kept):>+7.2f}% "
+                             f"{sum(usd) / nd:>+7.2f}$ {30 * sum(usd) / nd:>+8.0f}$ {30 * sum(usd[1:]) / nd:>+8.0f}$ {cut_n:>4}")
+                if key == 'B':
+                    b_days = sorted(d for d in DAYS if d < start)
+                    mid_b = b_days[len(b_days) // 2]
+                    h1 = sum(amount * t['pct'] / 100 - fee(t) for t in kept if t['day'] < mid_b)
+                    h2 = sum(amount * t['pct'] / 100 - fee(t) for t in kept if t['day'] >= mid_b)
+                    halves_b = f"{30 * h1 / (len(b_days) // 2):>+8.0f}$ / {30 * h2 / (len(b_days) - len(b_days) // 2):>+8.0f}$"
+            print(f"  {name:<44} | {cells[0]} | {cells[1]} | {halves_b:>22}")
     if args.grid:
         # "What are the most profitable settings, with $2000/$400? (btw, not 'all trails')" (the operator,
         # 2026-11-29). Every combination of the settings on two periods that share no day: A, Yahoo's

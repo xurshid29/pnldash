@@ -142,7 +142,15 @@ on the paper account through the TWS bridge. What matters now, newest first:
   buy with a $2,000 budget (5 trades each), `auto.takeProfitPortion` 0.25, the buy stop left at
   +7%.** A test at a quarter was added to the bridge (`exit-rule.test.ts`: the take-profit for
   37 of 150, the stop fitted to the 113 left in all three of TWS's outcomes, then trailing): it
-  passed as written, the rule has nothing in it that is only for a half. 573 bridge tests. Offered and not used: IBKR's own price history (their claude.ai connector)
+  passed as written, the rule has nothing in it that is only for a half. 573 bridge tests.
+  Asked for 30 days of profit with those settings and with a float condition (`--plan`): in
+  their two ranges the replica has a trade every three days, +$340 / +$20 over 30 days in the
+  two periods, and a float under 15M changes nothing to speak of; **the hours are the limit**.
+  Measured at their word ("profit is the aim"): 07:00–16:00 New York (17:00–02:00 theirs) has
+  twice the trades and +$1,580 / +$160, the two periods disagreeing on which part of the day
+  earns it, B's later half losing under any hours; the real day: 5 trades, all in profit.
+  **Proposed: 07:00–09:30 and 09:30–16:00 as two ranges beside 04:00–05:00; not set until they
+  say.** Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second

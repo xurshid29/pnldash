@@ -37,6 +37,8 @@ ap.add_argument('--rows', default='', help='the rows export: compares the replic
 ap.add_argument('--off', type=float, default=5.0)
 ap.add_argument('--half', type=float, default=10.0, help="the take-profit that sells half, %% above the entry")
 ap.add_argument('--lock', type=float, default=10.0, help='the stop goes to the entry once the trade has gained this %%')
+ap.add_argument('--portion', type=float, default=0.5, help='the part of the shares the take-profit sells')
+ap.add_argument('--ranges', default='04:00-05:00,09:30-11:00', help='the hours it trades in, New York, "HH:MM-HH:MM,…"')
 ap.add_argument('--valid', type=int, default=5)
 ap.add_argument('--gap', type=float, default=1.0)
 ap.add_argument('--slip', type=float, default=1.0)
@@ -46,7 +48,8 @@ ap.add_argument('--tz', default='Asia/Tashkent')
 args = ap.parse_args()
 ET = zoneinfo.ZoneInfo('America/New_York')
 TZ = zoneinfo.ZoneInfo(args.tz)
-RANGES = ((240, 300), (570, 660))       # New York minutes of the day: 04:00–05:00, 09:30–11:00
+hm = lambda s: int(s[:2]) * 60 + int(s[3:5])
+RANGES = tuple((hm(a), hm(b)) for a, b in (part.split('-') for part in args.ranges.split(',')))    # New York minutes of the day
 RAN_MIN, RV_MIN = 12.0, 12000.0
 os.makedirs(args.candles, exist_ok=True)
 
@@ -154,7 +157,7 @@ def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0):
     def moved(h, k):
         nonlocal hi, size, banked, half_k, stop
         if size == 1.0 and h >= E * (1 + half / 100):
-            banked, size, half_k = 0.5 * half, 0.5, k
+            banked, size, half_k = args.portion * half, 1.0 - args.portion, k
         hi = max(hi, h)
         gained = (hi / E - 1) * 100
         if gained >= lock:

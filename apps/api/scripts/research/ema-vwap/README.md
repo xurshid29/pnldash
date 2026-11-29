@@ -1252,6 +1252,28 @@ of the 40 of period B, about one trade every three days on stocks of the list (t
 have more, off the list), and one trade decides whether the month is up or flat. The budget of
 five trades a range was never reached (three at most).
 
+**The hours** (`--plan`, second table; the operator: "yes, profit is the aim, lets measure that
+range too", 07:00–16:00 New York). The same settings and conditions, at most five trades a range
+a day, 30 trading days, period A / period B:
+
+| it trades in (New York) | trades | 30 days | without the best trade | B's two halves, as 30 days |
+|---|---|---|---|---|
+| 04:00–05:00 and 09:30–11:00 (as set) | 7 / 20 | +$340 / +$20 | +$20 / −$160 | +$320 / −$275 |
+| 07:00–11:00 | 12 / 22 | +$1,570 / −$60 | +$510 / −$240 | +$200 / −$325 |
+| 07:00–16:00 | 16 / 35 | +$1,580 / +$160 | +$520 / −$210 | +$920 / −$600 |
+| 09:30–16:00 | 12 / 32 | +$360 / +$235 | +$40 / −$130 | +$1,020 / −$555 |
+| 04:00–20:00 | 18 / 40 | +$1,510 / +$185 | +$450 / −$180 | +$970 / −$600 |
+
+07:00–16:00 has about twice the trades of the two ranges and more dollars in both periods. The
+periods do not agree on where the extra comes from (A: the pre-market from 07:00, one trade of
++119% and four more; B: the middle of the day, the pre-market losing a little), and the later
+half of B loses under every choice of hours. So wider hours are more chances at a runner, which
+is where the money is, and not a steadier result. On the real alerts of 11-27 (`pop_live_study.py
+--ranges 07:00-16:00 --portion 0.25 --off 7`): 21 alerts passing the conditions, 5 trades, all
+five in profit, +3.5% a trade, against 3 trades and +1.8% in the two ranges. One day. The budget
+of five was never reached on the replica; the real alerts are several times as many, so one long
+range may reach it.
+
 **News at 18:00 the operator's time** ("too often news comes at 18:00"). So it does: of the
 articles on these stocks, 10% are published in the half hour from 08:00 New York, 9% from 08:30,
 8% from 09:00, 9.5% from 16:00. The rule as set on alerts of 08:00–09:30: 7 trades, 5 in profit
