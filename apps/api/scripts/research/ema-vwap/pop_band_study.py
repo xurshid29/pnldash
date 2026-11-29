@@ -1,0 +1,530 @@
+"""A yellow POP bought on the next green candle and held while it stays over the Bollinger upper band (2026-11-29)
+
+The operator, with five 1m charts (DCX, MNDR, WETO, RETO, UFG) that carry the upper line of a
+Bollinger Band (20, SMA, close, 2): "what if we add a condition with BollingerBands' upper row
+to our yellow POPs?
+ 1 - after the yellow pop candle, we watch maximum 2 candles;
+ 2 - for the enter: after the POP candle, if the first candle closes green, we enter there, or if
+     it closes red, we watch the next one and if it closes green and above the bb upper row, we
+     enter, otherwise just ignore the trade;
+ 3 - for the exit: if the red candle closes under bb upper row, or -10% from bb upper row (if red
+     not closed yet and already -10% we close it)".
+
+Data     as the other POP studies: Momentum rows → 1m bars from ~20-second snapshots, runs split
+         where a name is off our screen for over 3 minutes; yellow POPs of script v49 priced
+         --minprice and over on a stock up --gain % on the day.
+Candles  the rule reads the colour of single candles and their close against a line that moves
+         every minute, and our snapshot candles are not the chart's: their open is the minute's
+         first ~20-second snapshot, not its first trade, and their close the last snapshot. So
+         the rule is run twice. "snapshot": on our own candles, all days. "true": with --candles
+         DIR, on Yahoo's 1m candles (extended hours included; they reach back 30 days) for the
+         POPs our bars found from --candles-from on; the band is then the chart's own, carried
+         over the days of a week. The same POPs are printed on both, side by side.
+Band     the upper line of BB(20, 2) on 1m closes (TradingView's: the SMA plus two population
+         standard deviations).
+Candle   green = its close above its open (`--green prev`: above the close before it).
+Entry    "band": at the close of the first candle after the POP candle when it is green; when it
+         is not, at the close of the second when that one is green and closes above the upper
+         line; otherwise no trade. "band, strict": the first candle must close above the line
+         too. "stop": the automation's, a buy stop --off % above the alert good for --valid
+         candles.
+Exit     "band": out at the close of a red candle that closes under the upper line; or, inside a
+         candle, when the price is 10% under the line as it stood at the last close (filled
+         --slip % under that level, or at the open when the candle opens under it). "built": the
+         automation's (stop −10% from the entry, half at +20%, the stop to the entry at +10%, the
+         rest trailing 20%).
+One a    one trade per ticker a day inside the hours: the first yellow POP there that gives an
+ticker   entry.
+Costs    "net" takes off IBKR's fixed commission on --amount dollars a trade. A buy or a sell at
+         a candle's close is a market order: --cross % is taken off for each of them in the
+         table that says so (the spread; nothing elsewhere).
+Caution  names already on the Momentum screen only, and a POP needs 23 candles there first.
+
+Run:  python pop_band_study.py rows.csv.gz [--candles DIR] [--list RETO,UFG]
+"""
+import argparse, datetime, duckdb, json, os, statistics, sys, time, urllib.error, urllib.request, zoneinfo
+
+sys.dont_write_bytecode = True
+ap = argparse.ArgumentParser()
+ap.add_argument('rows')
+ap.add_argument('--up', type=float, default=10.0)
+ap.add_argument('--len', type=int, default=15)
+ap.add_argument('--gain', type=float, default=10.0)
+ap.add_argument('--volmin', type=float, default=10.0)
+ap.add_argument('--minprice', type=float, default=0.5)
+ap.add_argument('--off', type=float, default=5.0)
+ap.add_argument('--valid', type=int, default=5)
+ap.add_argument('--gap', type=float, default=1.0)
+ap.add_argument('--bb', type=int, default=20, help='the band: candles')
+ap.add_argument('--mult', type=float, default=2.0, help='the band: standard deviations')
+ap.add_argument('--under', type=float, default=10.0, help='the exit inside a candle: this %% under the upper line')
+ap.add_argument('--slip', type=float, default=1.0)
+ap.add_argument('--amount', type=float, default=200.0)
+ap.add_argument('--cross', type=float, default=0.5, help='the spread: %% taken off per market order in the table that says so')
+ap.add_argument('--green', choices=['open', 'prev'], default='open')
+ap.add_argument('--cut', default='2026-10-09')
+ap.add_argument('--candles', default='', help="a folder for Yahoo's 1m candles (fetched once, one file per ticker-week): the rule on true candles")
+ap.add_argument('--candles-from', default='2026-11-02', help='the Monday the true candles start at (Yahoo keeps 1m candles for 30 days)')
+ap.add_argument('--list', default='', help='tickers whose yellow POPs are printed one by one')
+args = ap.parse_args()
+CUT = datetime.date.fromisoformat(args.cut)
+MAX_GAP = 3
+RV_MIN, RAN_MIN = 12000, 12
+ET = zoneinfo.ZoneInfo('America/New_York')
+
+con = duckdb.connect()
+con.execute(f"create table raw as select * from read_csv_auto('{args.rows}', header=true)")
+HAVE = {r[0] for r in con.execute("describe raw").fetchall()}
+num = lambda col: f"try_cast({col} as double)" if col in HAVE else "cast(null as double)"
+con.execute(f"""
+create table bars as
+with t as (
+  select ticker, ts, try_cast(price as double) as price, try_cast(change_pct as double) as chg,
+         try_cast(volume as double) as volume, timezone('America/New_York', to_timestamp(ts)) as et,
+         {num('rel_vol_1min')} as rv1
+  from raw)
+select ticker, cast(et as date) as day, hour(et) * 60 + minute(et) as tmin,
+       arg_min(price, ts) as o, max(price) as h, min(price) as l, arg_max(price, ts) as c,
+       arg_max(chg, ts) as chg, arg_max(volume, ts) as vol, arg_max(rv1, ts) filter (where rv1 is not null) as rv1
+from t
+where hour(et) * 60 + minute(et) between 240 and 1199 and isodow(et) < 6
+group by all""")
+DAYS = [r[0] for r in con.execute("select distinct day from bars order by 1").fetchall()]
+
+POPS = []     # every yellow POP at or over the floor that has a band, in the order ticker, day, time
+
+
+def upper_line(closes):
+    up = [None] * len(closes)
+    for i in range(args.bb - 1, len(closes)):
+        w = closes[i - args.bb + 1:i + 1]
+        up[i] = statistics.fmean(w) + args.mult * statistics.pstdev(w)
+    return up
+
+
+def do_run(ticker, day, run):
+    n = len(run)
+    if n < max(args.len, args.bb) + 3:
+        return
+    bv = [0.0] * n
+    for i in range(1, n):
+        a, b0 = run[i][6], run[i - 1][6]
+        bv[i] = max(0.0, a - b0) if a is not None and b0 is not None else 0.0
+    closes = [r[4] for r in run]
+    basis = [None] * n
+    s = 0.0
+    for i, c in enumerate(closes):
+        s += c
+        if i >= args.len:
+            s -= closes[i - args.len]
+        if i >= args.len - 1:
+            basis[i] = s / args.len
+    upper = upper_line(closes)
+    inrun = popped = False
+    ran = 0.0
+    for i in range(args.len, n):
+        t, o, h, l, c, chg = run[i][:6]
+        b, pb = basis[i], basis[i - 1]
+        if inrun and c < b:
+            inrun = False
+        elif not inrun and c > b and closes[i - 1] <= pb:
+            inrun, popped, ran = True, False, 0.0
+        if not inrun:
+            continue
+        ran = max(ran, (h / b - 1) * 100)
+        if popped or ran < args.up:
+            continue
+        popped = True
+        if chg is None or chg < args.gain or i + 2 >= n or upper[i] is None:
+            continue
+        prev = bv[i - 22:i - 2] if i >= 23 else None
+        m = sum(prev) / 20 if prev else None
+        top3 = max(bv[i - 2:i + 1])
+        rv = (top3 / m if m > 0 else (999.0 if top3 > 0 else None)) if m is not None else None
+        if rv is None or rv < args.volmin or c < args.minprice:
+            continue
+        POPS.append(dict(ticker=ticker, day=day, t=t, i=i, alert=c, ran=ran, rv1=run[i][7], run=run, upper=upper))
+
+
+cur = con.execute("select ticker, day, tmin, o, h, l, c, chg, vol, rv1 from bars order by ticker, day, tmin")
+key, run, prev_t = None, [], None
+while True:
+    chunk = cur.fetchmany(200_000)
+    if not chunk:
+        break
+    for row in chunk:
+        k = (row[0], row[1])
+        t = row[2]
+        if k != key or (prev_t is not None and t - prev_t > MAX_GAP):
+            if run:
+                do_run(key[0], key[1], run)
+            run = []
+        key, prev_t = k, t
+        if row[6] is not None:
+            run.append(row[2:])
+if run:
+    do_run(key[0], key[1], run)
+
+
+# ------------------------------------------------------------------ true candles (Yahoo 1m, one file per ticker-week)
+def yahoo_week(tk, mon):
+    """[[ts, o, h, l, c], …] of the week that starts on `mon`, extended hours included; [] when Yahoo has none."""
+    out = os.path.join(args.candles, f'{tk}_{mon:%Y%m%d}.json')
+    if os.path.exists(out):
+        return json.load(open(out))
+    a = datetime.datetime.combine(mon, datetime.time(0), ET)
+    b = a + datetime.timedelta(days=6)
+    url = (f'https://query1.finance.yahoo.com/v8/finance/chart/{tk.replace(".", "-")}?interval=1m'
+           f'&period1={int(a.timestamp())}&period2={int(b.timestamp())}&includePrePost=true')
+    bars = None
+    for attempt in range(4):
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            res = json.load(urllib.request.urlopen(req, timeout=20))['chart']['result'][0]
+            q = res['indicators']['quote'][0]
+            bars = [[t, o, h, l, c] for t, o, h, l, c in zip(res.get('timestamp') or [], q['open'], q['high'], q['low'], q['close'])
+                    if None not in (o, h, l, c)]
+            break
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 422):
+                bars = []
+                break
+        except Exception:
+            pass
+        time.sleep(2 * (attempt + 1))
+    if bars is None:
+        return []          # not cached: asked again on the next run
+    json.dump(bars, open(out, 'w'))
+    time.sleep(0.3)
+    return bars
+
+
+def true_pops(pops):
+    """The same POPs on Yahoo's candles: the POP candle found by its minute, the band the week's own."""
+    os.makedirs(args.candles, exist_ok=True)
+    start = datetime.date.fromisoformat(args.candles_from)
+    out, missed, weeks = [], 0, {}
+    for p in pops:
+        if p['day'] < start:
+            continue
+        mon = p['day'] - datetime.timedelta(days=p['day'].weekday())
+        if (p['ticker'], mon) not in weeks:
+            raw = yahoo_week(p['ticker'], mon)
+            rows = []
+            for ts, o, h, l, c in raw:
+                et = datetime.datetime.fromtimestamp(ts, ET)
+                if 240 <= et.hour * 60 + et.minute <= 1199:
+                    rows.append((et.hour * 60 + et.minute, o, h, l, c, et.date()))
+            weeks[(p['ticker'], mon)] = (rows, upper_line([r[4] for r in rows]))
+        rows, upper = weeks[(p['ticker'], mon)]
+        # The POP candle: the candle of the POP's own minute, or the last one up to 2 minutes before it.
+        idx = [k for k, r in enumerate(rows) if r[5] == p['day'] and p['t'] - 2 <= r[0] <= p['t']]
+        end = max((k for k, r in enumerate(rows) if r[5] == p['day']), default=-1)
+        if not idx or upper[idx[-1]] is None or idx[-1] + 2 > end or abs(rows[idx[-1]][4] / p['alert'] - 1) > 0.10:
+            missed += 1
+            continue
+        i = idx[-1]
+        out.append(dict(p, i=i, alert=rows[i][4], run=rows[:end + 1], upper=upper[:end + 1], snapshot=p))
+    return out, missed
+
+
+# ------------------------------------------------------------------ entries
+def green(run, k):
+    return run[k][4] > (run[k][1] if args.green == 'open' else run[k - 1][4])
+
+
+def enter_band(p, strict=False):
+    """The operator's entry → (candle index, price, which candle: 1 or 2) or None."""
+    run, up, i = p['run'], p['upper'], p['i']
+    k1, k2 = i + 1, i + 2
+    above = lambda k: up[k] is not None and run[k][4] > up[k]
+    if green(run, k1) and (not strict or above(k1)):
+        return k1, run[k1][4], 1
+    if (strict or not green(run, k1)) and green(run, k2) and above(k2):
+        return k2, run[k2][4], 2
+    return None
+
+
+def enter_stop(p):
+    """The automation's entry → (candle index, price, that candle's close) or None."""
+    run, i = p['run'], p['i']
+    level = p['alert'] * (1 + args.off / 100)
+    for k in range(i + 1, min(len(run), i + args.valid + 1)):
+        ko, kh, kc = run[k][1], run[k][2], run[k][4]
+        if kh >= level:
+            px = max(level, ko)
+            return (k, px, kc) if px <= level * (1 + args.gap / 100) else None
+    return None
+
+
+# ------------------------------------------------------------------ exits
+def exit_band(p, j, E, filled_inside=False):
+    """Out at the close of a red candle under the upper line, or inside a candle 10% under the line → (%, how, candles held)."""
+    run, up = p['run'], p['upper']
+    # Bought inside candle j (the buy stop): that candle's own close is asked too.
+    if filled_inside and not green(run, j) and up[j] is not None and run[j][4] < up[j]:
+        return (run[j][4] / E - 1) * 100, 'red under the line', 0
+    for k in range(j + 1, len(run)):
+        o, h, l, c = run[k][1:5]
+        if up[k - 1] is not None:
+            level = up[k - 1] * (1 - args.under / 100)
+            if l <= level:
+                return (min(level, o) * (1 - args.slip / 100) / E - 1) * 100, '10% under the line', k - j
+        if not green(run, k) and up[k] is not None and c < up[k]:
+            return (c / E - 1) * 100, 'red under the line', k - j
+    return (run[-1][4] / E - 1) * 100, 'end', len(run) - 1 - j
+
+
+def exit_built(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0):
+    """The automation's exit (careful order) → (%, how, candles held, sell orders)."""
+    run = p['run']
+    stop = E * (1 - sl / 100)
+    if same <= stop:
+        return -sl - args.slip, 'stop', 0, 1
+    hi, size, banked, sells = E, 1.0, 0.0, 0
+    for k in range(j + 1, len(run)):
+        o, h, l, c = run[k][1:5]
+        if l <= stop:
+            return banked + size * (min(stop, o) * (1 - args.slip / 100) / E - 1) * 100, ('stop' if stop < E * 0.9999 else 'moved stop'), k - j, sells + 1
+        if size == 1.0 and h >= E * (1 + half / 100):
+            banked, size, sells = 0.5 * half, 0.5, 1
+        hi = max(hi, h)
+        gained = (hi / E - 1) * 100
+        if gained >= lock:
+            stop = max(stop, E)
+        if gained >= half:
+            stop = max(stop, hi * (1 - trail / 100))
+    return banked + size * (run[-1][4] / E - 1) * 100, 'end', len(run) - 1 - j, sells + 1
+
+
+def commission_pct(E, sells):
+    one = lambda value: min(max(1.0, 0.005 * value / E), 0.01 * value) if value > 0 else 0.0
+    return 100 * (one(args.amount) + sells * one(args.amount / max(1, sells))) / args.amount
+
+
+ASKED, NOW = 'band entry, band exit (as asked)', "buy stop +5%, the automation's exit (now)"
+RULES = {
+    # name: (entry, exit)
+    ASKED: ('band', 'band'),
+    'band entry strict, band exit': ('strict', 'band'),
+    "band entry, the automation's exit": ('band', 'built'),
+    'buy stop +5%, band exit': ('stop', 'band'),
+    NOW: ('stop', 'built'),
+}
+
+
+def trade(p, entry, exit_):
+    """One POP under one rule → a result dict, or None when the rule gives no entry."""
+    if entry == 'stop':
+        e = enter_stop(p)
+        if e is None:
+            return None
+        j, E, same = e
+        market_in = 0
+    else:
+        e = enter_band(p, strict=entry == 'strict')
+        if e is None:
+            return None
+        j, E, _ = e
+        same = E
+        market_in = 1
+    if exit_ == 'band':
+        pct, how, held = exit_band(p, j, E, filled_inside=entry == 'stop')
+        sells, market_out = 1, 1 if how != '10% under the line' else 0
+    else:
+        pct, how, held, sells = exit_built(p, j, E, same)
+        market_out = 0
+    return dict(ticker=p['ticker'], day=p['day'], t=p['t'], E=E, pct=pct, how=how, held=held,
+                net=pct - commission_pct(E, sells), crossed=pct - args.cross * (market_in + market_out), p=p)
+
+
+def trades_of(pops, rule, lo=240, hi=1200, want=lambda p: True):
+    entry, exit_ = RULES[rule]
+    seen, out = set(), []
+    for p in pops:
+        if not lo <= p['t'] < hi or not want(p):
+            continue
+        k = (p['ticker'], p['day'])
+        if k in seen:
+            continue
+        tr = trade(p, entry, exit_)
+        if tr is not None:
+            seen.add(k)
+            out.append(tr)
+    return out
+
+
+HEAD = (f"{'n':>4} {'a day':>5} {'win':>5} {'avg':>8} {'median':>7} {'net':>8} {'no best1':>9} {'no best3':>9} {'min':>4} | "
+        f"{'first half':>18} {'second half':>18}")
+both = lambda p: p['ran'] >= RAN_MIN and p['rv1'] is not None and p['rv1'] >= RV_MIN
+
+
+def line(label, trs, n_days, cut):
+    if not trs:
+        return f"  {label:<44}{0:>4}"
+    pct = sorted((t['pct'] for t in trs), reverse=True)
+    f = lambda part: f"{statistics.fmean(t['pct'] for t in part):>+7.2f}% ({len(part):>3})" if part else f"{'—':>14}"
+    a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
+    return (f"  {label:<44}{len(trs):>4} {len(trs) / n_days:>5.1f} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% "
+            f"{statistics.median(pct):>+6.1f}% {statistics.fmean(t['net'] for t in trs):>+7.2f}% "
+            f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
+            f"{statistics.median(t['held'] for t in trs):>4.0f} | {f(a):>18} {f(b):>18}")
+
+
+def report(pops, n_days, cut, full=True):
+    # ---- 0: what the two candles do
+    ents = [(p, enter_band(p)) for p in pops]
+    c1 = sum(1 for _, e in ents if e and e[2] == 1)
+    c2 = sum(1 for _, e in ents if e and e[2] == 2)
+    c1_above = sum(1 for p, e in ents if e and e[2] == 1 and p['upper'][e[0]] is not None and p['run'][e[0]][4] > p['upper'][e[0]])
+    pop_above = sum(1 for p in pops if p['alert'] > p['upper'][p['i']])
+    filled = sum(1 for p in pops if enter_stop(p))
+    print(f"\n0) The two candles after a yellow POP ({len(pops)} POPs; the POP candle itself closes above the upper line on {100 * pop_above / len(pops):.0f}%)")
+    print(f"   the first is green: {c1} ({100 * c1 / len(pops):.0f}%; {c1_above} of them close above the line) → bought at its close")
+    print(f"   the first is not, the second is green and above the line: {c2} ({100 * c2 / len(pops):.0f}%) → bought at its close")
+    print(f"   neither: {len(pops) - c1 - c2} ({100 * (len(pops) - c1 - c2) / len(pops):.0f}%) → no trade")
+    print(f"   (the buy stop +{args.off:g}% fills on {filled} of the same POPs, {100 * filled / len(pops):.0f}%)")
+    for title, lo, hi, want in (("1) All day, every yellow POP", 240, 1200, lambda p: True),
+                                ("2) 09:30–11:00 New York, every yellow POP", 570, 660, lambda p: True),
+                                (f"3) All day, with the two conditions (the pop {RAN_MIN}%+ above its basis, RVol 1m {RV_MIN:,}%+)", 240, 1200, both),
+                                ("4) 09:30–11:00 New York, with the two conditions", 570, 660, both)):
+        print(f"\n{title}")
+        print(f"  {'':<44}{HEAD}")
+        for rule in RULES:
+            print(line(rule, trades_of(pops, rule, lo, hi, want), n_days, cut))
+    # ---- 5: how the band exit ends
+    print("\n5) How the trades of the rule as asked end, and what they make (all day, every yellow POP)")
+    asked = trades_of(pops, ASKED)
+    for how in ('red under the line', '10% under the line', 'end'):
+        part = [t for t in asked if t['how'] == how]
+        if part:
+            print(f"   {how:<22}{len(part):>4} ({100 * len(part) / len(asked):>3.0f}%)  avg {statistics.fmean(t['pct'] for t in part):>+7.2f}%  "
+                  f"median {statistics.median(t['pct'] for t in part):>+6.1f}%  median minutes held {statistics.median(t['held'] for t in part):.0f}")
+    EDGES = [-1e9, -10, -5, -2, 0, 2, 5, 10, 20, 50, 1e9]
+    print("   result of a trade:   " + '  '.join(
+        f"{('under ' + format(hi_, 'g') + '%') if lo == -1e9 else (format(lo, 'g') + '%+' if hi_ == 1e9 else f'{lo:g}..{hi_:g}%')}: {sum(1 for t in asked if lo <= t['pct'] < hi_)}"
+        for lo, hi_ in zip(EDGES, EDGES[1:])))
+    held = sorted(t['held'] for t in asked)
+    if held:
+        print("   minutes held:        " + '  '.join(f"{name}: {sum(1 for x in held if lo <= x < hi_)}" for name, lo, hi_ in
+                                                     (("1", 0, 2), ("2–3", 2, 4), ("4–5", 4, 6), ("6–10", 6, 11), ("11–30", 11, 31), ("over 30", 31, 10**9))))
+    # ---- 6: the spread
+    print(f"\n6) With the spread: {args.cross:g}% off for every buy or sell made at a candle's close (a market order); all day, every yellow POP")
+    print(f"  {'':<44}{'n':>4} {'avg':>8} {'with the spread':>16} {'and commission':>15}")
+    for rule in RULES:
+        trs = trades_of(pops, rule)
+        if trs:
+            fee = statistics.fmean(t['pct'] - t['net'] for t in trs)
+            print(f"  {rule:<44}{len(trs):>4} {statistics.fmean(t['pct'] for t in trs):>+7.2f}% {statistics.fmean(t['crossed'] for t in trs):>+15.2f}% "
+                  f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+14.2f}%")
+    if not full:
+        return
+    # ---- 7: by hour
+    print("\n7) The rule as asked against the rule as it is now, by the hour of the alert (New York)")
+    print(f"  {'':<14}| {'band entry, band exit':^40} | {'buy stop +5%, the automation' + chr(39) + 's exit':^40}")
+    print(f"  {'':<14}| {'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} | {'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9}")
+    for name, lo, hi in (("04:00–07:00", 240, 420), ("07:00–09:30", 420, 570), ("09:30–11:00", 570, 660), ("11:00–16:00", 660, 960), ("16:00–20:00", 960, 1200)):
+        cells = []
+        for rule in (ASKED, NOW):
+            trs = trades_of(pops, rule, lo, hi)
+            if trs:
+                pct = sorted((t['pct'] for t in trs), reverse=True)
+                cells.append(f"{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+                             f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}%")
+            else:
+                cells.append(f"{0:>4}")
+        print(f"  {name:<14}| {cells[0]:<40} | {cells[1]:<40}")
+
+
+def listing(pops, title):
+    names = {x.strip().upper() for x in args.list.split(',') if x.strip()}
+    hm = lambda t: f"{t // 60:02d}:{t % 60:02d}"
+    print(f"\n{title}")
+    for p in pops:
+        if p['ticker'] not in names:
+            continue
+        run, up, i = p['run'], p['upper'], p['i']
+        desc = []
+        for k in (i, i + 1, i + 2):
+            o, h, l, c = run[k][1:5]
+            desc.append(f"{hm(run[k][0])} o {o:.4g} c {c:.4g} {'green' if green(run, k) else 'red'}, line {up[k]:.4g} ({'above' if c > up[k] else 'under'})")
+        tr, now = trade(p, 'band', 'band'), trade(p, 'stop', 'built')
+        res = "no trade" if tr is None else f"bought {tr['E']:.4g}, {tr['pct']:+.1f}% in {tr['held']} min ({tr['how']})"
+        res_now = "no fill" if now is None else f"{now['pct']:+.1f}% ({now['how']})"
+        print(f"  {p['day']} {p['ticker']:<5} ran {p['ran']:.1f}% | " + " | ".join(desc) + f" | as asked: {res} | now: {res_now}")
+
+
+LEGEND = ("(win = trades that ended above the entry; avg / median = per trade, % of the entry, before costs; net = after commission on "
+          f"${args.amount:g};\n no best 1 / 3 = the average without its best trades; min = the median minutes held. One trade per ticker a day in the hours.)")
+print(f"SNAPSHOT CANDLES — {len(DAYS)} days ({DAYS[0]} → {DAYS[-1]}; halves split at {CUT}). Yellow POPs priced ${args.minprice:g} and over with a band: "
+      f"{len(POPS):,}. Band: BB({args.bb}, {args.mult:g}) upper line on 1m closes. Green = close above {'the open' if args.green == 'open' else 'the close before'}.")
+print(LEGEND)
+report(POPS, len(DAYS), CUT)
+if args.list:
+    listing(POPS, "Yellow POPs of the named tickers on our snapshot candles (New York time): the POP candle, the two after it, the rule as asked, the rule as it is now")
+
+if args.candles:
+    TRUE, missed = true_pops(POPS)
+    same = [p['snapshot'] for p in TRUE]
+    days = sorted({p['day'] for p in TRUE})
+    if not TRUE:
+        sys.exit("\nno POP has true candles: is --candles-from inside Yahoo's 30 days?")
+    mid = days[len(days) // 2]
+    print(f"\n\n{'=' * 150}\nTRUE CANDLES (Yahoo 1m) — the yellow POPs our bars found from {args.candles_from} on: {len(TRUE)} on {len(days)} days "
+          f"({days[0]} → {days[-1]}; halves split at {mid}); {missed} more had no usable candles. The band is the chart's own.")
+    report(TRUE, len(days), mid, full=False)
+    print(f"\n\n{'-' * 150}\nTHE SAME {len(same)} POPs ON OUR SNAPSHOT CANDLES, for the comparison")
+    report(same, len(days), mid, full=False)
+    # How often the two kinds of candle agree on the rule's entry.
+    agree = sum(1 for p in TRUE if (enter_band(p) is None) == (enter_band(p['snapshot']) is None))
+    print(f"\nThe entry as asked: the two kinds of candle agree (trade or no trade) on {agree} of {len(TRUE)} POPs ({100 * agree / len(TRUE):.0f}%).")
+
+    # ---- 8: the waiting buy on the two kinds of candle. A true candle's high holds every print of
+    # the minute; ours is the highest of about three snapshots, so a spike between two of them is
+    # not in it. A buy stop that such a spike fills is a fill our bars never showed.
+    def plain(p, j, E, same, tp=20.0, sl=10.0):
+        run = p['run']
+        stop, target = E * (1 - sl / 100), E * (1 + tp / 100)
+        if same <= stop:
+            return -sl - args.slip, 'sl'
+        for k in range(j + 1, len(run)):
+            o, h, l, c = run[k][1:5]
+            if l <= stop:
+                return (min(stop, o) * (1 - args.slip / 100) / E - 1) * 100, 'sl'
+            if h >= target:
+                return tp, 'tp'
+        return (run[-1][4] / E - 1) * 100, 'end'
+
+    print(f"\n8) The buy stop +{args.off:g}% on the two kinds of candle, the same {len(TRUE)} POPs (every one, not one a day); the outcome is always read on the true candles")
+    print(f"   {'':<46}{'POPs':>5} {'TP first':>9} {'+20/−10 avg':>12} {'as built avg':>13} {'median':>8} {'band exit avg':>14}")
+    groups = (("filled on both kinds", lambda a, b: a and b), ("filled on the true candles only (a spike)", lambda a, b: a and not b),
+              ("filled on ours only", lambda a, b: b and not a), ("every fill on the true candles", lambda a, b: a))
+    for label, pick in groups:
+        rows_ = []
+        for p in TRUE:
+            e_true, e_snap = enter_stop(p), enter_stop(p['snapshot'])
+            if not pick(e_true is not None, e_snap is not None):
+                continue
+            if e_true is None:
+                rows_.append(None)
+                continue
+            j, E, same = e_true
+            rows_.append((plain(p, j, E, same), exit_built(p, j, E, same)[0], exit_band(p, j, E, filled_inside=True)[0]))
+        done = [r for r in rows_ if r is not None]
+        if not done:
+            print(f"   {label:<46}{len(rows_):>5}")
+            continue
+        print(f"   {label:<46}{len(rows_):>5} {100 * sum(r[0][1] == 'tp' for r in done) / len(done):>8.0f}% {statistics.fmean(r[0][0] for r in done):>+11.2f}% "
+              f"{statistics.fmean(r[1] for r in done):>+12.2f}% {statistics.median(r[1] for r in done):>+7.1f}% {statistics.fmean(r[2] for r in done):>+13.2f}%")
+    # What the fill candle did: how far above the level it went, and where it closed against it.
+    spikes = []
+    for p in TRUE:
+        e_true, e_snap = enter_stop(p), enter_stop(p['snapshot'])
+        if e_true is not None and e_snap is None:
+            j, E, same = e_true
+            spikes.append((same / E - 1) * 100)
+    if spikes:
+        print(f"   The fills only the true candles show: the candle that filled them closed a median {statistics.median(spikes):+.1f}% from the fill price; "
+              f"{sum(1 for x in spikes if x < 0)} of {len(spikes)} closed under it.")
+    if args.list:
+        listing(TRUE, "Yellow POPs of the named tickers on TRUE candles (New York time)")

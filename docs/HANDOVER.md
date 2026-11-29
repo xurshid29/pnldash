@@ -83,6 +83,24 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (their word, 11-29); no row carries `tv_rv1` yet (no session since). **Next on this: after a
   week or two of decisions, read `rvol1` against `list_rvol1` and the outcomes from the bridge's
   log, and propose a threshold on the script's figure, which covers stocks off the list.**
+- **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
+  README):** every POP study before it ran on our own 1m candles, built from ~20-second
+  snapshots. Against Yahoo's true 1m candles for the same 142 yellow POPs (11-02 → 11-27) the buy
+  stop +5% fills on 59, not 37: a spike between two snapshots fills it, and those 24 fills
+  mostly close under the fill price in the same minute (as built −1.4% a trade against +7.2% for
+  the rest). Take-profits first on the true fills: 34%. **Say this whenever the 49% of the
+  opening hour or any other figure of the waiting buy is quoted; the operator was told.** True 1m
+  candles reach back 30 days only (Yahoo); the fetched ones are kept in
+  `research/ema-vwap/data/yahoo1m/` (git-ignored). The paper run is the measure that counts.
+- **The operator's Bollinger idea, measured 11-29 (same script):** after a yellow POP, buy the
+  close of the first green candle (or of the second when it is green and above the BB(20, 2)
+  upper line), out when a red candle closes under the line or the price is 10% under it. On true
+  candles, 19 days: as asked 58 trades, 28% end above the entry, +1.8% a trade and −1.8% without
+  its best three, most trades over in one to three minutes. The entry is the weak half; **the
+  band exit behind the waiting buy is the interesting one: 49%, +3.9%, positive in both halves
+  and without its best three**, where the exit as built is +4.2% but one half and a few trades.
+  Too few days to act on; nothing built; told to them, with the offer to run it again as true
+  candles accumulate.
 - **What the measurements say about buying a POP** (`research/ema-vwap/pop_entry_study.py`,
   README; 76 days): bought at the alert it loses; a buy stop 3–5% above the alert is about
   break-even before costs and a loss after a 1%-a-side commission; **the stock's RVol sorts the
@@ -474,8 +492,19 @@ These are the detailed notes behind START HERE, kept verbatim.
   with `minRvol1: 0` as the way to switch it off. Their `config.json`: a second range 09:30–11:00, `minRanPct` 12,
   `minRvol1` 12000 (loaded with the bridge's own loader; an isolated copy booted with it). 572 bridge tests (the three
   new ones mine, no independent pass this time: two skips before any order is planned).
+- "what if we add a condition with BollingerBands' upper row to our yellow POPs?" (their rule in three points, five
+  charts: DCX, MNDR, WETO, RETO, UFG; "let's measure this please"). `pop_band_study.py`: entries {their two candles, a
+  strict reading, the buy stop} × exits {their band exit, the automation's}. First on our candles: flat to negative, a
+  median two minutes held. Then I saw that on their RETO chart the candles ride the line for ten minutes where ours left
+  after three: our candle's colour and close are not the chart's. So the script fetches Yahoo's 1m candles for the POPs
+  our bars found (one file per ticker-week, `--candles`), rebuilds the band from them and runs the rule again; their DCX
+  and RETO examples then come out as their charts show. Results in START HERE and the README. The side finding is the
+  larger one: the buy stop's fills on true candles (59) against ours (37), the extra ones being spikes that close under
+  the fill price. That makes every earlier waiting-buy figure optimistic, including the 49% I gave them this morning;
+  told in the same message as the answer.
 - The rows export (08-14 → 11-27, with the RVol columns), the grades and the VWAP are in this session's scratchpad
-  (`pb/rows/`), which a reboot clears: re-export with the SQL files (outside 07:00–11:00 ET).
+  (`pb/rows/`), which a reboot clears: re-export with the SQL files (outside 07:00–11:00 ET). The Yahoo 1m candles are
+  in the repo folder `apps/api/scripts/research/ema-vwap/data/yahoo1m/` (git-ignored), because Yahoo drops them.
 
 **2026-11-28 (Sat), later — THE POP AUTOMATION BUILT (`a4af920` bridge, `e691e83` server + dashboard).**
 - **Last that evening: ranges of the day, and counting by fills.** The operator asked "do we stop entering when we create 5

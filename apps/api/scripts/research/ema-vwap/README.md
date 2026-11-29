@@ -909,3 +909,65 @@ read it today. The dashboard's RVol exists only for a name on the Momentum scree
 the feed's `setup` object; the script's own RVol (`rvol1`, v50, `tv_rv1`) is on another scale and
 has no rows yet, so a threshold on it has to be read off the first weeks of v50 rows
 (`tv_rv1` against `rv1` on the same alerts). Nothing built.
+
+(Built later the same day at the operator's word: `auto.minRanPct` and `auto.minRvol1` in the
+bridge, and the feed's copy of `setup` carrying the dashboard's `rv1`. `--rv last`, the RVol as
+the server holds it when the alert arrives, reads the same as the candle's highest.)
+
+## pop_band_study.py: the next green candle and the Bollinger upper line (2026-11-29)
+
+The operator, with 1m charts of DCX, MNDR, WETO, RETO and UFG that carry the upper line of
+BB(20, 2): after a yellow POP watch two candles at most; buy at the close of the first when it is
+green, or of the second when the first was red and the second is green and closes above the
+line, otherwise no trade; out when a red candle closes under the line, or inside a candle once
+the price is 10% under the line.
+
+    python pop_band_study.py rows.csv.gz --candles data/yahoo1m [--list DCX,RETO]
+
+**The rule cannot be read off our snapshot candles, so it was read off true ones.** It turns on
+the colour of single candles and on their close against a line that moves every minute; our
+candles open at the minute's first ~20-second snapshot and close at its last. On the same 142
+POPs the two kinds of candle agree on trade-or-no-trade for 79%, and the rule as asked averages
+−1.8% a trade on ours and +1.8% on Yahoo's 1m candles. So the numbers below are from Yahoo's
+candles (extended hours included; they reach back 30 days): the yellow POPs our bars found from
+11-02 to 11-27, 19 days, 142 POPs. On the operator's own examples the true candles give what the
+charts show: DCX 11-27 bought 0.665 and out +67% seven minutes later, RETO 11-27 bought 6.15 and
+out +16.9% after eight, UFG 11-27 no trade (two red candles, then a green one under the line).
+The fetched candles are kept in `data/yahoo1m/` (git-ignored; Yahoo drops them after 30 days).
+
+**The four combinations** (true candles, one trade per ticker a day, before costs):
+
+| entry, exit | trades | end above the entry | avg | median | without its best 3 | first / second half |
+|---|---:|---:|---:|---:|---:|---|
+| the two candles, the band (as asked) | 58 | 28% | +1.8% | −1.8% | −1.8% | +1.0% / +2.6% |
+| the two candles, the automation's exit | 58 | 24% | +2.7% | −2.7% | −2.0% | +6.4% / −1.0% |
+| buy stop +5%, the band | 53 | 49% | +3.9% | −0.8% | +0.5% | +4.7% / +3.2% |
+| buy stop +5%, the automation's exit (now) | 53 | 34% | +4.2% | −1.0% | −0.7% | +9.7% / −0.7% |
+
+- **As asked** it trades on 47% of the yellow POPs (the first candle green on 37%, the second
+  taken on 11%) and is out almost at once: 27 of 58 trades last one minute, 47 last three or
+  fewer, 93% end at a red close under the line, at a median −1.7%. Its profit is three trades of
+  +50% and more; without them it loses 1.8% a trade. With half a percent of spread for each of
+  its two market orders and the commission on $200 it is −0.3% a trade.
+- **The entry is the weak half.** The same band exit behind the automation's waiting buy ends
+  above the entry on 49% in place of 28%.
+- **The exit is the interesting half.** Behind the waiting buy it is the one combination that is
+  positive in both halves and still positive without its best three trades, where the exit as
+  built makes more on average but all of it in a few trades and one half. It gives up the long
+  runs (a median two minutes held) for many small results.
+
+**A second thing the true candles show: the waiting buy is filled by spikes our candles never
+saw.** A true candle's high holds every print of the minute; ours is the highest of three
+snapshots. On the same 142 POPs the buy stop +5% fills on 59 with true candles and on 37 with
+ours. The 24 that only the true candles show: the candle that filled them closed under the fill
+price on 16, and they average −1.4% as built (median −8.1%) with take-profits first on 29%,
+against +7.2% and 37% for the 35 filled on both. So every figure of the waiting buy in the
+studies above (they are all on snapshot candles) is too good by about that much: over these 19
+days take-profits come first on 34% of the true fills, not on the 37–43% our candles give for the
+same POPs. The two conditions still sort on true candles (19 trades: 58% end above the entry
+against 34% of all), on a sample too small to lean on.
+
+**Limits.** Nineteen days, 53 to 58 trades, three of them carrying the averages; one source of
+candles; POPs our bars found (a name must be 23 candles on the Momentum screen first). Nothing
+built from it. What it asks for is more days of true candles: the study can be run again as they
+accumulate, the cached weeks staying in `data/yahoo1m/`.
