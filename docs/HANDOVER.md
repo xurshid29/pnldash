@@ -22,8 +22,8 @@ on the paper account through the TWS bridge. What matters now, newest first:
   "Automation"), switched in the dashboard's TWS panel: Off / Watch only / On (kept in the
   bridge's `state.json`). Every yellow POP whose alert falls in one of the day's ranges
   (`auto.windows` in the bridge's `config.json`; one by default, 04:00–05:00 New York, $400 a
-  buy, a $2,000 budget = 5 trades; **the operator's since 11-29: two ranges, 04:00–05:00 and
-  09:30–11:00, $400 a buy and $2,000 each (5 trades), with the pop 12% or more above its basis and, for a
+  buy, a $2,000 budget = 5 trades; **the operator's since 11-29: three ranges, 04:00–05:00,
+  07:00–09:30 and 09:30–16:00, $400 a buy and $2,000 each (5 trades), with the pop 12% or more above its basis and, for a
   stock on the Momentum list, RVol 1m 12,000% or more, the take-profit at +10% for a quarter of
   the shares and the waiting buy 7% above the alert**) gets the stop entry 5% above the alert (theirs: 7%), take-profit +20%
   (theirs: +10%), stop −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
@@ -149,8 +149,10 @@ on the paper account through the TWS bridge. What matters now, newest first:
   Measured at their word ("profit is the aim"): 07:00–16:00 New York (17:00–02:00 theirs) has
   twice the trades and +$1,580 / +$160, the two periods disagreeing on which part of the day
   earns it, B's later half losing under any hours; the real day: 5 trades, all in profit.
-  **Proposed: 07:00–09:30 and 09:30–16:00 as two ranges beside 04:00–05:00; not set until they
-  say.** Offered and not used: IBKR's own price history (their claude.ai connector)
+  **Set at their word ("ok, set these three ranges"): 04:00–05:00, 07:00–09:30 and 09:30–16:00
+  New York (14:00–15:00, 17:00–19:30, 19:30–02:00 their time), each $400 a buy and $2,000.**
+  The helper and TWS have to stay up until 02:00 their time. Up to 60 buys can be placed in a
+  day (`auto.maxOrdersPerDay`, the default): watch that on the first busy day. Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
