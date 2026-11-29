@@ -1321,6 +1321,45 @@ found on and not on the 56 before them or on the one real day: told to the opera
 day, with the advice to let the paper run trade both groups (`maxBandWidthPct` 0; the orange
 mark of v52 and `bb_w` in every decision keep them apart) until the real alerts say which.
 
+**The BK after a yellow POP, at the bounce's close and at the touch of the line** (`--backs`, and
+`pop_live_study.py` section 4c; the operator, 11-30: "to measure BKs which are after the yellow
+POP, with the same settings and conditions", then "can we make it work as a pullback, so fire bk
+when price touches the line, not when candle closes"). For every yellow POP, on the same candles:
+the script's BACK (a low within 1% of the basis, then a green close above it with the basis
+rising and the MACD green, within 20 candles and before a close under the basis; bought at that
+close), and the touch (the first candle after the POP whose low reaches the basis as the candle
+before left it, with the 1% or without; bought there, inside the candle: its low is asked
+against the stop, its high is not counted). The file's exit, ranges and conditions (read at the
+POP); a range is asked of the signal's candle. A touch follows 95% of yellow POPs, a median 4 to
+7 candles later and 5% under the POP's price; a bounce's close follows 28–39%.
+
+As set (both conditions and the band limit), period A / period B, then the real alerts of 11-27
+(before commission, one day):
+
+| | trades | in profit | avg | 30 days after commission | 11-27 real: trades, in profit, avg |
+|---|---|---|---|---|---|
+| the POP, buy stop +7% (what it does) | 10 / 19 | 90% / 37% | +30.8% / −4.9% | +$1,887 / −$232 | 5, 100%, +3.5% |
+| the BK at the bounce's close | 7 / 17 | 57% / 53% | +2.8% / +1.2% | +$81 / +$18 | 6, 50%, −1.6% |
+| the BK at the touch, 1% above the line | 21 / 69 | 52% / 41% | −0.5% / −2.6% | −$203 / −$502 | 15, 67%, +1.3% |
+| …at the line itself | 18 / 56 | 61% / 39% | +0.5% / −3.6% | −$67 / −$533 | 10, 70%, +3.6% |
+| …the touch, stop −5% | 21 / 69 | 33% / 32% | +0.2% / −0.8% | −$110 / −$236 | |
+| …the touch, out at a close under the line | 21 / 69 | 33% / 23% | +0.5% / +0.0% | −$60 / −$105 | 15, 27%, −0.6% |
+| …the touch with the buy stop +7% above it | 6 / 15 | 50% / 47% | +1.8% / −4.5% | +$35 / −$171 | 4, 25%, −2.9% |
+| the touch on tickers the POP buy did not trade | 13 / 50 | 38% / 44% | −4.9% / −0.9% | −$498 / −$175 | 10, 60%, +1.9% |
+
+Without the band limit and without any condition the order is the same: on the replica the
+touch is about break-even before commission and loses after it in both periods (a touch comes
+after nearly every POP, so buying it is buying every POP 5% lower, the ones that fall straight
+through included: half are stopped out); the bounce's close is the steadier BK and earns next to
+nothing; nothing comes near the POP's waiting buy in period A. On the one real day the touch
+did better than on the replica (every yellow alert inside the ranges: 32 trades, 72% in profit,
++1.2%; at the line itself 27, 78%, +4.5%), on a day when everything paid. Cautions: Yahoo's
+pre-market candles carry prints TradingView does not show (MNDR 11-27: a low 25% under the POP
+a minute after it, which the study reads as a touch and a stop), and "20 candles" on Yahoo's
+thinner pre-market is longer in minutes than on the operator's chart. The touch does not exist
+as an alert, so there is no real signal to grade: building it as an option on the BACK is how it
+would be graded.
+
 **The band again** (tables 18–19; the operator, with seven 1m charts carrying the whole band:
 "I'm sure BB can provide good enter and exit signal … what could you suggest me?"). What those
 charts show, three times over: the POP candle closes over the upper line; the trades that pay

@@ -174,7 +174,7 @@ def enter_stop(a, off):
     return None
 
 
-def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0):
+def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0, inside=True, seen=None):
     """The exit as set (careful order) → dict(pct, how, half_k, exit_k, exit_px).
 
     The candle that fills the buy: the buy fills at the trigger while the candle is on its way up,
@@ -200,11 +200,16 @@ def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0):
         if gained >= half:
             stop = max(stop, hi * (1 - trail / 100))
 
+    # `inside` = bought inside candle j by a buy stop, on the way up (what the text above says). Not inside: bought at
+    # candle j's close, or (with `seen`) inside it on the way down, where only `seen`, its close, is known to come after.
     start = j + 1
-    if rows[j][1] >= E * 0.99999:
+    if inside and rows[j][1] >= E * 0.99999:
         start = j
     else:
-        moved(rows[j][2], j)
+        if inside:
+            moved(rows[j][2], j)
+        elif seen is not None:
+            moved(seen, j)
         if same <= stop:
             return dict(pct=banked + size * (stop * (1 - args.slip / 100) / E - 1) * 100, how=kind(), half_k=half_k, exit_k=j, exit_px=stop)
     for k in range(start, len(rows)):
@@ -315,6 +320,155 @@ show(trades(POOL, want=in_range))
 quiet = [a for a in POOL if in_range(a) and enter_stop(a, args.off) is None]
 print(f"   yellow alerts inside the ranges whose buy stop was not reached: {len(quiet)}: "
       + ', '.join(f"{a['ticker']} {datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ):%H:%M}" for a in quiet))
+
+# ---- 4c: the BK after the real yellow POPs. "…to measure BKs which are after the yellow POP, with the same settings and
+# conditions", then "can we make it work as a pullback, so fire bk when price touches the line, not when candle closes"
+# (the operator, 2026-11-30). No touch alert exists yet, so both BKs are worked out here from the real POP's candle on
+# Yahoo's candles, as pop_band_study.py --backs does for the replica's POPs:
+#   the bounce (the script's BACK): within 20 candles of the POP and before a close under the basis (SMA 15 of the 1m
+#     closes), a low within 1% above the basis, then a green close above it with the basis rising and the MACD (12 26 9)
+#     above its signal; bought at that close
+#   the touch: the first candle after the POP whose low reaches the line (the basis as the candle before left it, with
+#     1% above it or without) while that wait is on; bought there, inside the candle, on the way down
+# The exit is the one set above; a range is asked of the candle that gives the signal; one trade per ticker a day.
+LINES = {}
+minute_of = lambda ts: (lambda et: et.hour * 60 + et.minute)(datetime.datetime.fromtimestamp(ts, ET))
+
+
+def ema(xs, n):
+    out = [None] * len(xs)
+    s = next((i for i, x in enumerate(xs) if x is not None), None)
+    if s is None or len(xs) - s < n:
+        return out
+    e = sum(xs[s:s + n]) / n
+    out[s + n - 1] = e
+    for i in range(s + n, len(xs)):
+        e += (xs[i] - e) * 2 / (n + 1)
+        out[i] = e
+    return out
+
+
+def lines(tk, day):
+    """ts → (the basis, the basis a candle before, MACD green) on the week's candles, which carry over the days as the chart's do."""
+    mon = day - datetime.timedelta(days=day.weekday())
+    if (tk, mon) not in LINES:
+        rows = [r for r in WEEKS[(tk, mon)] if 240 <= minute_of(r[0]) <= 1199]
+        closes = [r[4] for r in rows]
+        basis = [statistics.fmean(closes[k - 14:k + 1]) if k >= 14 else None for k in range(len(rows))]
+        fast, slow = ema(closes, 12), ema(closes, 26)
+        macd = [f - s if f is not None and s is not None else None for f, s in zip(fast, slow)]
+        sig = ema(macd, 9)
+        LINES[(tk, mon)] = {r[0]: (basis[k], basis[k - 1] if k else None, macd[k] is not None and sig[k] is not None and macd[k] > sig[k])
+                            for k, r in enumerate(rows)}
+    return LINES[(tk, mon)]
+
+
+def find_bk(a):
+    if 'bk' in a:
+        return a['bk']
+    rows, i, L = a['rows'], a['i'], lines(a['ticker'], a['day'])
+    out, touched = dict(bounce=None, touch=None, line=None), False
+    for k in range(i + 1, min(len(rows), i + 21)):
+        b, pb, green_ = L[rows[k][0]]
+        if b is None or pb is None:
+            break
+        o, h, l, c = rows[k][1:5]
+        if out['touch'] is None and l <= pb * 1.01:
+            out['touch'] = (k, min(o, pb * 1.01))
+        if out['line'] is None and l <= pb:
+            out['line'] = (k, min(o, pb))
+        if c < b:
+            break
+        if l <= b * 1.01:
+            touched = True
+        if out['bounce'] is None and touched and c > o and c > b and b > pb and green_:
+            out['bounce'] = k
+    a['bk'] = out
+    return out
+
+
+def bk_trade(a, kind, how='at'):
+    """One real POP → its BK trade (or None). kind: 'bounce' | 'touch' | 'line'; how: 'at' (bought at the signal's price),
+    'stop' (the waiting buy --off % above it), 'line_out' (a touch: what is left goes at the first close under the basis)."""
+    f = find_bk(a)
+    if f[kind] is None:
+        return None
+    rows = a['rows']
+    ex = dict(half=args.half, lock=args.lock)
+    if kind == 'bounce':
+        k = f['bounce']
+        E = rows[k][4]
+        if how == 'stop':
+            e = enter_stop(dict(a, i=k, price=E), args.off)
+            return None if e is None else dict(a=a, k=k, j=e[0], E=e[1], **play(a, e[0], e[1], e[2], **ex))
+        return dict(a=a, k=k, j=k, E=E, **play(a, k, E, E, inside=False, **ex))
+    k, E = f[kind]
+    if how == 'stop':
+        level = E * (1 + args.off / 100)
+        if rows[k][4] >= level:                        # the candle of the touch closed above the trigger: filled in it
+            return dict(a=a, k=k, j=k, E=level, **play(a, k, level, rows[k][4], inside=False, seen=rows[k][4], **ex))
+        e = enter_stop(dict(a, i=k, price=E), args.off)
+        return None if e is None else dict(a=a, k=k, j=e[0], E=e[1], **play(a, e[0], e[1], e[2], **ex))
+    if rows[k][3] <= E * 0.9:                          # the low came at or after the fill: stopped in the same candle
+        return dict(a=a, k=k, j=k, E=E, pct=(0.9 * (1 - args.slip / 100) - 1) * 100, how='stop', half_k=None, exit_k=k, exit_px=E * 0.9)
+    b = a
+    if how == 'line_out':
+        L = lines(a['ticker'], a['day'])
+        end = next((m for m in range(k, len(rows)) if L[rows[m][0]][0] is not None and rows[m][4] < L[rows[m][0]][0]), len(rows) - 1)
+        b = dict(a, rows=rows[:end + 1])
+    t = play(b, k, E, rows[k][4], inside=False, seen=rows[k][4], **ex)
+    if how == 'line_out' and t['how'].startswith('held') and t['exit_k'] < len(rows) - 1:
+        t['how'] = 'close under the line'
+    return dict(a=a, k=k, j=k, E=E, **t)
+
+
+def bk_trades(pool, kind, how='at', want=lambda a: True, skip=frozenset()):
+    seen, out = set(), []
+    for a in pool:
+        key = (a['ticker'], a['day'])
+        if key in seen or key in skip or not want(a):
+            continue
+        t = bk_trade(a, kind, how)
+        if t is None or t['E'] < args.minprice or not any(lo <= minute_of(a['rows'][t['k']][0]) < hi for lo, hi in RANGES):
+            continue
+        seen.add(key)
+        out.append(t)
+    return out
+
+
+def bk_line(label, trs):
+    if not trs:
+        return f"  {label:<70}{0:>6}"
+    pct = sorted((t['pct'] for t in trs), reverse=True)
+    return (f"  {label:<70}{len(trs):>6} {100 * sum(x > 0 for x in pct) / len(pct):>5.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+            f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>7.0f}%")
+
+
+found = [find_bk(a) for a in POOL]
+print(f"\n4c) The BK after the real yellow POPs ({len(POOL)} on Yahoo's candles): {sum(f['touch'] is not None for f in found)} come back to within 1% of the line, "
+      f"{sum(f['line'] is not None for f in found)} to the line itself, {sum(f['bounce'] is not None for f in found)} give the bounce's close. "
+      f"The exit as set, inside the ranges (asked of the signal's candle), one trade per ticker a day, before commission.")
+band_ok = lambda a: a['bw'] is not None and a['bw'] <= WIDE
+for cname, cond in (("the conditions and the band limit (as set now)", lambda a: conditions(a) and band_ok(a)), ("the conditions, no band limit", conditions),
+                    ("every yellow alert", lambda a: True)):
+    print(f"  {cname}\n  {'':<70}{'trades':>6} {'win':>6} {'avg':>8} {'median':>7} {'no best1':>9} {'stopped':>8}")
+    pop_trs = trades(POOL, want=lambda a: in_range(a) and cond(a))
+    print(bk_line(f"  the POP: buy stop +{args.off:g}% (what it does now)", pop_trs))
+    print(bk_line("  the BK at the bounce's close (as it fires now): bought at its price", bk_trades(POOL, 'bounce', want=cond)))
+    print(bk_line(f"  …the same BK with the buy stop +{args.off:g}% above it", bk_trades(POOL, 'bounce', 'stop', want=cond)))
+    print(bk_line("  the BK at the touch, 1% above the line (asked): bought there", bk_trades(POOL, 'touch', want=cond)))
+    print(bk_line("  …at the touch of the line itself: bought there", bk_trades(POOL, 'line', want=cond)))
+    print(bk_line("  …the touch (1% above), out at the first close under the line", bk_trades(POOL, 'touch', 'line_out', want=cond)))
+    print(bk_line(f"  …the touch (1% above) with the buy stop +{args.off:g}% above it", bk_trades(POOL, 'touch', 'stop', want=cond)))
+    done = frozenset((t['a']['ticker'], t['a']['day']) for t in pop_trs)
+    print(bk_line("  the touch on the tickers the POP buy did not trade (added to it)", bk_trades(POOL, 'touch', want=cond, skip=done)))
+print(f"\n  The touch trades (1% above the line, bought there), the conditions, no band limit; times in {args.tz}")
+print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'band':>6} | {'touch':>6} {'at':>8} | {'quarter':>7} | {'out':>6} {'at':>8} {'how':<26} | {'result':>7}")
+for t in sorted(bk_trades(POOL, 'touch', want=conditions), key=lambda t: t['a']['rows'][t['k']][0]):
+    a = t['a']
+    day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+    print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {(f'{a['bw']:.1f}%' if a['bw'] is not None else '—'):>6} | {clock(a, t['k']):>6} {t['E']:>8.4g} | "
+          f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>7} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<26} | {t['pct']:>+6.1f}%")
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run

@@ -69,6 +69,7 @@ ap.add_argument('--list', default='', help='tickers whose yellow POPs are printe
 ap.add_argument('--grid', action='store_true', help='with --candles: every combination of the settings, on two periods that do not overlap')
 ap.add_argument('--grid-amount', type=float, default=400.0, help='dollars a trade for --grid and --plan')
 ap.add_argument('--plan', action='store_true', help="with --candles: the operator's settings in their two ranges, dollars a day and over 30 days")
+ap.add_argument('--backs', action='store_true', help="with --candles: the BACK after a yellow POP under the operator's settings, bought at the bounce's close or at the touch of the line")
 ap.add_argument('--news', default='', help='the news export (export-news.sql, .csv or .csv.gz): adds the tables on news before the POP')
 ap.add_argument('--trades', action='store_true', help='with --candles: every trade of the rule as set, with its times, to look up on a chart')
 ap.add_argument('--tz', default='Asia/Tashkent', help='the clock of --trades')
@@ -332,9 +333,11 @@ def exit_band(p, j, E, filled_inside=False):
 # the close was asked there. The operator found the gap on BBCI 11-27: bought at 2.856 in a
 # candle that went on to 3.29, +15%, which the study then called a stop-out a minute later.)
 # A candle that opens at or above the trigger is bought at its open: all of it is after the fill.
-def built_trace(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside=False, portion=0.5):
+def built_trace(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside=False, portion=0.5, seen=None):
     """The automation's exit (careful order) → dict(pct, how, held, sells, half_k, exit_k, exit_px).
-    `portion` of the shares is sold at the take-profit (0.5 as built; 0 = none: the take-profit's level only starts the trail)."""
+    `portion` of the shares is sold at the take-profit (0.5 as built; 0 = none: the take-profit's level only starts the trail).
+    `seen`: a price known to have traded after the fill inside candle j when the candle's high is not (a buy that fills
+    on the way down: the candle's close)."""
     run = p['run']
     stop = E * (1 - sl / 100)
     hi, size, banked, sells, half_k = E, 1.0, 0.0, 0, None
@@ -357,6 +360,8 @@ def built_trace(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside
     else:
         if inside:
             moved(run[j][2], j)
+        elif seen is not None:
+            moved(seen, j)
         if same <= stop:
             return dict(pct=banked + size * (stop * (1 - args.slip / 100) / E - 1) * 100, how=kind(), held=0, sells=sells + 1,
                         half_k=half_k, exit_k=j, exit_px=stop)
@@ -1091,6 +1096,209 @@ if args.candles:
                                  f"{statistics.median(t['pct'] for t in trs):>+6.1f}% {statistics.fmean(100 * fee(t) / amount for t in trs):>5.2f}% "
                                  f"{sum(usd) / nd:>+7.2f}$ {30 * sum(usd) / nd:>+8.0f}$ {30 * sum(usd[1:]) / nd:>+8.0f}$")
                 print(f"    {label:<36} | {cells[0]} | {cells[1]}")
+    if args.backs:
+        # "…to measure BKs which are after the yellow POP, with the same settings and conditions", and then: "can we make
+        # it work as a pullback, so fire bk when price touches the line, not when candle closes" (the operator, 2026-11-30).
+        # For every yellow POP, on the same candles, the BK two ways:
+        #   the bounce (the script's BACK, v48): within 20 candles of the POP and before a close under the basis, a low
+        #     within 1% above the basis, then a green close above it with the basis rising and the MACD (12 26 9) green;
+        #     known at that candle's close
+        #   the touch (what is asked): the first candle after the POP whose low reaches the line, while the wait is on
+        #     (no close under the basis before that candle, at most 20 candles after the POP). The line is the basis as
+        #     the candle before left it (it does not move while the candle forms), with the script's 1% above it or
+        #     without; known inside the candle, so the buy fills there, on the way down
+        # The exit, the ranges and the conditions are the file's (a quarter at +10%, stop −10% and to the entry at
+        # +10%, the rest trailing 20%; 04:00–05:00, 07:00–09:30, 09:30–16:00; the conditions read at the POP). A range
+        # is asked of the candle that gives the signal. One trade per ticker a day. Dollars after commission.
+        start = datetime.date.fromisoformat(args.candles_from)
+        A, B = TRUE, [p for p in POPS if p['day'] < start]
+        nA, nB = len(days), sum(1 for d in DAYS if d < start)
+        amount = args.grid_amount
+        WAIT, TOL = 20, 1.0
+        NOW3 = ((240, 300), (420, 570), (570, 960))
+        in_now = lambda t: any(lo <= t < hi for lo, hi in NOW3)
+        narrow = lambda p: p['bw'] is not None and p['bw'] <= 9.6
+        EXIT = dict(half=10.0, lock=10.0, sl=10.0, trail=20.0, portion=0.25)
+
+        def ema(xs, n):
+            """Pine's ta.ema: the first value is the SMA of the first n, na before it."""
+            out = [None] * len(xs)
+            s = next((i for i, x in enumerate(xs) if x is not None), None)
+            if s is None or len(xs) - s < n:
+                return out
+            e = sum(xs[s:s + n]) / n
+            out[s + n - 1] = e
+            for i in range(s + n, len(xs)):
+                e += (xs[i] - e) * 2 / (n + 1)
+                out[i] = e
+            return out
+
+        def find_bk(p):
+            """→ dict(bounce=k or None, touch=(k, fill) or None, line=(k, fill) or None): the BK after the POP, three ways."""
+            if 'bk' in p:
+                return p['bk']
+            run, i = p['run'], p['i']
+            closes = [r[4] for r in run]
+            basis = [None] * len(run)
+            s = 0.0
+            for k, c in enumerate(closes):
+                s += c
+                if k >= args.len:
+                    s -= closes[k - args.len]
+                if k >= args.len - 1:
+                    basis[k] = s / args.len
+            fast, slow = ema(closes, 12), ema(closes, 26)
+            macd = [f - sl_ if f is not None and sl_ is not None else None for f, sl_ in zip(fast, slow)]
+            sig = ema(macd, 9)
+            out = dict(bounce=None, touch=None, line=None, basis=basis)
+            touched = False
+            for k in range(i + 1, min(len(run), i + WAIT + 1)):
+                b, pb = basis[k], basis[k - 1]
+                if b is None or pb is None:
+                    break
+                o, h, l, c = run[k][1:5]
+                # the touch is asked first: it happens inside the candle, before the close that may end the run
+                if out['touch'] is None and l <= pb * (1 + TOL / 100):
+                    out['touch'] = (k, min(o, pb * (1 + TOL / 100)))
+                if out['line'] is None and l <= pb:
+                    out['line'] = (k, min(o, pb))
+                if c < b:
+                    break                                   # the run ends: no BACK after it
+                if l <= b * (1 + TOL / 100):
+                    touched = True
+                if out['bounce'] is None and touched and c > o and c > b and b > pb and macd[k] is not None and sig[k] is not None and macd[k] > sig[k]:
+                    out['bounce'] = k
+            p['bk'] = out
+            return out
+
+        def result(p, t_min, j, E, tr_):
+            legs = ([(EXIT['portion'], False)] if tr_['half_k'] is not None else []) + [(1.0 - EXIT['portion'] if tr_['half_k'] is not None else 1.0, True)]
+            return dict(ticker=p['ticker'], day=p['day'], t=t_min, E=E, pct=tr_['pct'], how=tr_['how'], legs=legs, p=p, j=j, exit_k=tr_['exit_k'], exit_px=tr_['exit_px'], half_k=tr_['half_k'])
+
+        def at_close(p, k):
+            """Bought at the close of candle k (the price the alert carries)."""
+            E = p['run'][k][4]
+            return result(p, p['run'][k][0], k, E, built_trace(p, k, E, E, **EXIT))
+
+        def at_fill(p, k, E, sl=None, line_out=False):
+            """Bought inside candle k on the way down, at E: the candle's low came at or after the fill and is asked
+            against the stop; its high may have come before, so only its close is taken as traded after the fill.
+            `sl`: another stop than the file's; `line_out`: everything left is sold at the first close under the basis."""
+            run = p['run']
+            ex = dict(EXIT, sl=EXIT['sl'] if sl is None else sl)
+            if run[k][3] <= E * (1 - ex['sl'] / 100):
+                px = E * (1 - ex['sl'] / 100)
+                return result(p, run[k][0], k, E, dict(pct=(px * (1 - args.slip / 100) / E - 1) * 100, how='stop', half_k=None, exit_k=k, exit_px=px))
+            q = p
+            if line_out:
+                basis = find_bk(p)['basis']
+                end = next((m for m in range(k, len(run)) if basis[m] is not None and run[m][4] < basis[m]), len(run) - 1)
+                q = dict(p, run=run[:end + 1])            # the trace's "end of the day" is then that close
+            return result(p, run[k][0], k, E, built_trace(q, k, E, run[k][4], seen=run[k][4], **ex))
+
+        def stop_above(p, k, price, off=7.0, same_candle=False):
+            """The automation's waiting buy `off` % above `price`, placed at candle k (a touch: inside it, so a close of
+            that candle above the trigger has filled it)."""
+            run = p['run']
+            level = price * (1 + off / 100)
+            if same_candle and run[k][4] >= level:
+                return result(p, run[k][0], k, level, built_trace(p, k, level, run[k][4], seen=run[k][4], **EXIT))
+            e = enter_stop(dict(p, i=k, alert=price), off=off)
+            if e is None:
+                return None
+            j, px, same = e
+            return result(p, run[k][0], j, px, built_trace(p, j, px, same, inside=True, **EXIT))
+
+        def pop_trade(p):
+            e = enter_stop(p, off=7.0)
+            if e is None:
+                return None
+            j, px, same = e
+            return result(p, p['t'], j, px, built_trace(p, j, px, same, inside=True, **EXIT))
+
+        def bk(kind, how):
+            def make(p):
+                f = find_bk(p)
+                if kind == 'bounce':
+                    if f['bounce'] is None:
+                        return None
+                    k = f['bounce']
+                    return at_close(p, k) if how == 'at' else stop_above(p, k, p['run'][k][4])
+                if f[kind] is None:
+                    return None
+                k, fill = f[kind]
+                if how == 'stop':
+                    return stop_above(p, k, fill, same_candle=True)
+                return at_fill(p, k, fill, sl=5.0 if how == 'sl5' else None, line_out=how == 'line_out')
+            return make
+
+        WAYS = (("the POP: buy stop +7% (what it does now)", pop_trade),
+                ("the BK at the bounce's close (as it fires now): bought at its price", bk('bounce', 'at')),
+                ("…the same BK with the buy stop +7% above it", bk('bounce', 'stop')),
+                ("the BK at the touch, 1% above the line (asked): bought there", bk('touch', 'at')),
+                ("…at the touch of the line itself: bought there", bk('line', 'at')),
+                ("…the touch (1% above), stop −5% in place of −10%", bk('touch', 'sl5')),
+                ("…the touch (1% above), out at the first close under the line", bk('touch', 'line_out')),
+                ("…the touch (1% above) with the buy stop +7% above it", bk('touch', 'stop')))
+
+        def fee_bk(t):
+            shares = amount / t['E']
+            one = lambda value, sh: min(max(1.0, 0.005 * sh), 0.01 * value) if value > 0 else 0.0
+            return one(amount, shares) + sum(one(amount * f, shares * f) for f, _ in t['legs'])
+
+        def run_way(pool, make, cond, skip=frozenset()):
+            seen, out = set(), []
+            for p in pool:
+                key = (p['ticker'], p['day'])
+                if key in seen or key in skip or not cond(p) or p['alert'] < args.minprice:
+                    continue
+                t = make(p)
+                if t is None or not in_now(t['t']) or t['E'] < args.minprice:
+                    continue
+                seen.add(key)
+                out.append(t)
+            return out
+
+        def cell(trs, nd):
+            if not trs:
+                return f"{0:>4}{'':<50}"
+            usd = sorted((amount * t['pct'] / 100 - fee_bk(t) for t in trs), reverse=True)
+            return (f"{len(trs):>4} {100 * sum(t['pct'] > 0 for t in trs) / len(trs):>4.0f}% {statistics.fmean(t['pct'] for t in trs):>+7.2f}% "
+                    f"{statistics.median(t['pct'] for t in trs):>+6.1f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>6.0f}% "
+                    f"{30 * sum(usd) / nd:>+8.0f}$ {30 * sum(usd[1:]) / nd:>+8.0f}$")
+
+        print(f"\n\n{'=' * 150}\nTHE BK AFTER A YELLOW POP, under the operator's settings (a quarter at +10%, stop −10% → the entry at +10%, the rest trailing 20%, ${amount:g} a trade,\n"
+              f"the three ranges, one trade per ticker a day). A = Yahoo's candles, {days[0]} → {days[-1]} ({nA} days); B = our candles before them ({nB} days). The replica's POPs.")
+        for pool, name in ((A, 'A'), (B, 'B')):
+            fs = [find_bk(p) for p in pool]
+            gap = lambda key: [f[key][0] - p['i'] if key != 'bounce' else f[key] - p['i'] for p, f in zip(pool, fs) if f[key] is not None]
+            under = lambda key: [((f[key][1] if key != 'bounce' else p['run'][f[key]][4]) / p['alert'] - 1) * 100 for p, f in zip(pool, fs) if f[key] is not None]
+            parts = []
+            for key, label in (('touch', 'a touch (1% above the line)'), ('line', 'a touch of the line itself'), ('bounce', "a bounce's close")):
+                g, u = gap(key), under(key)
+                parts.append(f"{label}: {len(g)} ({100 * len(g) / max(1, len(pool)):.0f}%), a median {statistics.median(g):.0f} candles after the POP at {statistics.median(u):+.1f}% from its price" if g else f"{label}: 0")
+            print(f"  {name}: {len(pool)} yellow POPs. " + '; '.join(parts))
+        HEADB = f"{'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'stopped':>7} {'30 days':>9} {'no best1':>9}"
+        for cname, cond in (("both conditions and the band limit 9.6% (as set now)", lambda p: both(p) and narrow(p)), ("both conditions, no band limit", both),
+                            ("no conditions", lambda p: True)):
+            print(f"\n  {cname}")
+            print(f"  {'':<70} | A: {HEADB} | B: {HEADB}")
+            for label, make in WAYS:
+                print(f"    {label:<68} | {cell(run_way(A, make, cond), nA):>53} | {cell(run_way(B, make, cond), nB):>53}")
+            # What the touch would add to what it does now: the tickers the POP's own buy did not trade that day.
+            cells = []
+            for pool, nd in ((A, nA), (B, nB)):
+                done = frozenset((t['ticker'], t['day']) for t in run_way(pool, pop_trade, cond))
+                cells.append(cell(run_way(pool, bk('touch', 'at'), cond, skip=done), nd))
+            print(f"    {'the touch on the tickers the POP buy did not trade (added to it)':<68} | {cells[0]:>53} | {cells[1]:>53}")
+        if args.trades:
+            clock_ = lambda p, k: datetime.datetime.combine(p['day'], datetime.time(p['run'][k][0] // 60, p['run'][k][0] % 60), ET).astimezone(zoneinfo.ZoneInfo(args.tz)).strftime('%H:%M')
+            print(f"\n  The touch trades (1% above the line, bought there) on Yahoo's candles, both conditions, no band limit; times in {args.tz}")
+            print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'band':>6} | {'touch':>6} {'at':>8} | {'quarter':>7} | {'out':>6} {'at':>8} {'how':<26} | {'result':>7}")
+            for t in sorted(run_way(A, bk('touch', 'at'), both), key=lambda t: (t['day'], t['t'])):
+                p = t['p']
+                print(f"  {p['day']:%Y-%m-%d} {p['ticker']:<7}{clock_(p, p['i']):>6} {p['alert']:>8.4g} {(f'{p['bw']:.1f}%' if p['bw'] is not None else '—'):>6} | {clock_(p, t['j']):>6} {t['E']:>8.4g} | "
+                      f"{(clock_(p, t['half_k']) if t['half_k'] is not None else '—'):>7} | {clock_(p, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<26} | {t['pct']:>+6.1f}%")
     if args.grid:
         # "What are the most profitable settings, with $2000/$400? (btw, not 'all trails')" (the operator,
         # 2026-11-29). Every combination of the settings on two periods that share no day: A, Yahoo's
