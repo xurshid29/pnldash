@@ -1234,6 +1234,24 @@ lean to +5% is worth little; period A has it too, by less ($58 against $50). The
 fills will say. About one trade a day in either period (the replica sees one real POP in seven),
 so the dollars are a floor on the count and no forecast.
 
+**Thirty days of the operator's settings, and a float condition** (`--plan`; their file after
+that evening: buy stop +7%, a quarter at +10%, the stop to the entry at +10%, trail 20%, $400 a
+trade, both conditions, the two ranges 04:00–05:00 and 09:30–11:00 New York). Dollars after
+commission over 30 trading days, period A / period B, the replica's POPs:
+
+| | trades in the period | 30 days | 30 days without the best trade |
+|---|---|---|---|
+| in the two ranges, as set | 7 / 20 | +$340 / +$20 | +$20 / −$160 |
+| …and float under 15M | 6 / 17 | +$410 / +$25 | +$95 / −$155 |
+| all day, as set | 18 / 40 | +$1,510 / +$185 | +$450 / −$180 |
+| …and float under 15M | 17 / 32 | +$1,585 / +$180 | +$525 / −$185 |
+
+The float condition takes out one trade in six and adds nothing that can be told from chance.
+What limits the dollars is the hours: the two ranges hold 7 of the 18 trades of period A and 20
+of the 40 of period B, about one trade every three days on stocks of the list (the real alerts
+have more, off the list), and one trade decides whether the month is up or flat. The budget of
+five trades a range was never reached (three at most).
+
 **News at 18:00 the operator's time** ("too often news comes at 18:00"). So it does: of the
 articles on these stocks, 10% are published in the half hour from 08:00 New York, 9% from 08:30,
 8% from 09:00, 9.5% from 16:00. The rule as set on alerts of 08:00–09:30: 7 trades, 5 in profit

@@ -67,7 +67,8 @@ ap.add_argument('--candles', default='', help="a folder for Yahoo's 1m candles (
 ap.add_argument('--candles-from', default='2026-11-02', help='the Monday the true candles start at (Yahoo keeps 1m candles for 30 days)')
 ap.add_argument('--list', default='', help='tickers whose yellow POPs are printed one by one')
 ap.add_argument('--grid', action='store_true', help='with --candles: every combination of the settings, on two periods that do not overlap')
-ap.add_argument('--grid-amount', type=float, default=400.0, help='dollars a trade for --grid')
+ap.add_argument('--grid-amount', type=float, default=400.0, help='dollars a trade for --grid and --plan')
+ap.add_argument('--plan', action='store_true', help="with --candles: the operator's settings in their two ranges, dollars a day and over 30 days")
 ap.add_argument('--news', default='', help='the news export (export-news.sql, .csv or .csv.gz): adds the tables on news before the POP')
 ap.add_argument('--trades', action='store_true', help='with --candles: every trade of the rule as set, with its times, to look up on a chart')
 ap.add_argument('--tz', default='Asia/Tashkent', help='the clock of --trades')
@@ -855,6 +856,49 @@ if args.candles:
               f"{sum(1 for x in spikes if x < 0)} of {len(spikes)} closed under it.")
     if args.list:
         listing(TRUE, "Yellow POPs of the named tickers on TRUE candles (New York time)")
+    if args.plan:
+        # "what if we calculate aprx. profit for 30 days with our current settings and also with the
+        # float condition?" (the operator, 2026-11-29). The settings of their file that evening: buy
+        # stop +7%, a quarter sold at +10%, stop −10% and to the entry at +10%, the rest trailing 20%,
+        # $400 a trade, both conditions; in its two ranges (04:00–05:00, 09:30–11:00 New York), one
+        # trade per ticker a day. Dollars after IBKR's fixed commission, on the two periods that share
+        # no day (A: Yahoo's candles; B: our candles before them), and what that is over 30 days.
+        start = datetime.date.fromisoformat(args.candles_from)
+        A, B = TRUE, [p for p in POPS if p['day'] < start]
+        nA, nB = len(days), sum(1 for d in DAYS if d < start)
+        amount = args.grid_amount
+        SPEC = (('stop', 7.0), ('built', 10.0, 10.0, 10.0, 0.25, 20.0))
+        in_ranges = lambda p: 240 <= p['t'] < 300 or 570 <= p['t'] < 660
+        small = lambda p: p['flt'] is None or p['flt'] < 15
+
+        def fee(t):
+            shares = amount / t['E']
+            one = lambda value, sh: min(max(1.0, 0.005 * sh), 0.01 * value) if value > 0 else 0.0
+            return one(amount, shares) + sum(one(amount * f, shares * f) for f, _ in (t['legs'] or [(1.0, True)]))
+
+        print(f"\n\n{'=' * 150}\nTHE OPERATOR'S SETTINGS (buy +7%, a quarter at +10%, stop −10% → the entry at +10%, the rest trailing 20%, ${amount:g} a trade): "
+              f"dollars after commission.\nA = Yahoo's candles, {days[0]} → {days[-1]} ({nA} days); B = our candles before them ({nB} days). The replica's POPs.")
+        print(f"  {'':<52} | {'A: n':>4} {'win':>5} {'avg':>8} {'$ a day':>8} {'30 days':>9} {'no best1':>9} | {'B: n':>4} {'win':>5} {'avg':>8} {'$ a day':>8} {'30 days':>9} {'no best1':>9}")
+        for where, place in (("in its two ranges", in_ranges), ("all day", lambda p: True)):
+            for cname, cond in (("no conditions", lambda p: True), ("both conditions (as set)", both), ("both, and float under 15M", lambda p: both(p) and small(p)),
+                                ("both, and float under 10M", lambda p: both(p) and (p['flt'] is None or p['flt'] < 10))):
+                cells = []
+                for pool, nd in ((A, nA), (B, nB)):
+                    trs = trades_of(pool, SPEC, want=lambda p: place(p) and cond(p))
+                    usd = sorted((amount * t['pct'] / 100 - fee(t) for t in trs), reverse=True)
+                    if not trs:
+                        cells.append(f"{0:>4}{'':<46}")
+                        continue
+                    cells.append(f"{len(trs):>4} {100 * sum(t['pct'] > 0 for t in trs) / len(trs):>4.0f}% {statistics.fmean(t['pct'] for t in trs):>+7.2f}% "
+                                 f"{sum(usd) / nd:>+7.2f}$ {30 * sum(usd) / nd:>+8.0f}$ {30 * sum(usd[1:]) / nd:>+8.0f}$")
+                print(f"  {where + ', ' + cname:<52} | {cells[0]} | {cells[1]}")
+        # How many trades a range has had on its busiest day: the budget is five.
+        busiest = {}
+        for pool in (A, B):
+            for t in trades_of(pool, SPEC, want=lambda p: in_ranges(p) and both(p)):
+                key = (t['day'], t['t'] < 300)
+                busiest[key] = busiest.get(key, 0) + 1
+        print(f"  (the most trades one range had in a day, with both conditions: {max(busiest.values()) if busiest else 0}; the budget is 5)")
     if args.grid:
         # "What are the most profitable settings, with $2000/$400? (btw, not 'all trails')" (the operator,
         # 2026-11-29). Every combination of the settings on two periods that share no day: A, Yahoo's
