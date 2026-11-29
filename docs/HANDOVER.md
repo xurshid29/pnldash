@@ -152,7 +152,15 @@ on the paper account through the TWS bridge. What matters now, newest first:
   **Set at their word ("ok, set these three ranges"): 04:00–05:00, 07:00–09:30 and 09:30–16:00
   New York (14:00–15:00, 17:00–19:30, 19:30–02:00 their time), each $400 a buy and $2,000.**
   The helper and TWS have to stay up until 02:00 their time. Up to 60 buys can be placed in a
-  day (`auto.maxOrdersPerDay`, the default): watch that on the first busy day. Offered and not used: IBKR's own price history (their claude.ai connector)
+  day (`auto.maxOrdersPerDay`, the default): watch that on the first busy day. Last, seven
+  charts with the whole Bollinger band and "I'm sure BB can provide good enter and exit signal …
+  what could you suggest me?" (`pop_band_study.py` tables 18–19): the band as the way out is
+  steadier and poorer than the trail, as before; **the band as a filter is the lead: on Yahoo's
+  candles a pop out of a narrow band (under 6.8% wide three candles before) made +26% a trade on
+  14 trades and a pop in a wide one (over 9.6%) lost 4.9% in both halves; a POP candle that does
+  not close over the upper line loses in both samples.** Fourteen trades a group, replica POPs.
+  Suggested to them: read it again on the real alerts (the readings can be taken off the candles
+  afterwards), and only then put it in the alert and the automation. Nothing built. Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second

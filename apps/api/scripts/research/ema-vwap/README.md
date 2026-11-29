@@ -1274,6 +1274,44 @@ five in profit, +3.5% a trade, against 3 trades and +1.8% in the two ranges. One
 of five was never reached on the replica; the real alerts are several times as many, so one long
 range may reach it.
 
+**The band again** (tables 18–19; the operator, with seven 1m charts carrying the whole band:
+"I'm sure BB can provide good enter and exit signal … what could you suggest me?"). What those
+charts show, three times over: the POP candle closes over the upper line; the trades that pay
+then walk up that line close after close (RETO, MNDR, NIVF) and the walk ends with the first
+close back inside; after it the price goes to the middle line, and a close under the middle
+line is the end of the move; and the clean ones come out of a band that was narrow and flat.
+Each of the three put to the rule as set (buy stop +7%, a quarter at +10%, the stop to the
+entry at +10%), Yahoo's candles (19 days, 40 trades; the band there is the chart's own) / our
+candles (76 days, 125 trades; a band of our snapshots, of the minutes on our screen only):
+
+| what is left after the take-profit goes | in profit | avg | without its best 3 |
+|---|---|---|---|
+| as set: it trails 20% | 55% / 46% | +8.5% / +3.4% | +0.1% / +0.1% |
+| at the first close back under the upper line | 60% / 48% | +3.4% / +1.6% | +1.0% / +0.8% |
+| at a close under the middle line | 55% / 48% | +5.7% / +3.5% | −0.9% / −0.1% |
+| the first band rule (all out at a red close under the line) | 52% / 43% | +5.0% / +1.4% | +0.6% / +0.3% |
+
+The way out by the band is the steadier one and the poorer one, as it was before: it gives the
+runner back sooner than the trail does. The middle line as the exit is the trail by another
+name. With both conditions on, the first band rule reads 67% in profit, +10.6% a trade and both
+halves positive on Yahoo's candles (18 trades), against +14.3% and one half as set.
+
+| the band before the pop (Yahoo's candles) | trades | in profit | avg | by half |
+|---|---|---|---|---|
+| narrow: under 6.8% from upper line to lower, three candles before | 14 | 64% | +26.1% | +29.7% / +13.0% |
+| middle | 14 | 64% | +1.9% | +4.4% / +0.5% |
+| wide: over 9.6% | 15 | 33% | −4.9% | −4.0% / −5.6% |
+| the POP candle closes over the upper line | 31 | 55% | +11.5% | |
+| …at or under it | 10 | 50% | −2.9% | |
+
+That is the band as a filter, and it is the part worth following: a pop out of a narrow band
+pays, a pop inside a band already wide loses in both halves, and a POP candle that does not
+close over the upper line loses (that last one in both samples: +3.8% against −0.9% on ours).
+Our own candles do not show the width's order (narrow +6.1%, middle −2.5%, wide +5.4%), and they
+cannot: their band is not the chart's. Fourteen trades a group. To be read again on the real
+alerts as they come (the readings can be taken off the candles afterwards; a rule in the
+automation would need them in the alert).
+
 **News at 18:00 the operator's time** ("too often news comes at 18:00"). So it does: of the
 articles on these stocks, 10% are published in the half hour from 08:00 New York, 9% from 08:30,
 8% from 09:00, 9.5% from 16:00. The rule as set on alerts of 08:00–09:30: 7 trades, 5 in profit

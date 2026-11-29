@@ -134,6 +134,22 @@ def upper_line(closes):
     return up
 
 
+def mid_line(closes):
+    """The band's middle line (its basis): the SMA of the same candles."""
+    mid = [None] * len(closes)
+    for i in range(args.bb - 1, len(closes)):
+        mid[i] = statistics.fmean(closes[i - args.bb + 1:i + 1])
+    return mid
+
+
+def width_before(upper, mid, i, back=3):
+    """How wide the band stood before the pop, in % of its middle line (upper to lower), `back` candles before the POP candle."""
+    k = i - back
+    if k < 0 or upper[k] is None or not mid[k]:
+        return None
+    return 200 * (upper[k] - mid[k]) / mid[k]
+
+
 def do_run(ticker, day, run):
     n = len(run)
     if n < max(args.len, args.bb) + 3:
@@ -151,7 +167,7 @@ def do_run(ticker, day, run):
             s -= closes[i - args.len]
         if i >= args.len - 1:
             basis[i] = s / args.len
-    upper = upper_line(closes)
+    upper, mid = upper_line(closes), mid_line(closes)
     inrun = popped = False
     ran = 0.0
     for i in range(args.len, n):
@@ -176,7 +192,7 @@ def do_run(ticker, day, run):
         if rv is None or rv < args.volmin or c < args.minprice:
             continue
         POPS.append(dict(ticker=ticker, day=day, t=t, i=i, alert=c, ran=ran, rv1=run[i][7], flt=run[i][8], run=run, upper=upper,
-                         **news_before(ticker, day, t)))
+                         mid=mid, bw=width_before(upper, mid, i), **news_before(ticker, day, t)))
 
 
 cur = con.execute("select ticker, day, tmin, o, h, l, c, chg, vol, rv1, flt from bars order by ticker, day, tmin")
@@ -248,8 +264,8 @@ def true_pops(pops):
                 et = datetime.datetime.fromtimestamp(ts, ET)
                 if 240 <= et.hour * 60 + et.minute <= 1199:
                     rows.append((et.hour * 60 + et.minute, o, h, l, c, et.date()))
-            weeks[(p['ticker'], mon)] = (rows, upper_line([r[4] for r in rows]))
-        rows, upper = weeks[(p['ticker'], mon)]
+            weeks[(p['ticker'], mon)] = (rows, upper_line([r[4] for r in rows]), mid_line([r[4] for r in rows]))
+        rows, upper, mid = weeks[(p['ticker'], mon)]
         # The POP candle: the candle of the POP's own minute, or the last one up to 2 minutes before it.
         idx = [k for k, r in enumerate(rows) if r[5] == p['day'] and p['t'] - 2 <= r[0] <= p['t']]
         end = max((k for k, r in enumerate(rows) if r[5] == p['day']), default=-1)
@@ -257,7 +273,8 @@ def true_pops(pops):
             missed += 1
             continue
         i = idx[-1]
-        out.append(dict(p, i=i, alert=rows[i][4], run=rows[:end + 1], upper=upper[:end + 1], snapshot=p))
+        out.append(dict(p, i=i, alert=rows[i][4], run=rows[:end + 1], upper=upper[:end + 1], mid=mid[:end + 1],
+                        bw=width_before(upper, mid, i), snapshot=p))
     return out, missed
 
 
@@ -354,6 +371,59 @@ def built_trace(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside
                 half_k=half_k, exit_k=len(run) - 1, exit_px=run[-1][4])
 
 
+def exit_bands(p, j, E, same, mode, sl=10.0, tp=10.0, portion=0.25, lock=10.0, trail=20.0, need=1):
+    """The exit as set behind a buy stop, with the band deciding when what is left goes (the operator, 2026-11-29,
+    on seven charts with the whole band drawn: "I'm sure BB can provide good enter and exit signal").
+      'walk'   everything left is sold at the first close under the upper line after `need` closes above it since the
+               buy: the price was walking up the band and has stepped back inside
+      'basis'  once the take-profit has sold, what is left is sold at the first close under the band's middle line
+      'walk+basis'  whichever comes first
+    The stop −10%, its move to the entry and the 20% trail stay as they are underneath. → (%, how, candles held, sells)."""
+    run, up, mid = p['run'], p['upper'], p['mid']
+    stop = E * (1 - sl / 100)
+    hi, size, banked, sells, sold, above = E, 1.0, 0.0, 0, False, 0
+
+    def moved(h):
+        nonlocal hi, size, banked, sells, sold, stop
+        if not sold and h >= E * (1 + tp / 100):
+            banked, size, sells, sold = portion * tp, 1.0 - portion, 1, True
+        hi = max(hi, h)
+        gained = (hi / E - 1) * 100
+        if gained >= lock:
+            stop = max(stop, E)
+        if gained >= tp:
+            stop = max(stop, hi * (1 - trail / 100))
+
+    def at_close(k):
+        """The candle's close against the band → True when what is left is sold at it."""
+        nonlocal above
+        c = run[k][4]
+        if up[k] is not None and c > up[k]:
+            above += 1
+            return False
+        if 'walk' in mode and above >= need and up[k] is not None and c < up[k]:
+            return True
+        return 'basis' in mode and sold and mid[k] is not None and c < mid[k]
+
+    start = j + 1
+    if run[j][1] >= E * 0.99999:
+        start = j
+    else:
+        moved(run[j][2])
+        if same <= stop:
+            return banked + size * (stop * (1 - args.slip / 100) / E - 1) * 100, ('stop' if stop < E * 0.9999 else 'moved stop'), 0, sells + 1
+        if at_close(j):
+            return banked + size * (same / E - 1) * 100, 'band', 0, sells + 1
+    for k in range(start, len(run)):
+        o, h, l, c = run[k][1:5]
+        if l <= stop:
+            return banked + size * (min(stop, o) * (1 - args.slip / 100) / E - 1) * 100, ('stop' if stop < E * 0.9999 else 'moved stop'), k - j, sells + 1
+        moved(h)
+        if at_close(k):
+            return banked + size * (c / E - 1) * 100, 'band', k - j, sells + 1
+    return banked + size * (run[-1][4] / E - 1) * 100, 'end', len(run) - 1 - j, sells + 1
+
+
 def exit_built(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside=False):
     """The automation's exit → (%, how, candles held, sell orders). `how`: 'stop' (the first one), 'moved stop', 'end'."""
     t = built_trace(p, j, E, same, sl, half, lock, trail, inside)
@@ -431,6 +501,9 @@ def trade(p, entry, exit_):
     elif isinstance(exit_, tuple) and exit_[0] == 'plain':      # ('plain', take-profit %[, stop %]): all the shares at one target
         pct, how, held = exit_plain(p, j, E, same, tp=exit_[1], sl=exit_[2] if len(exit_) > 2 else 10.0, inside=entry == 'stop')
         sells, market_out = 1, 0
+    elif isinstance(exit_, tuple) and exit_[0] == 'bands':      # ('bands', mode, closes above the line a walk needs)
+        pct, how, held, sells = exit_bands(p, j, E, same, exit_[1], need=exit_[2] if len(exit_) > 2 else 1)
+        market_out = 1 if how == 'band' else 0
     elif isinstance(exit_, tuple):     # ('built', the take-profit %, the stop to the entry at %[, the stop %[, the portion sold[, the trail %]]])
         portion = exit_[4] if len(exit_) > 4 else 0.5
         tr_ = built_trace(p, j, E, same, half=exit_[1], lock=exit_[2], sl=exit_[3] if len(exit_) > 3 else 10.0,
@@ -674,6 +747,52 @@ def report(pops, n_days, cut, full=True):
         a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
         print(f"  {name:<16}{n_pops:>5} | {len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
               f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>9.0f}% | {g(a):>16} {g(b):>16}")
+    # ---- 18–19: the band again (the operator, 2026-11-29, on seven charts with the whole band drawn: "I'm sure BB
+    # can provide good enter and exit signal"). What those charts show three times over: the POP candle closes over
+    # the upper line; the trades that pay then walk up that line, close after close, and the walk ends with the first
+    # close back inside; after it the price goes to the middle line, and a close under the middle line is the end.
+    # And the cleanest ones come out of a band that was narrow and flat.
+    SETQ = (('stop', 7.0), ('built', 10.0, 10.0, 10.0, 0.25, 20.0))
+
+    def band_line(label, trs):
+        if not trs:
+            return f"    {label:<58}{0:>4}"
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        g = lambda part: f"{statistics.fmean(t['pct'] for t in part):>+7.2f}% ({len(part):>3})" if part else f"{'—':>14}"
+        a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
+        return (f"    {label:<58}{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+                f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
+                f"{statistics.median(t['held'] for t in trs):>4.0f} | {g(a):>16} {g(b):>16}")
+
+    print("\n18) The band as the way out of what is left after the take-profit (buy stop +7%, a quarter at +10%, stop −10% and to the entry at +10%)")
+    BANDS = [("as set: what is left trails 20%", SETQ),
+             ("…left at the first close back under the upper line", (('stop', 7.0), ('bands', 'walk', 1))),
+             ("…the same, after two closes above the line", (('stop', 7.0), ('bands', 'walk', 2))),
+             ("…left at a close under the middle line", (('stop', 7.0), ('bands', 'basis'))),
+             ("…under the upper line after a walk, or the middle line", (('stop', 7.0), ('bands', 'walk+basis', 1))),
+             ("the first band rule: all out at a red close under the line", (('stop', 7.0), 'band'))]
+    for title, want in (("every yellow POP", lambda p: True), ("both conditions", both)):
+        print(f"  {title}")
+        print(f"    {'':<58}{'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'no best3':>9} {'min':>4} | {'first half':>16} {'second half':>16}")
+        for label, spec in BANDS:
+            print(band_line(label, trades_of(pops, spec, want=want)))
+
+    print("\n19) The band before the pop: how wide it stood three candles before the POP candle, upper line to lower, in % of its middle (the rule as set)")
+    widths = sorted(p['bw'] for p in pops if p['bw'] is not None)
+    if len(widths) >= 9:
+        c1, c2 = widths[len(widths) // 3], widths[2 * len(widths) // 3]
+        print(f"    (a third of the POPs each: under {c1:.1f}%, {c1:.1f}% to {c2:.1f}%, over {c2:.1f}%)")
+        print(f"    {'':<58}{'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'no best3':>9} {'min':>4} | {'first half':>16} {'second half':>16}")
+        for title, want in (("every yellow POP", lambda p: True), ("both conditions", both)):
+            for label, pick in ((f"narrow (under {c1:.1f}%)", lambda p: p['bw'] is not None and p['bw'] < c1),
+                                (f"middle", lambda p: p['bw'] is not None and c1 <= p['bw'] < c2),
+                                (f"wide (over {c2:.1f}%)", lambda p: p['bw'] is not None and p['bw'] >= c2)):
+                print(band_line(f"{title}, {label}", trades_of(pops, SETQ, want=lambda p: want(p) and pick(p))))
+        # The POP candle against the line: does a POP that closes over the upper line do better than one that does not?
+        for label, pick in (("the POP candle closes over the upper line", lambda p: p['alert'] > p['upper'][p['i']]),
+                            ("…at or under it", lambda p: p['alert'] <= p['upper'][p['i']])):
+            print(band_line(f"every yellow POP, {label}", trades_of(pops, SETQ, want=pick)))
+
     # ---- 15–17: "how to increase average?" (the operator, 2026-11-29) — the three ways there are:
     # pick the POPs better, keep more of a runner, pay less a trade. The rule as set throughout.
     def cut_line(label, trs):
