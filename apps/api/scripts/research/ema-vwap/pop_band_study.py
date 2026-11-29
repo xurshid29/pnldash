@@ -66,6 +66,7 @@ ap.add_argument('--cut', default='2026-10-09')
 ap.add_argument('--candles', default='', help="a folder for Yahoo's 1m candles (fetched once, one file per ticker-week): the rule on true candles")
 ap.add_argument('--candles-from', default='2026-11-02', help='the Monday the true candles start at (Yahoo keeps 1m candles for 30 days)')
 ap.add_argument('--list', default='', help='tickers whose yellow POPs are printed one by one')
+ap.add_argument('--news', default='', help='the news export (export-news.sql, .csv or .csv.gz): adds the tables on news before the POP')
 ap.add_argument('--trades', action='store_true', help='with --candles: every trade of the rule as set, with its times, to look up on a chart')
 ap.add_argument('--tz', default='Asia/Tashkent', help='the clock of --trades')
 args = ap.parse_args()
@@ -83,17 +84,43 @@ create table bars as
 with t as (
   select ticker, ts, try_cast(price as double) as price, try_cast(change_pct as double) as chg,
          try_cast(volume as double) as volume, timezone('America/New_York', to_timestamp(ts)) as et,
-         {num('rel_vol_1min')} as rv1
+         {num('rel_vol_1min')} as rv1, {num('float_m')} as flt
   from raw)
 select ticker, cast(et as date) as day, hour(et) * 60 + minute(et) as tmin,
        arg_min(price, ts) as o, max(price) as h, min(price) as l, arg_max(price, ts) as c,
-       arg_max(chg, ts) as chg, arg_max(volume, ts) as vol, arg_max(rv1, ts) filter (where rv1 is not null) as rv1
+       arg_max(chg, ts) as chg, arg_max(volume, ts) as vol, arg_max(rv1, ts) filter (where rv1 is not null) as rv1,
+       arg_max(flt, ts) filter (where flt is not null) as flt
 from t
 where hour(et) * 60 + minute(et) between 240 and 1199 and isodow(et) < 6
 group by all""")
 DAYS = [r[0] for r in con.execute("select distinct day from bars order by 1").fetchall()]
 
 POPS = []     # every yellow POP at or over the floor that has a band, in the order ticker, day, time
+
+# The stored news (export-news.sql), by ticker: (published, source, impact, direction), oldest first.
+NEWS = {}
+if args.news:
+    import csv, gzip
+    opener = gzip.open if args.news.endswith('.gz') else open
+    for r in csv.DictReader(opener(args.news, 'rt')):
+        if r['pub_ts']:
+            NEWS.setdefault(r['ticker'], []).append((int(r['pub_ts']), r['source'], float(r['impact_score']) if r['impact_score'] else None, r['direction']))
+    for arts in NEWS.values():
+        arts.sort(key=lambda a: a[0])
+NEWS_BACK = 16 * 3600          # "today's news": since yesterday's close, as the Momentum grade reads it
+
+
+def news_before(ticker, day, t):
+    """What was published about the stock before the POP candle closed: minutes since the newest article of the
+    last 16 hours (press and news feeds only: not filings, not halts), and the best impact that is not bearish."""
+    if not args.news:
+        return dict(news_age=None, impact=None, has_news=None)
+    at = int(datetime.datetime.combine(day, datetime.time(t // 60, t % 60), ET).timestamp()) + 60
+    arts = [a for a in NEWS.get(ticker, ()) if at - NEWS_BACK <= a[0] <= at and a[1] in ('finviz', 'yahoo', 'benzinga')]
+    if not arts:
+        return dict(news_age=None, impact=None, has_news=False)
+    scored = [a[2] for a in arts if a[2] is not None and a[3] != 'bearish']
+    return dict(news_age=(at - arts[-1][0]) / 60, impact=max(scored) if scored else None, has_news=True)
 
 
 def upper_line(closes):
@@ -145,10 +172,11 @@ def do_run(ticker, day, run):
         rv = (top3 / m if m > 0 else (999.0 if top3 > 0 else None)) if m is not None else None
         if rv is None or rv < args.volmin or c < args.minprice:
             continue
-        POPS.append(dict(ticker=ticker, day=day, t=t, i=i, alert=c, ran=ran, rv1=run[i][7], run=run, upper=upper))
+        POPS.append(dict(ticker=ticker, day=day, t=t, i=i, alert=c, ran=ran, rv1=run[i][7], flt=run[i][8], run=run, upper=upper,
+                         **news_before(ticker, day, t)))
 
 
-cur = con.execute("select ticker, day, tmin, o, h, l, c, chg, vol, rv1 from bars order by ticker, day, tmin")
+cur = con.execute("select ticker, day, tmin, o, h, l, c, chg, vol, rv1, flt from bars order by ticker, day, tmin")
 key, run, prev_t = None, [], None
 while True:
     chunk = cur.fetchmany(200_000)
@@ -284,8 +312,9 @@ def exit_band(p, j, E, filled_inside=False):
 # the close was asked there. The operator found the gap on BBCI 11-27: bought at 2.856 in a
 # candle that went on to 3.29, +15%, which the study then called a stop-out a minute later.)
 # A candle that opens at or above the trigger is bought at its open: all of it is after the fill.
-def built_trace(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside=False):
-    """The automation's exit (careful order) → dict(pct, how, held, sells, half_k, exit_k, exit_px)."""
+def built_trace(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside=False, portion=0.5):
+    """The automation's exit (careful order) → dict(pct, how, held, sells, half_k, exit_k, exit_px).
+    `portion` of the shares is sold at the take-profit (0.5 as built; 0 = none: the take-profit's level only starts the trail)."""
     run = p['run']
     stop = E * (1 - sl / 100)
     hi, size, banked, sells, half_k = E, 1.0, 0.0, 0, None
@@ -293,8 +322,8 @@ def built_trace(p, j, E, same, sl=10.0, half=20.0, lock=10.0, trail=20.0, inside
 
     def moved(h, k):
         nonlocal hi, size, banked, sells, half_k, stop
-        if size == 1.0 and h >= E * (1 + half / 100):
-            banked, size, sells, half_k = 0.5 * half, 0.5, 1, k
+        if half_k is None and h >= E * (1 + half / 100):
+            banked, size, sells, half_k = portion * half, 1.0 - portion, (1 if portion > 0 else 0), k
         hi = max(hi, h)
         gained = (hi / E - 1) * 100
         if gained >= lock:
@@ -373,6 +402,7 @@ RULES = {
 
 def trade(p, entry, exit_):
     """One POP under one rule → a result dict, or None when the rule gives no entry."""
+    legs = None                                  # the sells of a built exit: (fraction of the shares, takes liquidity)
     if isinstance(entry, tuple):                 # ('stop', the buy stop's % above the alert)
         e = enter_stop(p, off=entry[1])
         if e is None:
@@ -398,13 +428,18 @@ def trade(p, entry, exit_):
     elif isinstance(exit_, tuple) and exit_[0] == 'plain':      # ('plain', take-profit %[, stop %]): all the shares at one target
         pct, how, held = exit_plain(p, j, E, same, tp=exit_[1], sl=exit_[2] if len(exit_) > 2 else 10.0, inside=entry == 'stop')
         sells, market_out = 1, 0
-    elif isinstance(exit_, tuple):                               # ('built', the half's take-profit %, the stop to the entry at %[, the stop %])
-        pct, how, held, sells = exit_built(p, j, E, same, half=exit_[1], lock=exit_[2], sl=exit_[3] if len(exit_) > 3 else 10.0, inside=entry == 'stop')
+    elif isinstance(exit_, tuple):     # ('built', the take-profit %, the stop to the entry at %[, the stop %[, the portion sold[, the trail %]]])
+        portion = exit_[4] if len(exit_) > 4 else 0.5
+        tr_ = built_trace(p, j, E, same, half=exit_[1], lock=exit_[2], sl=exit_[3] if len(exit_) > 3 else 10.0,
+                          trail=exit_[5] if len(exit_) > 5 else 20.0, inside=entry == 'stop', portion=portion)
+        pct, held, sells = tr_['pct'], tr_['held'], tr_['sells']
+        how = 'stop' if tr_['how'] == 'stop' else ('end' if tr_['how'].startswith('held') else 'moved stop')
         market_out = 0
+        legs = ([(portion, False)] if tr_['half_k'] is not None and portion > 0 else []) + [(1.0 - portion if tr_['half_k'] is not None else 1.0, True)]
     else:
         pct, how, held, sells = exit_built(p, j, E, same, inside=entry == 'stop')
         market_out = 0
-    return dict(ticker=p['ticker'], day=p['day'], t=p['t'], E=E, pct=pct, how=how, held=held,
+    return dict(ticker=p['ticker'], day=p['day'], t=p['t'], E=E, pct=pct, how=how, held=held, legs=legs,
                 net=pct - commission_pct(E, sells), crossed=pct - args.cross * (market_in + market_out), p=p)
 
 
@@ -619,7 +654,9 @@ def report(pops, n_days, cut, full=True):
     SET = (('stop', 7.0), ('built', 10.0, 10.0, 10.0))
     # The opening minutes apart (the operator, 2026-11-29: "too often price jumps up when market
     # opens at 19:30 and drop hard after 2-5 minutes"; 19:30 theirs is 09:30 New York).
-    for name, lo, hi in (("04:00–05:00", 240, 300), ("05:00–07:00", 300, 420), ("07:00–09:30", 420, 570), ("09:30–11:00", 570, 660),
+    for name, lo, hi in (("04:00–05:00", 240, 300), ("05:00–07:00", 300, 420), ("07:00–09:30", 420, 570),
+                         ("  07:00–08:00", 420, 480), ("  08:00–08:30", 480, 510), ("  08:30–09:30", 510, 570), ("  08:00–09:30", 480, 570),
+                         ("09:30–11:00", 570, 660),
                          ("  09:30–09:33", 570, 573), ("  09:33–09:36", 573, 576), ("  09:36–09:40", 576, 580), ("  09:40–09:50", 580, 590),
                          ("  09:50–11:00", 590, 660), ("  09:30–09:35", 570, 575), ("  09:35–11:00", 575, 660), ("  09:40–11:00", 580, 660),
                          ("11:00–16:00", 660, 960), ("16:00–17:00", 960, 1020), ("17:00–18:00", 1020, 1080), ("18:00–18:30", 1080, 1110),
@@ -634,6 +671,90 @@ def report(pops, n_days, cut, full=True):
         a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
         print(f"  {name:<16}{n_pops:>5} | {len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
               f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>9.0f}% | {g(a):>16} {g(b):>16}")
+    # ---- 15–17: "how to increase average?" (the operator, 2026-11-29) — the three ways there are:
+    # pick the POPs better, keep more of a runner, pay less a trade. The rule as set throughout.
+    def cut_line(label, trs):
+        if not trs:
+            return f"    {label:<40}{0:>4}"
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        g = lambda part: f"{statistics.fmean(t['pct'] for t in part):>+7.2f}% ({len(part):>3})" if part else f"{'—':>14}"
+        a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
+        return (f"    {label:<40}{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+                f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {100 * sum(x >= 20 for x in pct) / len(pct):>6.0f}% | {g(a):>16} {g(b):>16}")
+
+    print("\n15) Which POPs: the rule as set by what is known of the stock at the alert (ran = trades that made +20% or more)")
+    print(f"    {'':<40}{'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'ran':>7} | {'first half':>16} {'second half':>16}")
+    CUTS15 = []
+    if args.news:
+        CUTS15 += [("news before the POP (last 16 hours)", [
+            ("published in the 30 minutes before", lambda p: p['news_age'] is not None and p['news_age'] <= 30),
+            ("30 minutes to 2 hours before", lambda p: p['news_age'] is not None and 30 < p['news_age'] <= 120),
+            ("2 to 16 hours before", lambda p: p['news_age'] is not None and p['news_age'] > 120),
+            ("none", lambda p: p['has_news'] is False),
+            ("any (the three above)", lambda p: p['has_news'] is True)]),
+            ("the news' catalyst reading (best, not bearish)", [
+            ("strong or major (impact 40 and over)", lambda p: p['impact'] is not None and p['impact'] >= 40),
+            ("weak (under 40)", lambda p: p['impact'] is not None and p['impact'] < 40),
+            ("no news, or none read", lambda p: p['impact'] is None)])]
+    CUTS15 += [("float", [
+        ("under 2M", lambda p: p['flt'] is not None and p['flt'] < 2),
+        ("2M to 5M", lambda p: p['flt'] is not None and 2 <= p['flt'] < 5),
+        ("5M to 15M", lambda p: p['flt'] is not None and 5 <= p['flt'] < 15),
+        ("15M and over", lambda p: p['flt'] is not None and p['flt'] >= 15)]),
+        ("the two conditions of the automation", [
+        ("both pass (pop 12%+, RVol 1m 12,000%+)", both),
+        ("one or both fail", lambda p: not both(p))])]
+    for title, groups in CUTS15:
+        print(f"  {title}")
+        for label, want in groups:
+            print(cut_line(label, trades_of(pops, SET, want=want)))
+
+    print("\n16) Keeping more of a runner: how much is sold at +10%, and how far the rest trails (buy stop +7%, stop −10% and to the entry at +10%)")
+    print(f"    {'':<40}{'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'ran':>7} | {'first half':>16} {'second half':>16}")
+    KEEP = [("half sold at +10%, the rest trails 20% (set)", 0.5, 20.0), ("a third sold at +10%", 1 / 3, 20.0), ("a quarter sold at +10%", 0.25, 20.0),
+            ("nothing sold at +10% (all of it trails)", 0.0, 20.0), ("two thirds sold at +10%", 2 / 3, 20.0),
+            ("half sold, the rest trails 10%", 0.5, 10.0), ("half sold, the rest trails 15%", 0.5, 15.0),
+            ("half sold, the rest trails 25%", 0.5, 25.0), ("half sold, the rest trails 30%", 0.5, 30.0),
+            ("a third sold, the rest trails 25%", 1 / 3, 25.0)]
+    for label, portion, trail in KEEP:
+        print(cut_line(label, trades_of(pops, (('stop', 7.0), ('built', 10.0, 10.0, 10.0, portion, trail)))))
+
+    # IBKR's two price plans as of 2026, per order: fixed $0.005 a share, at least $1, at most 1% of the
+    # order's value, exchange fees included; tiered $0.0035 a share, at least $0.35, at most 1%, plus
+    # the exchange's fee for an order that takes liquidity (about $0.003 a share; 0.3% of the value
+    # under $1 a share) and $0.0002 a share of clearing. The buy stop and a stop sell take liquidity;
+    # the take-profit is a resting limit. Regulatory fees (cents) are left out.
+    def order_fee(plan, value, shares, price, takes):
+        if value <= 0:
+            return 0.0
+        if plan == 'fixed':
+            return min(max(1.0, 0.005 * shares), 0.01 * value)
+        fee = min(max(0.35, 0.0035 * shares), 0.01 * value) + 0.0002 * shares
+        return fee + ((0.003 * shares if price >= 1 else 0.003 * value) if takes else 0.0)
+
+    print("\n17) What a trade costs: commission in % of the trade, by its size and by IBKR's price plan (the rule as set)")
+    print(f"    {'':<28}{'n':>4} {'avg before':>11} | " + ' | '.join(f"{'$' + format(a, ',') + ': fee':>12} {'net':>8}" for a in (200, 400, 1000)))
+    trs = trades_of(pops, SET)
+    if trs:
+        gross = statistics.fmean(t['pct'] for t in trs)
+        for plan in ('fixed', 'tiered'):
+            cells = []
+            for amount in (200, 400, 1000):
+                fees = []
+                for t in trs:
+                    shares = amount / t['E']
+                    total = order_fee(plan, amount, shares, t['E'], True)
+                    for frac, takes in (t['legs'] or [(1.0, True)]):
+                        total += order_fee(plan, amount * frac, shares * frac, t['E'], takes)
+                    fees.append(100 * total / amount)
+                cells.append(f"{statistics.fmean(fees):>11.2f}% {gross - statistics.fmean(fees):>+7.2f}%")
+            print(f"    {plan:<28}{len(trs):>4} {gross:>+10.2f}% | " + ' | '.join(cells))
+        by_price = [("under $1", lambda t: t['E'] < 1), ("$1 to $3", lambda t: 1 <= t['E'] < 3), ("$3 and over", lambda t: t['E'] >= 3)]
+        print("    at $200 a trade, by the price of the stock: " + '; '.join(
+            f"{name} ({sum(1 for t in trs if pick(t))} trades): fixed "
+            f"{statistics.fmean(100 * (order_fee('fixed', 200, 200 / t['E'], t['E'], True) + sum(order_fee('fixed', 200 * f, 200 / t['E'] * f, t['E'], k) for f, k in (t['legs'] or [(1.0, True)]))) / 200 for t in trs if pick(t)):.2f}%, tiered "
+            f"{statistics.fmean(100 * (order_fee('tiered', 200, 200 / t['E'], t['E'], True) + sum(order_fee('tiered', 200 * f, 200 / t['E'] * f, t['E'], k) for f, k in (t['legs'] or [(1.0, True)]))) / 200 for t in trs if pick(t)):.2f}%"
+            for name, pick in by_price if any(pick(t) for t in trs)))
     if not full:
         return
     # ---- 7: by hour

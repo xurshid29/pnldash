@@ -1145,6 +1145,64 @@ are about half the range's trades; of the 26 real yellow alerts of 11-27 inside 
 fell in the first five minutes and 16 in the first ten. The range's start was left at 09:30;
 the paper run's trades are to be read by the minute after the open.
 
+**"How to increase average?"** (tables 15–17 of `pop_band_study.py --news data/news.csv.gz`,
+news from `export-news.sql`; the rule as set: buy stop +7%, half at +10%, stop −10% and to the
+entry at +10%, the rest trailing 20%). The replica's POPs on Yahoo's candles (19 days, 40 trades)
+/ on our candles (76 days, 125 trades). The average is a few runners' (without its best three
+trades the 19-day average is +0.4%), so there are three ways and no fourth:
+
+*Pay less a trade* (certain). Commission, IBKR's plans as known in 2026 (fixed: $0.005 a share,
+$1 to 1% of the order; tiered: $0.0035 a share, $0.35 to 1%, plus about $0.003 a share to the
+exchange for an order that takes liquidity and $0.0002 of clearing), in % of the trade:
+
+| | $200 | $400 | $1,000 |
+|---|---|---|---|
+| fixed | 1.36% / 1.31% | 0.87% / 0.81% | 0.70% / 0.62% |
+| tiered | 0.93% / 0.86% | 0.83% / 0.74% | 0.79% / 0.70% |
+
+At $200 the tiered plan saves about 0.45 of a point a trade, all of it on stocks of $1 and over
+(under $1: 1.5% on either plan; $3 and over: 1.26% fixed, 0.54% tiered).
+
+*Pick the POPs better* (the most to gain, the least proven):
+
+| the rule as set, by | trades | end in profit | avg |
+|---|---|---|---|
+| both conditions pass (pop 12%+, RVol 1m 12,000%+) | 18 / 55 | 61% / 58% | +10.2% / +4.8% |
+| one or both fail | 25 / 73 | 48% / 47% | +1.2% / 0.0% |
+| float under 5M | 29 / 81 | 62% / 51% | +9.2% / +2.1% |
+| float 5M to 15M | 5 / 22 | 60% / 64% | +1.5% / +7.3% |
+| float 15M and over | 6 / 22 | 33% / 45% | −4.6% / −2.1% |
+| news in the 16 hours before | 14 / 35 | 50% / 57% | +7.3% / +6.2% |
+| no news | 27 / 91 | 63% / 51% | +5.5% / +1.0% |
+
+The two conditions already set are the best cut there is (both samples, both halves of the
+longer one). A float of 15M and over is the one other thing that reads the same in both: a loss.
+News before the POP reads well on the longer sample (+6.2% against +1.0%, both halves) and not on
+the other (+7.3% is one trade; without it −1.1% against +2.6% for no news); the catalyst's impact
+reading does not sort the few trades that have one. The script's own RVol has no rows yet.
+
+*Keep more of a runner.* How much is sold at +10%, the rest trailing 20%:
+
+| sold at +10% | end in profit | avg |
+|---|---|---|
+| two thirds | 58% / 53% | +4.6% / +1.6% |
+| half (set) | 58% / 52% | +6.2% / +2.3% |
+| a third | 58% / 50% | +7.7% / +3.0% |
+| a quarter | 55% / 46% | +8.5% / +3.4% |
+| nothing (all of it trails) | 30% / 24% | +10.8% / +4.5% |
+
+The same order in both samples: the less sold early, the higher the average, and the share that
+ends in profit hardly moves until nothing is sold. It is the runners' money (in the 19 days all of
+the gain is in the half that had them), so the swings grow with it. The trail's width: 20% is
+the best on Yahoo's candles (10%: +2.3%, 15%: +4.1%, 25%: +5.6%, 30%: +4.5%); on our candles the
+tighter the better, which is the coarse candle's flattery.
+
+**News at 18:00 the operator's time** ("too often news comes at 18:00"). So it does: of the
+articles on these stocks, 10% are published in the half hour from 08:00 New York, 9% from 08:30,
+8% from 09:00, 9.5% from 16:00. The rule as set on alerts of 08:00–09:30: 7 trades, 5 in profit
+/ 16 trades, 44%, +3.4% (08:00–08:30 alone: 6 trades, 5 stopped out; 08:30–09:30: 10 trades,
+60%, +7.5%). Too few to say; a range there would be a paper experiment like the other two.
+
 **From here** the real alerts accumulate by themselves (every POP alert is stored with its
 readings) and Yahoo keeps 1m candles for 30 days: run `export-pops.sql` and this script again
 every week or two (`--candles data/yahoo1m` keeps what was fetched), and the questions of the

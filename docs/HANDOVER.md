@@ -123,7 +123,16 @@ on the paper account through the TWS bridge. What matters now, newest first:
   open positions around 04:50; told what there is (13 replica trades in 76 days after hours,
   about zero; thin; the timed close would be a build and needs TWS running), they decided "we
   don't need to enable AH and times close" and **set both ranges to $1,000 / $200 (5 trades
-  each)**. Not built, not wanted for now: after-hours ranges, a close on the clock. Offered and not used: IBKR's own price history (their claude.ai connector)
+  each)**. Not built, not wanted for now: after-hours ranges, a close on the clock. Their
+  last question of the day, "how to increase average?", measured three ways on the replica
+  (`pop_band_study.py` tables 15–17, README): **cost** (at $200 a trade the commission is 1.3% on
+  IBKR's fixed plan, 0.9% on tiered, 0.8% at $400); **selection** (the two conditions already set
+  are the best cut; a float of 15M and over loses in both samples; news before the POP helps in
+  one sample and not the other); **the runner** (selling a third at +10% in place of half lifts
+  the average in both samples, +7.7% against +6.2% and +3.0% against +2.3%, with the share in
+  profit unchanged: `auto.takeProfitPortion`). Their remark that news comes at 18:00 their time
+  holds (08:00 New York is the busiest half hour, 10% of articles). **Proposed: a third at +10%;
+  not set until they say.** Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
