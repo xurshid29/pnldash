@@ -22,6 +22,20 @@ on the paper account through the TWS bridge. What matters now, newest first:
   time (the helper's log: started with the limit at 9.6, mode Watch only, TWS not running then).
   v52 is pasted (their word, 11-30); the alert does not need recreating for the filter to work
   (the message is v51's), only to keep one version everywhere.
+- **The BK at the touch of the line: measured 11-30, not built, waiting for the operator's word.**
+  They kept the $0.50 floor, then asked for the BKs after a yellow POP under the same settings,
+  and "can we make it work as a pullback, so fire bk when price touches the line, not when candle
+  closes". Measured (`pop_band_study.py --backs`, `pop_live_study.py` 4c, research README "The BK
+  after a yellow POP"): a touch follows 95% of yellow POPs; on the replica buying it is about
+  break-even before commission and loses after it in both periods, the bounce's close earns next
+  to nothing, the POP's waiting buy stays ahead; on the real alerts of 11-27 the touch did
+  better (one good day; Yahoo's pre-market prints make some touches false). **If they say build
+  it:** an option on the BACK (a new last input, "BACK fires: at the touch | at the bounce's
+  close"), the touch judged before the run's end against the basis of the candle before
+  (`low <= ppB[1] * (1 + ppTol / 100)`, so it cannot un-happen inside the candle), sent with
+  `alert.freq_once_per_bar`, no green close / MACD test in that mode, a marker in the message so
+  the server can tell the two apart; the automation does not trade BKs either way. Their answer
+  on `maxBandWidthPct` (0 for the paper run, as advised) is also still open.
 - **⚠ The band limit does not hold outside the days it was found on (measured 11-30, research
   README "The band limit on the 56 days before").** Asked whether the $0.50 floor can go
   ("after these filters and changing the trade amount, should/can we remove 0.5 minPrice?"):
