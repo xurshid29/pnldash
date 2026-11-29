@@ -1060,6 +1060,37 @@ if args.candles:
                     h2 = sum(amount * t['pct'] / 100 - fee(t) for t in kept if t['day'] >= mid_b)
                     halves_b = f"{30 * h1 / (len(b_days) // 2):>+8.0f}$ / {30 * h2 / (len(b_days) - len(b_days) // 2):>+8.0f}$"
             print(f"  {name:<44} | {cells[0]} | {cells[1]} | {halves_b:>22}")
+
+        # The $0.50 floor. "after these filters and changing the trade amount, should/can we remove 0.5
+        # minPrice?" (the operator, 2026-11-30). Their file now: the three ranges 04:00–05:00, 07:00–09:30
+        # and 09:30–16:00 New York, both conditions and the band no wider than 9.6% before the pop. The
+        # trades by the alert's price; a run with --minprice 0 has the POPs under $0.50 (the default
+        # leaves them out and the first rows are then empty). `fee` is the commission of the trade's
+        # orders in % of the amount: IBKR's fixed rate is $0.005 a share capped at 1% of the order, so
+        # under $0.50 every order pays the full 1%.
+        NOW = ((240, 300), (420, 570), (570, 960))
+        in_now = lambda p: any(lo <= p['t'] < hi for lo, hi in NOW)
+        narrow = lambda p: p['bw'] is not None and p['bw'] <= 9.6
+        PRICES = (("under $0.50", 0.0, 0.5), ("$0.50 to $1", 0.5, 1.0), ("$1 to $2", 1.0, 2.0), ("$2 and over", 2.0, 1e9),
+                  ("$0.50 and over (the floor as set)", 0.5, 1e9), ("every price (no floor)", 0.0, 1e9))
+        print(f"\nThe $0.50 floor: the same settings in the three ranges of the file now (04:00–05:00, 07:00–09:30, 09:30–16:00), by the alert's price"
+              + ("" if args.minprice <= 0 else f"   [--minprice {args.minprice:g}: no POP under it in this run]"))
+        for cname, cond in (("both conditions and the band limit 9.6% (as set now)", lambda p: both(p) and narrow(p)), ("both conditions, no band limit", both),
+                            ("no conditions", lambda p: True)):
+            print(f"  {cname}")
+            print(f"  {'':<38} | {'A: n':>4} {'win':>5} {'avg':>8} {'median':>7} {'fee':>6} {'$ a day':>8} {'30 days':>9} {'no best1':>9} | {'B: n':>4} {'win':>5} {'avg':>8} {'median':>7} {'fee':>6} {'$ a day':>8} {'30 days':>9} {'no best1':>9}")
+            for label, lo_, hi_ in PRICES:
+                cells = []
+                for pool, nd in ((A, nA), (B, nB)):
+                    trs = trades_of(pool, SPEC, want=lambda p: in_now(p) and cond(p) and lo_ <= p['alert'] < hi_)
+                    if not trs:
+                        cells.append(f"{0:>4}{'':<60}")
+                        continue
+                    usd = sorted((amount * t['pct'] / 100 - fee(t) for t in trs), reverse=True)
+                    cells.append(f"{len(trs):>4} {100 * sum(t['pct'] > 0 for t in trs) / len(trs):>4.0f}% {statistics.fmean(t['pct'] for t in trs):>+7.2f}% "
+                                 f"{statistics.median(t['pct'] for t in trs):>+6.1f}% {statistics.fmean(100 * fee(t) / amount for t in trs):>5.2f}% "
+                                 f"{sum(usd) / nd:>+7.2f}$ {30 * sum(usd) / nd:>+8.0f}$ {30 * sum(usd[1:]) / nd:>+8.0f}$")
+                print(f"    {label:<36} | {cells[0]} | {cells[1]}")
     if args.grid:
         # "What are the most profitable settings, with $2000/$400? (btw, not 'all trails')" (the operator,
         # 2026-11-29). Every combination of the settings on two periods that share no day: A, Yahoo's

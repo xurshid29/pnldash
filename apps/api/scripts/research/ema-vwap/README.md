@@ -1274,6 +1274,53 @@ five in profit, +3.5% a trade, against 3 trades and +1.8% in the two ranges. One
 of five was never reached on the replica; the real alerts are several times as many, so one long
 range may reach it.
 
+**The $0.50 floor under the settings of 11-30** (`--plan --minprice 0`, third table; the
+operator: "after these filters and changing the trade amount, should/can we remove 0.5
+minPrice?"). Their file then: the three ranges 04:00–05:00, 07:00–09:30, 09:30–16:00 New York,
+buy stop +7%, a quarter at +10%, both conditions and the band no wider than 9.6%. Trades by the
+alert's price, period A (Yahoo's candles, 19 days) / period B (our candles, the 56 days before):
+
+| as set, alert priced | trades | in profit | avg | commission, % of the amount |
+|---|---|---|---|---|
+| under $0.50 | 1 / 3 | 0% / 0% | −10.9% / −12.3% | 1.9% / 2.0% |
+| $0.50 to $1 | 3 / 3 | 100% / 33% | +19.8% / −3.1% | 1.4% / 1.5% |
+| $1 to $2 | 1 / 7 | 0% / 0% | −10.9% / −8.8% | 0.9% / 0.7% |
+| $2 and over | 6 / 9 | 100% / 67% | +43.3% / −2.5% | 0.8% / 0.7% |
+
+Four trades under $0.50 in 75 days pass the conditions and all four lost; with no band limit
+seven (two in profit), with no conditions 21 (a third in profit, the median a full stop, in both
+periods). The commission is the part that does not depend on the sample: IBKR's fixed rate is
+$0.005 a share capped at 1% of the order, so under $0.50 every order pays the full 1% and a
+trade costs about 2% of its amount whatever the amount; a trade stopped at its entry after the
+quarter sold (+1.7% before costs) is a small loss there and a small gain above $1. On the real
+alerts of 11-27 (`pop_live_study.py --minprice 0` with the same settings): the five trades at
+$0.50 and over all ended in profit (+3.5% a trade); without the floor four more come in (BFLR
+$0.017, FCHL $0.011, RYDE $0.48, DOGZ $0.43), two stopped at the entry and two stopped out,
+−4.6% a trade before commission, and half of the day's fills inside the ranges were under
+$0.50, so they would also use up a range's five trades. Nothing here says the floor can go.
+(The $1 to $2 row is the worst of the table in both periods, 27 trades with no conditions and a
+quarter of them in profit: noted, not acted on; four buckets on this few trades will always
+show one bad one.)
+
+**The band limit on the 56 days before, found in the same table (11-30).** The limit was fitted
+on period A (tables 18–19, Yahoo's candles) and had not been read on period B. As set against
+the same without the limit:
+
+| | A: trades, avg, 30 days | B: trades, avg, 30 days |
+|---|---|---|
+| both conditions and the band limit 9.6% | 10, +30.8%, +$1,887 | 19, −4.9%, −$232 |
+| both conditions, no band limit | 14, +20.6%, +$1,741 | 36, +2.9%, +$167 |
+
+In A the limit takes out four trades that lost $93 between them. In B it takes out seventeen
+that made $744 between them: one runner of +$682, and the other sixteen about even, while the
+nineteen it keeps lost $433. Over all 75 days the trades out of a wide band made +$651 (21
+trades; −$31 without the runner) and the others +$762 (29 trades). On the real alerts of 11-27
+inside the ranges the wide group was no worse either (6 trades, 67% in profit, +0.9%, against
+−3.1% for the narrow group and −1.7% for the middle). So the filter holds on the 19 days it was
+found on and not on the 56 before them or on the one real day: told to the operator the same
+day, with the advice to let the paper run trade both groups (`maxBandWidthPct` 0; the orange
+mark of v52 and `bb_w` in every decision keep them apart) until the real alerts say which.
+
 **The band again** (tables 18–19; the operator, with seven 1m charts carrying the whole band:
 "I'm sure BB can provide good enter and exit signal … what could you suggest me?"). What those
 charts show, three times over: the POP candle closes over the upper line; the trades that pay
