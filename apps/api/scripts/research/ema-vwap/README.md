@@ -1128,6 +1128,14 @@ profit, and the average is lower in both replica samples and the same on the one
 average where it was. So it is a choice of shape (fewer full losses, more scratches, fewer
 winners), not of money, on what there is to measure.
 
+**After hours** (table 14 of `pop_band_study.py`; the operator asked about ranges at 16:00–17:00
+and 18:00–18:30 New York). The rule as set by then (buy stop +7%, half at +10%, to the entry at
++10%), the replica's POPs: in all of 16:00–20:00 over 76 days 80 yellow POPs and 13 trades, 7 of
+them ending in profit, −0.7% a trade (16:00–17:00: 15 POPs, 1 trade; 18:00–18:30: 18 POPs, 3
+trades); on Yahoo's candles over 19 days 10 POPs and 3 trades. About one POP a day there on
+stocks of the list, and nothing to tell the stretch from zero. The real alerts will say how many
+there are off the list.
+
 **From here** the real alerts accumulate by themselves (every POP alert is stored with its
 readings) and Yahoo keeps 1m candles for 30 days: run `export-pops.sql` and this script again
 every week or two (`--candles data/yahoo1m` keeps what was fetched), and the questions of the

@@ -611,6 +611,25 @@ def report(pops, n_days, cut, full=True):
         print(f"  {label:<52}{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
               f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
               f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+7.2f}% | {100 * full_stop / len(trs):>8.0f}% {100 * flat / len(trs):>8.0f}% {100 * sold / len(trs):>9.0f}% | {g(a):>16} {g(b):>16}")
+    # ---- 14: the rule as set (buy stop +7%, half at +10%, the stop to the entry at +10%, the rest
+    # trailing 20%) by the hour of the alert, the after-hours session cut finer: the operator asked
+    # about ranges there (16:00–17:00 and 18:00–18:30 New York; 02:00–03:00 and 04:00–04:30 theirs).
+    print("\n14) The rule as set (buy stop +7%, half at +10%, to the entry at +10%, the rest trailing 20%) by the hour of the alert (New York)")
+    print(f"  {'':<16}{'POPs':>5} | {'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'−10% stop':>10} | {'first half':>16} {'second half':>16}")
+    SET = (('stop', 7.0), ('built', 10.0, 10.0, 10.0))
+    for name, lo, hi in (("04:00–05:00", 240, 300), ("05:00–07:00", 300, 420), ("07:00–09:30", 420, 570), ("09:30–11:00", 570, 660),
+                         ("11:00–16:00", 660, 960), ("16:00–17:00", 960, 1020), ("17:00–18:00", 1020, 1080), ("18:00–18:30", 1080, 1110),
+                         ("18:30–20:00", 1110, 1200), ("16:00–20:00", 960, 1200)):
+        n_pops = sum(1 for p in pops if lo <= p['t'] < hi)
+        trs = trades_of(pops, SET, lo, hi)
+        if not trs:
+            print(f"  {name:<16}{n_pops:>5} | {0:>4}")
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        g = lambda part: f"{statistics.fmean(t['pct'] for t in part):>+7.2f}% ({len(part):>3})" if part else f"{'—':>14}"
+        a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
+        print(f"  {name:<16}{n_pops:>5} | {len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+              f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>9.0f}% | {g(a):>16} {g(b):>16}")
     if not full:
         return
     # ---- 7: by hour
