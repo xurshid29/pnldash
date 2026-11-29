@@ -35,6 +35,8 @@ ap.add_argument('pops')
 ap.add_argument('--candles', required=True, help="a folder for Yahoo's 1m candles (one file per ticker-week, fetched once)")
 ap.add_argument('--rows', default='', help='the rows export: compares the replica\'s POPs of the same days with the real ones')
 ap.add_argument('--off', type=float, default=5.0)
+ap.add_argument('--half', type=float, default=10.0, help="the take-profit that sells half, %% above the entry")
+ap.add_argument('--lock', type=float, default=10.0, help='the stop goes to the entry once the trade has gained this %%')
 ap.add_argument('--valid', type=int, default=5)
 ap.add_argument('--gap', type=float, default=1.0)
 ap.add_argument('--slip', type=float, default=1.0)
@@ -193,7 +195,7 @@ def trades(pool, off=None, want=lambda a: True):
             continue
         seen.add(key)
         j, E, same = e
-        out.append(dict(a=a, j=j, E=E, **play(a, j, E, same)))
+        out.append(dict(a=a, j=j, E=E, **play(a, j, E, same, half=args.half, lock=args.lock)))
     return out
 
 

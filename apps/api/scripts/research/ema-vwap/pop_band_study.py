@@ -581,6 +581,36 @@ def report(pops, n_days, cut, full=True):
               f"{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
               f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
               f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+7.2f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>7.0f}% | {g(a):>16} {g(b):>16} | {per_pop:>+7.2f}%")
+    # ---- 13: the operator's next rule (2026-11-29): "+7% enter, 15% TP, and -10% STP … too often
+    # price is going up to 6-9% and drops down to our STP leaving us with -10% loss, I think -10%
+    # STP should be applied only if price couldn't reach 5%, and between 6 and 9% we should be
+    # closed on 0%". That is the stop's move to the entry (auto.stopToEntryAtPct) at +5% in place
+    # of +10%. Here against the gain that moves it, for two take-profits; the other half trails 20%.
+    print("\n13) The buy stop +7%, the stop −10% taken to the entry once the trade has gained so much (the half's take-profit, the rest trailing 20%)")
+    print(f"  {'':<52}{'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'no best3':>9} {'costs':>8} | {'−10% stop':>9} {'out at 0':>9} {'half sold':>10} | {'first half':>16} {'second half':>16}")
+    RULES13 = [("as set: buy +5%, half at +10%, to the entry at +10%", (('stop', 5.0), ('built', 10.0, 10.0, 10.0)))]
+    for half in (15, 10):
+        for lock in (3, 5, 6, 7.5, 10, 15):
+            if lock > half:
+                continue
+            RULES13.append((f"buy +7%, half at +{half}%, to the entry at +{lock:g}%", (('stop', 7.0), ('built', float(half), float(lock), 10.0))))
+    RULES13 += [("buy +7%, all the shares at +15%, to the entry at +5%", None)]
+    for label, spec in RULES13:
+        if spec is None:
+            continue
+        trs = trades_of(pops, spec)
+        if not trs:
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        fee = statistics.fmean(t['pct'] - t['net'] for t in trs)
+        g = lambda part: f"{statistics.fmean(t['pct'] for t in part):>+7.2f}% ({len(part):>3})" if part else f"{'—':>14}"
+        a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
+        full_stop = sum(t['how'] == 'stop' for t in trs)
+        flat = sum(t['how'] == 'moved stop' and t['pct'] <= 0.01 for t in trs)
+        sold = sum(t['pct'] > 0.01 and t['how'] != 'end' or (t['how'] == 'end' and t['pct'] >= 5) for t in trs)
+        print(f"  {label:<52}{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+              f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
+              f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+7.2f}% | {100 * full_stop / len(trs):>8.0f}% {100 * flat / len(trs):>8.0f}% {100 * sold / len(trs):>9.0f}% | {g(a):>16} {g(b):>16}")
     if not full:
         return
     # ---- 7: by hour

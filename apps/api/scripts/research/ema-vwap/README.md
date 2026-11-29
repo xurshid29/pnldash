@@ -1105,6 +1105,29 @@ every offset (57% at +5%, 58% at +7% and +8%), the average +4.4% / +6.2% / +5.6%
 / 40 / 36. On all the real alerts of 11-27: 15 trades, 67% and +0.9% at +5%; 11 trades, 73% and
 +1.3% at +8%. A lean toward 7–8% everywhere, proof nowhere; fewer trades for certain.
 
+**The stop to the entry sooner** (table 13 of `pop_band_study.py`; `pop_live_study.py --off 7
+--half 15 --lock 5`). The operator: "lets measure with +7% enter, 15% TP, and -10% STP … too
+often price is going up to 6-9% and drops down to our STP leaving us with -10% loss, I think -10%
+STP should be applied only if price couldn't reach 5%, and between 6 and 9% we should be closed
+on 0%". That is `auto.stopToEntryAtPct` 5 in place of 10. Buy stop +7%, the other half trailing
+20%; the replica's POPs on Yahoo's candles (19 days, 40 trades) / on our candles (76 days, 125
+trades) / the real alerts of 11-27, all day (13 trades):
+
+| half at, to the entry at | end in profit | avg | lost the full −10% | out at the entry |
+|---|---|---|---|---|
+| +15%, +5% (as asked) | 38% / 34% / 31% | +4.9% / +1.8% / +0.1% | 20% / 34% / 15% | 40% / 30% / 54% |
+| +15%, +10% | 45% / 39% / 46% | +6.6% / +2.3% / +0.2% | 38% / 43% / 31% | 12% / 14% / |
+| +10%, +5% | 50% / 43% / 46% | +4.7% / +1.7% / +0.2% | 20% / 34% / 15% | 28% / 21% / |
+| +10%, +10% | 58% / 52% / 62% | +6.2% / +2.3% / +0.1% | 38% / 43% / 31% | 0% / 1% / |
+
+The move at +5% does what was asked of it: the trades that lose the full 10% fall from about
+four in ten to two or three in ten. What they become is trades out at the entry (about −1% with
+the slippage), and a part of those would have gone on to the take-profit: fewer trades end in
+profit, and the average is lower in both replica samples and the same on the one real day. A
++15% take-profit in place of +10% takes the trades that end in profit down again and leaves the
+average where it was. So it is a choice of shape (fewer full losses, more scratches, fewer
+winners), not of money, on what there is to measure.
+
 **From here** the real alerts accumulate by themselves (every POP alert is stored with its
 readings) and Yahoo keeps 1m candles for 30 days: run `export-pops.sql` and this script again
 every week or two (`--candles data/yahoo1m` keeps what was fetched), and the questions of the

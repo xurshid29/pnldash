@@ -108,7 +108,13 @@ on the paper account through the TWS bridge. What matters now, newest first:
   the operator. Their point from those charts, "+8% could save us" (MNDR, POM): on that day
   yes (three trades, all in profit, against five at −3.3%); over the replica's 19 days a lean
   to 7–8% and no proof. **Proposed to them: `auto.entryStopPct` 8 for the paper run; not set
-  until they say.** Offered and not used: IBKR's own price history (their claude.ai connector)
+  until they say.** Their next ask: "+7% enter, 15% TP, and -10% STP … -10% STP should be
+  applied only if price couldn't reach 5%, and between 6 and 9% we should be closed on 0%",
+  which is `auto.stopToEntryAtPct` 5. Measured (table 13): the full −10% losses fall from about
+  four in ten trades to two or three, a third of the trades go out at the entry instead, fewer
+  end in profit, the average a little lower or the same; +15% in place of +10% lowers the share
+  in profit and not the money. Told; **their file still has entry +5%, take-profit +10%, stop to
+  the entry at +10% until they choose.** Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
