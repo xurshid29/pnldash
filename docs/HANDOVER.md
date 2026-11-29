@@ -60,6 +60,21 @@ on the paper account through the TWS bridge. What matters now, newest first:
   09:30–11:00 (19:30–21:00 their time in winter) as the range the data points at if they add one.
   Their automation's buy is $200 since 11-29 (10 trades in the range; commission then 1.25% of a
   trade against 0.82% at $400).
+- **Which signal, which conditions (11-29, `research/ema-vwap/signal_hours_study.py`, README):**
+  asked how to lift the opening hour's 49% ("add more conditions, or choose another signal, such
+  as BK, or Pullback, instead of POP?"), I ran POP, BACK and the session line's PULLBACK on the
+  same bars under the same test. **The POP with its +5% waiting buy stays the best in every
+  stretch of the day** (opening hour: POP 49%, BACK 24–29%, PULLBACK 24–28% take-profits first,
+  at their own price or with the same waiting buy; with stops of their own they lose too). **Two
+  of eleven conditions sort the POP's trades the same way in both halves and both samples: the
+  stock's RVol 1m at the alert 12,000% and over (49% all day on 81 trades against 24% under it;
+  it carries most of what the hour showed) and a pop 12% or more above its basis (45% against
+  29%); both together 52% all day, 59% in the opening hour on 29 trades.** All read on the data
+  they were found on. Not built; proposed to the operator: `ran` is in every POP message so the
+  bridge could read it today; the RVol needs the dashboard's figure in the feed or a threshold
+  on the script's `rvol1` once v50 rows exist. **The range is not changed yet**: they wrote "we
+  should change our current range to 19:30–21:00 maybe", and I asked whether to replace 14:00–15:00
+  or add a second range (my suggestion: add).
 - **What the measurements say about buying a POP** (`research/ema-vwap/pop_entry_study.py`,
   README; 76 days): bought at the alert it loses; a buy stop 3–5% above the alert is about
   break-even before costs and a loss after a 1%-a-side commission; **the stock's RVol sorts the
@@ -421,8 +436,21 @@ These are the detailed notes behind START HERE, kept verbatim.
   (unstable); 11:00–16:00 33%; after hours 26%; 05:00–07:00 0 of 6; 04:00–05:00 has 2 trades.** Hours not tuned (the exit
   study's buckets with the pre-market split at 07:00), still cut and read on the same data. Told to the operator with the
   limit that a stock off the Momentum screen has no grade, which is most POPs of their 04:00–05:00 hour.
-- The rows export (08-14 → 11-27, with the RVol columns) and the grades are in this session's scratchpad (`pb/rows/`),
-  which a reboot clears: re-export with the two SQL files (outside 07:00–11:00 ET).
+- "ok, we should change our current range to 19:30–21:00 maybe. But, what can we do to increase 49% win-rate? Maybe, add
+  more conditions, or choose another signal, such as BK, or Pullback, instead of POP?" Measured, nothing built:
+  `export-vwap.sql` (the stored session VWAP, 7.2M rows) and `signal_hours_study.py` (README section). The three signals
+  on the same bars, one trade per ticker a day inside each stretch of hours, +20% / −10%: in 09:30–11:00 the POP with
+  the waiting buy 49% (51 trades), the same POPs at the alert's price 31%, BACK 24% at its price and 29% with the waiting
+  buy, PULLBACK 24% and 28%; all day 38% / 22% / 23% / 23% / 23% / 27%. BACK with its own stop and a 2R target: 30%
+  target first, −0.45 R. PULLBACK with +10% and out under the line: 29%, −0.6%. So the entry (the waiting buy) is what
+  lifts the POP, and neither other signal is a replacement. Conditions (eleven, cut at round numbers fixed beforehand,
+  yellow POPs and every POP): the dashboard's RVol 1m ≥ 12,000% and `ran` ≥ 12% hold in both halves and both samples;
+  under $100k traded in the POP's three candles is bad on few trades; float, the day's gain, time on screen, distance
+  from the high, distance above VWAP, which POP of the day and the POP's own volume reading are noise. RVol ≥ 12,000%
+  all day equals the opening hour's 49% on 81 trades in place of 51. The range was left as it is: their "maybe", and the
+  choice between replacing 04:00–05:00 and adding 09:30–11:00 is theirs (asked).
+- The rows export (08-14 → 11-27, with the RVol columns), the grades and the VWAP are in this session's scratchpad
+  (`pb/rows/`), which a reboot clears: re-export with the SQL files (outside 07:00–11:00 ET).
 
 **2026-11-28 (Sat), later — THE POP AUTOMATION BUILT (`a4af920` bridge, `e691e83` server + dashboard).**
 - **Last that evening: ranges of the day, and counting by fills.** The operator asked "do we stop entering when we create 5

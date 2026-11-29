@@ -839,3 +839,73 @@ first on 17% / 39% / 33% / 50%: the lowest quarter is the worst, the rest is not
 
 **Not built.** Nothing in the automation reads the grade. If a second range is added, the data
 points at 09:30–11:00 New York rather than at the pre-market; the operator's to decide.
+
+## signal_hours_study.py: POP, BACK or PULLBACK, and with which conditions? (2026-11-29)
+
+The operator, shown the 49% of the opening hour: "what can we do to increase 49% win-rate? Maybe,
+add more conditions, or choose another signal, such as BK, or Pullback, instead of POP?" (BK is
+the chart label of BACK.) One script runs the three signals on the same bars under the same test,
+by the hour, then cuts the yellow POP's trades by eleven things known at the alert.
+
+    python signal_hours_study.py rows.csv.gz vwap.csv.gz      # vwap.csv.gz from export-vwap.sql
+
+76 days, alerts at $0.50 and over on a stock up 10%+: 619 yellow POPs, 605 BACKs, the session
+line's PULLBACKs from `pinesim.PullbackLine`. One trade per ticker a day inside the hours. "TP
+first" = +20% before −10%.
+
+**The signal: the POP with its waiting buy stays the best of the three, in every stretch of the
+day.** TP first, average per trade (trades):
+
+| | all day | 07:00–09:30 | 09:30–11:00 | 11:00–16:00 |
+|---|---|---|---|---|
+| POP yellow, buy stop +5% | 38%, +1.1% (150) | 36%, +0.1% (33) | **49%, +4.0% (51)** | 33%, +0.2% (42) |
+| POP yellow, at the alert's price | 22%, −3.5% (486) | 22%, −4.6% (124) | 31%, −1.2% (166) | 23%, −2.5% (144) |
+| BACK, at its price | 23%, −2.4% (477) | 25%, −3.0% (81) | 24%, −2.0% (141) | 27%, −0.4% (175) |
+| BACK, buy stop +5% | 23%, −2.8% (150) | 8%, −9.0% (24) | 29%, −1.8% (42) | 27%, −0.5% (59) |
+| PULLBACK, at its price | 23%, −1.4% (702) | 28%, −2.3% (136) | 24%, −2.9% (189) | 25%, +0.3% (250) |
+| PULLBACK, buy stop +5% | 27%, −0.8% (253) | 42%, +1.7% (43) | 28%, −2.2% (64) | 27%, +0.8% (90) |
+
+With stops of their own they lose too: BACK with the alert's stop (a median 3.6% under the entry)
+and a target twice as far reaches the target first on 30% (33% is break-even), −0.45 R a trade,
+−0.52 R in the opening hour; PULLBACK with a +10% target and out at a close under the line
+reaches +10% first on 29%, −0.6% a trade, −1.5% in the opening hour. The one cell that reads
+well, PULLBACK with the buy stop before the open, is 43 trades in a table of sixty cells. What
+lifts the POP is its entry: the same POPs bought at the alert's price are 31% in the opening hour.
+
+**The conditions: two of eleven sort the trades the same way in both halves and in both samples**
+(the yellow POPs, 150 trades; every POP gray ones included, 385 trades). Each was cut at round
+numbers fixed before looking.
+
+| yellow POPs, buy stop +5%, +20% / −10% | all day | by half | 09:30–11:00 |
+|---|---|---|---|
+| every one | 38%, +1.1% (150) | 38% / 38% | 49%, +4.0% (51) |
+| the stock's RVol 1m at the alert 12,000% and over | **49%, +4.4% (81)** | 51% / 47% | 55%, +6.0% (38) |
+| …under it | 24%, −3.1% (72) | 21% / 26% | 31%, −2.0% (13) |
+| the pop 12% and more above its basis (`ran`) | 45%, +3.1% (92) | 43% / 46% | 53%, +5.2% (36) |
+| …10% to 12% | 29%, −1.7% (62) | 32% / 24% | 44%, +2.2% (16) |
+| both | **52%, +5.1% (56)** | 50% / 55% | 59%, +7.1% (29) |
+| …the rest | 29%, −1.6% (97) | 31% / 26% | 36%, −0.1% (22) |
+
+The RVol is the dashboard's `rel_vol_1min` (the highest inside the POP candle), the reading
+`pop_entry_study.py` tables 14–15 found. It carries most of what the hour showed: RVol 12,000%
+and over is 49% over the whole day, the same as every yellow POP of the opening hour, on 81
+trades in place of 51 (and about 44% on its 43 trades outside that hour). Over every POP, gray
+ones included, the same two cuts read 37% against 17–22%, and 38% against 23%.
+
+Also consistent, on few trades: under $100,000 traded in the POP's three candles is bad (18% of
+17 yellow, 11% of 27 of every colour); alerts under $1 read better (53% of 32; 38% of 100), where
+the commission and the spread weigh most. Not consistent, so read as noise: float, the day's
+gain, how long on our screen, the distance from the day's high, how far above the session VWAP,
+which POP of the day (it sorts the yellow ones and not the rest), and the POP's own volume
+reading (20× to 50× the best, both ends worse).
+
+**Limits.** Every number here is read on the data it was found on: eleven conditions, two
+samples, six stretches of hours. Two halves agreeing is the only guard, and 29 to 81 trades is
+what stands behind the best lines. A win rate in the mid-50s is the most these bars suggest, not
+a promise. The paper run is the test.
+
+**What the automation would need.** `ran` is in every POP message (`ran_pct`), so the bridge can
+read it today. The dashboard's RVol exists only for a name on the Momentum screen and is not in
+the feed's `setup` object; the script's own RVol (`rvol1`, v50, `tv_rv1`) is on another scale and
+has no rows yet, so a threshold on it has to be read off the first weeks of v50 rows
+(`tv_rv1` against `rv1` on the same alerts). Nothing built.
