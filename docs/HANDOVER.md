@@ -24,8 +24,9 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`auto.windows` in the bridge's `config.json`; one by default, 04:00–05:00 New York, $400 a
   buy, a $2,000 budget = 5 trades; **the operator's since 11-29: two ranges, 04:00–05:00 and
   09:30–11:00, $200 a buy and $2,000 each, with the pop 12% or more above its basis and, for a
-  stock on the Momentum list, RVol 1m 12,000% or more, and the take-profit at +10%**) gets the
-  stop entry 5% above the alert, take-profit +20% (theirs: +10%), stop −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
+  stock on the Momentum list, RVol 1m 12,000% or more, the take-profit at +10% and the waiting
+  buy 7% above the alert**) gets the stop entry 5% above the alert (theirs: 7%), take-profit +20%
+  (theirs: +10%), stop −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
   range's budget; at most 5 buys wait at once (`auto.maxWaiting`), whatever has filled; when a
   range has its trades, its buys still waiting are cancelled** (a range can end up to 4 trades
   over, when waiting buys fill before the cancel lands; they were told). One trade per ticker a
@@ -113,8 +114,11 @@ on the paper account through the TWS bridge. What matters now, newest first:
   which is `auto.stopToEntryAtPct` 5. Measured (table 13): the full −10% losses fall from about
   four in ten trades to two or three, a third of the trades go out at the entry instead, fewer
   end in profit, the average a little lower or the same; +15% in place of +10% lowers the share
-  in profit and not the money. Told; **their file still has entry +5%, take-profit +10%, stop to
-  the entry at +10% until they choose.** Offered and not used: IBKR's own price history (their claude.ai connector)
+  in profit and not the money. Told; asked which earns more, the answer was the exit they have (the move at +5% costs about a
+  quarter of the profit in both replica samples), with the entry a toss-up. **Their choice
+  ("ok, set the entry to 7% and keep the exit"): `auto.entryStopPct` 7 in their `config.json`
+  since 11-29; the exit unchanged (half at +10%, stop −10% and to the entry at +10%, the rest
+  trailing 20%). Their clicks' "Buy if ≥" stays +5% (`order.entryStopPct`).** Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
