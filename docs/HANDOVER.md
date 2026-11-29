@@ -22,7 +22,13 @@ on the paper account through the TWS bridge. What matters now, newest first:
   time (the helper's log: started with the limit at 9.6, mode Watch only, TWS not running then).
   v52 is pasted (their word, 11-30); the alert does not need recreating for the filter to work
   (the message is v51's), only to keep one version everywhere.
-- **The BK at the touch of the line: measured 11-30, not built, waiting for the operator's word.**
+- **Decided 11-30 (their words: "ok, we don't need BK for now … regarding the band limit … we
+  need to enable it"):** the touch BK is not built, and **the band limit stays on at 9.6**,
+  against the advice to set it to 0 for the paper run. Their file has 9.6 and the running helper
+  loaded it (started 11-29 18:34 UTC, mode Watch only, TWS not running then). So the wide-band
+  POPs are not traded: grade them from the candles (`pop_live_study.py` table 2b) at each rerun
+  and tell them plainly what it shows.
+- **The BK at the touch of the line: measured 11-30, not built (see the bullet above).**
   They kept the $0.50 floor, then asked for the BKs after a yellow POP under the same settings,
   and "can we make it work as a pullback, so fire bk when price touches the line, not when candle
   closes". Measured (`pop_band_study.py --backs`, `pop_live_study.py` 4c, research README "The BK
