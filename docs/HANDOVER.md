@@ -83,6 +83,21 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (their word, 11-29); no row carries `tv_rv1` yet (no session since). **Next on this: after a
   week or two of decisions, read `rvol1` against `list_rvol1` and the outcomes from the bridge's
   log, and propose a threshold on the script's figure, which covers stocks off the list.**
+- **⚠⚠ The POPs of every study are a replica's, not TradingView's (found 11-29 by the operator,
+  `research/ema-vwap/pop_live_study.py`, README):** shown a list of the study's trades they
+  looked two up on their charts: "in TV, these are not yellow POPs". The studies find POPs with a
+  replica of the script on our own candles. Against the real alerts of 11-27 (the one session the
+  script has sent POPs on: 80 yellow, 247 gray): the replica has 11 of the 80 real yellow POPs
+  (51 were on stocks our bars did not have; 50 of the 80 were off the Momentum list), and 4 of
+  its own 16 yellow POPs were gray on TradingView. **So today's findings (the hour, the pop's
+  size, the RVol, the take-profit and stop trade-offs, the buy stop's offset) describe POP-like
+  moves on stocks already on the Momentum screen for 20+ minutes, about one real yellow POP in
+  seven. Their direction may hold; their numbers are not the real signal's. Say so when quoting
+  any of them.** The faithful measure is `pop_live_study.py`: the real alerts (`export-pops.sql`)
+  on Yahoo's true candles. One session so far (as the automation is set: 5 trades, 1 in profit),
+  which says nothing yet. **Run it again every week or two; that, and the paper run, are what to
+  decide on.** The conditions, ranges and take-profit set in their file today rest on the
+  replica's slice: told to them.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
   snapshots. Against Yahoo's true 1m candles for the same 142 yellow POPs (11-02 → 11-27) the buy
@@ -510,6 +525,16 @@ These are the detailed notes behind START HERE, kept verbatim.
   larger one: the buy stop's fills on true candles (59) against ours (37), the extra ones being spikes that close under
   the fill price. That makes every earlier waiting-buy figure optimistic, including the 49% I gave them this morning;
   told in the same message as the answer.
+- Then: a lower take-profit ("10% maybe, or 15%": set to 10 in their file at "ok, lets do it"), a tighter stop ("what
+  if we do stop 5%"), "+15% and -15%", each measured in `pop_band_study.py` (tables 9–11) and left as set. Asked to see
+  the setups "visually", then "you can just list some of stocks with enter and exit times. I can check them in TV", I
+  listed 15 trades of the study (`--trades`). **Their check: "in TV, these are not yellow POPs" (SCAG 11-23 was gray on
+  their chart, PDC 11-27 popped on another candle), "also, LVWR, SVRE, PDC, RAYA are not in our range", and "what if we
+  raise our 5%, maybe to 7%-8%?".** I had listed the replica's POPs, all day, as if they were the script's. Measured the
+  gap against the real alerts (START HERE), wrote `pop_live_study.py` and `export-pops.sql`, gave them the list again
+  from the real alerts of 11-27 inside their ranges, and the offsets (table 12: nothing gained by 7–8%, fewer trades).
+  The lesson for whoever picks this up: a trade list for the operator comes from `pop_live_study.py` (real alerts), in
+  their ranges, on their clock.
 - The rows export (08-14 → 11-27, with the RVol columns), the grades and the VWAP are in this session's scratchpad
   (`pb/rows/`), which a reboot clears: re-export with the SQL files (outside 07:00–11:00 ET). The Yahoo 1m candles are
   in the repo folder `apps/api/scripts/research/ema-vwap/data/yahoo1m/` (git-ignored), because Yahoo drops them.

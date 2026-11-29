@@ -1,0 +1,319 @@
+"""The automation's rule on the REAL POP alerts and true candles (2026-11-29)
+
+Every POP study before this one found its POPs with a replica of the script run on our own
+candles (1m bars from ~20-second snapshots of Momentum rows, volume from Finviz's day total).
+The operator looked two of them up on TradingView (SCAG 11-23, PDC 11-27): "in TV, these are not
+yellow POPs". The replica puts POPs on other candles than the script does and colours them by
+another volume. This script takes no POP from the replica: it reads the alerts TradingView sent
+(export-pops.sql: tier_events, stage 'pop', with the script's own `weak`, `ran_pct`, `vol_x`,
+RVol) and plays the rule on Yahoo's 1m candles.
+
+POP      a real alert. Its candle is the 1m candle that had just closed when the server received
+         it (the one before, or after, when that fits the alert's price better; an alert whose
+         price fits no candle within --fit % is left out).
+Rule     the automation's as set on 2026-11-29: a buy stop --off % above the alert's price good
+         for --valid candles; half sold at +10%, a stop −10% that goes to the entry at +10%, the
+         other half trailing 20%. Its conditions: the alert priced --minprice and over, `ran_pct`
+         12 and over, and for a stock on the Momentum list the list's RVol 1m (the row's `rv1`)
+         12,000% and over; a stock off the list has no such reading and passes. Its ranges:
+         04:00–05:00 and 09:30–11:00 New York.
+One a    one trade per ticker a day: the first alert that passes and fills.
+ticker
+Tables   1: the alerts. 2: the rule over all the yellow alerts, over those inside the ranges, and
+         as the automation is set (ranges and conditions). 3: the buy stop at other offsets.
+         4: every trade with its times (--tz), to look up on a chart. 5 (with --rows): the
+         replica's POPs of the same days against the real ones.
+Caution  the alerts exist since 2026-11-26 only: a day or two until more sessions are in.
+
+Run:  python pop_live_study.py pops_live.csv --candles data/yahoo1m [--rows rows.csv.gz]
+"""
+import argparse, bisect, collections, csv, datetime, json, os, statistics, sys, time, urllib.error, urllib.request, zoneinfo
+
+sys.dont_write_bytecode = True
+ap = argparse.ArgumentParser()
+ap.add_argument('pops')
+ap.add_argument('--candles', required=True, help="a folder for Yahoo's 1m candles (one file per ticker-week, fetched once)")
+ap.add_argument('--rows', default='', help='the rows export: compares the replica\'s POPs of the same days with the real ones')
+ap.add_argument('--off', type=float, default=5.0)
+ap.add_argument('--valid', type=int, default=5)
+ap.add_argument('--gap', type=float, default=1.0)
+ap.add_argument('--slip', type=float, default=1.0)
+ap.add_argument('--minprice', type=float, default=0.5)
+ap.add_argument('--fit', type=float, default=2.5, help="an alert's price must be within this %% of its candle's close")
+ap.add_argument('--tz', default='Asia/Tashkent')
+args = ap.parse_args()
+ET = zoneinfo.ZoneInfo('America/New_York')
+TZ = zoneinfo.ZoneInfo(args.tz)
+RANGES = ((240, 300), (570, 660))       # New York minutes of the day: 04:00–05:00, 09:30–11:00
+RAN_MIN, RV_MIN = 12.0, 12000.0
+os.makedirs(args.candles, exist_ok=True)
+
+
+def yahoo_week(tk, mon):
+    out = os.path.join(args.candles, f'{tk}_{mon:%Y%m%d}.json')
+    if os.path.exists(out):
+        return json.load(open(out))
+    a = datetime.datetime.combine(mon, datetime.time(0), ET)
+    b = a + datetime.timedelta(days=6)
+    url = (f'https://query1.finance.yahoo.com/v8/finance/chart/{tk.replace(".", "-")}?interval=1m'
+           f'&period1={int(a.timestamp())}&period2={int(b.timestamp())}&includePrePost=true')
+    bars = None
+    for attempt in range(4):
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            res = json.load(urllib.request.urlopen(req, timeout=20))['chart']['result'][0]
+            q = res['indicators']['quote'][0]
+            bars = [[t, o, h, l, c] for t, o, h, l, c in zip(res.get('timestamp') or [], q['open'], q['high'], q['low'], q['close'])
+                    if None not in (o, h, l, c)]
+            break
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 422):
+                bars = []
+                break
+        except Exception:
+            pass
+        time.sleep(2 * (attempt + 1))
+    if bars is None:
+        return []
+    json.dump(bars, open(out, 'w'))
+    time.sleep(0.3)
+    return bars
+
+
+num = lambda s: float(s) if s not in ('', None) else None
+ALERTS = []
+for r in csv.DictReader(open(args.pops)):
+    at = datetime.datetime.fromtimestamp(int(r['ts']), ET)
+    ALERTS.append(dict(ticker=r['ticker'], ts=int(r['ts']), at=at, day=at.date(), weak=r['weak'] == 't', price=num(r['price']),
+                       vol_x=num(r['vol_x']), ran=num(r['ran_pct']), tv_rv1=num(r['tv_rv1']), on_list=r['on_screen'] == 't', rv1=num(r['rv1'])))
+DAYS = sorted({a['day'] for a in ALERTS})
+WEEKS = {}
+
+
+def candles(tk, day):
+    """The day's candles from 04:00 to 20:00 New York → (rows of (ts, o, h, l, c), their start times)."""
+    mon = day - datetime.timedelta(days=day.weekday())
+    if (tk, mon) not in WEEKS:
+        WEEKS[(tk, mon)] = yahoo_week(tk, mon)
+    rows = []
+    for ts, o, h, l, c in WEEKS[(tk, mon)]:
+        et = datetime.datetime.fromtimestamp(ts, ET)
+        if et.date() == day and 240 <= et.hour * 60 + et.minute <= 1199:
+            rows.append((ts, o, h, l, c))
+    return rows, [r[0] for r in rows]
+
+
+def place(a):
+    """The alert on the candles: its POP candle's index, or None. The candle that closed as the alert arrived, else a neighbour."""
+    rows, starts = candles(a['ticker'], a['day'])
+    if not rows or a['price'] is None:
+        return None
+    closed = a['ts'] // 60 * 60 - 60
+    best = None
+    for start in (closed, closed - 60, closed + 60):
+        k = bisect.bisect_left(starts, start)
+        if k < len(rows) and starts[k] == start:
+            gap = abs(rows[k][4] / a['price'] - 1) * 100
+            if gap <= args.fit and (best is None or gap < best[1] - 0.5):
+                best = (k, gap)
+    if best is None:
+        return None
+    a['rows'], a['i'] = rows, best[0]
+    a['t'] = (lambda et: et.hour * 60 + et.minute)(datetime.datetime.fromtimestamp(rows[best[0]][0], ET))
+    return best[0]
+
+
+def enter_stop(a, off):
+    rows, i = a['rows'], a['i']
+    level = a['price'] * (1 + off / 100)
+    for k in range(i + 1, min(len(rows), i + args.valid + 1)):
+        ko, kh, kc = rows[k][1], rows[k][2], rows[k][4]
+        if kh >= level:
+            px = max(level, ko)
+            return (k, px, kc) if px <= level * (1 + args.gap / 100) else None
+    return None
+
+
+def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0):
+    """The exit as set (careful order) → dict(pct, how, half_k, exit_k, exit_px)."""
+    rows = a['rows']
+    stop = E * (1 - sl / 100)
+    if same <= stop:
+        return dict(pct=-sl - args.slip, how='stop', half_k=None, exit_k=j, exit_px=stop)
+    hi, size, banked, half_k = E, 1.0, 0.0, None
+    for k in range(j + 1, len(rows)):
+        o, h, l, c = rows[k][1:5]
+        if l <= stop:
+            level = min(stop, o)
+            how = 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
+            return dict(pct=banked + size * (level * (1 - args.slip / 100) / E - 1) * 100, how=how, half_k=half_k, exit_k=k, exit_px=level)
+        if size == 1.0 and h >= E * (1 + half / 100):
+            banked, size, half_k = 0.5 * half, 0.5, k
+        hi = max(hi, h)
+        gained = (hi / E - 1) * 100
+        if gained >= lock:
+            stop = max(stop, E)
+        if gained >= half:
+            stop = max(stop, hi * (1 - trail / 100))
+    return dict(pct=banked + size * (rows[-1][4] / E - 1) * 100, how='held to the end of the day', half_k=half_k, exit_k=len(rows) - 1, exit_px=rows[-1][4])
+
+
+in_range = lambda a: any(lo <= a['t'] < hi for lo, hi in RANGES)
+priced = lambda a: a['price'] >= args.minprice
+conditions = lambda a: a['ran'] is not None and a['ran'] >= RAN_MIN and (not a['on_list'] or a['rv1'] is None or a['rv1'] >= RV_MIN)
+
+
+def trades(pool, off=None, want=lambda a: True):
+    off = args.off if off is None else off
+    seen, out = set(), []
+    for a in pool:
+        key = (a['ticker'], a['day'])
+        if key in seen or not want(a):
+            continue
+        e = enter_stop(a, off)
+        if e is None:
+            continue
+        seen.add(key)
+        j, E, same = e
+        out.append(dict(a=a, j=j, E=E, **play(a, j, E, same)))
+    return out
+
+
+def line(label, pool, off=None, want=lambda a: True):
+    cand = [a for a in pool if want(a)]
+    trs = trades(pool, off, want)
+    if not trs:
+        return f"  {label:<58}{len(cand):>6} {0:>6}"
+    pct = sorted((t['pct'] for t in trs), reverse=True)
+    return (f"  {label:<58}{len(cand):>6} {len(trs):>6} {100 * sum(x > 0 for x in pct) / len(pct):>5.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+            f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>7.0f}% "
+            f"{100 * sum(t['half_k'] is not None for t in trs) / len(trs):>9.0f}%")
+
+
+yellow_all = [a for a in ALERTS if not a['weak']]
+placed = [a for a in yellow_all if place(a) is not None]
+gray = [a for a in ALERTS if a['weak']]
+print(f"Real POP alerts: {len(ALERTS)} on {len(DAYS)} day(s) ({DAYS[0]} → {DAYS[-1]}): {len(yellow_all)} yellow, {len(gray)} gray.")
+print(f"1) The yellow ones: {sum(a['on_list'] for a in yellow_all)} on the Momentum list at the alert, {sum(not a['on_list'] for a in yellow_all)} off it; "
+      f"{sum(1 for a in yellow_all if a['price'] is not None and a['price'] < args.minprice)} priced under ${args.minprice:g}; "
+      f"{sum(1 for a in yellow_all if a['ran'] is not None and a['ran'] < RAN_MIN)} with a pop under {RAN_MIN:g}%; "
+      f"{sum(1 for a in yellow_all if a['on_list'] and a['rv1'] is not None and a['rv1'] < RV_MIN)} on the list with RVol 1m under {RV_MIN:,.0f}%. "
+      f"Found on Yahoo's candles: {len(placed)} of {len(yellow_all)}.")
+hours = collections.Counter(("04:00–05:00" if 240 <= a['t'] < 300 else "05:00–07:00" if a['t'] < 420 else "07:00–09:30" if a['t'] < 570 else
+                             "09:30–11:00" if a['t'] < 660 else "11:00–16:00" if a['t'] < 960 else "16:00–20:00") for a in placed)
+print("   by the hour (New York): " + ', '.join(f"{k} {hours[k]}" for k in sorted(hours)))
+
+print(f"\n2) The rule as set (buy stop +{args.off:g}%, half at +10%, stop −10% and to the entry at +10%, the rest trailing 20%), one trade per ticker a day")
+HEAD = f"  {'':<58}{'alerts':>6} {'trades':>6} {'win':>6} {'avg':>8} {'median':>7} {'no best1':>9} {'stopped':>8} {'half sold':>10}"
+print(HEAD)
+POOL = [a for a in placed if priced(a)]
+print(line("every yellow alert, all day", POOL))
+print(line("…inside the two ranges", POOL, want=in_range))
+print(line("…with the two conditions, all day", POOL, want=conditions))
+print(line("as the automation is set (ranges and conditions)", POOL, want=lambda a: in_range(a) and conditions(a)))
+print(line("on the Momentum list, all day", POOL, want=lambda a: a['on_list']))
+print(line("off the list, all day", POOL, want=lambda a: not a['on_list']))
+
+print("\n3) The buy stop at other offsets (every yellow alert, all day)")
+print(HEAD)
+for off in (3, 5, 6, 7, 8, 10):
+    print(line(f"buy stop +{off}%{' (now)' if off == 5 else ''}", POOL, off=off))
+
+clock = lambda a, k: datetime.datetime.fromtimestamp(a['rows'][k][0], TZ).strftime('%H:%M')
+print(f"\n4) Every trade of every yellow alert, all day, times in {args.tz} (the candle's minute). range = inside the automation's ranges; "
+      f"cond = passes its conditions; a stop's result has {args.slip:g}% of slippage in it.")
+print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'pop %':>6} {'list':>5} {'range':>6} {'cond':>5} | {'bought':>6} {'at':>8} | {'half +10%':>9} | {'out':>6} {'at':>8} {'how':<26} | {'result':>7}")
+for t in sorted(trades(POOL), key=lambda t: t['a']['rows'][t['a']['i']][0]):
+    a = t['a']
+    day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+    print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {a['ran']:>5.1f}% {'on' if a['on_list'] else 'off':>5} "
+          f"{'yes' if in_range(a) else 'no':>6} {'yes' if conditions(a) else 'no':>5} | {clock(a, t['j']):>6} {t['E']:>8.4g} | "
+          f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>9} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<26} | {t['pct']:>+6.1f}%")
+
+if args.rows:
+    # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
+    # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the
+    # day's volume. A real alert is matched to a replica POP of the same ticker within 3 minutes.
+    import duckdb
+    con = duckdb.connect()
+    con.execute(f"create table raw as select * from read_csv_auto('{args.rows}', header=true)")
+    con.execute("create table d as select unnest(?) as day", [DAYS])
+    con.execute("""
+    create table bars as
+    with t as (select ticker, ts, try_cast(price as double) as price, try_cast(change_pct as double) as chg,
+                      try_cast(volume as double) as volume, timezone('America/New_York', to_timestamp(ts)) as et from raw)
+    select ticker, cast(et as date) as day, hour(et) * 60 + minute(et) as tmin, arg_min(price, ts) as o, max(price) as h,
+           min(price) as l, arg_max(price, ts) as c, arg_max(chg, ts) as chg, arg_max(volume, ts) as vol
+    from t where hour(et) * 60 + minute(et) between 240 and 1199 and cast(et as date) in (select day from d) group by all""")
+    REPLICA = collections.defaultdict(list)       # (ticker, day) → [(minute, yellow)]
+    SEEN = collections.defaultdict(set)           # (ticker, day) → minutes our bars have
+
+    def do_run(ticker, day, run):
+        n = len(run)
+        bv = [0.0] * n
+        for i in range(1, n):
+            x, y = run[i][6], run[i - 1][6]
+            bv[i] = max(0.0, x - y) if x is not None and y is not None else 0.0
+        closes = [r[4] for r in run]
+        basis = [None] * n
+        s = 0.0
+        for i, c in enumerate(closes):
+            s += c
+            if i >= 15:
+                s -= closes[i - 15]
+            if i >= 14:
+                basis[i] = s / 15
+        inrun = popped = False
+        ran = 0.0
+        for i in range(15, n):
+            t, o, h, l, c, chg = run[i][:6]
+            b, pb = basis[i], basis[i - 1]
+            if inrun and c < b:
+                inrun = False
+            elif not inrun and c > b and closes[i - 1] <= pb:
+                inrun, popped, ran = True, False, 0.0
+            if not inrun:
+                continue
+            ran = max(ran, (h / b - 1) * 100)
+            if popped or ran < 10:
+                continue
+            popped = True
+            if chg is None or chg < 10:
+                continue
+            prev = bv[i - 22:i - 2] if i >= 23 else None
+            m = sum(prev) / 20 if prev else None
+            top3 = max(bv[i - 2:i + 1])
+            rv = (top3 / m if m > 0 else (999.0 if top3 > 0 else None)) if m is not None else None
+            REPLICA[(ticker, day)].append((t, rv is not None and rv >= 10))
+
+    cur = con.execute("select ticker, day, tmin, o, h, l, c, chg, vol from bars order by ticker, day, tmin")
+    key, run, prev_t = None, [], None
+    for row in cur.fetchall():
+        k = (row[0], row[1])
+        SEEN[k].add(row[2])
+        if k != key or (prev_t is not None and row[2] - prev_t > 3):
+            if len(run) > 17:
+                do_run(key[0], key[1], run)
+            run = []
+        key, prev_t = k, row[2]
+        if row[6] is not None:
+            run.append(row[2:])
+    if len(run) > 17:
+        do_run(key[0], key[1], run)
+
+    minute = lambda a: (lambda et: et.hour * 60 + et.minute)(datetime.datetime.fromtimestamp(a['ts'] // 60 * 60 - 60, ET))
+    print("\n5) The replica's POPs (our snapshot candles) against the real alerts, the same day(s)")
+    for name, pool in (("yellow", yellow_all), ("gray", gray)):
+        ours = [a for a in pool if minute(a) in SEEN[(a['ticker'], a['day'])]]
+        hit_y = sum(1 for a in ours if any(abs(t - minute(a)) <= 3 and y for t, y in REPLICA[(a['ticker'], a['day'])]))
+        hit_g = sum(1 for a in ours if not any(abs(t - minute(a)) <= 3 and y for t, y in REPLICA[(a['ticker'], a['day'])])
+                    and any(abs(t - minute(a)) <= 3 for t, y in REPLICA[(a['ticker'], a['day'])]))
+        print(f"   real {name} alerts: {len(pool)}; on a stock our bars had at that minute: {len(ours)}. Of those the replica has a yellow POP within 3 minutes "
+              f"for {hit_y}, a gray one for {hit_g}, none for {len(ours) - hit_y - hit_g}.")
+    rep_y = [(k, t) for k, pops in REPLICA.items() for t, y in pops if y]
+    real_by = collections.defaultdict(list)
+    for a in ALERTS:
+        real_by[(a['ticker'], a['day'])].append((minute(a), a['weak']))
+    ry = sum(1 for k, t in rep_y if any(abs(m - t) <= 3 and not w for m, w in real_by[k]))
+    rg = sum(1 for k, t in rep_y if not any(abs(m - t) <= 3 and not w for m, w in real_by[k]) and any(abs(m - t) <= 3 for m, w in real_by[k]))
+    print(f"   the replica's yellow POPs: {len(rep_y)}. A real yellow alert within 3 minutes for {ry}, a real gray one for {rg}, no real alert for {len(rep_y) - ry - rg}.")

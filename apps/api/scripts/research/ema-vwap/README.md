@@ -1017,7 +1017,64 @@ stopped out; against the pair as set (+10% / −10%): 51% / 53%, +3.5% / +2.8%, 
 end in profit, and a stopped trade costs about 16% in place of 11%. The same pair for all the
 shares, nothing trailing, loses (47% / 49%, −0.5% a trade). Left as set.
 
+**The waiting buy further above the alert** (table 12; the operator: "what if we raise our 5%,
+maybe to 7%-8%?"). The exit as set, true candles (19 days, 142 replica POPs) / our candles (76
+days, 619):
+
+| buy stop | fills | trades | end above the entry | avg |
+|---|---|---|---|---|
+| +5% (set) | 42% / 25% | 53 / 150 | 51% / 53% | +3.5% / +2.8% |
+| +6% | 37% / 22% | 46 / 133 | 52% / 54% | +2.9% / +3.7% |
+| +7% | 32% / 21% | 40 / 125 | 50% / 52% | +5.0% / +2.3% |
+| +8% | 28% / 16% | 36 / 98 | 53% / 55% | +4.8% / +2.6% |
+| +10% | 25% / 14% | 32 / 83 | 53% / 54% | +4.9% / +0.6% |
+
+The share that ends in profit does not move (50% to 55% at every offset, both samples); the
+average goes up in one sample and down in the other; what a higher trigger does for certain is
+take fewer trades. Left at 5%.
+
 **Limits.** Nineteen days, 53 to 58 trades, three of them carrying the averages; one source of
 candles; POPs our bars found (a name must be 23 candles on the Momentum screen first). Nothing
-built from it. What it asks for is more days of true candles: the study can be run again as they
+built from it.
+
+## pop_live_study.py: the rule on the real alerts (2026-11-29), and what the replica is
+
+The operator looked up two of the trades above on TradingView (SCAG 11-23, PDC 11-27): "in TV,
+these are not yellow POPs". Every study above finds its POPs with a replica of the script on our
+own candles. This one takes the alerts TradingView sent (`export-pops.sql`: `tier_events`, stage
+`pop`, with the script's own `weak`, `ran_pct`, `vol_x` and the dashboard's `on_screen` / `rv1`)
+and plays the rule as set on Yahoo's 1m candles.
+
+    python pop_live_study.py pops_live.csv --candles data/yahoo1m [--rows rows.csv.gz]
+
+**What the replica is** (table 5; 2026-11-27, the one session the script has sent POPs on: 327
+alerts, 80 yellow, 247 gray):
+
+- Of the 80 real yellow alerts, 51 were on a stock our bars did not have at that minute (50 of
+  the 80 were off the Momentum list). Of the 29 our bars had, the replica has a yellow POP within
+  three minutes for 11, a gray one for 1, none for 17 (it needs 23 candles of the stock on our
+  screen first, and reads volume from Finviz's day total).
+- The replica's own yellow POPs that day: 16. A real yellow alert within three minutes for 11,
+  a real gray one for 4, none for 1.
+
+So a replica POP is usually a real one (11 of 16), but the replica sees one real yellow POP in
+seven, and only on stocks that had been on the Momentum screen for twenty minutes or more.
+**Every study above describes that slice, not the script's alerts**: the direction of a finding
+may carry over, its numbers do not, and none of them says anything about the POPs of stocks off
+the list, which are most of the real ones.
+
+**The rule as set on the real alerts**, one session (11-27, a half day): 50 yellow alerts priced
+$0.50 and over gave 15 trades all day, 8 ending in profit, −1.1% a trade (median +3.8%); inside
+the automation's two ranges 21 alerts gave 6 trades, 1 ending in profit, −7.2%; as the automation
+is set (ranges and both conditions) 12 alerts gave 5 trades, 1 ending in profit. Of the 80 yellow
+alerts 29 were priced under $0.50, 23 had a pop under 12%, and 23 of the 30 on the list had a
+list RVol 1m under 12,000%. One session says nothing about the rule; it is the first of the
+days that will. The buy stop at other offsets on those alerts: no order either (−1.1% at +5%,
++0.5% at +6%, −1.1% at +7%, −0.1% at +8%, on 11 to 15 trades).
+
+**From here** the real alerts accumulate by themselves (every POP alert is stored with its
+readings) and Yahoo keeps 1m candles for 30 days: run `export-pops.sql` and this script again
+every week or two (`--candles data/yahoo1m` keeps what was fetched), and the questions of the
+sections above can be asked of the real signal. Table 4 lists every trade with its times, to look
+up on a chart. What it asks for is more days of true candles: the study can be run again as they
 accumulate, the cached weeks staying in `data/yahoo1m/`.

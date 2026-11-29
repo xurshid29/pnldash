@@ -247,10 +247,10 @@ def enter_band(p, strict=False):
     return None
 
 
-def enter_stop(p):
-    """The automation's entry → (candle index, price, that candle's close) or None."""
+def enter_stop(p, off=None):
+    """The automation's entry (a buy stop `off` % above the alert, --off by default) → (candle index, price, that candle's close) or None."""
     run, i = p['run'], p['i']
-    level = p['alert'] * (1 + args.off / 100)
+    level = p['alert'] * (1 + (args.off if off is None else off) / 100)
     for k in range(i + 1, min(len(run), i + args.valid + 1)):
         ko, kh, kc = run[k][1], run[k][2], run[k][4]
         if kh >= level:
@@ -356,7 +356,13 @@ RULES = {
 
 def trade(p, entry, exit_):
     """One POP under one rule → a result dict, or None when the rule gives no entry."""
-    if entry == 'stop':
+    if isinstance(entry, tuple):                 # ('stop', the buy stop's % above the alert)
+        e = enter_stop(p, off=entry[1])
+        if e is None:
+            return None
+        j, E, same = e
+        market_in, entry = 0, 'stop'
+    elif entry == 'stop':
         e = enter_stop(p)
         if e is None:
             return None
@@ -537,6 +543,27 @@ def report(pops, n_days, cut, full=True):
               f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
               f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+7.2f}% {100 * sum(t['how'] in ('stop', 'sl') for t in trs) / len(trs):>7.0f}% "
               f"{statistics.median(t['held'] for t in trs):>4.0f} | {g(a):>16} {g(b):>16}")
+    # ---- 12: "what if we raise our 5%, maybe to 7%-8%?" (the operator). The buy stop further above
+    # the alert, the exit as set. A higher trigger is reached by fewer POPs; the stop and the
+    # take-profit are counted from the fill, so they move up with it.
+    print("\n12) The waiting buy further above the alert (the exit as set: half at +10%, stop −10% and to the entry at +10%, the rest trailing 20%)")
+    print(f"  {'':<28}{'POPs':>5} {'filled':>7} | {'n':>4} {'win':>5} {'avg':>8} {'median':>7} {'no best1':>9} {'no best3':>9} {'costs':>8} {'stopped':>8} | {'first half':>16} {'second half':>16} | {'per POP':>8}")
+    for off in (3, 5, 6, 7, 8, 10, 12):
+        spec = (('stop', float(off)), ('built', 10.0, 10.0, 10.0))
+        fills = sum(1 for p in pops if enter_stop(p, off=off))
+        trs = trades_of(pops, spec)
+        if not trs:
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        fee = statistics.fmean(t['pct'] - t['net'] for t in trs)
+        g = lambda part: f"{statistics.fmean(t['pct'] for t in part):>+7.2f}% ({len(part):>3})" if part else f"{'—':>14}"
+        a, b = [t for t in trs if t['day'] < cut], [t for t in trs if t['day'] >= cut]
+        # What a POP is worth on average, the ones that never fill counting as nothing: the number to compare offsets on.
+        per_pop = sum(pct) / len({(p['ticker'], p['day']) for p in pops})
+        print(f"  {'buy stop +' + format(off, 'g') + '%' + (' (now)' if off == 5 else ''):<28}{len(pops):>5} {100 * fills / len(pops):>6.0f}% | "
+              f"{len(trs):>4} {100 * sum(x > 0 for x in pct) / len(pct):>4.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+              f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {(statistics.fmean(pct[3:]) if len(pct) > 3 else float('nan')):>+8.2f}% "
+              f"{statistics.fmean(t['crossed'] for t in trs) - fee:>+7.2f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>7.0f}% | {g(a):>16} {g(b):>16} | {per_pop:>+7.2f}%")
     if not full:
         return
     # ---- 7: by hour
