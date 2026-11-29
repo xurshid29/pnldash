@@ -270,6 +270,46 @@ test("rule b: after the take-profit's fill TWS gets 700 ms, then the stop is mad
   }
 });
 
+// The operator's setting since 2026-11-29: a quarter sold at the take-profit, the other three
+// quarters trailing. Nothing in the rule is written for a half: the same three outcomes, 37 of 150
+// sold and 113 left.
+test("rule b with a quarter sold (takeProfitPortion 0.25): the take-profit is for 37 of 150, and the stop is made to fit the 113 left, whichever TWS did", async (t) => {
+  for (const how of ["shrank", "left", "took"] as const) {
+    const r = await ruled(t, { config: (c) => (c.auto.takeProfitPortion = 0.25) });
+    const record = await autoHolding(r);
+    assert.equal(record.sent.take_profit_qty, 37, how);
+    assert.deepEqual(
+      r.world.allPlaced().map((p) => [p.id, p.order.totalQuantity]),
+      [[1000, 150], [1001, 37], [1002, 150]],
+      how,
+    );
+    quote(r, "bid", 2.8); // under +10%: the stop is still at 2.36
+    halfSold(r);
+    const ib = r.world.current;
+    if (how === "shrank") ib.reports(1002, { totalQuantity: 113 });
+    if (how === "took") ib.emit("orderStatus", 1002, "Cancelled", 0, 150, 0);
+    const since = r.clock.now;
+    await settle();
+    r.clock.now = since + HALF;
+    await until(() => moves(r).length === 1, `${how}: the fit`);
+    if (how === "took") {
+      assert.deepEqual(newOrders(r), [[1003, "STP LMT", 113, 2.56, 2.64, 0]]);
+      assert.deepEqual(r.world.allModified(), []);
+    } else {
+      assert.deepEqual(changes(ib), [[1002, 113, 2.56, 2.64]], how);
+      assert.deepEqual(newOrders(r), []);
+    }
+    assert.equal(r.bridge.orders()[0]?.held_qty, 113, how);
+    await settle();
+    assert.equal(moves(r).length, 1, `${how}: once`);
+    // The three quarters trail: the bid at 4.00 puts the stop 20% under it, for the 113.
+    r.clock.now += 5000;
+    quote(r, "bid", 4.0);
+    await until(() => moves(r).length === 2, `${how}: the trail`);
+    assert.deepEqual(moves(r)[1]?.slice(0, 3), ["trail", 3.2, 113], how);
+  }
+});
+
 test("rule b: a take-profit that fills in parts: the stop is made to fit after each", async (t) => {
   const r = await ruled(t);
   await autoHolding(r);

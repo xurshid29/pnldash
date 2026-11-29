@@ -23,9 +23,9 @@ on the paper account through the TWS bridge. What matters now, newest first:
   bridge's `state.json`). Every yellow POP whose alert falls in one of the day's ranges
   (`auto.windows` in the bridge's `config.json`; one by default, 04:00–05:00 New York, $400 a
   buy, a $2,000 budget = 5 trades; **the operator's since 11-29: two ranges, 04:00–05:00 and
-  09:30–11:00, $200 a buy and $1,000 each (5 trades), with the pop 12% or more above its basis and, for a
-  stock on the Momentum list, RVol 1m 12,000% or more, the take-profit at +10% and the waiting
-  buy 7% above the alert**) gets the stop entry 5% above the alert (theirs: 7%), take-profit +20%
+  09:30–11:00, $400 a buy and $2,000 each (5 trades), with the pop 12% or more above its basis and, for a
+  stock on the Momentum list, RVol 1m 12,000% or more, the take-profit at +10% for a quarter of
+  the shares and the waiting buy 7% above the alert**) gets the stop entry 5% above the alert (theirs: 7%), take-profit +20%
   (theirs: +10%), stop −10%. **The counting (changed late 11-28 at their word): only filled buys count against a
   range's budget; at most 5 buys wait at once (`auto.maxWaiting`), whatever has filled; when a
   range has its trades, its buys still waiting are cancelled** (a range can end up to 4 trades
@@ -138,8 +138,11 @@ on the paper account through the TWS bridge. What matters now, newest first:
   sold at the take-profit, the stop to the entry at +10%, trail 20%, the take-profit's level no
   money either way, and the buy stop at +5% ($58 a day against $50 at +7% on Yahoo's candles at
   $400 a trade; their file as it stands: $35). The +5% is where the replica and their own charts
-  of the one real day disagree (said so). **Told; nothing set until they choose** (their file:
-  $200 a buy, $1,000 a range, buy +7%, half at +10%). Offered and not used: IBKR's own price history (their claude.ai connector)
+  of the one real day disagree (said so). **Their choice ("ok, set $2000/$400 and a quarter, keep 7%"): both ranges $400 a
+  buy with a $2,000 budget (5 trades each), `auto.takeProfitPortion` 0.25, the buy stop left at
+  +7%.** A test at a quarter was added to the bridge (`exit-rule.test.ts`: the take-profit for
+  37 of 150, the stop fitted to the 113 left in all three of TWS's outcomes, then trailing): it
+  passed as written, the rule has nothing in it that is only for a half. 573 bridge tests. Offered and not used: IBKR's own price history (their claude.ai connector)
   for pre-market candles.
 - **⚠ The waiting buy's numbers are too good, found 11-29 (`research/ema-vwap/pop_band_study.py`,
   README):** every POP study before it ran on our own 1m candles, built from ~20-second
