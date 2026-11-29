@@ -66,6 +66,8 @@ ap.add_argument('--cut', default='2026-10-09')
 ap.add_argument('--candles', default='', help="a folder for Yahoo's 1m candles (fetched once, one file per ticker-week): the rule on true candles")
 ap.add_argument('--candles-from', default='2026-11-02', help='the Monday the true candles start at (Yahoo keeps 1m candles for 30 days)')
 ap.add_argument('--list', default='', help='tickers whose yellow POPs are printed one by one')
+ap.add_argument('--trades', action='store_true', help='with --candles: every trade of the rule as set, with its times, to look up on a chart')
+ap.add_argument('--tz', default='Asia/Tashkent', help='the clock of --trades')
 args = ap.parse_args()
 CUT = datetime.date.fromisoformat(args.cut)
 MAX_GAP = 3
@@ -310,6 +312,30 @@ def exit_plain(p, j, E, same, tp=20.0, sl=10.0):
         if h >= target:
             return tp, 'tp', k - j
     return (run[-1][4] / E - 1) * 100, 'end', len(run) - 1 - j
+
+
+def trace_built(p, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0):
+    """exit_built again, keeping where things happened: the candle the half sold on, and the candle, level and kind of the end."""
+    run = p['run']
+    stop = E * (1 - sl / 100)
+    if same <= stop:
+        return dict(pct=-sl - args.slip, how='stop', half_k=None, exit_k=j, exit_px=stop)
+    hi, size, banked, half_k = E, 1.0, 0.0, None
+    for k in range(j + 1, len(run)):
+        o, h, l, c = run[k][1:5]
+        if l <= stop:
+            level = min(stop, o)
+            how = 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
+            return dict(pct=banked + size * (level * (1 - args.slip / 100) / E - 1) * 100, how=how, half_k=half_k, exit_k=k, exit_px=level)
+        if size == 1.0 and h >= E * (1 + half / 100):
+            banked, size, half_k = 0.5 * half, 0.5, k
+        hi = max(hi, h)
+        gained = (hi / E - 1) * 100
+        if gained >= lock:
+            stop = max(stop, E)
+        if gained >= half:
+            stop = max(stop, hi * (1 - trail / 100))
+    return dict(pct=banked + size * (run[-1][4] / E - 1) * 100, how='held to the end of the day', half_k=half_k, exit_k=len(run) - 1, exit_px=run[-1][4])
 
 
 def commission_pct(E, sells):
@@ -622,3 +648,30 @@ if args.candles:
               f"{sum(1 for x in spikes if x < 0)} of {len(spikes)} closed under it.")
     if args.list:
         listing(TRUE, "Yellow POPs of the named tickers on TRUE candles (New York time)")
+    if args.trades:
+        # Every trade of the rule as set (buy stop +5%, half at +10%, stop −10% and to the entry at
+        # +10%, the rest trailing 20%), one per ticker a day, to be looked up on a chart. Times on
+        # the clock of --tz; a true candle is named by the minute it opens.
+        tz = zoneinfo.ZoneInfo(args.tz)
+
+        def clock(p, k):
+            row = p['run'][k]
+            at = datetime.datetime.combine(row[5], datetime.time(row[0] // 60, row[0] % 60), ET).astimezone(tz)
+            return at.strftime('%H:%M')
+
+        print(f"\n\nTRADES of the rule as set, on true candles, times in {args.tz} (the candle's minute). 'cond' = passes the two conditions "
+              f"(the pop {RAN_MIN}%+, RVol 1m {RV_MIN:,}%+). A stop's result has {args.slip:g}% of slippage in it.")
+        print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'pop %':>6} {'cond':>5} | {'bought':>6} {'at':>8} | {'half +10%':>9} | {'out':>6} {'at':>8} {'how':<26} | {'result':>7}")
+        seen = set()
+        for p in TRUE:
+            key = (p['ticker'], p['day'])
+            e = enter_stop(p)
+            if key in seen or e is None:
+                continue
+            seen.add(key)
+            j, E, same = e
+            tr = trace_built(p, j, E, same)
+            day = datetime.datetime.combine(p['day'], datetime.time(p['t'] // 60, p['t'] % 60), ET).astimezone(tz)
+            print(f"  {day:%Y-%m-%d} {p['ticker']:<7}{clock(p, p['i']):>6} {p['alert']:>8.4g} {p['ran']:>5.1f}% {'yes' if both(p) else 'no':>5} | "
+                  f"{clock(p, j):>6} {E:>8.4g} | {(clock(p, tr['half_k']) if tr['half_k'] is not None else '—'):>9} | "
+                  f"{clock(p, tr['exit_k']):>6} {tr['exit_px']:>8.4g} {tr['how']:<26} | {tr['pct']:>+6.1f}%")
