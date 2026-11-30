@@ -1436,6 +1436,26 @@ stops for the rest (`--half 5 --portion 0.25 / 0.5 / 0.75`) moves the sum from +
 the 44 and leaves the sum without the two best trades where it was (+$400): what is sold early is steady, what is
 kept is the chance at a runner.
 
+**In at the alert, out under the basis, no stop** (`pop_live_study.py` section 4g; the operator, 12-01: "enter at the
+alert price (without waiting), exit when both open and close under the POP basis (that orange line), without STP,
+and with out conditions and settings", read as "with our" and shown without them too). Bought at the POP candle's
+close; everything goes at the close of the first later candle whose open and close are both under the SMA of 15
+closes. `all.csv` again, dollars on $400 a trade before commission:
+
+| | trades | in profit | median | worst | sum | without the two best |
+|---|---|---|---|---|---|---|
+| the conditions, inside the ranges: the rule as asked | 41 | 37% | −2.1% | −23.6% | +$1,296 | −$1 |
+| …the waiting buy +7% and the exit as set (what it does) | 17 | 88% | +1.8% | −10.9% | +$1,352 | +$395 |
+| no conditions, inside the ranges: the rule as asked | 100 | 35% | −3.4% | −66.9% | +$1,104 | −$327 |
+| …the waiting buy +7% and the exit as set | 44 | 64% | +1.7% | −10.9% | +$1,552 | +$418 |
+
+The same money from more than twice the trades, one in three of them in profit, and all of it two trades: PARA
+alone is +$991 of the +$1,296 (+248%, against +169% under the exit as set), and without PARA and SLGL the rule is
+at nothing or under it. It holds a run better (MNDR 11-30 +25% against +1.8%, SLGL +76% against +71%) and pays for
+that with a small loss on most other POPs, since a POP bought at its own close has to fall back through the basis
+before it is sold, and with no stop the worst trades are −24% and −67%. A stop 10% under the buy hardly changes the
+sum; the close alone under the basis, or the waiting buy in front of this exit, are no better.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

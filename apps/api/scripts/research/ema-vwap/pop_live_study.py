@@ -818,6 +818,83 @@ for cname, cond in (("the conditions, inside the ranges (as set now)", lambda a:
               f"{100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>7.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
               f"{sum(4 * x for x in pct):>+11.0f}$ {sum(4 * x for x in pct[2:]):>+9.0f}$")
 
+# ---- 4g: in at the alert, out under the basis. "and, the last one, enter at the alert price (without waiting), exit
+# when both open and close under the POP basis (that orange line), without STP, and with out conditions and
+# settings" (the operator, 2026-12-01; read as "with our conditions and settings", and shown without them too).
+# Bought at the POP candle's close; everything goes at the close of the first later candle whose open and close are
+# both under the basis (the SMA of 15 one-minute closes) of that candle; no stop at all.
+def play_basis_body(a, j, E, inside, sl=None, body=True):
+    """→ dict(pct, how, half_k, exit_k, exit_px). `body`: the candle's open must be under the basis too (False: its
+    close alone); `sl`: a stop that far under the buy, None = none; `inside`: bought by a buy stop inside candle j."""
+    rows, base = a['rows'], basis_line(a['ticker'], a['day'])
+    stop = None if sl is None else E * (1 - sl / 100)
+
+    def under(k):
+        b = base.get(rows[k][0])
+        return b is not None and rows[k][4] < b and (not body or rows[k][1] < b)
+
+    out = lambda px, how, k, slip: dict(pct=(px * (1 - slip / 100) / E - 1) * 100, how=how, half_k=None, exit_k=k, exit_px=px)
+    start = j + 1
+    if inside:
+        if rows[j][1] >= E * 0.99999:
+            start = j
+        else:
+            if stop is not None and rows[j][4] <= stop:
+                return out(stop, 'stop', j, args.slip)
+            if under(j):
+                return out(rows[j][4], 'under the basis', j, 0.0)
+    for k in range(start, len(rows)):
+        o, h, l, c = rows[k][1:5]
+        if stop is not None and l <= stop:
+            return out(min(stop, o), 'stop', k, args.slip)
+        if under(k):
+            return out(c, 'under the basis', k, 0.0)
+    return out(rows[-1][4], 'held to the end of the day', len(rows) - 1, 0.0)
+
+
+def basis_trades(pool, want, entry, **kw):
+    seen, res = set(), []
+    for a in pool:
+        key = (a['ticker'], a['day'])
+        if key in seen or not want(a):
+            continue
+        if entry == 'stop':
+            e = enter_stop(a, args.off)
+            if e is None:
+                continue
+            j, E, inside = e[0], e[1], True
+        else:
+            j, E, inside = a['i'], a['rows'][a['i']][4], False
+        seen.add(key)
+        res.append(dict(a=a, j=j, E=E, **play_basis_body(a, j, E, inside, **kw)))
+    return res
+
+
+print(f"\n4g) In at the alert's price, out when a candle opens and closes under the basis (SMA 15), no stop; before commission")
+ROWS_G = (("at the alert's price, open and close under the basis, no stop (asked)", lambda want: basis_trades(POOL, want, 'at')),
+          ("…the same with a stop 10% under the buy", lambda want: basis_trades(POOL, want, 'at', sl=10.0)),
+          ("…the close alone under the basis, no stop", lambda want: basis_trades(POOL, want, 'at', body=False)),
+          (f"the waiting buy +{args.off:g}%, open and close under the basis, no stop", lambda want: basis_trades(POOL, want, 'stop')),
+          ("at the alert's price, the exit as set", lambda want: plain_trades(POOL, want, 'at')),
+          (f"the waiting buy +{args.off:g}%, the exit as set (what it does now)", lambda want: plain_trades(POOL, want, 'stop')))
+for cname, cond in (("the conditions, inside the ranges (as set now)", lambda a: in_range(a) and conditions(a)),
+                    ("every yellow alert inside the ranges, no conditions", in_range), ("every yellow alert, all day, no conditions", lambda a: True)):
+    print(f"  {cname}\n  {'':<74}{'trades':>6} {'in profit':>9} {'avg':>8} {'median':>7} {'worst':>8} {'best':>8} {'sum on $400':>12} {'no best 2':>10}")
+    for label, make in ROWS_G:
+        trs = make(cond)
+        if not trs:
+            print(f"    {label:<72}{0:>6}")
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        print(f"    {label:<72}{len(trs):>6} {100 * sum(x > 0 for x in pct) / len(pct):>8.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+              f"{pct[-1]:>+7.1f}% {pct[0]:>+7.1f}% {sum(4 * x for x in pct):>+11.0f}$ {sum(4 * x for x in pct[2:]):>+9.0f}$")
+print(f"\n  The trades of the asked rule, the conditions inside the ranges; times in {args.tz}")
+print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'bought at':>10} | {'out':>6} {'at':>8} {'how':<27} {'result':>8}")
+for t in sorted(basis_trades(POOL, lambda a: in_range(a) and conditions(a), 'at'), key=lambda t: t['a']['rows'][t['a']['i']][0]):
+    a = t['a']
+    day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+    print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {t['E']:>10.4g} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+7.1f}%")
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the
