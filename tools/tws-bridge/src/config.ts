@@ -168,6 +168,13 @@ export interface AutoConfig {
    * above 0, script v51). While it is set, an alert that carries no reading is not bought.
    */
   needCloseOverBand: boolean;
+  /**
+   * For the log alone (the operator, 2026-11-30: "collect more data, the data which can help us
+   * build proper conditions and pick high quality moves"): after each yellow POP is decided, the
+   * stock's live bid and ask are read from TWS once and written as an `auto_quote` line with the
+   * spread. A read: nothing waits for it, nothing is decided by it, no order follows from it.
+   */
+  logQuotes: boolean;
   /** The automation's own lock: it places nothing on an account that is not a paper one. By hand only. */
   paperOnly: boolean;
   /** The take-profit's price has traded and the take-profit has not filled this long after: sell at the bid. */
@@ -197,6 +204,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   minRvol1: 0,
   maxBandWidthPct: 0,
   needCloseOverBand: false,
+  logQuotes: false,
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -575,6 +583,7 @@ export function validateConfig(raw: unknown): Config {
   const autoMinRvol1 = c.number(auto, "auto", "minRvol1", { min: 0, max: 100_000_000 }, D.minRvol1);
   const autoMaxBandWidthPct = c.number(auto, "auto", "maxBandWidthPct", { min: 0, max: 1000 }, D.maxBandWidthPct);
   const autoNeedCloseOverBand = "needCloseOverBand" in auto ? c.boolean(auto, "auto", "needCloseOverBand") : D.needCloseOverBand;
+  const autoLogQuotes = "logQuotes" in auto ? c.boolean(auto, "auto", "logQuotes") : D.logQuotes;
   const autoPaperOnly = "paperOnly" in auto ? c.boolean(auto, "auto", "paperOnly") : D.paperOnly;
   const tpGraceMs = c.number(auto, "auto", "tpGraceMs", { integer: true, min: 0, max: 60000 }, D.tpGraceMs);
   const stopGraceMs = c.number(auto, "auto", "stopGraceMs", { integer: true, min: 0, max: 60000 }, D.stopGraceMs);
@@ -606,6 +615,7 @@ export function validateConfig(raw: unknown): Config {
       minRvol1: autoMinRvol1,
       maxBandWidthPct: autoMaxBandWidthPct,
       needCloseOverBand: autoNeedCloseOverBand,
+      logQuotes: autoLogQuotes,
       paperOnly: autoPaperOnly,
       tpGraceMs,
       stopGraceMs,

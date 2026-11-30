@@ -371,6 +371,7 @@ const AUTO_RULE: AutoConfig = {
   // …and so is the Bollinger filter of the same day.
   maxBandWidthPct: 0,
   needCloseOverBand: false,
+  logQuotes: false,
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -435,6 +436,7 @@ test("auto: each of its keys may be there without the others", () => {
     minRvol1: 12000,
     maxBandWidthPct: 9.6,
     needCloseOverBand: true,
+    logQuotes: true,
     paperOnly: false,
     tpGraceMs: 500,
     stopGraceMs: 0,
@@ -511,6 +513,7 @@ test("auto: its numbers, times and switch are checked", () => {
     [{ maxBandWidthPct: "9.6" }, /^auto\.maxBandWidthPct must be a number$/],
     [{ needCloseOverBand: "true" }, /^auto\.needCloseOverBand must be true or false$/],
     [{ needCloseOverBand: 1 }, /^auto\.needCloseOverBand must be true or false$/],
+    [{ logQuotes: "true" }, /^auto\.logQuotes must be true or false$/],
     [{ paperOnly: "false" }, /^auto\.paperOnly must be true or false$/],
     [{ paperOnly: 0 }, /^auto\.paperOnly must be true or false$/],
     [{ tpGraceMs: -1 }, /^auto\.tpGraceMs must be at least 0$/],

@@ -1,6 +1,6 @@
 import { isDone } from "./book.js";
 import type { OrderRecord } from "./book.js";
-import type { AutoBlocker, AutoBuy } from "./bridge.js";
+import type { AutoBlocker, AutoBuy, AutoQuote } from "./bridge.js";
 import { minutesOfDay, windowTrades } from "./config.js";
 import type { AutoConfig, AutoWindow, Config } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
@@ -25,6 +25,8 @@ import type { Clock } from "./time.js";
 // Three modes, switched from the dashboard and kept in state.json: "off"; "watch" (it decides and
 // writes down what it would do, and places nothing); "on".
 
+/** How long a quote for the log is waited for (`auto.logQuotes`): a live stock answers in well under a second. */
+const QUOTE_WAIT_MS = 3000;
 /** The most decisions kept for `GET /auto`. */
 const MAX_DECISIONS = 100;
 /** A feed token shorter than this is not one. */
@@ -198,6 +200,8 @@ export interface AutoHost {
   autoBlocker(): AutoBlocker | null;
   autoPlan(buy: AutoBuy): { plan: OrderPlan; goodUntilMs: number };
   autoOrder(buy: AutoBuy): Promise<OrderRecord>;
+  /** A stock's live bid and ask, read once for the log (`auto.logQuotes`); rejects when TWS is down or knows no such stock. */
+  autoQuote(ticker: string, waitMs: number): Promise<AutoQuote>;
   /** Cancels the automation's buys that are still waiting with nothing filled (all, or those `only` picks); returns their order ids. */
   cancelAutoWaiting(why: string, only?: (record: OrderRecord) => boolean): number[];
   /** Told after anything changed on an order: how a range learns that its last trade has filled. */
@@ -216,6 +220,8 @@ export interface AutoOptions {
   clock?: Clock;
   /** One line for the console. */
   say?: (message: string) => void;
+  /** How long a quote for the log is waited for (tests shorten it). */
+  quoteWaitMs?: number;
 }
 
 /** One range of the day as instants, with today's count of the automation's buys placed in it. */
@@ -341,6 +347,9 @@ export class AutoTrader {
   private wouldPlaced = 0;
   /** Alerts are decided one at a time, in the order they came. */
   private queue: Promise<void> = Promise.resolve();
+  /** The quotes being read for the log: outside the queue, so no decision waits for one. */
+  private readonly quotes = new Set<Promise<void>>();
+  private readonly quoteWaitMs: number;
   private closed = false;
 
   constructor(options: AutoOptions) {
@@ -352,6 +361,7 @@ export class AutoTrader {
     this.saveState = options.saveState;
     this.clock = options.clock ?? systemClock;
     this.say = options.say ?? (() => undefined);
+    this.quoteWaitMs = options.quoteWaitMs ?? QUOTE_WAIT_MS;
     this.day = nyDate(this.clock());
     this.restore();
     this.unlisten = this.bridge.addOrderListener((record) => this.onOrderChanged(record));
@@ -373,6 +383,11 @@ export class AutoTrader {
   /** Resolves once every alert handed in so far has been decided: for tests and a clean stop. */
   idle(): Promise<void> {
     return this.queue;
+  }
+
+  /** Resolves once every quote being read for the log has been written: for tests. */
+  async quotesIdle(): Promise<void> {
+    while (this.quotes.size > 0) await Promise.all([...this.quotes]);
   }
 
   // ------------------------------------------------------------- over HTTP
@@ -599,11 +614,48 @@ export class AutoTrader {
     this.decisions.unshift(decision);
     if (this.decisions.length > MAX_DECISIONS) this.decisions.length = MAX_DECISIONS;
     this.journal.write("auto_decision", { ...decision });
+    if (this.auto.logQuotes) this.logQuote(decision);
     // Outside its hours it says nothing on the console: that is most of the day.
     if (decision.reason !== "outside_hours") {
       const price = decision.price === null ? "" : ` ${formatPrice(decision.price)}`;
       this.say(`auto ${decision.ticker} POP${price}: ${decision.text}`);
     }
+  }
+
+  /**
+   * The stock's bid and ask a moment after its POP was decided, as an `auto_quote` line: what the
+   * spread was when a buy would have gone out. For the log alone (`auto.logQuotes`): it runs beside
+   * the queue, so no decision and no order waits for it, nothing is decided by it, and whatever goes
+   * wrong in it ends here. With TWS not connected there is nothing to read and no line.
+   */
+  private logQuote(decision: AutoDecision): void {
+    const base = { alert_id: decision.alert_id, ticker: decision.ticker, alert_at: decision.alert_at, price: decision.price };
+    const read = this.bridge
+      .autoQuote(decision.ticker, this.quoteWaitMs)
+      .then((quote) => {
+        const { bid, ask } = quote;
+        // the gap between the two in percent of their middle; null when a side is missing or they are crossed
+        const spread = bid !== null && ask !== null && bid > 0 && ask >= bid ? Math.round(((ask - bid) / ((ask + bid) / 2)) * 10000) / 100 : null;
+        this.journal.write("auto_quote", {
+          ...base,
+          bid,
+          ask,
+          last: quote.last,
+          spread_pct: spread,
+          waited_ms: quote.waited_ms,
+          ...(quote.error === null ? {} : { error: quote.error }),
+        });
+      })
+      .catch((err: unknown) => {
+        if (err instanceof BridgeError && err.code === "tws_down") return;
+        try {
+          this.journal.write("auto_quote", { ...base, bid: null, ask: null, last: null, spread_pct: null, error: errorMessage(err) });
+        } catch {
+          // the log itself failed: there is nowhere left to say so
+        }
+      })
+      .finally(() => void this.quotes.delete(read));
+    this.quotes.add(read);
   }
 
   /** The rule, in order. Everything up to the last step asks nothing of TWS. */

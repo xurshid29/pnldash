@@ -314,6 +314,17 @@ export interface AutoBlocker {
   text: string;
 }
 
+/** A stock's live quote as read once for the automation's log: null for what TWS did not send in time. */
+export interface AutoQuote {
+  bid: number | null;
+  ask: number | null;
+  last: number | null;
+  /** How long the read took: until both sides had come, or the whole wait. */
+  waited_ms: number;
+  /** TWS's words when it ended the stream, else null. */
+  error: string | null;
+}
+
 /**
  * The settings a buy of the automation is planned with: `auto` over the ones a click uses, and
  * the dollars of the range of the day the buy belongs to.
@@ -817,6 +828,48 @@ export class Bridge {
   /** The contract an order was sent with: what a quote stream for it asks TWS about. */
   contractFor(record: OrderRecord): Contract {
     return this.contractOf(record);
+  }
+
+  /**
+   * A stock's live bid and ask, read once for the automation's log (`auto.logQuotes`). A plain
+   * quote stream is opened for it and closed as soon as both sides have come, or after `waitMs`:
+   * never a snapshot that costs money, and no order comes of it. Resolves with null for a side
+   * that did not come in time (no real-time data for the stock, a dead market), and with `error`
+   * when TWS ended the stream. Rejects when TWS is not connected or does not know the stock.
+   */
+  async autoQuote(ticker: string, waitMs: number): Promise<AutoQuote> {
+    if (!this.link.isReady()) throw new BridgeError(503, "tws_down", `TWS is not connected: no quote for ${ticker}`);
+    const contract = this.ibContract(await this.resolveContract(ticker.toUpperCase()));
+    const started = Date.now();
+    return new Promise<AutoQuote>((resolve) => {
+      const quote: AutoQuote = { bid: null, ask: null, last: null, waited_ms: 0, error: null };
+      let streamId: number | null = null;
+      let done = false;
+      const finish = (error: string | null): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (streamId !== null) this.link.unwatchQuotes(streamId);
+        quote.waited_ms = Date.now() - started;
+        quote.error = error;
+        resolve(quote);
+      };
+      const timer = setTimeout(() => finish(null), waitMs);
+      try {
+        const id = this.link.watchQuotes(contract, {
+          onPrice: (field, price) => {
+            quote[field] = price;
+            if (quote.bid !== null && quote.ask !== null) finish(null);
+          },
+          onError: (code, message) => finish(`${message} (code ${code})`),
+        });
+        // An answer that came at once has finished before the id was known: end that stream here.
+        if (done) this.link.unwatchQuotes(id);
+        else streamId = id;
+      } catch (err) {
+        finish(errorMessage(err));
+      }
+    });
   }
 
   /** Why the automation could place nothing right now, or null: the switches, the connection, the account. */

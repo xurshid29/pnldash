@@ -203,6 +203,8 @@ export interface AutoRigOptions extends RigOptions {
   paired?: boolean;
   /** What saving state.json does (default: a copy goes into `savedStates`). */
   saveState?: (state: BridgeState) => void;
+  /** How long the automation waits for a quote it reads for the log (`auto.logQuotes`). */
+  quoteWaitMs?: number;
 }
 
 export interface AutoRig extends Rig {
@@ -233,6 +235,7 @@ export async function autoRig(t: TestContext, options: AutoRigOptions = {}): Pro
     feed: () => feed,
     clock: () => r.clock.now,
     say: (message) => void r.said.push(message),
+    ...(options.quoteWaitMs === undefined ? {} : { quoteWaitMs: options.quoteWaitMs }),
   });
   t.after(() => auto.close());
   const send = async (setup: FeedSetup): Promise<AutoDecision | undefined> => {
