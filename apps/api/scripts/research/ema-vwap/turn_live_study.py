@@ -202,6 +202,63 @@ for how, title in (('at', "at the alert's price"), ('stop', f"waiting buy +{args
     for tp, sl in ((3, 10), (5, 10), (10, 10), (20, 10), (5, 5), (10, 5)):
         print(line(f"{title}: +{tp}% / −{sl}%{' (asked)' if (tp, sl) == (args.tp, args.sl) else ''}", POOL, how, tp, sl, lambda a: in_range(a) and listed_ok(a)))
 
+# ---- trailing stops. "if trailing stop?" (the operator, after the brackets). Bought at the alert's price; the stop
+# starts 10% under the buy and follows the highest price at a set distance; a candle's low is asked against the
+# stop as the candles before it left it, then its high moves the stop. Beside them: the POP's exit as set (a quarter
+# at +10%, the stop to the entry at +10%, then 20% under the highest price), and half at +5% with the rest trailing.
+def trailing(rows, j, E, trail, sl=10.0, part=0.0, part_at=5.0, lock=None, trail_from=0.0):
+    """→ (%, how, candle). `part` of the shares is sold at +`part_at` %; the stop goes to the entry at +`lock` %; the
+    trail starts once the trade has gained `trail_from` %."""
+    stop, hi, size, banked = E * (1 - sl / 100), E, 1.0, 0.0
+    for k in range(j + 1, len(rows)):
+        o, h, l, c = rows[k][1:5]
+        if l <= stop:
+            px = min(stop, o)
+            how = 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
+            return banked + size * (px * (1 - args.slip / 100) / E - 1) * 100, how, k
+        if part > 0 and size == 1.0 and h >= E * (1 + part_at / 100):
+            banked, size = part * part_at, 1.0 - part
+        hi = max(hi, h)
+        gained = (hi / E - 1) * 100
+        if lock is not None and gained >= lock:
+            stop = max(stop, E)
+        if gained >= trail_from:
+            stop = max(stop, hi * (1 - trail / 100))
+    return banked + size * (rows[-1][4] / E - 1) * 100, 'held to the end of the day', len(rows) - 1
+
+
+def trail_line(label, want, **kw):
+    seen, res = set(), []
+    for a in POOL:
+        key = (a['ticker'], a['day'])
+        if key in seen or not want(a):
+            continue
+        seen.add(key)
+        res.append(trailing(a['rows'], a['i'], a['rows'][a['i']][4], **kw))
+    if not res:
+        return f"    {label:<64}{0:>6}"
+    pct = sorted((r[0] for r in res), reverse=True)
+    wins, full = sum(x > 0 for x in pct), sum(r[1] == 'stop' for r in res)
+    return (f"    {label:<64}{len(res):>6} {100 * wins / len(res):>8.0f}% {100 * full / len(res):>9.0f}% {sum(r[1].startswith('held') for r in res):>5} "
+            f"{statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% {pct[0]:>+7.1f}% {sum(4 * x for x in pct):>+10.0f}$ {sum(4 * x for x in pct[2:]):>+10.0f}$")
+
+
+as_set = lambda a: in_range(a) and listed_ok(a)
+TRAILS = (("trailing 5% from the buy", dict(trail=5.0)), ("trailing 10% from the buy", dict(trail=10.0)), ("trailing 15% (stop −10% first)", dict(trail=15.0)),
+          ("trailing 20% (stop −10% first)", dict(trail=20.0)),
+          ("stop −10%, to the entry at +5%, then trailing 10%", dict(trail=10.0, lock=5.0, trail_from=5.0)),
+          ("half at +5%, the rest: stop to the entry, then trailing 10%", dict(trail=10.0, part=0.5, part_at=5.0, lock=5.0, trail_from=5.0)),
+          ("the POP's exit as set (a quarter at +10%, to the entry, trail 20%)", dict(trail=20.0, part=0.25, part_at=10.0, lock=10.0, trail_from=10.0)))
+for gname, want in (("the automation's ranges and conditions", as_set), ("every TURN inside the ranges", in_range)):
+    print(f"\nTrailing stops, bought at the alert's price, {gname}")
+    print(f"    {'':<64}{'trades':>6} {'in profit':>9} {'full stop':>10} {'open':>5} {'avg':>8} {'median':>7} {'best':>8} {'sum on $400':>11} {'no best 2':>10}")
+    fixed = [t['pct'] for t in trades(POOL, 'at', args.tp, args.sl, want)]
+    fs = sorted(fixed, reverse=True)
+    print(f"    {f'+{args.tp:g}% / −{args.sl:g}% (the bracket above)':<64}{len(fs):>6} {100 * sum(x > 0 for x in fs) / len(fs):>8.0f}% {'':>10} {'':>5} "
+          f"{statistics.fmean(fs):>+7.2f}% {statistics.median(fs):>+6.1f}% {fs[0]:>+7.1f}% {sum(4 * x for x in fs):>+10.0f}$ {sum(4 * x for x in fs[2:]):>+10.0f}$")
+    for label, kw in TRAILS:
+        print(trail_line(label, want, **kw))
+
 clock = lambda a, k: datetime.datetime.fromtimestamp(a['rows'][k][0], TZ).strftime('%H:%M')
 print(f"\nThe trades bought at the alert's price, +{args.tp:g}% / −{args.sl:g}%, the automation's ranges and conditions; times in {args.tz}")
 print(f"  {'date':<11}{'ticker':<7}{'TURN':>6} {'alert':>8} {'fall':>6} {'list':>5} | {'out':>6} {'how':<27} {'result':>7}")

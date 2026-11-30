@@ -1407,6 +1407,13 @@ would have had the first five (+5.4%, −3.7%, +5.0%, −11.6%, +5.0%: about not
 a holiday; the measurement before the build (`basis_bounce_study.py`) had it at about break-even after a 10% fall.
 To learn more the setup has to be switched on in the alert again.
 
+"if trailing stop?" (the same script's last tables; bought at the alert's price, the same 73 trades): trailing 5%
+from the buy −0.5% a trade (−$151), 10% +0.7% (+$211), 15% +1.2% (+$351), 20% +1.4% (+$417), half at +5% with the
+rest trailing 10% +0.8% (+$237), the POP's exit as set +1.8% (+$526), against +2.1% (+$607) for the +5% / −10%
+bracket. No TURN of that afternoon ran: the best trade under any trail is +14% to +18%, so there was nothing for a
+trail to hold on to, and a tight one is shaken out (38% of the trades end at the 5% trail's first stop). Under the
+wide trails most trades are still open at the day's end, so those rows are mostly the 20:00 price.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
