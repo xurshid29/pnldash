@@ -1506,6 +1506,25 @@ on 17 trades over the whole file), a few percent a trade before commission, with
 every minute; nothing sends an alert at the touch today (the script's BACK fires at the bounce's close), and
 Yahoo's pre-market lows are not TradingView's.
 
+"ok, if +10% / -10%, not trailing?" (the same section's last tables): the same buy at the line under a plain bracket,
+the real POPs of 11-27 and 11-30 (21 trades) / every POP of `all.csv` (30; its 19 earlier days hold only the POPs
+whose waiting buy had filled, so the two real days are the fair set):
+
+| the buy at the line, then | in profit | stopped | avg | sum | without the two best |
+|---|---|---|---|---|---|
+| the stops and take-profit as set, stop −5% | 67% / 57% | 29% / 40% | +3.1% / +1.5% | +$257 / +$176 | +$51 / −$30 |
+| +10% / −10% (asked) | 76% / 67% | 14% / 27% | +5.3% / +3.2% | +$443 / +$385 | +$335 / +$277 |
+| +10% / −5% | 67% / 57% | 29% / 40% | +4.5% / +3.0% | +$377 / +$354 | +$269 / +$247 |
+| +5% / −10% | 86% / 73% | 10% / 23% | +3.7% / +1.4% | +$311 / +$173 | +$233 / +$95 |
+| +15% / −10% | 67% / 53% | 14% / 33% | +5.3% / +2.1% | +$441 / +$256 | +$315 / +$130 |
+| +10% / −10% on the tickers the POP's own buy did not trade | 72% / 64% | 17% / 28% | +4.5% / +2.7% | +$323 / +$268 | +$215 / +$161 |
+
+On the real days the +10% / −10% bracket ends 14 of 21 at the take-profit, 3 at the stop and 4 open at the day's
+end, and it does not stand on two trades as the trailing form does: a pullback bought at the line is a bounce of
+ten percent or so more often than the start of a runner, which is what the TURN's afternoon said of its own bounce.
+The same two days under the automation as it runs: 8 trades, +$367; the two together, on different tickers, about
++$690. Two days, Yahoo's candles, a fill assumed at a line that moves every minute, and no alert at the touch yet.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

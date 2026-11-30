@@ -1035,6 +1035,40 @@ def touched(label, pool, want, kind='line', max_gap=10, sl=5.0, skip=frozenset()
     return (label, len(cand), [touch_result(a, k, E, sl) for a, k, E in one_a_day(cand, key=lambda it: it[0])])
 
 
+def touch_plain(a, k, E, tp, sl):
+    """The touch's buy under a plain bracket: all the shares at +tp % or at −sl %. In the candle of the buy the low
+    is asked against the stop first; a close at or over the target means the target was crossed after the fill."""
+    rows = a['rows']
+    target, stop = E * (1 + tp / 100), E * (1 - sl / 100)
+    res = lambda pct, how, kk, px: dict(a=a, k=k, j=k, E=E, pct=pct, how=how, half_k=None, exit_k=kk, exit_px=px)
+    if rows[k][3] <= stop:
+        return res((stop * (1 - args.slip / 100) / E - 1) * 100, 'stop', k, stop)
+    if rows[k][4] >= target:
+        return res(tp, 'take-profit', k, target)
+    for m in range(k + 1, len(rows)):
+        o, h, l, c = rows[m][1:5]
+        if l <= stop:
+            px = min(stop, o)
+            return res((px * (1 - args.slip / 100) / E - 1) * 100, 'stop', m, px)
+        if h >= target:
+            px = max(target, o)
+            return res((px / E - 1) * 100, 'take-profit', m, px)
+    return res((rows[-1][4] / E - 1) * 100, 'held to the end of the day', len(rows) - 1, rows[-1][4])
+
+
+def touched_plain(label, pool, want, tp, sl, max_gap=10, skip=frozenset()):
+    cand = []
+    for a in pool:
+        hit = find_bk(a)['line']
+        if hit is None or hit[0] - a['i'] > max_gap or not want(a) or (a['ticker'], a['day']) in skip:
+            continue
+        k, E = hit
+        if not any(lo <= minute_of(a['rows'][k][0]) < hi for lo, hi in RANGES) or E < args.minprice:
+            continue
+        cand.append((a, k, E))
+    return (label, len(cand), [touch_plain(a, k, E, tp, sl) for a, k, E in one_a_day(cand, key=lambda it: it[0])])
+
+
 REAL_DAYS = {datetime.date(2026, 11, 27), datetime.date(2026, 11, 30)}
 print(f"\n4i) The pullback bought at the line (the touch of the basis after a yellow POP), stop −5%, the take-profit side as set; before commission")
 for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL if a['day'] in REAL_DAYS]), (f"every POP of the alerts file ({DAYS[0]} → {DAYS[-1]})", POOL)):
@@ -1055,6 +1089,20 @@ for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL 
     own = sorted((t['pct'] for t in trades(pool, want=lambda a: in_range(a) and conditions(a))), reverse=True)
     print(f"    for comparison, the POPs' own trades as it does now (the waiting buy +{args.off:g}%, the conditions, the exit as set): {len(own)} trades, "
           f"{100 * sum(x > 0 for x in own) / max(1, len(own)):.0f}% in profit, sum {sum(4 * x for x in own):+.0f}$, without the two best {sum(4 * x for x in own[2:]):+.0f}$")
+# "ok, if +10% / -10%, not trailing?" (the operator, the same day): the same buy at the line under plain brackets.
+print(f"\n  The same buy at the line (a narrow band, within 10 candles) under plain brackets; 'in profit' counts the trades that ended above the buy")
+for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL if a['day'] in REAL_DAYS]), (f"every POP of the alerts file", POOL)):
+    if not pool:
+        continue
+    rows_ = [touched("the stops and take-profit as set, stop −5% (the row above)", pool, narrow_a)]
+    for tp, sl in ((10, 10), (10, 5), (5, 10), (5, 5), (15, 10), (20, 10)):
+        rows_.append(touched_plain(f"+{tp}% / −{sl}%{' (asked)' if (tp, sl) == (10, 10) else ''}", pool, narrow_a, tp, sl))
+    own_done = frozenset((t['a']['ticker'], t['a']['day']) for t in trades(pool, want=lambda a: in_range(a) and conditions(a)))
+    rows_.append(touched_plain("+10% / −10%, only on the tickers the POP's own buy did not trade", pool, narrow_a, 10, 10, skip=own_done))
+    back_table(f"{gname}, inside the ranges", rows_)
+    for label, _, trs in rows_[1:2]:
+        print(f"    (+10% / −10%: {sum(t['how'] == 'take-profit' for t in trs)} take-profits, {sum(t['how'] == 'stop' for t in trs)} stops, "
+              f"{sum(t['how'].startswith('held') for t in trs)} open at the day's end)")
 print(f"\n  The real POPs' pullbacks bought at the line, as asked, one by one; times in {args.tz}")
 print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'band':>6} | {'touch':>6} {'bought':>8} {'stop':>8} | {'quarter':>7} | {'out':>6} {'at':>8} {'how':<27} {'result':>7}")
 for t in sorted(touched('', [a for a in POOL if a['day'] in REAL_DAYS], narrow_a)[2], key=lambda t: t['a']['rows'][t['k']][0]):
