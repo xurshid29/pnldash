@@ -1525,6 +1525,27 @@ ten percent or so more often than the start of a runner, which is what the TURN'
 The same two days under the automation as it runs: 8 trades, +$367; the two together, on different tickers, about
 +$690. Two days, Yahoo's candles, a fill assumed at a line that moves every minute, and no alert at the touch yet.
 
+**The MACD as a condition on the pullback** (`pop_live_study.py` section 4j, `--macd fast,slow,signal`; the operator,
+12-01, with their BACK settings, the MACD green with lengths 3 / 12 / 5: "can you apply this MACD settings to you BK
+study and run again our latest measurement? In TV, such filter is removing too many low-quality BKs"). The pullback
+after a yellow POP out of a narrow band, within 10 candles, the real POPs of 11-27 and 11-30 / every POP of
+`all.csv`, dollars on $400 a trade before commission, under +10% / −10%:
+
+| | the script's 12 26 9 | the operator's 3 12 5 |
+|---|---|---|
+| the BACK at the bounce's close (the MACD green at that close), bought there | 14 / 19 trades, 21% / 32% in profit, −$303 / −$271 | 9 / 12 trades, 33% / 42%, −$119 / −$83 |
+| the buy at the line, no MACD asked | 21 / 30 trades, 76% / 67%, +$443 / +$385 | the same |
+| …the MACD green as the candle before the touch closed | 20 / 29, 75% / 66%, +$403 / +$345 | 11 / 16, 73% / 62%, +$211 / +$160 |
+| …not green then | 1 / 1 | 10 / 14, 80% / 71%, +$232 / +$225 |
+| …the MACD green at the touch itself (the line's price as the candle's) | 20 / 29 | 0 / 0 |
+
+At the bounce's close the faster MACD does what they saw on the chart: a third fewer BACKs and better ones (a third
+in profit against a fifth), and still a loss bought at that close. At the line it has nothing to say: with these
+lengths the MACD is never green at the touch itself (the price has just fallen to the line, which is what turns a
+3-candle average down), and read a candle earlier it cuts the trades in two halves that do the same. The slow MACD
+is green on nearly every touch, so it does not sort them either. So v53's touch asks no MACD, and the setting keeps
+its use for "The bounce's close". Two days.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

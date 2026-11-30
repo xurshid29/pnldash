@@ -45,6 +45,7 @@ ap.add_argument('--slip', type=float, default=1.0)
 ap.add_argument('--minprice', type=float, default=0.5)
 ap.add_argument('--fit', type=float, default=2.5, help="an alert's price must be within this %% of its candle's close")
 ap.add_argument('--bblen', type=int, default=30, help="the length of the band of table 4d's exit (the operator's: 30)")
+ap.add_argument('--macd', default='12,26,9', help="the BACK's MACD: fast,slow,signal (the script's 12,26,9; the operator's 3,12,5)")
 ap.add_argument('--backs', default='', help='the real BACK alerts (export-backs.sql): section 4h')
 ap.add_argument('--show', type=int, default=9, help="the rule of table 4e whose trades are listed one by one")
 ap.add_argument('--tz', default='Asia/Tashkent')
@@ -335,6 +336,8 @@ print(f"   yellow alerts inside the ranges whose buy stop was not reached: {len(
 #     1% above it or without) while that wait is on; bought there, inside the candle, on the way down
 # The exit is the one set above; a range is asked of the candle that gives the signal; one trade per ticker a day.
 LINES = {}
+MACD_STATE = {}
+MACD_FAST, MACD_SLOW, MACD_SIG = (int(x) for x in args.macd.split(','))
 minute_of = lambda ts: (lambda et: et.hour * 60 + et.minute)(datetime.datetime.fromtimestamp(ts, ET))
 
 
@@ -362,19 +365,35 @@ def lines(tk, day):
             rows += [r for r in WEEKS[(tk, m)] if 240 <= minute_of(r[0]) <= 1199]
         closes = [r[4] for r in rows]
         basis = [statistics.fmean(closes[k - 14:k + 1]) if k >= 14 else None for k in range(len(rows))]
-        fast, slow = ema(closes, 12), ema(closes, 26)
+        fast, slow = ema(closes, MACD_FAST), ema(closes, MACD_SLOW)
         macd = [f - s if f is not None and s is not None else None for f, s in zip(fast, slow)]
-        sig = ema(macd, 9)
+        sig = ema(macd, MACD_SIG)
         LINES[(tk, mon)] = {r[0]: (basis[k], basis[k - 1] if k else None, macd[k] is not None and sig[k] is not None and macd[k] > sig[k])
                             for k, r in enumerate(rows)}
+        # the MACD's three averages at each candle's close: what a price inside the next candle is read against
+        MACD_STATE[(tk, mon)] = {r[0]: (fast[k], slow[k], sig[k]) for k, r in enumerate(rows)}
     return LINES[(tk, mon)]
+
+
+def macd_green_at(tk, day, prev_ts, price):
+    """Whether the MACD would stand above its signal with `price` as the forming candle's close: the script's reading
+    at that moment inside a candle. `prev_ts` is the candle before. None when the averages are not there yet."""
+    mon = day - datetime.timedelta(days=day.weekday())
+    lines(tk, day)
+    f, sl_, sg = MACD_STATE[(tk, mon)].get(prev_ts, (None, None, None))
+    if f is None or sl_ is None or sg is None:
+        return None
+    f2 = f + (price - f) * 2 / (MACD_FAST + 1)
+    s2 = sl_ + (price - sl_) * 2 / (MACD_SLOW + 1)
+    m2 = f2 - s2
+    return m2 > sg + (m2 - sg) * 2 / (MACD_SIG + 1)
 
 
 def find_bk(a):
     if 'bk' in a:
         return a['bk']
     rows, i, L = a['rows'], a['i'], lines(a['ticker'], a['day'])
-    out, touched = dict(bounce=None, touch=None, line=None), False
+    out, touched = dict(bounce=None, touch=None, line=None, line_green_prev=None, line_green_live=None), False
     for k in range(i + 1, min(len(rows), i + 21)):
         b, pb, green_ = L[rows[k][0]]
         if b is None or pb is None:
@@ -384,6 +403,9 @@ def find_bk(a):
             out['touch'] = (k, min(o, pb * 1.01))
         if out['line'] is None and l <= pb:
             out['line'] = (k, min(o, pb))
+            # the MACD at the touch, two ways: as the candle before closed, and with the line's price as this candle's
+            out['line_green_prev'] = L[rows[k - 1][0]][2]
+            out['line_green_live'] = macd_green_at(a['ticker'], a['day'], rows[k - 1][0], min(o, pb))
         if c < b:
             break
         if l <= b * 1.01:
@@ -979,16 +1001,20 @@ if args.backs:
               f"{clock(b, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+6.1f}%")
 
 
-def worked(label, want, max_gap=10, sl=5.0, lo_gap=1):
-    """The BACK worked out from the POPs of the alerts file (find_bk's bounce), bought at its close."""
+def worked(label, want, max_gap=10, sl=5.0, lo_gap=1, pool=None, bracket=None):
+    """The BACK worked out from the POPs of the alerts file (find_bk's bounce), bought at its close. `bracket`:
+    (take-profit %, stop %) for a plain bracket in place of the stops as set."""
     cand = []
-    for a in POOL:
+    for a in (POOL if pool is None else pool):
         k = find_bk(a)['bounce']
         if k is None or not lo_gap <= k - a['i'] <= max_gap or not want(a):
             continue
         if not any(lo <= minute_of(a['rows'][k][0]) < hi for lo, hi in RANGES) or a['rows'][k][4] < args.minprice:
             continue
         cand.append((a, k))
+    if bracket is not None:
+        return (label, len(cand), [dict(a=a, k=k, j=k, E=a['rows'][k][4], **play_plain(a, k, a['rows'][k][4], bracket[0], bracket[1], False))
+                                   for a, k in one_a_day(cand, key=lambda it: it[0])])
     return (label, len(cand), [back_result(a, k, sl) for a, k in one_a_day(cand, key=lambda it: it[0])])
 
 
@@ -1110,6 +1136,31 @@ for t in sorted(touched('', [a for a in POOL if a['day'] in REAL_DAYS], narrow_a
     day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
     print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {a['bw']:>5.1f}% | {clock(a, t['k']):>6} {t['E']:>8.4g} {t['E'] * 0.95:>8.4g} | "
           f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>7} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+6.1f}%")
+
+# ---- 4j: the MACD as a condition. The operator, 2026-12-01, with their BACK settings on the chart (the MACD must be
+# green, fast 3, slow 12, signal 5): "can you apply this MACD settings to you BK study and run again our latest
+# measurement? In TV, such filter is removing too many low-quality BKs". Run with --macd 3,12,5 (the script's own
+# lengths are 12,26,9). Two places the MACD can be asked:
+#   the BACK at the bounce's close, as the script asks it: its candle closes with the MACD above its signal
+#   the buy at the line: there is no close at the touch, so the MACD is read as the candle before closed, or at the
+#     touch itself with the line's price standing in for the forming candle's close (what the script would read then)
+print(f"\n4j) The MACD ({MACD_FAST} {MACD_SLOW} {MACD_SIG}) as a condition on the pullback after a yellow POP out of a narrow band, within 10 candles; before commission")
+for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL if a['day'] in REAL_DAYS]), ("every POP of the alerts file", POOL)):
+    if not pool:
+        continue
+    mg = lambda key, val: (lambda a, key=key, val=val: narrow_a(a) and find_bk(a)[key] is val)
+    back_table(f"{gname}, inside the ranges", (
+        touched_plain("the buy at the line, no MACD asked; +10% / −10%", pool, narrow_a, 10, 10),
+        touched_plain("…the MACD green as the candle before the touch closed", pool, mg('line_green_prev', True), 10, 10),
+        touched_plain("…not green then", pool, mg('line_green_prev', False), 10, 10),
+        touched_plain("…the MACD green at the touch itself", pool, mg('line_green_live', True), 10, 10),
+        touched_plain("…not green at the touch", pool, mg('line_green_live', False), 10, 10),
+        touched("the buy at the line, no MACD asked; the stops as set, stop −5%", pool, narrow_a),
+        touched("…the MACD green as the candle before the touch closed", pool, mg('line_green_prev', True)),
+        touched("…the MACD green at the touch itself", pool, mg('line_green_live', True)),
+        worked("the BACK at the bounce's close (the MACD green at that close), bought there; +10% / −10%", narrow_a, pool=pool, bracket=(10, 10)),
+        worked("…the same BACK, the stops as set, stop −5%", narrow_a, pool=pool),
+    ))
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
