@@ -97,6 +97,7 @@ export interface TvSetupInfo {
   // bridge and for grading; no page shows them.
   bb_w?: number | null;       // the band's width three candles before the POP candle, % of its middle
   bb_over?: number | null;    // the POP candle's close against the upper line, % (above 0 = over it)
+  touched?: number | null;    // v53, a BACK sent at the touch of the basis: the level it touched (null = sent at the bounce's close)
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

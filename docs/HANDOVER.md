@@ -10,9 +10,22 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v52 (2026-11-30).** The snapshot below describes
+**⚠ Newer than this snapshot — the script is at v53 (2026-12-01).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **v53 (12-01): the BACK fires at the touch of the basis** (`docs/vwap-setup.md` §22.13), built at
+  the operator's "yes" after a long evening of measurements (research README, the sections from
+  "The exits put together" to "The pullback bought at the line"): the exit as set was not beaten
+  by any mix of the band, the basis and brackets; TURN had one afternoon of alerts and is off in
+  their alert since; the BACK bought at its close loses, the same pullback bought at the line
+  (within 10 candles of a yellow narrow-band POP) came out ahead on the two real days, best under
+  +10% / −10%. v53's last input "BACK fires at" defaults to the touch; message piece
+  `| touched <level>`, no `stop`. **Local only: nothing of 11-30 / 12-01 is pushed** ("do not
+  deploy for now if you change anything"); the deployed parser reads a v53 BACK without the new
+  piece. **Owed:** when they allow a deploy, push (it carries the server's `touched`, the Quote
+  Details fix on branch `quote-details-stale-note`, and the docs); after a week of touch alerts,
+  grade them as §22.13 says, on the helper's TWS candles. Nothing buys a BACK; do not automate it
+  without their word.
 - **v52 (11-30) colours the POP's mark by the Bollinger filter** ("maybe, change the POP mark
   color based on this filter on TV?"): a POP that is not weak and came out of a band wider than
   the script's new last input (`ppBandMax`, 9.6; 0 = every POP yellow) is orange, the rest

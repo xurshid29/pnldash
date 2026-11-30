@@ -3718,3 +3718,53 @@ A shorter road that needs no new script: the bridge asks TWS for the last 30 one
 of the stock when the alert arrives and works the two readings out itself. It costs a second or
 so before the buy goes out and leans on TWS's history being there before the open, which is why
 the script is the first choice.
+
+### 22.13 The BACK at the touch (script v53, 2026-12-01)
+
+The operator, after the BACK was measured once more as a pullback entry and lost three times in
+four when bought at its candle's close (with POM's chart of 11-27, whose BACK candle dips to the
+basis near 4.0 and closes at 4.5): "you should not buy at the candle close, but as a pullback we
+need to try to enter at row touch/bounce". Measured the same day on the real POP alerts of 11-27
+and 11-30 (`research/ema-vwap/pop_live_study.py` sections 4h and 4i, the research README): after a
+yellow POP out of a band no wider than 9.6%, the first candle within 10 candles whose low reaches
+the basis, bought there: 21 trades, two in three in profit, about +3% a trade with the stops as
+set and +5% under a plain +10% / −10% bracket, against one in four and a loss for the same
+pullbacks bought at the BACK's close. Two days, candles from Yahoo, a fill assumed at a line that
+moves every minute, so they said "yes" to an alert that fires at the touch: the stored alerts are
+how it gets graded.
+
+**The option** is the script's last input (the POP group's sixteenth): "BACK fires at", **The
+touch of the basis** (the default) or **The bounce's close** (v48's BACK, unchanged).
+
+**The touch:** the first candle after the POP candle whose low comes down to the basis *as the
+candle before left it* (`ppB[1]`, so the level stands still while the candle forms and a touch
+cannot un-happen), within the BACK's "% above the basis" (`ppTol`, 1 by default; **0 = the line
+itself, which is the form that measured best**) and within the BACK's N candles (`ppWaitN`, 20;
+the measurement used 10). It is asked *before* the candle can end the run, of the wait as the
+candle before left it, so a candle that touches the line and then closes under the basis still
+gives its BACK, and the POP's own candle never counts. No green close, no rising basis and no
+MACD is asked: there is no close yet. One BACK per POP; a gray POP's is weak; `back N` counts as
+before.
+
+**The alert** goes out inside the candle, once, at the tick that first reaches the level
+(`alert.freq_once_per_bar`; the bounce's close keeps `alert.freq_once_per_bar_close`):
+
+    BACK MNDR 0.62 | sVWAP 0.6 (+3.3%) | sma 15 0.62 (+0.3%) | ran 43.5% | vol 27.6x | rvol1 48210 | rvol5 11975 | bbw 5.2 | bbo 3.1 | candle 1 | back 1 | since 4 | green 0 | touched 0.62 | day high +44% | vwap 30s | tf 1
+
+The price is the one of that moment; **no `stop`** (the pullback has no low yet; `ppStop` stays
+na); `green` is the MACD as it stands then; **`touched` is the level**. The piece is `touched`,
+not `touch`: a PULLBACK's `touch N` is a count and the server reads that name. On the chart the
+BK mark sits on the candle of the touch.
+
+**The server** (`parseTvMessage`: `touched`; `popBandFields` hands it to a BACK's alert, row and
+feed copy; `formatBack` says "sent at the touch"). The parser that was deployed before this reads
+a v53 message as a BACK all the same (it ignores the piece it does not know), so the script could
+be pasted before the server was updated; rows from before that update have no `touched` and are
+told apart by their date. `pinesim.simulate_pop(back_at='touch')` is the same rule
+(`selftest_pop_touch`).
+
+**What it changes for the operator:** about three times as many BACK alerts (a touch follows 95%
+of POPs, a bounce's close 30–40%), each a few candles earlier and nearer the line. Nothing buys
+them: the automation takes POPs only. To grade: the stored BACKs after yellow POPs with `since_n`
+of 10 or less and their POP's `bb_w` of 9.6 or less, bought at `touched`, on the helper's TWS
+candles, under +10% / −10% and under the stops as set.

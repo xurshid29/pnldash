@@ -1,5 +1,5 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v52 (2026-11-30). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v53 (2026-12-01). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
@@ -36,6 +36,9 @@
 // v52 draws a POP out of a wide band orange, not yellow (section 9): v51's width over the script's
 // last input (9.6%, where the operator's automation skips a POP; 0 = every POP yellow). The mark's
 // colour only: the messages and the alerts are as they were.
+// v53 lets the BACK fire at the touch (section 9): with the script's last input on "The touch of
+// the basis" (the default) a BACK is sent inside the candle, the moment its low comes down to the
+// basis after a POP, with `| touched <the level>` and no stop; "The bounce's close" is v48's BACK.
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
 //   PULLBACK  a close back within 5% above the line after a bar high ≥15% above it → be ready
@@ -1874,6 +1877,23 @@ ppVolMin = input.float(10.0,     "POP: …the biggest of the POP candle and the 
 // `pop N` and its alert are unchanged, and so are the gray weak ones and every BACK. The limit that
 // decides a buy is the automation's own (`maxBandWidthPct` in its config.json): keep the two equal.
 ppBandMax = input.float(9.6,     "POP: a pop out of a Bollinger band (20, 2) wider than this % is drawn orange, not yellow (v52): the band's width three candles before the POP candle, 0 = every POP yellow. The automation skips such a pop, so keep this equal to maxBandWidthPct in its config.json", minval = 0, step = 0.1, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
+// v53, the script's last input: where the BACK fires. Operator, 12-01, with POM's chart (its BACK candle
+// dipped to the basis near 4.0 and closed at 4.5): "you should not buy at the candle close, but as a
+// pullback we need to try to enter at row touch/bounce"; measured the same day (research/ema-vwap,
+// pop_live_study.py 4h / 4i): the BACK bought at its close lost three times in four, the same pullback
+// bought at the line did not.
+//   The touch of the basis  the first candle after the POP candle whose low comes down to the basis as
+//                           the candle before left it (so the level stands still while the candle forms),
+//                           within the "% above the basis" of the BACK's tolerance (0 = the line itself)
+//                           and within the BACK's N candles. Sent inside the candle, at that moment, once:
+//                           `BACK … | touched <the level>`, no `stop` (the pullback has no low yet), `green`
+//                           as the MACD stands then. No green close, no rising basis and no MACD is asked.
+//                           The touch is asked before the candle's close can end the run.
+//   The bounce's close      v48's BACK, unchanged.
+// The piece is `touched`, not `touch`: a PULLBACK's `touch N` is a count, and the server reads that name.
+// One BACK per POP in either; a weak POP's is weak; the day's `back N` counts both alike.
+ppBackAt = input.string("The touch of the basis", "BACK fires at (v53): the touch of the basis = inside the candle, the moment its low comes down to the basis after a POP (within the % above it set for the BACK; 0 = the line itself); the bounce's close = v48's BACK, the green close above the basis after that low", options = ["The touch of the basis", "The bounce's close"], group = "POP and BACK: a pop off the basis and its first pullback (v48)")
+ppTouchOn = ppBackAt == "The touch of the basis"
 ppRun    = ppOn and timeframe.in_seconds(ppTf) == chartSec
 // the volume surge at this candle: the largest volume among it and the two candles before it,
 // against the average of the 20 candles before those three (no volume at all in those 20 and
@@ -1969,6 +1989,21 @@ bool  ppPopFire  = false
 bool  ppBackFire = false
 float ppStop     = na
 int   ppAge      = na
+float ppLevel    = na      // the level a BACK at the touch touched (v53)
+// v53: the BACK at the touch, asked before anything of this candle can end the run or the wait.
+// ppWaiting is the wait as the candle before left it, so the POP's own candle never counts.
+// Its message (the price is the one of that moment; no `stop`; `touched` is the level):
+//   BACK MNDR 0.62 | sVWAP 0.6 (+3.3%) | sma 15 0.62 (+0.3%) | ran 43.5% | vol 27.6x | rvol1 48210 | rvol5 11975 | bbw 5.2 | bbo 3.1 | candle 1 | back 1 | since 4 | green 0 | touched 0.62 | day high +44% | vwap 30s | tf 1
+if ppRun and ppTouchOn and ppWaiting and not na(ppB[1]) and (ppWaitN == 0 or bar_index - ppPopBar <= ppWaitN)
+    if low <= ppB[1] * (1 + ppTol / 100)
+        // the touch: it uses up the POP, whether or not the filters let it send
+        ppWaiting := false
+        if inWindow and (not ppGainOn or gainer)
+            ppBackFire := true
+            ppLevel    := ppB[1] * (1 + ppTol / 100)
+            ppAge      := bar_index - ppPopBar
+            if not ppWeak
+                ppBackN += 1
 if ppRun and not na(ppB) and not na(ppB[1])
     if ppIn and close < ppB
         ppIn      := false
@@ -2003,9 +2038,9 @@ if ppRun and not na(ppB) and not na(ppB[1])
                     if not ppWeak
                         ppPopN += 1
         else if ppWaiting
-            if low <= ppB * (1 + ppTol / 100)
+            if not ppTouchOn and low <= ppB * (1 + ppTol / 100)
                 ppTouched := true
-            if ppTouched and close > open and close > ppB and ppB > ppB[1] and (not ppMacdOn or ppGreen)
+            if not ppTouchOn and ppTouched and close > open and close > ppB and ppB > ppB[1] and (not ppMacdOn or ppGreen)
                 // the bounce: it uses up the POP, whether or not the filters let it send
                 ppWaiting := false
                 if inWindow and (not ppGainOn or gainer)
@@ -2023,7 +2058,7 @@ if ppRun and not na(ppB) and not na(ppB[1])
             ppPbLow := ppLowNow
 ppMsg(bool isBack) =>
     string msg = (isBack ? "BACK " : "POP ") + syminfo.ticker + " " + str.tostring(close, format.mintick)
-    if isBack
+    if isBack and not na(ppStop)
         msg += " | stop " + str.tostring(ppStop, format.mintick)
     if not na(svwap)
         msg += " | sVWAP " + str.tostring(svwap, format.mintick) + " (" + pctVs(svwap) + "%)"
@@ -2046,6 +2081,8 @@ ppMsg(bool isBack) =>
     msg += " | candle " + ppTf
     if isBack
         msg += " | back " + str.tostring(ppBackN) + " | since " + str.tostring(ppAge) + " | green " + (ppGreen ? "1" : "0")
+        if not na(ppLevel)
+            msg += " | touched " + str.tostring(ppLevel, format.mintick)
     else
         msg += " | pop " + str.tostring(ppPopN)
     if ppWeak
@@ -2058,7 +2095,10 @@ ppMsg(bool isBack) =>
 if ppPopFire
     alert(ppMsg(false), alert.freq_once_per_bar_close)
 if ppBackFire
-    alert(ppMsg(true), alert.freq_once_per_bar_close)
+    if ppTouchOn
+        alert(ppMsg(true), alert.freq_once_per_bar)
+    else
+        alert(ppMsg(true), alert.freq_once_per_bar_close)
 plot(ppRun and ppShow ? ppB : na, "POP basis (v48)", color.orange, display = display.none)
 plotshape(ppShow and ppPopFire and not ppWeak, "POP (v48)", shape.labeldown, location.abovebar, ppWide ? color.orange : color.yellow, text = "POP", textcolor = color.black, size = size.small)
 plotshape(ppShow and ppBackFire and not ppWeak, "BACK (v48)", shape.labelup, location.belowbar, color.aqua, text = "BK", textcolor = color.black, size = size.small)

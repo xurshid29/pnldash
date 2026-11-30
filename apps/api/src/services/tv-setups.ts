@@ -275,6 +275,11 @@ export interface TvSetupSignal {
   // §22.12). Not the band cross's `bb_mid` / `bb_tf`, which are another band's.
   bb_w?: number | null;       // how wide the band stood three candles before the POP candle: upper to lower, % of its middle
   bb_over?: number | null;    // where the POP candle closed against the upper line, % (above 0 = over it)
+  // v53 (2026-12-01): a BACK sent at the touch of the basis (the script's "BACK fires at: The touch of
+  // the basis"), inside the candle: `| touched 0.62` is the level it touched, and such a BACK has no
+  // `stop`. Null = v48's BACK, sent at the bounce candle's close. (Not `touch`: that is the
+  // PULLBACK's count of pullbacks, above.)
+  touched?: number | null;
 }
 export type TvBounceFrom = 'ema' | 'vwap' | 'ema+vwap';
 
@@ -500,8 +505,12 @@ export function popFields(sig: TvSetupSignal): {
 // BACK's row and live alert, beside popFields and apart from it: they are for the operator's
 // bridge (the feed carries the alert's setup) and for grading the rows, and no page reads them
 // back, so they are not among the stored fields storedSetupFields copies.
-export function popBandFields(sig: TvSetupSignal): { bb_w?: number | null; bb_over?: number | null } {
-  return sig.stage === 'pop' || sig.stage === 'back' ? { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null } : {};
+// v53: a BACK also takes `touched` along (the level a BACK at the touch touched; null for one sent at
+// the bounce's close), by the same road and for the same readers.
+export function popBandFields(sig: TvSetupSignal): { bb_w?: number | null; bb_over?: number | null; touched?: number | null } {
+  if (sig.stage === 'pop') return { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null };
+  if (sig.stage === 'back') return { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null, touched: sig.touched ?? null };
+  return {};
 }
 
 // A stored tv_setup row's stage-specific fields (what vbFields / emaFields / turnFields / popFields
@@ -702,6 +711,7 @@ function fromJson(o: Record<string, unknown>): TvMessageAsSent | null {
     // v51: the band's readings at the POP, by the signal's names or the message's short ones
     bb_w: toNum(o.bb_w ?? o.bbw),
     bb_over: toNum(o.bb_over ?? o.bbo),
+    touched: toNum(o.touched),   // v53
     basis: toNum(o.basis),
   };
 }
@@ -846,6 +856,10 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
   // to the next "|" or the end. The band cross's `| bb 30S` is another piece (`bb` then a space).
   const bbw = /\|\s*bbw\s+(\d*\.?\d+)\s*(?=\||$)/i.exec(text);
   const bbo = /\|\s*bbo\s+([-+]?\d*\.?\d+)\s*(?=\||$)/i.exec(text);
+  // v53 BACK at the touch: "| touched 0.62" — the level the candle's low came down to. Read like the
+  // band's pieces: after a "|", the whole name, a plain price, up to the next "|" or the end. The
+  // PULLBACK's `touch 2` is another piece: `touch` and a space.
+  const touchedAt = /\|\s*touched\s+\$?(\d*\.?\d+)\s*(?=\||$)/i.exec(text);
   return {
     stage: STAGES[head[1].toLowerCase()],
     ticker,
@@ -898,6 +912,7 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     tv_rv5: toNum(rvol5?.[1]),
     bb_w: toNum(bbw?.[1]),
     bb_over: toNum(bbo?.[1]),
+    touched: toNum(touchedAt?.[1]),
     basis: toNum(bsLine?.[1]),
   };
 }
@@ -1427,9 +1442,12 @@ function formatBack(
   const weak = isWeak(sig);
   const lines = [
     `${row ? '⭐ ' : ''}📐 ${STAGE_ICON.back} <b>${TV_STAGE_LABEL.back}</b>  <b>${escapeHtml(sig.ticker)}</b>  ${fmtPx(sig.price)}`.trimEnd(),
-    `<i>the first pullback after the pop: price came back to its ${tf} basis (SMA ${sig.sma_len ?? '?'}) and bounced (at the ${tf} close) — the entry</i>`,
+    sig.touched != null
+      ? `<i>the first pullback after the pop: price came back down to its ${tf} basis (SMA ${sig.sma_len ?? '?'}), sent at the touch — the entry</i>`
+      : `<i>the first pullback after the pop: price came back to its ${tf} basis (SMA ${sig.sma_len ?? '?'}) and bounced (at the ${tf} close) — the entry</i>`,
   ];
   const what: string[] = [];
+  if (sig.touched != null) what.push(`touched ${fmtPx(sig.touched)}`);   // v53
   if (sig.stop != null) {
     const risk = sig.price != null && sig.price > 0 ? `${fmtSigned((sig.stop / sig.price - 1) * 100)}, ` : '';
     what.push(`stop ${fmtPx(sig.stop)} (${risk}under the pullback's low)`);

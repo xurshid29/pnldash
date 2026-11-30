@@ -2647,7 +2647,7 @@ def pop_wide(bb_w, band_max):
     return int(bb_w * 10 + 0.5) / 10 > band_max + 1e-9      # a width is never negative, so int() is the floor
 
 
-def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, band=False, band_max=None):
+def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, band=False, band_max=None, back_at='close'):
     """The script's POP and BACK section (v48, with v49's volume test and v50's RVol), statement for
     statement, on the bars of the setup's own timeframe, a 1-minute chart (dicts with 't', 'o', 'h',
     'l', 'c' and the volume 'v'; the script's ppRun is taken as true).
@@ -2662,7 +2662,11 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
     `band=True` (v51) adds 'bb_w' and 'bb_over' to every alert: the band's two readings at the POP candle
     (pop_band; the message's `| bbw 5.2 | bbo 3.1`, printed to one decimal), a BACK carrying its POP's.
     With `band_max` (v52's ppBandMax, the script's 9.6) each alert also gets 'wide' (pop_wide): the POP's mark is
-    orange when it is true and the POP is not weak. Nothing else of an alert depends on it."""
+    orange when it is true and the POP is not weak. Nothing else of an alert depends on it.
+    `back_at='touch'` (v53's "The touch of the basis", the script's default; 'close' is v48's BACK): the BACK is the
+    first candle after the POP candle whose low comes down to the basis of the candle before it (within `tol` %
+    above), within `wait` candles, asked before that candle can end the run. Such a BACK has 'stop' None and carries
+    'touched', the level (the message's `| touched 0.62`); it asks no green close, no rising basis and no MACD."""
     p = dict(POP_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
     bands = pop_band(closes) if band else None                              # ppBbW, ppBbO per candle
@@ -2719,6 +2723,17 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
             in_run = False
             waiting = False
         pop_fire, back_fire, stop, age = False, False, None, None
+        level = None                                                        # ppLevel
+        # v53: the BACK at the touch, before anything of this candle can end the run or the wait
+        if (back_at == 'touch' and waiting and i >= 1 and basis[i - 1] is not None
+                and (p['wait'] == 0 or i - pop_bar <= p['wait']) and low <= basis[i - 1] * (1 + p['tol'] / 100)):
+            waiting = False
+            if in_window and gainer:
+                back_fire = True
+                level = basis[i - 1] * (1 + p['tol'] / 100)
+                age = i - pop_bar
+                if not weak:
+                    back_n += 1
         if pb is not None and i >= 1 and basis[i - 1] is not None:
             if in_run and c < pb:
                 in_run = False
@@ -2743,9 +2758,9 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
                             if not weak:
                                 pop_n += 1
                 elif waiting:
-                    if low <= pb * (1 + p['tol'] / 100):
+                    if back_at != 'touch' and low <= pb * (1 + p['tol'] / 100):
                         touched = True
-                    if touched and c > o and c > pb and pb > basis[i - 1] and (not p['macd_on'] or green):
+                    if back_at != 'touch' and touched and c > o and c > pb and pb > basis[i - 1] and (not p['macd_on'] or green):
                         # the bounce: it uses up the POP, whether or not the filters let it send
                         waiting = False
                         if in_window and gainer:
@@ -2767,12 +2782,68 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
         if back_fire:
             out.append({'kind': 'back', 't': b['t'], 'close': c, 'stop': stop, 'basis': pb, 'ran_pct': ran, 'vol_x': pop_vol,
                         'rv1': pop_rv1, 'rv5': pop_rv5, 'back_n': back_n, 'since': age, 'green': green, 'weak': weak})
+        if back_fire and back_at == 'touch':
+            out[-1]['touched'] = level
         if band and (pop_fire or back_fire):
             for alert in out[-(int(pop_fire) + int(back_fire)):]:
                 alert['bb_w'], alert['bb_over'] = pop_bb
                 if band_max is not None:
                     alert['wide'] = pop_wide(pop_bb[0], band_max)
     return out
+
+
+def selftest_pop_touch():
+    """v53's BACK at the touch on a tape worked out by hand, and against v48's BACK on the generated tapes' kind of data:
+    the POPs are the same in both modes, a touch comes after its POP and within the wait, one per POP at most."""
+    import datetime as dt
+    import random
+    t0 = dt.datetime(2026, 11, 27, 9, 30, tzinfo=ET)
+    # 30 flat candles, a pop to 1.15, then a candle that dips to 1.02 and closes red at 1.10
+    rows = [(1.0, 1.0, 1.0, 1.0)] * 30 + [(1.0, 1.15, 1.0, 1.15), (1.14, 1.14, 1.02, 1.10), (1.10, 1.12, 1.09, 1.11)]
+    bars = [{'t': t0 + dt.timedelta(minutes=i), 'o': o, 'h': h, 'l': l, 'c': c, 'v': 1000.0 if i < 30 else 50000.0} for i, (o, h, l, c) in enumerate(rows)]
+    touch = simulate_pop(bars, back_at='touch')
+    close = simulate_pop(bars)
+    basis_at_pop = (14 * 1.0 + 1.15) / 15                       # the basis the POP candle left
+    level = basis_at_pop * 1.01                                 # the script's 1% above it
+    back = next((a for a in touch if a['kind'] == 'back'), None)
+    by_hand = (back is not None and back['t'] == bars[31]['t'] and abs(back['touched'] - level) < 1e-12 and back['stop'] is None
+               and back['since'] == 1 and back['back_n'] == 1 and 1.02 <= level < 1.021
+               and [a for a in close if a['kind'] == 'back' and a['t'] == bars[31]['t']] == []          # a red candle is no bounce
+               and all('touched' not in a for a in close)
+               and [a for a in touch if a['kind'] == 'pop'] == [a for a in close if a['kind'] == 'pop'])
+    # tol 0 = the line itself: 1.02 does not reach 1.01, so no touch on that candle
+    at_line = simulate_pop(bars, p={'tol': 0.0}, back_at='touch')
+    by_hand = by_hand and [a for a in at_line if a['kind'] == 'back'] == []
+    # random walks with pops: the two modes give the same POPs; every touch is after its POP, within the wait, one a POP
+    rnd = random.Random(53)
+    ok, n_touch, n_close = True, 0, 0
+    for _ in range(40):
+        px, tape = 1.0, []
+        for i in range(400):
+            step = rnd.gauss(0, 0.012) + (0.08 if rnd.random() < 0.02 else 0.0)
+            o = px
+            c = max(0.05, px * (1 + step))
+            h, l = max(o, c) * (1 + abs(rnd.gauss(0, 0.004))), min(o, c) * (1 - abs(rnd.gauss(0, 0.004)))
+            tape.append({'t': t0 + dt.timedelta(minutes=i), 'o': o, 'h': h, 'l': l, 'c': c, 'v': 1000.0 * (1 + 40 * (step > 0.05))})
+            px = c
+        a_touch, a_close = simulate_pop(tape, back_at='touch'), simulate_pop(tape)
+        pops_t = [a for a in a_touch if a['kind'] == 'pop']
+        ok = ok and pops_t == [a for a in a_close if a['kind'] == 'pop']
+        index = {b['t']: i for i, b in enumerate(tape)}
+        pop_at = [index[a['t']] for a in pops_t]
+        for a in (x for x in a_touch if x['kind'] == 'back'):
+            i = index[a['t']]
+            ok = ok and a['stop'] is None and a['touched'] > 0 and 1 <= a['since'] <= POP_DEFAULTS['wait'] and tape[i]['l'] <= a['touched'] + 1e-12
+        backs_t = [index[a['t']] for a in a_touch if a['kind'] == 'back']
+        ok = ok and len(backs_t) == len(set(backs_t))
+        n_touch += len(backs_t)
+        n_close += sum(a['kind'] == 'back' for a in a_close)
+    good = by_hand and ok and n_touch > n_close > 0
+    print(f"POP touch (v53): on a hand-made tape the BACK at the touch comes one candle after the POP at {level:.4f} (1% above the basis "
+          f"{basis_at_pop:.4f}), with no stop, where v48's BACK has none; the line itself is not reached there; on 40 random tapes the two "
+          f"modes give the same POPs, {n_touch} BACKs at the touch against {n_close} at the bounce's close, every touch after its POP, "
+          f"within the wait and on a candle whose low reaches its level", '→', 'OK' if good else 'UNEXPECTED')
+    return good
 
 
 def selftest_pop_band():
@@ -3868,4 +3939,4 @@ def selftest_pop():
 
 if __name__ == '__main__':
     raise SystemExit(0 if (selftest() & selftest_pullback() & selftest_breakout() & selftest_vb() & selftest_rsi() & selftest_ema()
-                           & selftest_turn() & selftest_pop() & selftest_pop_band()) else 1)
+                           & selftest_turn() & selftest_pop() & selftest_pop_band() & selftest_pop_touch()) else 1)
