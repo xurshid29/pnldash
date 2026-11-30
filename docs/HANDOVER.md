@@ -43,6 +43,24 @@ on the paper account through the TWS bridge. What matters now, newest first:
     let's collect the data first". Not built. Owed after about a week of Watch-only alerts:
     split the logged decisions by `rvol1` (and by `bb_w`) against what the candles did, and
     propose the cut then.**
+  - **Two data collectors added to the helper that evening** ("we should keep our helper running
+    and collect more data, the data which can help us build proper conditions and pick high
+    quality moves … if anything useful you want to add, you can do it now"), both read-only, both
+    switched on in their `config.json`, both local commits (`a990ff7`, `a26c30f`), **neither yet
+    seen against a real TWS**:
+    - `auto.logQuotes`: after each yellow POP is decided, the stock's bid and ask are read from
+      TWS once (a plain stream, closed at once) → an `auto_quote` line with `spread_pct`. Beside
+      the queue: no decision or order waits for it.
+    - `auto.saveCandles` (`src/candles.ts`): TWS's own 1m candles (trades, every session, from
+      04:00 New York to three hours after the stock's last POP) for every stock with a yellow POP
+      → `logs/candles/<date>/<TICKER>.json` and an `auto_candles` line; two requests a minute;
+      today's and yesterday's POPs are picked up after a restart. This is the price record to
+      grade against from now on (Yahoo's pre-market candles have odd prints and no volume).
+    - **First thing next session: read the log for `auto_quote` and `auto_candles` lines.** If
+      `auto_candles` carries TWS errors (the end-time format `yyyymmdd-hh:mm:ss`, "no market
+      data permissions", pacing), fix from TWS's words; then point `watch_report.py` at the
+      saved candles instead of Yahoo. Built in a git worktree and merged only when its tests
+      passed, so the running helper never saw half-done code: do it that way again.
   - Two slips of mine on the server that morning, both cleaned up: a `tail` of nginx's access
     log (a link to stdout, so it never ends) left two processes in the container, and a
     per-ticker query on `screener_results` ran over 60 s in market hours and was cancelled
