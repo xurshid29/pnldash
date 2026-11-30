@@ -1321,6 +1321,24 @@ found on and not on the 56 before them or on the one real day: told to the opera
 day, with the advice to let the paper run trade both groups (`maxBandWidthPct` 0; the orange
 mark of v52 and `bb_w` in every decision keep them apart) until the real alerts say which.
 
+**The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
+2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
+can help us build proper conditions and pick high quality moves"). It reads the helper's
+`auto_decision` lines (`tools/tws-bridge/logs/<New York date>.jsonl`: one per yellow POP, with
+`price`, `ran_pct`, `vol_x`, `rvol1` / `rvol5` (the script's RVol), `bb_w` / `bb_over`,
+`on_list`, `list_rvol1` and what the helper decided), takes the day's 1m candles from Yahoo and
+replays the file's rule on each POP, the skipped ones too: the buy stop +7% for five candles,
+then the exit. Tables: by decision (what each rule kept out), by range, by the script's RVol 1m,
+by the band's width. It needs no export and no `duckdb`, and prints nothing of the helper's
+token. Its numbers are before commission, assume a fill at the trigger, and stand on Yahoo's
+candles (in the pre-market those carry prints TradingView does not show and no volume). The
+first day (11-30, to 11:03 New York): 53 yellow POPs, 10 "would buy", two fills (MNDR +1.8%,
+SLGL +70.8%: one runner is the day), every skipped group negative, RVol 1m 2,500%+ and a narrow
+band the better groups with that runner in both. What the log does not hold: the spread at the
+alert, the POP candle's volume in shares or dollars, and for a stock off the Momentum list its
+float, day's change and news (the feed carries those for list stocks only); the gray POPs are
+in the log by name only and in `tier_events` with every reading.
+
 **The BK after a yellow POP, at the bounce's close and at the touch of the line** (`--backs`, and
 `pop_live_study.py` section 4c; the operator, 11-30: "to measure BKs which are after the yellow
 POP, with the same settings and conditions", then "can we make it work as a pullback, so fire bk
