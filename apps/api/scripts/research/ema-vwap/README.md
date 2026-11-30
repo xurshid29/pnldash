@@ -1321,6 +1321,35 @@ found on and not on the 56 before them or on the one real day: told to the opera
 day, with the advice to let the paper run trade both groups (`maxBandWidthPct` 0; the orange
 mark of v52 and `bb_w` in every decision keep them apart) until the real alerts say which.
 
+**The exit by the band, length 30** (`pop_live_study.py` section 4d, `--bblen`; the operator, 11-30, after MNDR's
+stop at the entry was touched by a cent before a run to +31%: "let's measure one more exit rule - BB bands with
+Length 30 (this is important), and when candle's both open and close below its upper row we exit (and also -10%
+stp), and, with the stocks which pass our settings and conditions"). BB(30, 2) on the 1m closes; all the shares
+go at the close of the first candle whose open and close are both under that candle's upper line, or at the stop
+10% under the buy. The same buys under every exit (buy stop +7%, the three ranges, one a ticker a day), dollars
+on $400 a trade before commission: the 19 days of the replica rebuilt from the earlier trade list
+(`watch_alerts.py` writes it as `periodA.csv`, and the day's real POPs from the helper's log as `today.csv`; 31
+trades), the real alerts of 11-27 (9) and of 11-30 (8), all inside the ranges:
+
+| the exit | 19 days | 11-27 | 11-30 |
+|---|---|---|---|
+| as set (a quarter at +10%, stop to the entry, trail 20%) | +$1,496 | +$132 | +$135 |
+| the band, length 30, stop −10% (asked) | +$636 | +$37 | +$118 |
+| …length 20 | +$418 | +$127 | +$155 |
+| …a quarter at +10%, the rest by the band | +$585 | +$97 | +$60 |
+| …the band with the stop to the entry at +10% | +$746 | +$126 | +$118 |
+| …the band sells half, the other half trails 20%, stop to the entry at +10% | +$1,345 | +$89 | +$151 |
+
+With the conditions (13 trades of the 19 days): as set +$1,196, the band +$776, half and half +$1,174 (and +15.0% a
+trade without its best one against +10.9%). MNDR 11-30 on TWS's own candles: as set +$7, the band +$87. The band
+takes the straight run near its top (DCX +102% against +41%, AKAN +53% / +27%, CRIS +38% / +17%, UFG +28% / +13%)
+and sells the runner that pauses and goes again at the pause (PARA +7% against +169%, OMH +5% / +115%, NWGL +7% /
++51%, SMX +7% / +24%); without the move to the entry it also takes the whole stop where the exit as set is out at
++1.7% (WCT, BYAH, NCT). Length 30 against 20: 30 ahead on the 19 days, 20 on both real days. So the band alone is
+the steadier and poorer exit once more (tables 18–19 said it of length 20), and the half-and-half is the form worth
+taking to more data: the 56 days before need the rows exported again (they were lost with the scratchpad), and from
+11-30 the helper keeps TWS's candles for every POP.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

@@ -44,6 +44,7 @@ ap.add_argument('--gap', type=float, default=1.0)
 ap.add_argument('--slip', type=float, default=1.0)
 ap.add_argument('--minprice', type=float, default=0.5)
 ap.add_argument('--fit', type=float, default=2.5, help="an alert's price must be within this %% of its candle's close")
+ap.add_argument('--bblen', type=int, default=30, help="the length of the band of table 4d's exit (the operator's: 30)")
 ap.add_argument('--tz', default='Asia/Tashkent')
 args = ap.parse_args()
 ET = zoneinfo.ZoneInfo('America/New_York')
@@ -469,6 +470,140 @@ for t in sorted(bk_trades(POOL, 'touch', want=conditions), key=lambda t: t['a'][
     day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
     print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {(f'{a['bw']:.1f}%' if a['bw'] is not None else '—'):>6} | {clock(a, t['k']):>6} {t['E']:>8.4g} | "
           f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>7} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<26} | {t['pct']:>+6.1f}%")
+
+# ---- 4d: the exit by the band. "let's measure one more exit rule - BB bands with Length 30 (this is important), and
+# when candle's both open and close below its upper row we exit (and also -10% stp), and, with the stocks which pass
+# our settings and conditions" (the operator, 2026-11-30, the day MNDR's stop at the entry was touched by a cent
+# before a run to +31%). The band: BB(--bblen, 2) on the 1m closes, as the chart draws it; last week's candles are
+# put before this week's so that a Monday has its band from the first minute. The rule, for all the shares:
+#   out at the close of the first candle whose open and close are both under the upper line of that candle
+#   or at the stop 10% under the buy, whichever comes first
+# The candle that fills the buy is asked too, at its close (it opened under the trigger; a pop that closes back
+# under the line in the same minute is the first such candle). Beside it, on the same buys: the exit as set, the
+# same band rule with length 20, and the band rule for what is left after the quarter is sold at +10%.
+UPPERS = {}
+
+
+def upper_line(tk, day, n):
+    """ts → the upper line of BB(n, 2) at that candle, from last week's and this week's candles."""
+    mon = day - datetime.timedelta(days=day.weekday())
+    if (tk, mon, n) not in UPPERS:
+        rows = []
+        for m in (mon - datetime.timedelta(days=7), mon):
+            if (tk, m) not in WEEKS:
+                WEEKS[(tk, m)] = yahoo_week(tk, m)
+            rows += [r for r in WEEKS[(tk, m)] if 240 <= minute_of(r[0]) <= 1199]
+        closes = [r[4] for r in rows]
+        up = {}
+        for i in range(n - 1, len(rows)):
+            w = closes[i - n + 1:i + 1]
+            up[rows[i][0]] = statistics.fmean(w) + 2 * statistics.pstdev(w)
+        UPPERS[(tk, mon, n)] = up
+    return UPPERS[(tk, mon, n)]
+
+
+def play_band(a, j, E, same, n, sl=10.0, quarter=False, lock=None, keep=0.0, trail=20.0):
+    """The band's exit → dict(pct, how, half_k, exit_k, exit_px). `quarter`: the take-profit as set sells its part at
+    +--half % first (the fill candle's high counts for it, as in `play`), and the band decides for the rest.
+    `lock`: the stop goes to the entry once the trade has gained that much (as set: 10). `keep`: the part of what is
+    held that stays after the band's signal has sold the rest; it then trails `trail` % under the highest price."""
+    rows, up = a['rows'], upper_line(a['ticker'], a['day'], n)
+    stop = E * (1 - sl / 100)
+    size, banked, half_k = 1.0, 0.0, None
+    hi, trailing = E, False
+
+    def under(k):
+        u = up.get(rows[k][0])
+        return u is not None and rows[k][1] < u and rows[k][4] < u
+
+    def took(h, k):
+        nonlocal size, banked, half_k, hi, stop
+        if quarter and half_k is None and h >= E * (1 + args.half / 100):
+            banked, size, half_k = banked + size * args.portion * args.half, size * (1.0 - args.portion), k
+        hi = max(hi, h)
+        if lock is not None and (hi / E - 1) * 100 >= lock:
+            stop = max(stop, E)
+        if trailing:
+            stop = max(stop, hi * (1 - trail / 100))
+
+    def signal(c, k):
+        """The band says out at this close → the result when everything goes, None when a part stays to trail."""
+        nonlocal size, banked, trailing, stop
+        if keep <= 0 or trailing:
+            return None if trailing else done(c, 'band', k, 0.0)
+        banked, size, trailing = banked + size * (1 - keep) * (c / E - 1) * 100, size * keep, True
+        stop = max(stop, hi * (1 - trail / 100))
+        return None
+
+    kind = lambda: 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
+    done = lambda px, how, k, slip: dict(pct=banked + size * (px * (1 - slip / 100) / E - 1) * 100, how=how, half_k=half_k, exit_k=k, exit_px=px)
+    start = j + 1
+    if rows[j][1] >= E * 0.99999:
+        start = j                                  # bought at the open: the whole candle is after the fill
+    else:
+        took(rows[j][2], j)
+        if same <= stop:
+            return done(stop, kind(), j, args.slip)
+        if under(j):
+            out = signal(same, j)
+            if out is not None:
+                return out
+    for k in range(start, len(rows)):
+        o, h, l, c = rows[k][1:5]
+        if l <= stop:
+            return done(min(stop, o), kind(), k, args.slip)
+        took(h, k)
+        if under(k):
+            out = signal(c, k)
+            if out is not None:
+                return out
+    return done(rows[-1][4], 'held to the end of the day', len(rows) - 1, 0.0)
+
+
+def exit_trades(pool, want, how):
+    """The buys of `trades` (the buy stop as set, one a ticker a day), each closed by `how(a, j, E, same)`."""
+    seen, out = set(), []
+    for a in pool:
+        key = (a['ticker'], a['day'])
+        if key in seen or not want(a):
+            continue
+        e = enter_stop(a, args.off)
+        if e is None:
+            continue
+        seen.add(key)
+        j, E, same = e
+        out.append(dict(a=a, k=a['i'], j=j, E=E, **how(a, j, E, same)))
+    return out
+
+
+EXITS = (("as set (a quarter at +10%, stop to the entry, trail 20%)", lambda a, j, E, same: play(a, j, E, same, half=args.half, lock=args.lock)),
+         (f"the band, length {args.bblen} (asked): out when a candle opens and closes under the upper line; stop −10%", lambda a, j, E, same: play_band(a, j, E, same, args.bblen)),
+         ("…the same with length 20", lambda a, j, E, same: play_band(a, j, E, same, 20)),
+         (f"…a quarter at +10% as set, the rest by the band (length {args.bblen})", lambda a, j, E, same: play_band(a, j, E, same, args.bblen, quarter=True)),
+         (f"…the band (length {args.bblen}) with the stop to the entry at +10%", lambda a, j, E, same: play_band(a, j, E, same, args.bblen, lock=args.lock)),
+         (f"…the band (length {args.bblen}) sells half, the other half trails 20%; stop to the entry at +10%", lambda a, j, E, same: play_band(a, j, E, same, args.bblen, lock=args.lock, keep=0.5)))
+print(f"\n4d) The exit by the band (BB {args.bblen}, 2 on the 1m closes), on the same buys (buy stop +{args.off:g}%, one a ticker a day), before commission")
+for cname, cond in (("the conditions, inside the ranges (as set now)", lambda a: in_range(a) and conditions(a)),
+                    ("every yellow alert inside the ranges", in_range), ("every yellow alert, all day", lambda a: True)):
+    print(f"  {cname}\n  {'':<100}{'trades':>6} {'win':>6} {'avg':>8} {'median':>7} {'no best1':>9} {'stopped':>8} {'sum on $400':>12}")
+    for label, how in EXITS:
+        trs = exit_trades(POOL, cond, how)
+        if not trs:
+            print(f"    {label:<98}{0:>6}")
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        print(f"    {label:<98}{len(trs):>6} {100 * sum(x > 0 for x in pct) / len(pct):>5.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+              f"{(statistics.fmean(pct[1:]) if len(pct) > 1 else float('nan')):>+8.2f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>7.0f}% {sum(4 * x for x in pct):>+11.0f}$")
+print(f"\n  The trades under the band's exit (length {args.bblen}) beside the exit as set, every yellow alert inside the ranges; times in {args.tz}")
+print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'cond':>5} | {'bought':>6} {'at':>8} | {'band: out':>9} {'at':>8} {'how':<27} {'result':>7} | {'as set: out':>11} {'how':<26} {'result':>7}")
+band_trs = exit_trades(POOL, in_range, EXITS[1][1])
+set_trs = {(t['a']['ticker'], t['a']['day']): t for t in exit_trades(POOL, in_range, EXITS[0][1])}
+for t in sorted(band_trs, key=lambda t: t['a']['rows'][t['a']['i']][0]):
+    a = t['a']
+    s = set_trs[(a['ticker'], a['day'])]
+    day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+    print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {'yes' if conditions(a) else 'no':>5} | {clock(a, t['j']):>6} {t['E']:>8.4g} | "
+          f"{clock(a, t['exit_k']):>9} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+6.1f}% | {clock(a, s['exit_k']):>11} {s['how']:<26} {s['pct']:>+6.1f}%")
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
