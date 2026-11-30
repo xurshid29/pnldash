@@ -22,6 +22,29 @@ on the paper account through the TWS bridge. What matters now, newest first:
   time (the helper's log: started with the limit at 9.6, mode Watch only, TWS not running then).
   v52 is pasted (their word, 11-30); the alert does not need recreating for the filter to work
   (the message is v51's), only to keep one version everywhere.
+- **11-30, the first Watch-only session (running from 04:00 New York). ⚠ "do not deploy for now
+  if you change anything" (the operator, during it): nothing is pushed until they say.**
+  - The helper logs a decision for every yellow POP with all readings; in the first half hour 12
+    decisions, the alerts 4–14 s after the candle's close, no errors.
+  - **Held locally, not pushed: branch `quote-details-stale-note` (`32d1d1f`)**: the Quote
+    Details panel says when its figures are a stock's last stored row from an earlier day (off
+    the list it showed XHLD's old +49% / 68M volume as if current), dims them, and takes the
+    header's price from `payload.tv_quotes`. Built, not seen in a browser. Merge and push when
+    they allow a deploy. This note itself is a local commit too.
+  - **Their next idea, waiting for their word: ignore POPs on weak volume** (XHLD: yellow with
+    `vol 11.6x`, but 5,947 shares on the day and a 5% spread). The reading that separates them
+    is already in every alert and decision: the script's RVol 1m (`rvol1`): MNDR 3,674%, LAES
+    3,121%, against SIDU 332%, OMH 99%, XHLD 51%. Proposed: a bridge condition on it for every
+    stock, on the list or off (a new `auto` setting beside `minRvol1`, which reads the list's
+    figure for list stocks only), starting at 1,000% and set properly from a week of logged
+    decisions. Not built.
+  - Two slips of mine on the server that morning, both cleaned up: a `tail` of nginx's access
+    log (a link to stdout, so it never ends) left two processes in the container, and a
+    per-ticker query on `screener_results` ran over 60 s in market hours and was cancelled
+    (`pg_cancel_backend`). Do not run either again; the panel's own history call is that query.
+  - The scratchpad's `pb/` folder (the rows export, the study's venv) is gone since the session
+    restarted: `pop_band_study.py` needs the rows exported again (outside market hours) and
+    `duckdb` in a venv; `pop_live_study.py` runs on the system Python.
 - **Decided 11-30:** "ok, we don't need BK for now" (the touch BK is not built), and after one
   turn where they wanted the band limit kept on: **"let's disable it and run the helper in
   watch only mode, and collect the data, after that we can enable it". Their file now has
