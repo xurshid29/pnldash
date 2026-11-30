@@ -80,6 +80,14 @@ on the paper account through the TWS bridge. What matters now, newest first:
     band alone. **Owed: the same on the 56 days before (the rows export must be made again,
     outside market hours, with `duckdb` in a venv), and on the saved TWS candles as they
     accumulate; no exit has been changed.**
+  - **The exits put together, at their request with PARA's chart** ("both open and close under
+    red line [BB 30 upper] or close under orange line [the POP's basis], or our current exit
+    rule. I'd like to combine all of them and construct the best exit rule"): sixteen rules in
+    one engine (`pop_live_study.py` 4e, research README "The exits put together") on 44 buys
+    (17 with the conditions). **Nothing beats the exit as set**; the basis rides PARA best
+    (+225% against +169%) and is shaken out of OMH (−0.1% against +115%); giving the stop room
+    under the entry (the MNDR case) lowers the sum. Told to them as "not beaten", not "best":
+    two trades are over half of every sum. No exit changed.
   - Two slips of mine on the server that morning, both cleaned up: a `tail` of nginx's access
     log (a link to stdout, so it never ends) left two processes in the container, and a
     per-ticker query on `screener_results` ran over 60 s in market hours and was cancelled
