@@ -61,6 +61,25 @@ on the paper account through the TWS bridge. What matters now, newest first:
       data permissions", pacing), fix from TWS's words; then point `watch_report.py` at the
       saved candles instead of Yahoo. Built in a git worktree and merged only when its tests
       passed, so the running helper never saw half-done code: do it that way again.
+  - **Both collectors seen working on the real TWS after the restart at 21:34 their time**: 22
+    candle files saved with no error, the first `auto_quote` line (LICN 1.65 / 1.66, 0.6%).
+    **A later local commit (`66f5873`) makes a candle file hold two trading days (TWS's "2 D")
+    so that a band or an average can be computed for the day's first minutes; the running
+    helper does not have it until its next restart ("let's keep helper running"), and then
+    fetches the 11-30 files again. "2 D" has not been seen against the real TWS.**
+  - **MNDR 11-30, the trade they questioned** ("you said that MNDR could result only +1.8%"): on
+    TWS's own candles the same: bought 1.34 at 14:04 their time, the quarter at 1.47 in that
+    minute, the stop to the entry, and the 14:05 candle's low of 1.33 takes the rest out a cent
+    under it before the run to 1.75. Without the move to the entry +$20, with a 15% trail +$40.
+  - **The exit by the band, length 30, measured at their request** (research README "The exit
+    by the band, length 30"; `pop_live_study.py` 4d): the band alone earns about half of the
+    exit as set on the 19 days (+$636 against +$1,496 on the same 31 buys), is ahead on straight
+    runs (MNDR +$87 against +$7) and sells the multi-leg runners at their first pause; "the band
+    sells half, the other half trails 20%, stop to the entry" earns about the same as the exit
+    as set and leans less on its best trade. Told to them with the advice not to switch to the
+    band alone. **Owed: the same on the 56 days before (the rows export must be made again,
+    outside market hours, with `duckdb` in a venv), and on the saved TWS candles as they
+    accumulate; no exit has been changed.**
   - Two slips of mine on the server that morning, both cleaned up: a `tail` of nginx's access
     log (a link to stdout, so it never ends) left two processes in the container, and a
     per-ticker query on `screener_results` ran over 60 s in market hours and was cancelled
