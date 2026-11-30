@@ -45,6 +45,7 @@ ap.add_argument('--slip', type=float, default=1.0)
 ap.add_argument('--minprice', type=float, default=0.5)
 ap.add_argument('--fit', type=float, default=2.5, help="an alert's price must be within this %% of its candle's close")
 ap.add_argument('--bblen', type=int, default=30, help="the length of the band of table 4d's exit (the operator's: 30)")
+ap.add_argument('--backs', default='', help='the real BACK alerts (export-backs.sql): section 4h')
 ap.add_argument('--show', type=int, default=9, help="the rule of table 4e whose trades are listed one by one")
 ap.add_argument('--tz', default='Asia/Tashkent')
 args = ap.parse_args()
@@ -894,6 +895,112 @@ for t in sorted(basis_trades(POOL, lambda a: in_range(a) and conditions(a), 'at'
     a = t['a']
     day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
     print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {t['E']:>10.4g} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+7.1f}%")
+
+# ---- 4h: the BACK as the pullback entry. "check BACK alerts once again, treat them as a pullback, only after the
+# YELLOW POP (with bb width filter applied) and after the POP alert within the 10 candles only, so BK must be within
+# the 10 candles after the YELLOW POP, with -5% STP and the same TP as our current rule" (the operator, 2026-12-01).
+# Bought at the BACK's price (its candle's close); the stop 5% under the buy; the rest as set (a quarter at +10%, the
+# stop to the entry at +10%, then 20% under the highest price). A range is asked of the BACK's candle. Two sources:
+#   the real BACK alerts (--backs, export-backs.sql): `weak` says its POP was gray, `since_n` how many candles after
+#     its POP it came, `bb_w` its POP's band (since script v51; before that the width is worked out here at the
+#     candle `since_n` before the BACK)
+#   the BACK worked out from each POP of the alerts file on the candles (find_bk's bounce), for the days that have no
+#     real BACK alert
+BAND_MAX = 9.6
+
+
+def back_result(a, k, sl):
+    E = a['rows'][k][4]
+    return dict(a=a, k=k, j=k, E=E, **play(a, k, E, E, sl=sl, half=args.half, lock=args.lock, inside=False))
+
+
+def back_table(title, rows_):
+    print(f"  {title}\n  {'':<86}{'BACKs':>6} {'trades':>6} {'in profit':>9} {'stopped':>8} {'avg':>8} {'median':>7} {'worst':>7} {'sum on $400':>12} {'no best 2':>10}")
+    for label, cand, trs in rows_:
+        if not trs:
+            print(f"    {label:<84}{cand:>6} {0:>6}")
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        print(f"    {label:<84}{cand:>6} {len(trs):>6} {100 * sum(x > 0 for x in pct) / len(pct):>8.0f}% {100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>7.0f}% "
+              f"{statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% {pct[-1]:>+6.1f}% {sum(4 * x for x in pct):>+11.0f}$ {sum(4 * x for x in pct[2:]):>+9.0f}$")
+
+
+def one_a_day(items, key=lambda x: x):
+    seen, out = set(), []
+    for it in items:
+        a = key(it)
+        k_ = (a['ticker'], a['day'])
+        if k_ not in seen:
+            seen.add(k_)
+            out.append(it)
+    return out
+
+
+print(f"\n4h) The BACK as the pullback entry: bought at the BACK's price, stop −5%, the take-profit side as set; before commission")
+if args.backs:
+    BACKS = []
+    for r in csv.DictReader(open(args.backs)):
+        at = datetime.datetime.fromtimestamp(int(r['ts']), ET)
+        BACKS.append(dict(ticker=r['ticker'], ts=int(r['ts']), at=at, day=at.date(), weak=r['weak'] == 't', price=num(r['price']), since=int(r['since_n']) if r['since_n'] else None,
+                          pop_bw=num(r['bb_w']), ran=num(r['ran_pct']), on_list=r['on_screen'] == 't', rv1=num(r['rv1'])))
+    real = [b for b in BACKS if place(b) is not None and b['price'] >= args.minprice]
+    for b in real:
+        if b['pop_bw'] is None and b['since'] is not None and b['i'] - b['since'] >= 0:
+            b['pop_bw'] = band_at(b['ticker'], b['day'], b['rows'][b['i'] - b['since']][0])[0]
+    b_days = sorted({b['day'] for b in BACKS})
+    print(f"  Real BACK alerts: {len(BACKS)} on {len(b_days)} day(s) ({b_days[0]} → {b_days[-1]}); after a yellow POP {sum(not b['weak'] for b in BACKS)}, a gray one {sum(b['weak'] for b in BACKS)}; "
+          f"found on Yahoo's candles and priced ${args.minprice:g}+: {len(real)}.")
+    yellow = lambda b: not b['weak']
+    within = lambda n: (lambda b: b['since'] is not None and b['since'] <= n)
+    narrow_pop = lambda b: b['pop_bw'] is not None and b['pop_bw'] <= BAND_MAX
+    def real_row(label, want, sl=5.0):
+        cand = [b for b in real if in_range(b) and want(b)]
+        return (label, len(cand), [back_result(b, b['i'], sl) for b in one_a_day(cand)])
+    asked = lambda b: yellow(b) and within(10)(b) and narrow_pop(b)
+    back_table("the real BACK alerts, inside the ranges", (
+        real_row("as asked: after a yellow POP out of a band ≤ 9.6%, within 10 candles; stop −5%", asked),
+        real_row("…the same with the stop at −10%", asked, sl=10.0),
+        real_row("…as asked, and the two conditions (the run 12%+, the list's RVol)", lambda b: asked(b) and conditions(b)),
+        real_row("after a yellow POP within 10 candles, no band filter; stop −5%", lambda b: yellow(b) and within(10)(b)),
+        real_row("after a yellow POP out of a narrow band, 11 to 20 candles after it; stop −5%", lambda b: yellow(b) and narrow_pop(b) and not within(10)(b)),
+        real_row("every BACK after a yellow POP; stop −5%", yellow),
+        real_row("after a gray POP, within 10 candles; stop −5%", lambda b: b['weak'] and within(10)(b)),
+    ))
+    print(f"\n  The real BACKs as asked, one by one; times in {args.tz}")
+    print(f"  {'date':<11}{'ticker':<7}{'BACK':>6} {'bought':>8} {'after':>6} {'band':>6} | {'quarter':>7} | {'out':>6} {'at':>8} {'how':<27} {'result':>7}")
+    for t in sorted(real_row('', asked)[2], key=lambda t: t['a']['rows'][t['a']['i']][0]):
+        b = t['a']
+        day = datetime.datetime.fromtimestamp(b['rows'][b['i']][0], TZ)
+        print(f"  {day:%Y-%m-%d} {b['ticker']:<7}{clock(b, b['i']):>6} {t['E']:>8.4g} {b['since']:>5}c {b['pop_bw']:>5.1f}% | {(clock(b, t['half_k']) if t['half_k'] is not None else '—'):>7} | "
+              f"{clock(b, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+6.1f}%")
+
+
+def worked(label, want, max_gap=10, sl=5.0, lo_gap=1):
+    """The BACK worked out from the POPs of the alerts file (find_bk's bounce), bought at its close."""
+    cand = []
+    for a in POOL:
+        k = find_bk(a)['bounce']
+        if k is None or not lo_gap <= k - a['i'] <= max_gap or not want(a):
+            continue
+        if not any(lo <= minute_of(a['rows'][k][0]) < hi for lo, hi in RANGES) or a['rows'][k][4] < args.minprice:
+            continue
+        cand.append((a, k))
+    return (label, len(cand), [back_result(a, k, sl) for a, k in one_a_day(cand, key=lambda it: it[0])])
+
+
+narrow_a = lambda a: a['bw'] is not None and a['bw'] <= BAND_MAX
+back_table(f"\n  the BACK worked out from the {len(POOL)} yellow POPs of the alerts file ({DAYS[0]} → {DAYS[-1]}), inside the ranges", (
+    worked("as asked: a POP out of a band ≤ 9.6%, the BACK within 10 candles; stop −5%", narrow_a),
+    worked("…the same with the stop at −10%", narrow_a, sl=10.0),
+    worked("…as asked, and the two conditions on the POP", lambda a: narrow_a(a) and conditions(a)),
+    worked("the BACK within 10 candles, no band filter; stop −5%", lambda a: True),
+    worked("a POP out of a narrow band, the BACK 11 to 20 candles after it; stop −5%", narrow_a, max_gap=20, lo_gap=11),
+    worked("every BACK (within 20 candles), no band filter; stop −5%", lambda a: True, max_gap=20),
+))
+ref = trades(POOL, want=lambda a: in_range(a) and conditions(a))
+rp = sorted((t['pct'] for t in ref), reverse=True)
+print(f"    for comparison, the POPs' own trades as it does now (the waiting buy, the conditions): {len(ref)} trades, {100 * sum(x > 0 for x in rp) / max(1, len(rp)):.0f}% in profit, "
+      f"sum {sum(4 * x for x in rp):+.0f}$, without the two best {sum(4 * x for x in rp[2:]):+.0f}$")
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run

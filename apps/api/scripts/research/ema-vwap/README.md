@@ -1456,6 +1456,28 @@ that with a small loss on most other POPs, since a POP bought at its own close h
 before it is sold, and with no stop the worst trades are −24% and −67%. A stop 10% under the buy hardly changes the
 sum; the close alone under the basis, or the waiting buy in front of this exit, are no better.
 
+**The BACK as the pullback entry, once more** (`pop_live_study.py` section 4h, `--backs`, `export-backs.sql`; the
+operator, 12-01: "check BACK alerts once again, treat them as a pullback, only after the YELLOW POP (with bb width
+filter applied) and after the POP alert within the 10 candles only … with -5% STP and the same TP as our current
+rule"). Bought at the BACK's price, the stop 5% under it, the rest as set (a quarter at +10%, the stop to the entry
+at +10%, the 20% trail), inside the ranges. The real BACK alerts of 11-27 and 11-30 (169; 57 after a yellow POP,
+42 of those within 10 candles) / the BACK worked out from the POPs of `all.csv` on the candles:
+
+| | trades | in profit | stopped | avg | sum on $400 |
+|---|---|---|---|---|---|
+| as asked: a yellow POP out of a band ≤ 9.6%, the BACK within 10 candles, stop −5% | 13 / 19 | 23% / 26% | 77% / 74% | −1.4% / −2.1% | −$71 / −$156 |
+| …the stop at −10% | 13 / 19 | 23% / 32% | 62% / 58% | −3.7% / −4.1% | −$190 / −$309 |
+| within 10 candles, no band filter, stop −5% | 22 / 29 | 32% / 41% | 68% / 59% | −0.6% / −0.4% | −$48 / −$45 |
+| every BACK after a yellow POP, stop −5% | 30 / 41 | 37% / 41% | 63% / 59% | −0.1% / +2.9% | −$17 / +$479 |
+| after a gray POP, within 10 candles, stop −5% | 39 / — | 26% | 72% | −2.8% | −$437 |
+
+Three BACKs in four are stopped at −5% within minutes (ten of the thirteen real ones; the winners are BRAI +20%,
+APUS +24% and XCUR +1.7%): the candle that bounces off the basis is usually followed by another dip of that size,
+which on these stocks is a minute's ordinary range, and a wider stop only makes the same losses larger. The early
+BACK and the narrow band do not help; the one row above zero stands on one trade. Against the same POPs' own trades
+as the automation takes them (the waiting buy, 17 trades, 88% in profit, +$1,352) the BACK stays what it measured
+as on 11-26 and 11-30: no entry to automate.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
