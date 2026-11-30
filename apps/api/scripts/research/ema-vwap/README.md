@@ -1385,6 +1385,28 @@ with 3% or 5% of room, or without it, the sum is lower. Two trades (PARA, OMH) a
 trades cannot rank rules this close, so this says "not beaten", not "best": the 56 days before and the helper's TWS
 candles are the next reading.
 
+**The real TURN alerts under a plain bracket** (`turn_live_study.py`, `export-turns.sql`; the operator, 11-30: "can
+we measure TURN alerts with 5% TP and 10% STP, with the same conditions and rules?"). The script sent TURNs on one
+day only, the afternoon of 2026-11-25 (296 alerts from 11:37 New York, v47's first hours; none is stored for 11-27
+or 11-30, so the setup is off in the operator's 1-minute alert since). On Yahoo's candles, 162 priced $0.50 and
+over, 132 inside the ranges, one trade per ticker, before commission:
+
+| | trades | take-profit first | stopped | open at the day's end | avg | sum on $400 |
+|---|---|---|---|---|---|---|
+| bought at the alert's price, +5% / −10%, the ranges and conditions | 73 | 55% | 11% | 25 | +2.1% | +$607 |
+| …the basis had fallen 10% and over | 47 | 62% | 13% | 12 | +2.1% | +$396 |
+| …under 10% | 44 | 50% | 14% | 16 | +1.6% | +$275 |
+| the waiting buy +7%, +5% / −10% | 10 | 40% | 30% | 3 | −1.5% | −$61 |
+| at the alert's price, +3% / −10% | 73 | 71% | 8% | 15 | +1.7% | +$493 |
+| at the alert's price, +10% / −10% | 73 | 30% | 11% | 43 | +2.8% | +$815 |
+
+A TURN is a bounce, so it is bought at its alert: the buy stop 7% higher fills one time in ten and loses. At the
+alert's price the bracket came out ahead that afternoon, with commission (0.7–1.4% of a trade at these prices)
+taking half of it. Seventy-three trades at once are not what the automation does: with a range's five trades it
+would have had the first five (+5.4%, −3.7%, +5.0%, −11.6%, +5.0%: about nothing). One afternoon, the day before
+a holiday; the measurement before the build (`basis_bounce_study.py`) had it at about break-even after a 10% fall.
+To learn more the setup has to be switched on in the alert again.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
