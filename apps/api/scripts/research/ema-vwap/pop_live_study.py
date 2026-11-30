@@ -745,6 +745,79 @@ for t in sorted(mix_trs, key=lambda t: t['a']['rows'][t['a']['i']][0]):
     print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {'yes' if conditions(a) else 'no':>5} | {clock(a, t['j']):>6} {t['E']:>8.4g} | "
           f"{clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+6.1f}% | {clock(a, s['exit_k']):>11} {s['how']:<26} {s['pct']:>+6.1f}%")
 
+# ---- 4f: the plain bracket. "if our POPs with +5% / −10% ?" (the operator, 2026-12-01, after the TURN alerts of one
+# afternoon came out ahead under that bracket, bought at the alert's price). All the shares at the take-profit or at
+# the stop, whichever comes first; a candle that holds both counts as the stop, except the candle that fills a buy
+# stop (its high comes after the fill). Two entries: the waiting buy as set, and bought at the alert's price (the
+# POP candle's close), which is how the TURN was read.
+def play_plain(a, j, E, tp, sl, inside):
+    rows = a['rows']
+    target, stop = E * (1 + tp / 100), E * (1 - sl / 100)
+    start = j + 1
+    if inside:
+        if rows[j][1] >= E * 0.99999:
+            start = j
+        else:
+            if rows[j][2] >= target:
+                return dict(pct=tp, how='take-profit', half_k=None, exit_k=j, exit_px=target)
+            if rows[j][4] <= stop:
+                return dict(pct=(stop * (1 - args.slip / 100) / E - 1) * 100, how='stop', half_k=None, exit_k=j, exit_px=stop)
+    for k in range(start, len(rows)):
+        o, h, l, c = rows[k][1:5]
+        if l <= stop:
+            px = min(stop, o)
+            return dict(pct=(px * (1 - args.slip / 100) / E - 1) * 100, how='stop', half_k=None, exit_k=k, exit_px=px)
+        if h >= target:
+            px = max(target, o)
+            return dict(pct=(px / E - 1) * 100, how='take-profit', half_k=None, exit_k=k, exit_px=px)
+    return dict(pct=(rows[-1][4] / E - 1) * 100, how='held to the end of the day', half_k=None, exit_k=len(rows) - 1, exit_px=rows[-1][4])
+
+
+def plain_trades(pool, want, entry, tp=None, sl=10.0):
+    """entry 'stop' = the waiting buy as set, 'at' = the alert's price; tp None = the exit as set."""
+    seen, out = set(), []
+    for a in pool:
+        key = (a['ticker'], a['day'])
+        if key in seen or not want(a):
+            continue
+        if entry == 'stop':
+            e = enter_stop(a, args.off)
+            if e is None:
+                continue
+            j, E, same = e
+            inside = True
+        else:
+            j, E, same, inside = a['i'], a['rows'][a['i']][4], a['rows'][a['i']][4], False
+        seen.add(key)
+        if tp is None:
+            res = play(a, j, E, same, half=args.half, lock=args.lock) if inside else play(a, j, E, same, half=args.half, lock=args.lock, inside=False)
+        else:
+            res = play_plain(a, j, E, tp, sl, inside)
+        out.append(dict(a=a, j=j, E=E, **res))
+    return out
+
+
+print(f"\n4f) The plain bracket on the POPs, before commission ('TP first' = ended at the take-profit; 'no best 2' = the sum without the two best trades)")
+for cname, cond in (("the conditions, inside the ranges (as set now)", lambda a: in_range(a) and conditions(a)), ("every yellow alert inside the ranges", in_range)):
+    print(f"  {cname}\n  {'':<66}{'trades':>6} {'in profit':>9} {'TP first':>9} {'stopped':>8} {'avg':>8} {'median':>7} {'sum on $400':>12} {'no best 2':>10}")
+    for label, entry, tp, sl in ((f"the waiting buy +{args.off:g}%, the exit as set", 'stop', None, 10.0),
+                                 (f"the waiting buy +{args.off:g}%, +5% / −10% (asked)", 'stop', 5.0, 10.0),
+                                 (f"the waiting buy +{args.off:g}%, +3% / −10%", 'stop', 3.0, 10.0),
+                                 (f"the waiting buy +{args.off:g}%, +10% / −10%", 'stop', 10.0, 10.0),
+                                 (f"the waiting buy +{args.off:g}%, +20% / −10%", 'stop', 20.0, 10.0),
+                                 (f"the waiting buy +{args.off:g}%, +5% / −5%", 'stop', 5.0, 5.0),
+                                 ("bought at the alert's price, +5% / −10%", 'at', 5.0, 10.0),
+                                 ("bought at the alert's price, +10% / −10%", 'at', 10.0, 10.0),
+                                 ("bought at the alert's price, the exit as set", 'at', None, 10.0)):
+        trs = plain_trades(POOL, cond, entry, tp, sl)
+        if not trs:
+            print(f"    {label:<64}{0:>6}")
+            continue
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        print(f"    {label:<64}{len(trs):>6} {100 * sum(x > 0 for x in pct) / len(pct):>8.0f}% {100 * sum(t['how'] == 'take-profit' for t in trs) / len(trs):>8.0f}% "
+              f"{100 * sum(t['how'] == 'stop' for t in trs) / len(trs):>7.0f}% {statistics.fmean(pct):>+7.2f}% {statistics.median(pct):>+6.1f}% "
+              f"{sum(4 * x for x in pct):>+11.0f}$ {sum(4 * x for x in pct[2:]):>+9.0f}$")
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the

@@ -1414,6 +1414,28 @@ bracket. No TURN of that afternoon ran: the best trade under any trail is +14% t
 trail to hold on to, and a tight one is shaken out (38% of the trades end at the 5% trail's first stop). Under the
 wide trails most trades are still open at the day's end, so those rows are mostly the 20:00 price.
 
+**The plain bracket on the POPs** (`pop_live_study.py` section 4f; the operator, 12-01, after the TURN tables: "if
+our POPs with +5% / −10% ?"). The same buys as the exits above (`all.csv`: 17 trades with the conditions / 44 for
+every yellow alert inside the ranges), dollars on $400 a trade before commission, and the same without the two best
+trades:
+
+| | take-profit first | avg | sum | without the two best |
+|---|---|---|---|---|
+| the waiting buy +7%, the exit as set | | +19.9% / +8.8% | +$1,352 / +$1,552 | +$395 / +$418 |
+| the waiting buy +7%, +5% / −10% (asked) | 94% / 84% | +4.1% / +2.5% | +$276 / +$435 | +$236 / +$395 |
+| …+3% / −10% | 94% / 91% | +2.2% / +1.7% | +$148 / +$306 | +$124 / +$282 |
+| …+10% / −10% | 82% / 64% | +7.1% / +3.0% | +$480 / +$527 | +$400 / +$447 |
+| …+20% / −10% | 59% / 39% | +8.5% / +1.8% | +$578 / +$320 | +$386 / +$128 |
+| bought at the alert's price, +5% / −10% (41 / 100 trades) | 63% / 65% | −0.4% / −0.2% | −$70 / −$85 | −$111 / −$149 |
+
+Behind the waiting buy a POP reaches +5% more than five times in six, so the small bracket is steady (+2.5% a trade,
+about +1.5% after commission) and makes about a third of the exit as set, whose sum is the two or three runners a
++5% target sells at +5%. Without the two best trades the two are level. Bought at the alert's price, as the TURN
+was, the same bracket loses: the waiting buy is what makes the POP's entry. Selling more at +5% and keeping the
+stops for the rest (`--half 5 --portion 0.25 / 0.5 / 0.75`) moves the sum from +$1,529 through +$1,164 to +$799 on
+the 44 and leaves the sum without the two best trades where it was (+$400): what is sold early is steady, what is
+kept is the chance at a runner.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
