@@ -29,10 +29,10 @@ function bar(ms: number, close = 2.5, volume = 1000): Candle {
 
 /** A host that answers from a table and writes down what it was asked. */
 class FakeHost implements CandleHost {
-  readonly asked: Array<{ ticker: string; from: string; to: string }> = [];
+  readonly asked: Array<{ ticker: string; to: string }> = [];
   readonly answers = new Map<string, Candle[] | Error>();
-  async autoCandles(ticker: string, startMs: number, endMs: number): Promise<Candle[]> {
-    this.asked.push({ ticker, from: iso(startMs), to: iso(endMs) });
+  async autoCandles(ticker: string, endMs: number): Promise<Candle[]> {
+    this.asked.push({ ticker, to: iso(endMs) });
     const answer = this.answers.get(ticker) ?? [];
     if (answer instanceof Error) throw answer;
     return answer;
@@ -67,7 +67,7 @@ function saver(t: TestContext, options: { journal?: Journal; host?: FakeHost; no
 const lines = (journal: { lines: JournalFields[] }) => journal.lines.filter((line) => line["type"] === "auto_candles");
 const readFile = (dir: string, ticker: string) => JSON.parse(fs.readFileSync(path.join(dir, DAY, `${ticker}.json`), "utf8")) as Record<string, unknown>;
 
-test("candles: a POP's stock is asked for three hours after it, once: the day from 04:00 New York, in a file, with a line in the log", async (t) => {
+test("candles: a POP's stock is asked for three hours after it, once: two trading days up to then, in a file, with a line in the log", async (t) => {
   const s = saver(t);
   const two = [bar(W0), bar(W0 + MIN, 2.6, 5000)];
   s.host.answers.set("ABCD", two);
@@ -80,12 +80,13 @@ test("candles: a POP's stock is asked for three hours after it, once: the day fr
   assert.deepEqual(s.host.asked, []);
   s.clock.now = W0 + 3 * HOUR + MIN;
   await s.saver.sweep();
-  assert.deepEqual(s.host.asked, [{ ticker: "ABCD", from: iso(DAY_OPEN), to: iso(W0 + 3 * HOUR) }]);
+  assert.deepEqual(s.host.asked, [{ ticker: "ABCD", to: iso(W0 + 3 * HOUR) }]);
 
   const file = readFile(s.dir, "ABCD");
   assert.deepEqual(
-    { ticker: file["ticker"], day: file["day"], from: file["from"], to: file["to"], columns: file["columns"], candles: file["candles"] },
-    { ticker: "ABCD", day: DAY, from: iso(DAY_OPEN), to: iso(W0 + 3 * HOUR), columns: "t o h l c v n", candles: two.map((b) => [b.t, b.o, b.h, b.l, b.c, b.v, b.n]) },
+    { ticker: file["ticker"], day: file["day"], from: file["from"], to: file["to"], span: file["span"], columns: file["columns"], candles: file["candles"] },
+    // `from` is the first candle TWS gave, `span` what was asked for: the day and the trading day before it
+    { ticker: "ABCD", day: DAY, from: iso(W0), to: iso(W0 + 3 * HOUR), span: "2 trading days", columns: "t o h l c v n", candles: two.map((b) => [b.t, b.o, b.h, b.l, b.c, b.v, b.n]) },
   );
   assert.deepEqual(lines(s.journal).map((line) => [line["ticker"], line["candles"], line["file"]]), [["ABCD", 2, path.join(DAY, "ABCD.json")]]);
   assert.deepEqual(s.saver.pending(), []);
@@ -112,7 +113,7 @@ test("candles: a later POP of the same stock grows its window and the file is wr
   assert.equal(s.host.asked.length, 1); // its new window has not ended
   s.clock.now = W0 + 5 * HOUR + MIN;
   await s.saver.sweep();
-  assert.deepEqual(s.host.asked[1], { ticker: "ABCD", from: iso(DAY_OPEN), to: iso(W0 + 5 * HOUR) });
+  assert.deepEqual(s.host.asked[1], { ticker: "ABCD", to: iso(W0 + 5 * HOUR) });
   assert.equal(readFile(s.dir, "ABCD")["to"], iso(W0 + 5 * HOUR));
 
   // A POP late in the after-hours: its candles end with the day.
@@ -166,7 +167,7 @@ test("candles: a failure is tried again after five minutes and three times at mo
   assert.deepEqual(lines(d.journal).map((line) => line["candles"]), [1]);
 });
 
-test("candles: after a restart the log's POPs of today and yesterday are still wanted, and a file already on disk is not asked for again", async (t) => {
+test("candles: after a restart the log's POPs of today and yesterday are still wanted; a file already on disk is not asked for again, one of an older build is", async (t) => {
   const journal = new DayJournal();
   journal.days.set(DAY, [
     { type: "auto_decision", ticker: "ABCD", alert_at: iso(W0) },
@@ -177,36 +178,38 @@ test("candles: after a restart the log's POPs of today and yesterday are still w
   const s = saver(t, { journal, now: W0 + 4 * HOUR });
   // ABCD was saved before the restart.
   fs.mkdirSync(path.join(s.dir, DAY), { recursive: true });
-  fs.writeFileSync(path.join(s.dir, DAY, "ABCD.json"), JSON.stringify({ ticker: "ABCD", to: iso(W0 + 3 * HOUR), candles: [] }));
+  fs.writeFileSync(path.join(s.dir, DAY, "ABCD.json"), JSON.stringify({ ticker: "ABCD", to: iso(W0 + 3 * HOUR), span: "2 trading days", candles: [] }));
+  // WXYZ's file is of the first build (the day from 04:00 only, no `span`): it does not count.
+  fs.writeFileSync(path.join(s.dir, DAY, "WXYZ.json"), JSON.stringify({ ticker: "WXYZ", from: iso(DAY_OPEN), to: iso(W0 + MIN + 3 * HOUR), candles: [] }));
   assert.deepEqual(s.saver.pending().map((job) => [job.day, job.ticker]), [["2026-11-24", "LATE"], [DAY, "WXYZ"]]);
   await s.saver.sweep();
   assert.deepEqual(s.host.asked.map((ask) => ask.ticker), ["LATE", "WXYZ"]);
   assert.equal(fs.existsSync(path.join(s.dir, "2026-11-24", "LATE.json")), true);
 });
 
-test("candles: the bridge asks TWS for one-minute trades of every session up to the window's end, and keeps the candles inside the window", async (t) => {
+test("candles: the bridge asks TWS for one-minute trades of every session, two trading days up to the window's end, and keeps the candles before that end", async (t) => {
   const r = await rig(t);
   const end = W0 + 3 * HOUR;
   r.world.history.set("ABCD", [bar(DAY_OPEN - MIN), bar(DAY_OPEN), bar(W0, 2.6, 0), bar(end)]);
-  const bars = await r.bridge.autoCandles("abcd", DAY_OPEN, end);
-  assert.deepEqual(bars.map((b) => [b.t, b.c, b.v]), [[DAY_OPEN / 1000, 2.5, 1000], [W0 / 1000, 2.6, 0]]);
+  const bars = await r.bridge.autoCandles("abcd", end);
+  assert.deepEqual(bars.map((b) => [b.t, b.c, b.v]), [[(DAY_OPEN - MIN) / 1000, 2.5, 1000], [DAY_OPEN / 1000, 2.5, 1000], [W0 / 1000, 2.6, 0]]);
   const [call] = r.world.current.callsOf("reqHistoricalData");
-  assert.deepEqual(call?.args.slice(1), [{ ...ABCD }, "20261125-12:30:00", `${(end - DAY_OPEN) / 1000} S`, "1 min", "TRADES", 0, 2, false]);
+  assert.deepEqual(call?.args.slice(1), [{ ...ABCD }, "20261125-12:30:00", "2 D", "1 min", "TRADES", 0, 2, false]);
   assert.deepEqual(r.world.allPlaced(), []); // a read: no order
 
   // TWS's refusal is told in its words; a stock it does not know is its own error.
   r.world.historyError.set("WXYZ", { code: 162, message: "Historical Market Data Service error message:HMDS query returned no data" });
-  await assert.rejects(r.bridge.autoCandles("WXYZ", DAY_OPEN, end), (err: unknown) => err instanceof BridgeError && err.code === "tws_error" && /HMDS query returned no data.*\(code 162\)/.test(err.message));
-  await assert.rejects(r.bridge.autoCandles("NOPE", DAY_OPEN, end), (err: unknown) => err instanceof BridgeError && err.code === "unknown_ticker");
+  await assert.rejects(r.bridge.autoCandles("WXYZ", end), (err: unknown) => err instanceof BridgeError && err.code === "tws_error" && /HMDS query returned no data.*\(code 162\)/.test(err.message));
+  await assert.rejects(r.bridge.autoCandles("NOPE", end), (err: unknown) => err instanceof BridgeError && err.code === "unknown_ticker");
 
   // No answer in time: the request is cancelled and the wait ends.
-  await assert.rejects(r.link.candles({ ...ABCD, symbol: "QQQQ" } as never, end, 600, 30), TwsTimeoutError);
+  await assert.rejects(r.link.candles({ ...ABCD, symbol: "QQQQ" } as never, end, "600 S", 30), TwsTimeoutError);
   assert.equal(r.world.current.callsOf("cancelHistoricalData").length, 1);
 
   // TWS gone: nothing is asked.
   r.world.drop();
   await until(() => !r.link.isReady(), "TWS gone");
-  await assert.rejects(r.bridge.autoCandles("ABCD", DAY_OPEN, end), (err: unknown) => err instanceof BridgeError && err.code === "tws_down");
+  await assert.rejects(r.bridge.autoCandles("ABCD", end), (err: unknown) => err instanceof BridgeError && err.code === "tws_down");
 });
 
 test("candles: the automation tells of every yellow POP it decides, skipped ones too, and of no gray one; a listener that throws harms nothing", async (t) => {

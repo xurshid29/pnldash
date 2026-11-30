@@ -13,16 +13,22 @@ import type { Clock } from "./time.js";
 // POP did afterwards had been read off Yahoo's one-minute candles, which in the pre-market carry
 // prints TradingView does not show and no volume at all; two of the day's three ranges are
 // pre-market. TWS has the true candles, so this keeps them: for every stock that had a yellow POP,
-// the day's one-minute candles (trades, every session, from 04:00 New York) up to three hours
-// after its last POP, in `logs/candles/<New York date>/<TICKER>.json`.
+// the one-minute candles (trades, every session) of the day and of the trading day before it, up
+// to three hours after its last POP, in `logs/candles/<New York date>/<TICKER>.json`. The day
+// before is there for the chart's lines: a band of 30 candles or an average of 15 at 04:05 New
+// York is made of the evening before (the first files, of 2026-11-30, began at 04:00 and could
+// not give one).
 //
 // It reads and writes files. It sends no order, holds no market-data line, and nothing of the
 // automation waits for it or is decided by it; whatever fails in it ends in its own log line.
 
-/** What the saver needs of the bridge: a stock's one-minute candles between two instants. */
+/** What the saver needs of the bridge: a stock's one-minute candles of the two trading days up to an instant. */
 export interface CandleHost {
-  autoCandles(ticker: string, startMs: number, endMs: number): Promise<Candle[]>;
+  autoCandles(ticker: string, endMs: number): Promise<Candle[]>;
 }
+
+/** The span a file must say it holds to count as saved: a file of an older build is fetched again. */
+const SPAN = "2 trading days";
 
 export interface CandleSaverOptions {
   bridge: CandleHost;
@@ -42,15 +48,13 @@ export interface CandleSaverOptions {
 interface Job {
   day: string;
   ticker: string;
-  startMs: number;
   endMs: number;
   attempts: number;
   notBeforeMs: number;
 }
 
 const MINUTE = 60_000;
-/** The day's candles start with the pre-market's first minute and end with the after-hours' last: 04:00 and 20:00 New York. */
-const DAY_START_MIN = 4 * 60;
+/** A day's candles end with the after-hours' last minute: 20:00 New York. */
 const DAY_END_MIN = 20 * 60;
 /** A minute past the window's end before it is asked for, so its last candle is whole. */
 const SETTLE_MS = MINUTE;
@@ -105,7 +109,7 @@ export class CandleSaver {
     const endMs = Math.min(alertMs + this.afterMs, nyInstant(day, DAY_END_MIN));
     const job = this.jobs.get(key);
     if (job === undefined) {
-      this.jobs.set(key, { day, ticker: symbol, startMs: nyInstant(day, DAY_START_MIN), endMs, attempts: 0, notBeforeMs: 0 });
+      this.jobs.set(key, { day, ticker: symbol, endMs, attempts: 0, notBeforeMs: 0 });
     } else if (endMs > job.endMs) {
       // A later POP of the same stock: the window grows, and the asking starts over for it.
       job.endMs = endMs;
@@ -150,17 +154,19 @@ export class CandleSaver {
       .sort((a, b) => a[1].endMs - b[1].endMs)
       .slice(0, this.perSweep);
     for (const [key, job] of due) {
-      const span = { day: job.day, ticker: job.ticker, from: new Date(job.startMs).toISOString(), to: new Date(job.endMs).toISOString() };
+      const span = { day: job.day, ticker: job.ticker, to: new Date(job.endMs).toISOString() };
       try {
-        const candles = await this.bridge.autoCandles(job.ticker, job.startMs, job.endMs);
+        const candles = await this.bridge.autoCandles(job.ticker, job.endMs);
+        const first = candles[0];
+        const from = first === undefined ? null : new Date(first.t * 1000).toISOString();
         const file = this.fileOf(job);
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        const body = { ...span, saved_at: new Date(this.clock()).toISOString(), source: "TWS, 1 min, trades, every session", columns: "t o h l c v n", candles: candles.map((bar) => [bar.t, bar.o, bar.h, bar.l, bar.c, bar.v, bar.n]) };
+        const body = { ...span, from, span: SPAN, saved_at: new Date(this.clock()).toISOString(), source: "TWS, 1 min, trades, every session", columns: "t o h l c v n", candles: candles.map((bar) => [bar.t, bar.o, bar.h, bar.l, bar.c, bar.v, bar.n]) };
         const temp = `${file}.tmp`;
         fs.writeFileSync(temp, JSON.stringify(body));
         fs.renameSync(temp, file);
         this.saved.set(key, job.endMs);
-        this.journal.write("auto_candles", { ...span, candles: candles.length, file: path.relative(this.dir, file) });
+        this.journal.write("auto_candles", { ...span, from, candles: candles.length, file: path.relative(this.dir, file) });
       } catch (err) {
         // TWS is not there: nothing was asked, so nothing counts against the stock, and the rest can wait too.
         if (err instanceof BridgeError && err.code === "tws_down") return;
@@ -182,9 +188,9 @@ export class CandleSaver {
     if (known !== undefined) return known;
     let to = 0;
     try {
-      const body = JSON.parse(fs.readFileSync(this.fileOf(job), "utf8")) as { to?: unknown };
+      const body = JSON.parse(fs.readFileSync(this.fileOf(job), "utf8")) as { to?: unknown; span?: unknown };
       const parsed = typeof body.to === "string" ? Date.parse(body.to) : Number.NaN;
-      if (Number.isFinite(parsed)) to = parsed;
+      if (Number.isFinite(parsed) && body.span === SPAN) to = parsed;
     } catch {
       // no file, or one that does not read: it is written again
     }
