@@ -1478,6 +1478,34 @@ BACK and the narrow band do not help; the one row above zero stands on one trade
 as the automation takes them (the waiting buy, 17 trades, 88% in profit, +$1,352) the BACK stays what it measured
 as on 11-26 and 11-30: no entry to automate.
 
+**The pullback bought at the line** (`pop_live_study.py` section 4i; the operator, 12-01, with POM's chart, whose BK
+candle of 11-27 dips to the basis near 4.0 and closes at 4.5: "you should not buy at the candle close, but as a
+pullback we need to try to enter at row touch/bounce"). The rule of 4h with the buy moved: after a yellow POP out
+of a band ≤ 9.6%, the first candle within 10 candles whose low reaches the basis as the candle before left it,
+bought there (a waiting limit at the line), stop 5% under the buy, the take-profit side as set. In the candle of
+the buy the low is asked against the stop and only the close counts as traded after it. Worked out from the POP
+alerts on the candles (no alert fires at the touch). The real POPs of 11-27 and 11-30 / every POP of `all.csv`,
+inside the ranges, dollars on $400 a trade before commission:
+
+| | trades | in profit | stopped | avg | sum | without the two best |
+|---|---|---|---|---|---|---|
+| as asked: a narrow band, the touch of the line within 10 candles, stop −5% | 21 / 30 | 67% / 57% | 29% / 40% | +3.1% / +1.5% | +$257 / +$176 | +$51 / −$30 |
+| …bought 1% above the line | 26 / 37 | 58% / 54% | 38% / 43% | +1.5% / +0.7% | +$158 / +$110 | −$46 / −$93 |
+| …the stop at −10% | 21 / 30 | 71% / 63% | 14% / 27% | +3.3% / +1.1% | +$277 / +$128 | +$70 / −$78 |
+| …no band filter | 37 / 56 | 54% / 45% | 46% / 54% | +1.1% / −0.4% | +$158 / −$78 | −$48 / −$284 |
+| …within 20 candles | 32 / 52 | 59% / 52% | 38% / 46% | +3.0% / +2.2% | +$388 / +$458 | +$151 / +$114 |
+| …only on tickers the POP's own buy did not trade (added to it) | 18 / 25 | 67% / 60% | 28% / 36% | +3.7% / +2.3% | +$267 / +$234 | +$61 / +$27 |
+| the BACK bought at its close (4h) | 13 / 19 | 23% / 26% | 77% / 74% | −1.4% / −2.1% | −$71 / −$156 | |
+
+Where the buy is makes the rule: at the line the same pullbacks are in profit two times in three, at the bounce
+candle's close one time in four, because the close is 5–10% above the line and the 5% stop then sits where the
+price has just been. The band filter helps here in both sets, and the touch can be had beside the POP's own trade
+(the tickers the waiting buy did not take). It is small next to the waiting buy on the days with a runner (+$1,352
+on 17 trades over the whole file), a few percent a trade before commission, with one or two trades carrying it
+(POM +37%). What the numbers assume and a live order would have to do: a buy resting at the basis, which moves
+every minute; nothing sends an alert at the touch today (the script's BACK fires at the bounce's close), and
+Yahoo's pre-market lows are not TradingView's.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

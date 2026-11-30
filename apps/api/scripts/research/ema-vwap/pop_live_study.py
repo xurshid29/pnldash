@@ -355,7 +355,11 @@ def lines(tk, day):
     """ts → (the basis, the basis a candle before, MACD green) on the week's candles, which carry over the days as the chart's do."""
     mon = day - datetime.timedelta(days=day.weekday())
     if (tk, mon) not in LINES:
-        rows = [r for r in WEEKS[(tk, mon)] if 240 <= minute_of(r[0]) <= 1199]
+        rows = []
+        for m in (mon - datetime.timedelta(days=7), mon):     # last week in front: a Monday's first minutes have their lines
+            if (tk, m) not in WEEKS:
+                WEEKS[(tk, m)] = yahoo_week(tk, m)
+            rows += [r for r in WEEKS[(tk, m)] if 240 <= minute_of(r[0]) <= 1199]
         closes = [r[4] for r in rows]
         basis = [statistics.fmean(closes[k - 14:k + 1]) if k >= 14 else None for k in range(len(rows))]
         fast, slow = ema(closes, 12), ema(closes, 26)
@@ -1001,6 +1005,63 @@ ref = trades(POOL, want=lambda a: in_range(a) and conditions(a))
 rp = sorted((t['pct'] for t in ref), reverse=True)
 print(f"    for comparison, the POPs' own trades as it does now (the waiting buy, the conditions): {len(ref)} trades, {100 * sum(x > 0 for x in rp) / max(1, len(rp)):.0f}% in profit, "
       f"sum {sum(4 * x for x in rp):+.0f}$, without the two best {sum(4 * x for x in rp[2:]):+.0f}$")
+
+# ---- 4i: the pullback bought at the line. The operator, 2026-12-01, with POM's chart (the BK candle of 11-27 17:05
+# dips to the basis near 4.0 and closes at 4.5): "you should not buy at the candle close, but as a pullback we need to
+# try to enter at row touch/bounce". So the same rule with the buy at the touch: after a yellow POP out of a band no
+# wider than 9.6%, the first candle within 10 candles whose low reaches the basis (as the candle before left it, so
+# the level stands still while the candle forms), bought there by a waiting limit; the stop 5% under the buy, the
+# take-profit side as set. In the candle of the buy the low came at or after the fill and is asked against the stop;
+# its high may have come before, so only its close counts as traded after the fill. There is no real alert for this
+# (the script's BACK fires at the bounce's close), so it is worked out from the POP alerts on the candles.
+def touch_result(a, k, E, sl):
+    rows = a['rows']
+    if rows[k][3] <= E * (1 - sl / 100):
+        px = E * (1 - sl / 100)
+        return dict(a=a, k=k, j=k, E=E, pct=(px * (1 - args.slip / 100) / E - 1) * 100, how='stop', half_k=None, exit_k=k, exit_px=px)
+    return dict(a=a, k=k, j=k, E=E, **play(a, k, E, rows[k][4], sl=sl, half=args.half, lock=args.lock, inside=False, seen=rows[k][4]))
+
+
+def touched(label, pool, want, kind='line', max_gap=10, sl=5.0, skip=frozenset()):
+    cand = []
+    for a in pool:
+        hit = find_bk(a)[kind]
+        if hit is None or hit[0] - a['i'] > max_gap or not want(a) or (a['ticker'], a['day']) in skip:
+            continue
+        k, E = hit
+        if not any(lo <= minute_of(a['rows'][k][0]) < hi for lo, hi in RANGES) or E < args.minprice:
+            continue
+        cand.append((a, k, E))
+    return (label, len(cand), [touch_result(a, k, E, sl) for a, k, E in one_a_day(cand, key=lambda it: it[0])])
+
+
+REAL_DAYS = {datetime.date(2026, 11, 27), datetime.date(2026, 11, 30)}
+print(f"\n4i) The pullback bought at the line (the touch of the basis after a yellow POP), stop −5%, the take-profit side as set; before commission")
+for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL if a['day'] in REAL_DAYS]), (f"every POP of the alerts file ({DAYS[0]} → {DAYS[-1]})", POOL)):
+    if not pool:
+        continue
+    back_table(f"{gname}, inside the ranges", (
+        touched("as asked: a POP out of a band ≤ 9.6%, the touch of the line within 10 candles; stop −5%", pool, narrow_a),
+        touched("…bought 1% above the line (the script's own reach)", pool, narrow_a, kind='touch'),
+        touched("…the line, the stop at −10%", pool, narrow_a, sl=10.0),
+        touched("…the line, and the two conditions on the POP", pool, lambda a: narrow_a(a) and conditions(a)),
+        touched("the touch of the line within 10 candles, no band filter; stop −5%", pool, lambda a: True),
+        touched("a narrow band, the touch within 20 candles; stop −5%", pool, narrow_a, max_gap=20),
+        touched("as asked, only on the tickers the POP's own waiting buy did not trade that day (added to it)", pool, narrow_a,
+                skip=frozenset((t['a']['ticker'], t['a']['day']) for t in trades(pool, want=lambda a: in_range(a) and conditions(a)))),
+        worked("for comparison, the BACK bought at its close (4h), a narrow band, within 10 candles; stop −5%", narrow_a) if pool is POOL else
+        ("for comparison, see 4h for the BACK bought at its close", 0, []),
+    ))
+    own = sorted((t['pct'] for t in trades(pool, want=lambda a: in_range(a) and conditions(a))), reverse=True)
+    print(f"    for comparison, the POPs' own trades as it does now (the waiting buy +{args.off:g}%, the conditions, the exit as set): {len(own)} trades, "
+          f"{100 * sum(x > 0 for x in own) / max(1, len(own)):.0f}% in profit, sum {sum(4 * x for x in own):+.0f}$, without the two best {sum(4 * x for x in own[2:]):+.0f}$")
+print(f"\n  The real POPs' pullbacks bought at the line, as asked, one by one; times in {args.tz}")
+print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'band':>6} | {'touch':>6} {'bought':>8} {'stop':>8} | {'quarter':>7} | {'out':>6} {'at':>8} {'how':<27} {'result':>7}")
+for t in sorted(touched('', [a for a in POOL if a['day'] in REAL_DAYS], narrow_a)[2], key=lambda t: t['a']['rows'][t['k']][0]):
+    a = t['a']
+    day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+    print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {a['bw']:>5.1f}% | {clock(a, t['k']):>6} {t['E']:>8.4g} {t['E'] * 0.95:>8.4g} | "
+          f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>7} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+6.1f}%")
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
