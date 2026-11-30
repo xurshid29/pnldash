@@ -36,8 +36,13 @@ on the paper account through the TWS bridge. What matters now, newest first:
     is already in every alert and decision: the script's RVol 1m (`rvol1`): MNDR 3,674%, LAES
     3,121%, against SIDU 332%, OMH 99%, XHLD 51%. Proposed: a bridge condition on it for every
     stock, on the list or off (a new `auto` setting beside `minRvol1`, which reads the list's
-    figure for list stocks only), starting at 1,000% and set properly from a week of logged
-    decisions. Not built.
+    figure for list stocks only). Asked "will 1,000% improve our POP selection?": the day's
+    first 12 alerts line up by it (2,500%+ went up 5–40%, under 350% went nowhere), but the +7%
+    waiting buy already kept out every weak one, so the rule's gain is free waiting places
+    (three weak POPs held places when MNDR popped), and the cut is a guess. **Their answer: "ok,
+    let's collect the data first". Not built. Owed after about a week of Watch-only alerts:
+    split the logged decisions by `rvol1` (and by `bb_w`) against what the candles did, and
+    propose the cut then.**
   - Two slips of mine on the server that morning, both cleaned up: a `tail` of nginx's access
     log (a link to stdout, so it never ends) left two processes in the container, and a
     per-ticker query on `screener_results` ran over 60 s in market hours and was cancelled
