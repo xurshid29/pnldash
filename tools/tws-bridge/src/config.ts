@@ -175,6 +175,12 @@ export interface AutoConfig {
    * spread. A read: nothing waits for it, nothing is decided by it, no order follows from it.
    */
   logQuotes: boolean;
+  /**
+   * For the data alone (src/candles.ts): the day's one-minute candles of every stock that had a
+   * yellow POP are read from TWS three hours after its last POP and kept under `logs/candles/`.
+   * A read and a file: no order, no market-data line, nothing waits for it.
+   */
+  saveCandles: boolean;
   /** The automation's own lock: it places nothing on an account that is not a paper one. By hand only. */
   paperOnly: boolean;
   /** The take-profit's price has traded and the take-profit has not filled this long after: sell at the bid. */
@@ -205,6 +211,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   maxBandWidthPct: 0,
   needCloseOverBand: false,
   logQuotes: false,
+  saveCandles: false,
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -584,6 +591,7 @@ export function validateConfig(raw: unknown): Config {
   const autoMaxBandWidthPct = c.number(auto, "auto", "maxBandWidthPct", { min: 0, max: 1000 }, D.maxBandWidthPct);
   const autoNeedCloseOverBand = "needCloseOverBand" in auto ? c.boolean(auto, "auto", "needCloseOverBand") : D.needCloseOverBand;
   const autoLogQuotes = "logQuotes" in auto ? c.boolean(auto, "auto", "logQuotes") : D.logQuotes;
+  const autoSaveCandles = "saveCandles" in auto ? c.boolean(auto, "auto", "saveCandles") : D.saveCandles;
   const autoPaperOnly = "paperOnly" in auto ? c.boolean(auto, "auto", "paperOnly") : D.paperOnly;
   const tpGraceMs = c.number(auto, "auto", "tpGraceMs", { integer: true, min: 0, max: 60000 }, D.tpGraceMs);
   const stopGraceMs = c.number(auto, "auto", "stopGraceMs", { integer: true, min: 0, max: 60000 }, D.stopGraceMs);
@@ -616,6 +624,7 @@ export function validateConfig(raw: unknown): Config {
       maxBandWidthPct: autoMaxBandWidthPct,
       needCloseOverBand: autoNeedCloseOverBand,
       logQuotes: autoLogQuotes,
+      saveCandles: autoSaveCandles,
       paperOnly: autoPaperOnly,
       tpGraceMs,
       stopGraceMs,

@@ -1,4 +1,4 @@
-import { EventName, isNonFatalError } from "@stoqey/ib";
+import { BarSizeSetting, EventName, isNonFatalError, WhatToShow } from "@stoqey/ib";
 import type { Contract, ContractDetails, Execution, Order } from "@stoqey/ib";
 import type { IbApi, IbApiFactory } from "./ib.js";
 
@@ -168,6 +168,17 @@ export interface QuoteListener {
   onError?(code: number, message: string): void;
 }
 
+/** One one-minute candle of trades as TWS has it: its start (epoch seconds), prices, shares and number of trades. */
+export interface Candle {
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+  n: number;
+}
+
 /** One quote stream: who hears it, and the connection it was asked for on. */
 interface QuoteStream {
   listener: QuoteListener;
@@ -179,6 +190,13 @@ type Pending =
       kind: "contract";
       items: ContractDetails[];
       resolve: (items: ContractDetails[]) => void;
+      reject: (err: Error) => void;
+      timer: NodeJS.Timeout;
+    }
+  | {
+      kind: "candles";
+      items: Candle[];
+      resolve: (items: Candle[]) => void;
       reject: (err: Error) => void;
       timer: NodeJS.Timeout;
     }
@@ -416,6 +434,33 @@ export class TwsLink {
     return this.quoteSnapshot(contract, timeoutMs, TICK_BID);
   }
 
+  /**
+   * The one-minute candles of trades for the `seconds` up to `endMs`, every session (pre-market and
+   * after hours too), oldest first. A read of TWS's price history: no market-data line is held and
+   * nothing is charged. Rejects on a TWS error (no data, pacing, no permission) or after `timeoutMs`.
+   */
+  candles(contract: Contract, endMs: number, seconds: number, timeoutMs: number): Promise<Candle[]> {
+    const api = this.requireApi();
+    const reqId = this.takeRequestId();
+    // "yyyymmdd-hh:mm:ss" is read by TWS as UTC: no time zone of the login to guess at.
+    const end = new Date(endMs).toISOString().slice(0, 19).replaceAll("-", "").replace("T", "-");
+    return new Promise<Candle[]>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        if (this.api === api) {
+          try {
+            api.cancelHistoricalData(reqId);
+          } catch (err) {
+            this.reportFailure("the cancel of a candle request", err);
+          }
+        }
+        reject(new TwsTimeoutError(`TWS did not answer the candle request within ${timeoutMs} ms`));
+      }, timeoutMs);
+      this.pending.set(reqId, { kind: "candles", items: [], resolve, reject, timer });
+      api.reqHistoricalData(reqId, contract, end, `${Math.max(60, Math.ceil(seconds))} S`, BarSizeSetting.MINUTES_ONE, WhatToShow.TRADES, 0, 2, false);
+    });
+  }
+
   private quoteSnapshot(contract: Contract, timeoutMs: number, field: number): Promise<number | null> {
     const api = this.requireApi();
     const reqId = this.takeRequestId();
@@ -639,6 +684,23 @@ export class TwsLink {
       this.settle(reqId);
       pending.resolve(value);
     });
+
+    on(
+      EventName.historicalData,
+      (reqId: number, time: string, open: number, high: number, low: number, close: number, volume: number, count: number) => {
+        const pending = this.pending.get(reqId);
+        if (pending?.kind !== "candles") return;
+        // The last event of an answer carries no bar: its time reads "finished-<from>-<to>".
+        if (String(time).startsWith("finished")) {
+          this.settle(reqId);
+          pending.resolve(pending.items);
+          return;
+        }
+        const t = Number(time);
+        if (![t, open, high, low, close].every((x) => Number.isFinite(x)) || t <= 0 || close <= 0) return;
+        pending.items.push({ t, o: open, h: high, l: low, c: close, v: Number.isFinite(volume) && volume > 0 ? volume : 0, n: Number.isFinite(count) && count > 0 ? count : 0 });
+      },
+    );
 
     on(EventName.tickSnapshotEnd, (reqId: number) => {
       const pending = this.pending.get(reqId);

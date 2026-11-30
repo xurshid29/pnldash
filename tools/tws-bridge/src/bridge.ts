@@ -9,6 +9,7 @@ import type { GroupContent, GroupReading } from "./groups.js";
 import type { Journal } from "./journal.js";
 import { NotConnectedError, TwsRequestError, TwsTimeoutError } from "./link.js";
 import type {
+  Candle,
   DisplayGroupEvent,
   ExecutionEvent,
   FocusSent,
@@ -309,6 +310,9 @@ export interface StopMove {
 }
 
 /** Why the automation can place nothing right now: a switch, the connection or the account. */
+/** A day of one-minute candles is a few hundred rows: TWS answers in a second or two, more when it is busy. */
+const CANDLES_TIMEOUT_MS = 30_000;
+
 export interface AutoBlocker {
   code: "disabled" | "halted" | "tws_down" | "tws_offline" | "not_paper";
   text: string;
@@ -870,6 +874,25 @@ export class Bridge {
         finish(errorMessage(err));
       }
     });
+  }
+
+  /**
+   * A stock's one-minute candles (trades, every session) from `startMs` up to `endMs`, oldest
+   * first, for the candle saver (`auto.saveCandles`). A read of TWS's price history: no order,
+   * no market-data line. Rejects when TWS is not connected, does not know the stock, has no
+   * such data or does not answer in time.
+   */
+  async autoCandles(ticker: string, startMs: number, endMs: number): Promise<Candle[]> {
+    if (!this.link.isReady()) throw new BridgeError(503, "tws_down", `TWS is not connected: no candles for ${ticker}`);
+    const symbol = ticker.toUpperCase();
+    const contract = this.ibContract(await this.resolveContract(symbol));
+    try {
+      const bars = await this.link.candles(contract, endMs, (endMs - startMs) / 1000, CANDLES_TIMEOUT_MS);
+      return bars.filter((bar) => bar.t * 1000 >= startMs && bar.t * 1000 < endMs);
+    } catch (err) {
+      if (err instanceof TwsRequestError) throw new BridgeError(502, "tws_error", `TWS gave no candles for ${symbol}: ${err.message} (code ${err.code})`);
+      throw this.linkError(err, symbol);
+    }
   }
 
   /** Why the automation could place nothing right now, or null: the switches, the connection, the account. */

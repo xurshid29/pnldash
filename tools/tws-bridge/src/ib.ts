@@ -1,5 +1,5 @@
 import { IBApi } from "@stoqey/ib";
-import type { Contract, ExecutionFilter, Order } from "@stoqey/ib";
+import type { BarSizeSetting, Contract, ExecutionFilter, Order, WhatToShow } from "@stoqey/ib";
 
 export interface IbApiOptions {
   host: string;
@@ -28,6 +28,19 @@ export interface IbApi {
     regulatorySnapshot: boolean,
   ): unknown;
   cancelMktData(reqId: number): unknown;
+  /** Past price bars, as `historicalData` events that end with one whose time starts with "finished". A read. */
+  reqHistoricalData(
+    reqId: number,
+    contract: Contract,
+    endDateTime: string | undefined,
+    durationStr: string,
+    barSizeSetting: BarSizeSetting,
+    whatToShow: WhatToShow,
+    useRTH: number,
+    formatDate: number,
+    keepUpToDate: boolean,
+  ): unknown;
+  cancelHistoricalData(reqId: number): unknown;
   /** Places an order; with the id of an order TWS already has, changes that order. */
   placeOrder(id: number, contract: Contract, order: Order): unknown;
   cancelOrder(orderId: number): unknown;

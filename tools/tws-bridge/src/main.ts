@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AutoTrader } from "./auto.js";
+import { CandleSaver } from "./candles.js";
 import { Bridge } from "./bridge.js";
 import { ConfigError, loadOrCreateConfig, minutesOfDay, persistHalted, windowTrades } from "./config.js";
 import type { Config } from "./config.js";
@@ -85,6 +86,8 @@ async function main(): Promise<void> {
   });
   // The automation's two halves: the watch sells what it bought, the trader decides what it buys.
   const watch = new ExitWatch({ auto: config.auto, bridge, link, journal, say });
+  // For the data alone: TWS's own candles of every stock that had a yellow POP (auto.saveCandles).
+  const candles = config.auto.saveCandles ? new CandleSaver({ bridge, journal, dir: path.join(logsDir, "candles") }) : null;
   const auto = new AutoTrader({
     config,
     bridge,
@@ -93,6 +96,7 @@ async function main(): Promise<void> {
     saveState: (next) => saveState(stateFile, next),
     feed: (onSetup) => new AlertFeed({ onSetup }),
     say,
+    onDecided: (decision) => candles?.note(decision.ticker, decision.alert_at),
   });
   const server = createBridgeServer({
     bridge,
@@ -150,6 +154,7 @@ async function main(): Promise<void> {
       `${a.maxBandWidthPct > 0 ? `, the band no wider than ${a.maxBandWidthPct}% before the pop` : ""}` +
       `${a.needCloseOverBand ? ", the POP candle closed over the band" : ""}` +
       `${a.paperOnly ? ", paper accounts only" : ", LIVE ACCOUNTS ALLOWED (auto.paperOnly is off)"}` +
+      `${a.logQuotes || a.saveCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock" : ""].filter(Boolean).join(", ")}` : ""}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );
   journal.write("start", {
@@ -167,6 +172,7 @@ async function main(): Promise<void> {
   });
 
   link.start();
+  candles?.start();
 
   let stopping = false;
   const shutdown = (signal: string): void => {
@@ -175,6 +181,7 @@ async function main(): Promise<void> {
     say(`${signal}: stopping. Orders already in TWS stay in TWS.`);
     journal.write("stop", { signal });
     auto.close();
+    candles?.stop();
     watch.close();
     bridge.close();
     link.stop();

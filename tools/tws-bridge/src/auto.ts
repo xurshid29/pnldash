@@ -222,6 +222,8 @@ export interface AutoOptions {
   say?: (message: string) => void;
   /** How long a quote for the log is waited for (tests shorten it). */
   quoteWaitMs?: number;
+  /** Told of every yellow POP once it is decided and written down (the candle saver listens). What it throws is dropped. */
+  onDecided?: (decision: AutoDecision) => void;
 }
 
 /** One range of the day as instants, with today's count of the automation's buys placed in it. */
@@ -350,6 +352,7 @@ export class AutoTrader {
   /** The quotes being read for the log: outside the queue, so no decision waits for one. */
   private readonly quotes = new Set<Promise<void>>();
   private readonly quoteWaitMs: number;
+  private readonly onDecided: (decision: AutoDecision) => void;
   private closed = false;
 
   constructor(options: AutoOptions) {
@@ -362,6 +365,7 @@ export class AutoTrader {
     this.clock = options.clock ?? systemClock;
     this.say = options.say ?? (() => undefined);
     this.quoteWaitMs = options.quoteWaitMs ?? QUOTE_WAIT_MS;
+    this.onDecided = options.onDecided ?? (() => undefined);
     this.day = nyDate(this.clock());
     this.restore();
     this.unlisten = this.bridge.addOrderListener((record) => this.onOrderChanged(record));
@@ -615,6 +619,11 @@ export class AutoTrader {
     if (this.decisions.length > MAX_DECISIONS) this.decisions.length = MAX_DECISIONS;
     this.journal.write("auto_decision", { ...decision });
     if (this.auto.logQuotes) this.logQuote(decision);
+    try {
+      this.onDecided(decision);
+    } catch (err) {
+      console.error("tws-bridge: error in a listener of the automation's decisions:", err);
+    }
     // Outside its hours it says nothing on the console: that is most of the day.
     if (decision.reason !== "outside_hours") {
       const price = decision.price === null ? "" : ` ${formatPrice(decision.price)}`;

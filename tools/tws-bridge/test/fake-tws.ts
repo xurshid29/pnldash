@@ -184,6 +184,32 @@ export class FakeIb implements IbApi {
   }
 
   /**
+   * Price history: answered from `world.history` (by symbol) with one `historicalData` event per bar and the
+   * "finished" one, or with `world.historyError`; a symbol in neither is left without an answer (a slow TWS).
+   */
+  reqHistoricalData(reqId: number, contract: Contract, endDateTime: string | undefined, durationStr: string, ...rest: unknown[]): this {
+    this.calls.push({ name: "reqHistoricalData", args: [reqId, contract, endDateTime, durationStr, ...rest] });
+    const symbol = contract.symbol ?? "";
+    const refusal = this.world.historyError.get(symbol);
+    if (refusal !== undefined) {
+      queueMicrotask(() => this.emit("error", new Error(refusal.message), refusal.code, reqId));
+      return this;
+    }
+    const bars = this.world.history.get(symbol);
+    if (bars === undefined) return this;
+    queueMicrotask(() => {
+      for (const bar of bars) this.emit("historicalData", reqId, String(bar.t), bar.o, bar.h, bar.l, bar.c, bar.v, bar.n, bar.c, false);
+      this.emit("historicalData", reqId, "finished-0-0", -1, -1, -1, -1, -1, -1, -1, false);
+    });
+    return this;
+  }
+
+  cancelHistoricalData(reqId: number): this {
+    this.calls.push({ name: "cancelHistoricalData", args: [reqId] });
+    return this;
+  }
+
+  /**
    * A stream opens silent: a real TWS sends the current quote at once, here a test sends it with
    * {@link tick}. A contract in `world.refusedStreams` is answered with that error instead (a
    * warning code still opens the stream, as in TWS).
@@ -360,6 +386,10 @@ export class FakeTws {
   onCancel: ((ib: FakeIb, id: number) => void) | null = null;
   /** Called for a snapshot only: a quote stream's start is not "asking for a price" here. */
   onMktData: ((ib: FakeIb, reqId: number) => void) | null = null;
+  /** The price history TWS has, by symbol: what a candle request is answered with. */
+  history = new Map<string, Array<{ t: number; o: number; h: number; l: number; c: number; v: number; n: number }>>();
+  /** A symbol whose candle request TWS answers with this error. */
+  historyError = new Map<string, { code: number; message: string }>();
   /** Contract id → the error TWS answers a quote stream for it with (354 "not subscribed", say). */
   readonly refusedStreams = new Map<number, { code: number; message: string }>();
   /** The display groups TWS lists, most used first ("4|1|2|5"); null = it never answers the question. */
