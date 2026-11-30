@@ -95,6 +95,13 @@ export function SelectedStockPanel({ payload }: SelectedStockPanelProps) {
 
   // Pick the freshest source of metadata: live row first, then most recent history.
   const meta = liveRow ?? (history && history[0] ? (history[0] as unknown as EnrichedRow) : null);
+  // A stock that is not on the Momentum list now shows its last stored row, which can be days old
+  // (the operator, 2026-11-30, with XHLD: a POP off the list whose panel read 68M of volume and
+  // +49% from an earlier session while Finviz showed 5,947 shares). The panel says so, with the
+  // time of that row, and the header takes the current price and change from the quotes the
+  // poller keeps for today's 📐 setup tickers off the list (about a minute old) when it has them.
+  const staleAt = !liveRow && history && history[0] ? history[0].polled_at : null;
+  const quote = !liveRow && selected ? payload?.tv_quotes?.[selected] ?? null : null;
 
   const historyColumns: ColumnsType<HistoryRow> = useMemo(
     () => [
@@ -187,7 +194,7 @@ export function SelectedStockPanel({ payload }: SelectedStockPanelProps) {
           {
             key: 'details',
             label: 'Details',
-            children: <DetailsTab ticker={selected} meta={meta} news={news ?? []} />,
+            children: <DetailsTab ticker={selected} meta={meta} news={news ?? []} staleAt={staleAt} quote={quote} />,
           },
           {
             key: 'history',
@@ -238,11 +245,27 @@ interface DetailsTabProps {
   ticker: string;
   meta: EnrichedRow | null;
   news: NewsArticle[];
+  /** Set when the stock is not on the Momentum list now: when its figures were stored. */
+  staleAt?: string | null;
+  /** The stock's current price and change when it is off the list and the poller has a quote for it. */
+  quote?: { price: number | null; change_pct: number | null } | null;
 }
 
-function DetailsTab({ ticker, meta, news }: DetailsTabProps) {
-  const change = num(meta?.change_pct);
+// The operator's clock, as everywhere on the page.
+function fmtSeen(iso: string) {
+  return new Date(iso).toLocaleString('en-GB', {
+    timeZone: 'Asia/Tashkent', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+}
+
+function DetailsTab({ ticker, meta, news, staleAt = null, quote = null }: DetailsTabProps) {
+  const fresh = quote != null && quote.price != null;
+  const headPrice = fresh ? quote.price : meta?.price;
+  const headChange = fresh ? quote.change_pct : meta?.change_pct;
+  const change = num(headChange);
   const changeColor = (change ?? 0) >= 0 ? '#52c41a' : '#ff4d4f';
+  // old figures are dimmed; a current price in the header is not
+  const oldHead = staleAt != null && !fresh;
   const sub = [meta?.company, meta?.country, meta?.industry, meta?.sector].filter(Boolean).join('  ·  ');
 
   return (
@@ -256,9 +279,9 @@ function DetailsTab({ ticker, meta, news }: DetailsTabProps) {
           ticker={ticker}
           style={{ color: '#fff', fontSize: 22, fontWeight: 700, letterSpacing: 0.5 }}
         />
-        <Text style={{ color: '#e6e6e6', fontSize: 18 }}>{fmtPrice(meta?.price)}</Text>
-        <Text style={{ color: changeColor, fontSize: 14, fontWeight: 600 }}>
-          {change != null && change >= 0 ? '+' : ''}{fmtPct(meta?.change_pct)}
+        <Text style={{ color: '#e6e6e6', fontSize: 18, opacity: oldHead ? 0.5 : 1 }}>{fmtPrice(headPrice)}</Text>
+        <Text style={{ color: changeColor, fontSize: 14, fontWeight: 600, opacity: oldHead ? 0.5 : 1 }}>
+          {change != null && change >= 0 ? '+' : ''}{fmtPct(headChange)}
         </Text>
         <span style={{ alignSelf: 'center', fontSize: 16 }}>
           <WarningBadge ticker={ticker} size={16} />
@@ -285,7 +308,14 @@ function DetailsTab({ ticker, meta, news }: DetailsTabProps) {
       </div>
 
       {sub && (
-        <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 20 }}>{sub}</Text>
+        <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: staleAt ? 8 : 20 }}>{sub}</Text>
+      )}
+
+      {staleAt && (
+        <Text style={{ fontSize: 12, display: 'block', marginBottom: 14, color: '#d89614' }}>
+          Not on the Momentum list now. The figures below are from its last time there, {fmtSeen(staleAt)}
+          {fresh ? '; the price and change above are current.' : ', and so are the price and change above.'}
+        </Text>
       )}
 
       {/* 2 rows, column-major: items fill top-to-bottom within each column,
@@ -293,6 +323,7 @@ function DetailsTab({ ticker, meta, news }: DetailsTabProps) {
           count. A null pads a half-empty column so related pairs stay
           together. Shs Out intentionally omitted — Float carries the same
           trading signal. */}
+      <div style={{ opacity: staleAt ? 0.55 : 1 }}>
       <StatsGrid
         items={[
           { label: 'Market Cap',    value: fmtMcap(meta?.mcap_m) },
@@ -319,6 +350,7 @@ function DetailsTab({ ticker, meta, news }: DetailsTabProps) {
           { label: 'RVol 1m',       value: fmtBigPct(meta?.rel_vol_1min) },
         ]}
       />
+      </div>
 
       {/* Recent news headlines (multi-day) — placed below stats so the
           price/structural numbers are immediately visible without scrolling. */}
