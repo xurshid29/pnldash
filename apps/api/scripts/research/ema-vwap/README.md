@@ -1350,6 +1350,41 @@ the steadier and poorer exit once more (tables 18–19 said it of length 20), an
 taking to more data: the 56 days before need the rows exported again (they were lost with the scratchpad), and from
 11-30 the helper keeps TWS's candles for every POP.
 
+**The exits put together** (`pop_live_study.py` section 4e, `--show N` lists a rule's trades; the operator, 11-30,
+with PARA's chart, the band's upper line in red and the POP's basis in orange: "my preferred exits would be - both
+open and close under red line or close under orange line, or our current exit rule. I'd like to combine all of
+them and construct the best exit rule and measure with it"). One engine (`play_mix`) with the pieces: the stops as
+set (−10%, to the entry at +10%, the 20% trail), the quarter at +10%, the band's signal (BB 30: a candle that opens
+and closes under the upper line; it sells all or half), the basis's signal (a close under the SMA of 15 closes: it
+sells all). Sixteen rules on the same buys: the 19 replica days less 11-27, the real alerts of 11-27 and of 11-30
+(`all.csv` from `watch_alerts.py`'s two files and the 11-27 export; `--fit 3.5`). Dollars on $400 a trade before
+commission, with the conditions (17 trades) / every yellow alert inside the ranges (44), and the same without the
+two best trades:
+
+| the rule | sum | without the two best |
+|---|---|---|
+| 1 as set: a quarter at +10%, stop to the entry, trail 20% | +$1,352 / +$1,552 | +$395 / +$418 |
+| 2 the band alone | +$639 / +$369 | +$170 / −$160 |
+| 3 the basis alone (out at a close under it), stop −10% | +$1,279 / +$707 | +$116 / −$456 |
+| 4 the basis with the stop to the entry | +$1,358 / +$995 | +$194 / −$168 |
+| 5 the band or the basis, whichever is first | +$639 / +$335 | +$170 / −$194 |
+| 7 the band sells half, the basis the rest, stop to the entry | +$1,000 / +$727 | +$247 / −$26 |
+| 9 a quarter, stop to the entry, the rest at the basis or the trail | +$1,223 / +$1,055 | +$342 / +$174 |
+| 11 the band sells half, the rest trails 20%, stop to the entry | +$1,143 / +$1,193 | +$347 / +$397 |
+| 12 the basis or the trail, stop to the entry, no take-profit | +$1,474 / +$1,228 | +$325 / +$79 |
+| 14 as set with the stop moved to 3% under the entry | +$1,319 / +$1,457 | +$362 / +$324 |
+| 16 as set with no move to the entry | +$1,257 / +$1,293 | +$300 / +$160 |
+
+Nothing made of these pieces beats the exit as set: it is first or second on every column, and the one rule ahead
+of it on one column (12, on the 17) is far behind on the 44. What each signal does: the basis rides the long straight
+run best (PARA +225% against +169%; MNDR 11-30 +14% against +1.8%) and is shaken out of the runner that dips under
+it early (OMH −0.1% against +115%, SMX +4.5% / +24%), and alone it ends three trades in four at a loss, because a
+close under the basis after a buy 7% above the POP has usually given the gain back; the band sells the straight run
+near its top and the runner at its first pause. The move of the stop to the entry, which cost MNDR, pays for itself:
+with 3% or 5% of room, or without it, the sum is lower. Two trades (PARA, OMH) are over half of every sum and 44
+trades cannot rank rules this close, so this says "not beaten", not "best": the 56 days before and the helper's TWS
+candles are the next reading.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
