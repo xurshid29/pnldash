@@ -61,6 +61,7 @@ os.makedirs(args.candles, exist_ok=True)
 
 
 TWS_FILES = {}
+TWS_VOL = {}        # (ticker, epoch) -> the candle's volume, from the helper's TWS files (Yahoo's pre-market has none)
 
 
 def tws_candles(tk):
@@ -73,6 +74,7 @@ def tws_candles(tk):
                 continue                                        # a file of the first build (from 04:00 of its day only) is left out
             for c in d['candles']:
                 rows[int(c[0])] = [int(c[0]), c[1], c[2], c[3], c[4]]
+                TWS_VOL[(tk, int(c[0]))] = c[5]
             to = datetime.datetime.fromisoformat(d['to'].replace('Z', '+00:00')).timestamp()
             spans.append((min(int(c[0]) for c in d['candles']), int(to)))
         TWS_FILES[tk] = (rows, spans)
@@ -1333,6 +1335,132 @@ for t in sorted(bk_rule(POOL)[1], key=lambda t: t['a']['rows'][t['k']][0]):
     day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
     print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {bk_band(a):>5.1f}% {body:>+5.1f}% | {clock(a, t['k']):>6} {t['k'] - a['i']:>4}c {t['level']:>8.4g} | "
           f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>7} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+6.1f}%")
+
+# ---- 4n: what sorts the BK's losers. The operator, 2026-12-01, after 4m: "what indicator or filter should we apply to
+# reduce those losses? What can you suggest?" Five of 4m's six losers are the full −10% stop. Two kinds of answer, both
+# shown on 4m's trades (the helper's rule, bought at the line), described rather than fitted (16 trades on 3 days):
+#   the exit   the BK's own idea is that the basis holds: sell at a 1m close under it (or 2% under it), the POP's exit
+#              otherwise; or the POP's exit with the stop at −5%
+#   the touch  readings known at the touch: candles since the POP; how far the line is under the POP's price; whether
+#              the basis was still rising; the pullback's volume (the candles between the POP candle and the touch,
+#              their average against the POP candle's; TWS candles only); the line against the session VWAP (TWS
+#              candles from 04:00, hlc3); the touch candle's open against the line; the hour
+def play_bk(a, k, E, sl=10.0, cut=None):
+    """4m's buy at the line in candle k, the POP's exit; with `cut` (a %) also sold at the first 1m close under the
+    basis less `cut` %, the touch candle's own close included."""
+    rows, L = a['rows'], lines(a['ticker'], a['day'])
+    stop = E * (1 - sl / 100)
+    if rows[k][3] <= stop:
+        return dict(pct=(stop * (1 - args.slip / 100) / E - 1) * 100, how='stop', exit_k=k)
+    hi, size, banked = E, 1.0, 0.0
+
+    def moved(h):
+        nonlocal hi, size, banked, stop
+        if size == 1.0 and h >= E * (1 + args.half / 100):
+            banked, size = args.portion * args.half, 1.0 - args.portion
+        hi = max(hi, h)
+        g = (hi / E - 1) * 100
+        if g >= args.lock:
+            stop = max(stop, E)
+        if g >= args.half:
+            stop = max(stop, hi * (1 - 20 / 100))
+
+    def under(m):
+        b = L[rows[m][0]][0]
+        return cut is not None and b is not None and rows[m][4] < b * (1 - cut / 100)
+
+    moved(rows[k][4])
+    if under(k):
+        return dict(pct=banked + size * (rows[k][4] * (1 - args.slip / 100) / E - 1) * 100, how='close under the basis', exit_k=k)
+    for m in range(k + 1, len(rows)):
+        o, h, l, c = rows[m][1:5]
+        if l <= stop:
+            px = min(stop, o)
+            return dict(pct=banked + size * (px * (1 - args.slip / 100) / E - 1) * 100, how='stop', exit_k=m)
+        moved(h)
+        if under(m):
+            return dict(pct=banked + size * (c * (1 - args.slip / 100) / E - 1) * 100, how='close under the basis', exit_k=m)
+    return dict(pct=banked + size * (rows[-1][4] / E - 1) * 100, how='held', exit_k=len(rows) - 1)
+
+
+def bk_reads(a, k, level):
+    rows, i, L = a['rows'], a['i'], lines(a['ticker'], a['day'])
+    b1, b2 = L[rows[k - 1][0]][:2]
+    vol = lambda m: TWS_VOL.get((a['ticker'], rows[m][0]))
+    pv, between = vol(i), [vol(m) for m in range(i + 1, k)]
+    pull_vol = (statistics.fmean(between) / pv) if pv and between and None not in between else None
+    day0 = datetime.datetime.combine(a['day'], datetime.time(4), ET).timestamp()
+    num_, den_ = 0.0, 0.0
+    for m in range(0, k):
+        if rows[m][0] >= day0 and vol(m) is not None:
+            num_ += (rows[m][2] + rows[m][3] + rows[m][4]) / 3 * vol(m)
+            den_ += vol(m)
+    vwap = num_ / den_ if den_ > 0 and all(vol(m) is not None for m in range(max(0, k - 5), k)) else None
+    return dict(since=k - i, depth=(level / a['price'] - 1) * 100, basis_up=(b1 is not None and b2 is not None and b1 > b2),
+                pull_vol=pull_vol, vs_vwap=((level / vwap - 1) * 100 if vwap else None), open_vs=(rows[k][1] / level - 1) * 100,
+                rth=minute_of(rows[k][0]) >= 570)
+
+
+print(f"\n4n) What sorts the BK's losers: 4m's trades (the helper's rule, bought at the line) under other exits, and by what was known at the touch; before commission")
+trs = sorted(bk_rule(POOL)[1], key=lambda t: t['a']['rows'][t['k']][0])
+exits = (("the POP's exit, stop −10% (as set)", dict()), ("…stop −5%", dict(sl=5.0)), ("…and sold at a close under the basis", dict(cut=0.0)),
+         ("…and sold at a close 2% under the basis", dict(cut=2.0)), ("…stop −5% and a close 2% under the basis", dict(sl=5.0, cut=2.0)))
+res = {label: [play_bk(t['a'], t['k'], t['level'], **kw) for t in trs] for label, kw in exits}
+print(f"  {'exit':<52}{'trades':>7} {'in profit':>9} {'stopped':>8} {'avg':>8} {'worst':>7} {'sum on $400':>12} {'no best 2':>10}")
+for label, _ in exits:
+    pct = sorted((r['pct'] for r in res[label]), reverse=True)
+    if not pct:
+        continue
+    print(f"  {label:<52}{len(pct):>7} {100 * sum(x > 0 for x in pct) / len(pct):>8.0f}% {sum(r['how'] == 'stop' for r in res[label]):>8} "
+          f"{statistics.fmean(pct):>+7.2f}% {pct[-1]:>+6.1f}% {sum(4 * x for x in pct):>+11.0f}$ {sum(4 * x for x in pct[2:]):>+9.0f}$")
+print(f"\n  One by one, times in {args.tz}: what was known at the touch, and the result under three exits")
+print(f"  {'date':<11}{'ticker':<7}{'touch':>6} {'since':>5} {'depth':>6} {'basis':>6} {'pullvol':>8} {'vsVWAP':>7} {'open':>6} {'hour':>5} | "
+      f"{'as set':>7} {'close<b':>8} {'-5%,2%':>7}")
+reads = []
+for n, t in enumerate(trs):
+    a = t['a']
+    r = bk_reads(a, t['k'], t['level'])
+    reads.append(r)
+    day = datetime.datetime.fromtimestamp(a['rows'][t['k']][0], TZ)
+    f = lambda x, fmt: (fmt.format(x) if x is not None else '—')
+    print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, t['k']):>6} {r['since']:>4}c {r['depth']:>+5.1f}% {('up' if r['basis_up'] else 'down'):>6} "
+          f"{f(r['pull_vol'], '{:>7.2f}x'):>8} {f(r['vs_vwap'], '{:>+6.1f}%'):>7} {r['open_vs']:>+5.1f}% {('RTH' if r['rth'] else 'pre'):>5} | "
+          f"{res[exits[0][0]][n]['pct']:>+6.1f}% {res[exits[2][0]][n]['pct']:>+7.1f}% {res[exits[4][0]][n]['pct']:>+6.1f}%")
+print(f"\n  Each reading split in two, the exit as set (trades, in profit, sum on $400)")
+def split(label, test):
+    for name, side in (("yes", True), ("no", False)):
+        sel = [res[exits[0][0]][n]['pct'] for n, r in enumerate(reads) if test(r) is side]
+        if sel:
+            print(f"    {label + ': ' + name:<58}{len(sel):>4} {100 * sum(x > 0 for x in sel) / len(sel):>5.0f}% {sum(4 * x for x in sel):>+7.0f}$")
+split("the basis still rising at the touch", lambda r: r['basis_up'])
+split("the touch within 2 candles of the POP", lambda r: r['since'] <= 2)
+split("the line within 7% of the POP's price", lambda r: r['depth'] > -7)
+split("the pullback's volume under half the POP candle's (TWS)", lambda r: None if r['pull_vol'] is None else r['pull_vol'] < 0.5)
+split("the line over the session VWAP (TWS)", lambda r: None if r['vs_vwap'] is None else r['vs_vwap'] > 0)
+split("the touch candle opened within 2% of the line", lambda r: r['open_vs'] <= 2)
+split("in regular hours (09:30 New York on)", lambda r: r['rth'])
+# The operator, while 4n ran: "we need to improve winrate and avarage profit". The stop at −5% and nearer take-profits
+# (all the shares at once, a plain bracket from the line), all the trades and by the hour.
+print(f"\n  The win rate and the average: the stop at −5%, plain brackets from the line, by the hour (trades, in profit, avg, sum on $400, without the best 2)")
+variants = [("the POP's exit, stop −10% (as set)", lambda t: play_bk(t['a'], t['k'], t['level'])),
+            ("the POP's exit, stop −5%", lambda t: play_bk(t['a'], t['k'], t['level'], sl=5.0))]
+for tp in (3, 5, 7, 10, 15):
+    variants.append((f"all at +{tp}% / −5%", lambda t, tp=tp: touch_plain(t['a'], t['k'], t['level'], tp, 5)))
+variants.append(("all at +5% / −3%", lambda t: touch_plain(t['a'], t['k'], t['level'], 5, 3)))
+variants.append(("all at +10% / −10%", lambda t: touch_plain(t['a'], t['k'], t['level'], 10, 10)))
+# the helper buys at the ask a few seconds after the touch, not at the line: the same exits from a buy 1% and 2% higher
+for up in (1, 2):
+    variants.append((f"bought {up}% over the line: the POP's exit, stop −5%", lambda t, up=up: play_bk(t['a'], t['k'], t['level'] * (1 + up / 100), sl=5.0)))
+    variants.append((f"bought {up}% over the line: all at +7% / −5%", lambda t, up=up: touch_plain(t['a'], t['k'], t['level'] * (1 + up / 100), 7, 5)))
+    variants.append((f"bought {up}% over the line: all at +5% / −5%", lambda t, up=up: touch_plain(t['a'], t['k'], t['level'] * (1 + up / 100), 5, 5)))
+for where, keep in (("every hour", lambda t: True), ("pre-market (before 09:30)", lambda t: minute_of(t['a']['rows'][t['k']][0]) < 570),
+                    ("regular hours", lambda t: minute_of(t['a']['rows'][t['k']][0]) >= 570)):
+    sel = [t for t in trs if keep(t)]
+    print(f"   {where}: {len(sel)} trades")
+    for label, fn in variants:
+        pct = sorted((fn(t)['pct'] for t in sel), reverse=True)
+        if pct:
+            print(f"    {label:<40}{len(pct):>4} {100 * sum(x > 0 for x in pct) / len(pct):>5.0f}% {statistics.fmean(pct):>+7.2f}% {sum(4 * x for x in pct):>+7.0f}$ {sum(4 * x for x in pct[2:]):>+7.0f}$")
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run

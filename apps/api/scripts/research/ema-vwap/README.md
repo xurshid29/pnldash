@@ -1618,6 +1618,30 @@ differ between the two sources, and both samples are tiny). "Under the POP's pri
 The entry's price matters as much as the rule: the helper's real fills (the ask + 3% a few seconds after the touch) are
 what to grade next.
 
+**What would cut the BK's losses** (section 4n; 12-01: "what indicator or filter should we apply to reduce those
+losses?", then "we need to improve winrate and avarage profit"). 4m's trades (the helper's rule, bought at the line)
+under other exits and other buy prices, and split by what was known at the touch. The three real days (16 trades, TWS
+candles where saved) / `all.csv` (20 trades, Yahoo; it shares 11-27 and 11-30 with the first set), dollars on $400 a
+trade before commission:
+
+| | in profit | avg | sum | without the two best |
+|---|---|---|---|---|
+| the POP's exit, stop −10% (as set) | 62% / 55% | +2.4% / +0.4% | +$155 / +$31 | −$51 / −$175 |
+| the POP's exit, stop −5% | 62% / 55% | +3.8% / +2.3% | +$246 / +$183 | +$40 / −$23 |
+| all the shares at +7%, stop −5% | 75% / 65% | +4.5% / +3.1% | +$286 / +$244 | +$183 / +$141 |
+| all the shares at +5%, stop −5% | 81% / 65% | +3.4% / +1.4% | +$214 / +$113 | +$152 / +$53 |
+| sold at a 1m close under the basis (and the POP's exit) | 25% / 15% | −1.1% / −2.2% | −$67 / −$179 | |
+| +7% / −5%, bought 1% over the line | 62% / 55% | +2.8% / +1.7% | +$180 / +$136 | +$84 / +$40 |
+| +7% / −5%, bought 2% over the line | 56% / 45% | +1.8% / +0.3% | +$116 / +$21 | +$26 / −$69 |
+
+Five of the six losers were the full −10% stop: a nearer stop and a nearer take-profit for all the shares raise both
+the win rate and the average on both sets, and the sum no longer stands on the two best. A close under the basis is
+no exit for a buy at the basis (it sells most winners). The price of the buy counts as much as the exit: every 1% over
+the line costs about a third of the sum. Nothing read at the touch sorted the trades on both sets: the basis was
+rising at every touch; the hour split the other way on each set; the pullback's volume and the session VWAP need TWS
+candles and had 6 and 8 trades. So the suggestion is no filter yet: the buy at (or very near) the line and the
+bracket +7% / −5%, then the logged BKs to judge both.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
