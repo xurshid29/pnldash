@@ -1587,6 +1587,24 @@ for label, kw in variants_q:
     if pct:
         print(f"4q,{label},{len(pct)},{100 * sum(x > 0 for x in pct) / len(pct):.0f},{statistics.fmean(pct):.2f},{sum(4 * x for x in pct):.0f},{sum(4 * x for x in pct[2:]):.0f}")
 
+# ---- 4r: the MACD on the BK at the touch. The operator, 2026-12-01: "can we measure using 'The touch of the basis' and
+# applying MACD filter with default 12/26/9?" (their 3/12/5 is red at every touch, 4j; their recreated alert runs 12 26 9,
+# and every BACK's message carries the MACD as it stood at the touch, `green 0/1`). 4m's trades under the helper's exit
+# now (all at +7%, stop −5%), split by the MACD (`--macd`, default 12,26,9): at the touch itself (the line's price as the
+# forming candle's close: what the script reads then and sends), and as the candle before the touch closed.
+print(f"\n4r) The MACD ({MACD_FAST} {MACD_SLOW} {MACD_SIG}) on 4m's {len(bk_trs)} BK trades, all at +7%, stop −5%; before commission; "
+      f"`4r,` lines: rows, trades, in profit %, avg %, sum $, without the best 2 $")
+for label, keep in (("no MACD asked (the helper's now)", lambda bk: True),
+                    ("the MACD green at the touch itself (the message's `green 1`)", lambda bk: bk['line_green_live'] is True),
+                    ("…not green at the touch", lambda bk: bk['line_green_live'] is False),
+                    ("the MACD green as the candle before the touch closed", lambda bk: bk['line_green_prev'] is True),
+                    ("…not green then", lambda bk: bk['line_green_prev'] is False)):
+    pct = sorted((play_bk_x(t['a'], t['k'], t['level'], tp=7, portion=1.0) for t in bk_trs if keep(find_bk(t['a']))), reverse=True)
+    if pct:
+        print(f"4r,{label},{len(pct)},{100 * sum(x > 0 for x in pct) / len(pct):.0f},{statistics.fmean(pct):.2f},{sum(4 * x for x in pct):.0f},{sum(4 * x for x in pct[2:]):.0f}")
+    else:
+        print(f"4r,{label},0,0,0,0,0")
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the

@@ -1684,6 +1684,14 @@ win rate; a time stop cuts bounces that take their time. A pullback to the line 
 target suits it. What is left to improve is which BKs to take, and 16 trades cannot say that: the helper logs every
 reading for each BK (`auto_back`, the `auto_quote` spread, the TWS candles), to be graded on its paper fills.
 
+**The MACD 12 26 9 on the BK at the touch** (section 4r; 12-01: "can we measure using 'The touch of the basis' and
+applying MACD filter with default 12/26/9?"). 4m's trades under the helper's exit (all at +7%, stop −5%): the slow MACD
+is green at 14 of the 16 touches on the real days and 19 of 20 in `all.csv`, at the touch itself and as the candle
+before closed alike (the pop has lifted its line far over its signal, and a pullback of a few candles does not turn
+it). Asked as a filter it takes out 2 trades (one won, one lost; +$2 between them) / 1 (a winner): 79% / 63% in profit,
++$237 / +$169, against 75% / 65% and +$239 / +$197 without it. It sorts nothing; with 3 12 5 it is red at every
+touch (4j). No MACD rule for the BK at the touch.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
