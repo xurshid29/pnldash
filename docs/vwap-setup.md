@@ -3768,3 +3768,42 @@ of POPs, a bounce's close 30–40%), each a few candles earlier and nearer the l
 them: the automation takes POPs only. To grade: the stored BACKs after yellow POPs with `since_n`
 of 10 or less and their POP's `bb_w` of 9.6 or less, bought at `touched`, on the helper's TWS
 candles, under +10% / −10% and under the stops as set.
+
+### 22.14 The POP candle's body, and the BK the helper buys (script v54 and the bridge, 2026-12-01)
+
+The same evening as v53, the operator asked for the BKs in the automation ("it must be within 10
+candles only after the yellow POPs; it must be below its POP alert; exit rule can be the same as
+POP"), as a channel beside the POPs ("BK should not replace POPs, it should work in parallel, as a
+second profit channel"), first to watch and then, at "lets build it then", to buy, with one more
+rule for the BKs alone: "POP should be green candle only".
+
+**The script (v54)** puts the POP candle's body in the POP's and the BACK's message, after `bbo`:
+its close against its open, in %, two decimals, signed (a BACK carries its POP's):
+
+    POP MNDR 0.84 | sVWAP 0.62 (+35.5%) | sma 15 0.59 (+42.4%) | ran 43.5% | vol 27.6x | rvol1 48210 | rvol5 11975 | bbw 5.2 | bbo 3.1 | body 8.97 | candle 1 | pop 1 | day high +44% | vwap 30s | tf 1
+
+The POP is sent at its candle's close, so the open and the close are final when it is kept
+(`ppPopBody := open > 0 ? (close / open - 1) * 100 : na`, beside the band's readings). A reading
+only: no input, no plot, no rule in the script, the POP's mark as it was; green is above 0 (a doji
+reads `0`, not green). No Reset settings (no input moved); the 1-minute alert is recreated to send
+it. **The server** reads it as `body_pct` (`parseTvMessage`, a JSON body's `body_pct` or `body`) and
+hands it to the POP's and the BACK's alert, row and feed copy through `popBandFields`.
+`pinesim.simulate_pop(body=True)` is the same reading (`selftest_pop_body`). The parser deployed
+before reads a v54 message all the same, without the piece.
+
+**The bridge's BK channel** (`tools/tws-bridge` README "The BK channel"): with `auto.backWatch` on,
+each BACK that is not a gray POP's is judged by the operator's rule (the POPs' hours and price
+floor; within `auto.backMaxCandles` 10 candles of a yellow POP the bridge heard; under that POP's
+price; its POP's band no wider than `auto.backMaxBandWidthPct` 9.6; with
+`auto.backNeedGreenPop`, the alert's `body` above 0), on counts of its own (one a ticker a day,
+the range's number of trades), and written down as `auto_back`. With `auto.backBuy` and the
+automation On it is bought at once: a limit at the live ask + `auto.backAskOffsetPct` (3), good for
+`auto.backValidSec` (60 s; IB cancels it then), never more than `auto.backMaxChasePct` (6) above
+the BACK's price, with the POP's take-profit and stop measured from the ask and the POP's exit
+watch. It never touches a POP's order, and the POPs' counts leave its orders out.
+
+**What was measured, and what was not:** the BK's rule as the operator gave it was measured on
+the two real days before (research/ema-vwap README, section 4k: 33 trades, two in three in
+profit, about +$236 on $400 a trade bought at the line, +$283 with the band's limit); bought 1%
+above the line it was far less (+$66), which is why the BACK's "% above the basis" wants to be 0.
+The green POP and the ask + 3% entry were not measured. The paper account is the measurement.

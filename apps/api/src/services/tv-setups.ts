@@ -280,6 +280,10 @@ export interface TvSetupSignal {
   // `stop`. Null = v48's BACK, sent at the bounce candle's close. (Not `touch`: that is the
   // PULLBACK's count of pullbacks, above.)
   touched?: number | null;
+  // v54 (2026-12-01): the POP candle's body, its close against its open in % (a BACK carries its
+  // POP's): `| body 3.21`, green above 0. Null = the message has no such piece. A reading only here:
+  // the operator's bridge buys a BK only after a green POP (`auto.backNeedGreenPop`).
+  body_pct?: number | null;
 }
 export type TvBounceFrom = 'ema' | 'vwap' | 'ema+vwap';
 
@@ -507,9 +511,12 @@ export function popFields(sig: TvSetupSignal): {
 // back, so they are not among the stored fields storedSetupFields copies.
 // v53: a BACK also takes `touched` along (the level a BACK at the touch touched; null for one sent at
 // the bounce's close), by the same road and for the same readers.
-export function popBandFields(sig: TvSetupSignal): { bb_w?: number | null; bb_over?: number | null; touched?: number | null } {
-  if (sig.stage === 'pop') return { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null };
-  if (sig.stage === 'back') return { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null, touched: sig.touched ?? null };
+// v54: both take `body_pct` along, the POP candle's body (a BACK's is its POP's), for the same readers.
+export function popBandFields(sig: TvSetupSignal): { bb_w?: number | null; bb_over?: number | null; body_pct?: number | null; touched?: number | null } {
+  if (sig.stage === 'pop') return { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null, body_pct: sig.body_pct ?? null };
+  if (sig.stage === 'back') {
+    return { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null, body_pct: sig.body_pct ?? null, touched: sig.touched ?? null };
+  }
   return {};
 }
 
@@ -712,6 +719,7 @@ function fromJson(o: Record<string, unknown>): TvMessageAsSent | null {
     bb_w: toNum(o.bb_w ?? o.bbw),
     bb_over: toNum(o.bb_over ?? o.bbo),
     touched: toNum(o.touched),   // v53
+    body_pct: toNum(o.body_pct ?? o.body),   // v54
     basis: toNum(o.basis),
   };
 }
@@ -860,6 +868,9 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
   // band's pieces: after a "|", the whole name, a plain price, up to the next "|" or the end. The
   // PULLBACK's `touch 2` is another piece: `touch` and a space.
   const touchedAt = /\|\s*touched\s+\$?(\d*\.?\d+)\s*(?=\||$)/i.exec(text);
+  // v54 POP / BACK: "| body 3.21" — the POP candle's close against its open, % (signed: "-1.5" = a
+  // red candle). Read like the band's pieces.
+  const bodyAt = /\|\s*body\s+([-+]?\d*\.?\d+)\s*(?=\||$)/i.exec(text);
   return {
     stage: STAGES[head[1].toLowerCase()],
     ticker,
@@ -913,6 +924,7 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     bb_w: toNum(bbw?.[1]),
     bb_over: toNum(bbo?.[1]),
     touched: toNum(touchedAt?.[1]),
+    body_pct: toNum(bodyAt?.[1]),
     basis: toNum(bsLine?.[1]),
   };
 }

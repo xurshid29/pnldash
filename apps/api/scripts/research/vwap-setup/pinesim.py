@@ -2647,7 +2647,7 @@ def pop_wide(bb_w, band_max):
     return int(bb_w * 10 + 0.5) / 10 > band_max + 1e-9      # a width is never negative, so int() is the floor
 
 
-def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, band=False, band_max=None, back_at='close'):
+def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, band=False, band_max=None, back_at='close', body=False):
     """The script's POP and BACK section (v48, with v49's volume test and v50's RVol), statement for
     statement, on the bars of the setup's own timeframe, a 1-minute chart (dicts with 't', 'o', 'h',
     'l', 'c' and the volume 'v'; the script's ppRun is taken as true).
@@ -2666,11 +2666,15 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
     `back_at='touch'` (v53's "The touch of the basis", the script's default; 'close' is v48's BACK): the BACK is the
     first candle after the POP candle whose low comes down to the basis of the candle before it (within `tol` %
     above), within `wait` candles, asked before that candle can end the run. Such a BACK has 'stop' None and carries
-    'touched', the level (the message's `| touched 0.62`); it asks no green close, no rising basis and no MACD."""
+    'touched', the level (the message's `| touched 0.62`); it asks no green close, no rising basis and no MACD.
+    `body=True` (v54) adds 'body_pct' to every alert: the POP candle's close against its open, in % (the script's
+    `ppPopBody := open > 0 ? (close / open - 1) * 100 : na`, the message's `| body 3.21`, printed to two decimals), a
+    BACK carrying its POP's. Green = above 0. Nothing else of an alert depends on it."""
     p = dict(POP_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
     bands = pop_band(closes) if band else None                              # ppBbW, ppBbO per candle
     pop_bb = (None, None)                                                   # ppPopBbW, ppPopBbO
+    pop_body = None                                                         # ppPopBody (v54)
     basis = sma_series(closes, p['len'])                                    # ppB
     hist = macd_hist_series(closes, p['fast'], p['slow'], p['sig'])         # ppHist
     volume = [b.get('v') for b in bars]                                     # volume; None = na
@@ -2750,6 +2754,7 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
                         popped, waiting, touched, pop_bar = True, True, False, i
                         pop_vol = vol_x
                         pop_rv1, pop_rv5 = rv1, rv5                         # ppPopRv1, ppPopRv5
+                        pop_body = (c / o - 1) * 100 if o > 0 else None     # ppPopBody (v54)
                         if band:
                             pop_bb = bands[i]                               # ppPopBbW, ppPopBbO
                         weak = bool(p['vol_on']) and not surge
@@ -2789,7 +2794,46 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
                 alert['bb_w'], alert['bb_over'] = pop_bb
                 if band_max is not None:
                     alert['wide'] = pop_wide(pop_bb[0], band_max)
+        if body and (pop_fire or back_fire):
+            for alert in out[-(int(pop_fire) + int(back_fire)):]:
+                alert['body_pct'] = pop_body
     return out
+
+
+def selftest_pop_body():
+    """v54's `body` on a hand-made tape: the POP candle opens at 1.10 and closes at 1.15 (a green candle, +4.55%), and its
+    BACK carries the same reading; a POP candle that closes under its open reads negative. With `body` off the alerts are
+    the ones they were."""
+    import datetime as dt
+    t0 = dt.datetime(2026, 11, 27, 9, 30, tzinfo=ET)
+
+    def tape(pop_open):
+        closes = [1.0] * 30 + [1.15, 1.12, 1.06, 1.03, 1.08]
+        bars = []
+        for i, c in enumerate(closes):
+            o = closes[i - 1] if i else c
+            if i == 30:
+                o = pop_open
+            bars.append({'t': t0 + dt.timedelta(minutes=i), 'o': o, 'h': max(c, o) + 0.005, 'l': min(c, o) - 0.005, 'c': c,
+                         'v': 1000.0 if i < 30 else 50000.0})
+        return bars
+
+    green_bars, red_bars = tape(1.10), tape(1.18)
+    plain = simulate_pop(green_bars, back_at='touch')
+    with_body = simulate_pop(green_bars, back_at='touch', body=True)
+    same = [{k: v for k, v in a.items() if k != 'body_pct'} for a in with_body] == plain and len(plain) >= 1
+    pop = next((a for a in with_body if a['kind'] == 'pop'), None)
+    backs = [a for a in with_body if a['kind'] == 'back']
+    red_pop = next((a for a in simulate_pop(red_bars, back_at='touch', body=True) if a['kind'] == 'pop'), None)
+    want, want_red = (1.15 / 1.10 - 1) * 100, (1.15 / 1.18 - 1) * 100
+    ok = (same and pop is not None and abs(pop['body_pct'] - want) < 1e-9 and len(backs) >= 1
+          and all(abs(a['body_pct'] - want) < 1e-9 for a in backs)
+          and red_pop is not None and abs(red_pop['body_pct'] - want_red) < 1e-9 and red_pop['body_pct'] < 0)
+    print(f"POP body (v54): on a hand-made tape the POP candle (open 1.10, close 1.15) reads body {pop['body_pct']:+.2f}% and its "
+          f"{len(backs)} BACK(s) carry it; opened at 1.18 it reads {red_pop['body_pct']:+.2f}%; the alerts without `body` are "
+          f"{'unchanged' if same else 'CHANGED'}" if pop and red_pop else "POP body (v54): no POP on the hand-made tape",
+          '→', 'OK' if ok else 'UNEXPECTED')
+    return ok
 
 
 def selftest_pop_touch():
@@ -3939,4 +3983,5 @@ def selftest_pop():
 
 if __name__ == '__main__':
     raise SystemExit(0 if (selftest() & selftest_pullback() & selftest_breakout() & selftest_vb() & selftest_rsi() & selftest_ema()
-                           & selftest_turn() & selftest_pop() & selftest_pop_band() & selftest_pop_touch()) else 1)
+                           & selftest_turn() & selftest_pop() & selftest_pop_band() & selftest_pop_touch()
+                           & selftest_pop_body()) else 1)

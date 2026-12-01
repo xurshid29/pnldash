@@ -1,5 +1,5 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v53 (2026-12-01). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v54 (2026-12-01). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
@@ -39,6 +39,9 @@
 // v53 lets the BACK fire at the touch (section 9): with the script's last input on "The touch of
 // the basis" (the default) a BACK is sent inside the candle, the moment its low comes down to the
 // basis after a POP, with `| touched <the level>` and no stop; "The bounce's close" is v48's BACK.
+// v54 puts the POP candle's body in the POP's and the BACK's message (`| body 3.21`, section 9): its
+// close against its open, in %, green above 0 (a BACK carries its POP's). A reading only, for the
+// operator's program, which buys a BK only after a green POP: no input, no plot, no rule here.
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
 //   PULLBACK  a close back within 5% above the line after a bar high ≥15% above it → be ready
@@ -1980,6 +1983,13 @@ var bool  ppWeak    = false   // the run's POP failed the volume test: it and it
 var float ppPopBbW  = na      // the band's width three candles before the POP candle, % (v51)
 var float ppPopBbO  = na      // the POP candle's close against the band's upper line, % (v51)
 var bool  ppWide    = false   // the POP came out of a band wider than ppBandMax: an orange mark (v52)
+// v54, the POP candle's body. Operator, 12-01, building the BK into their automation: "one rule,
+// maybe can be applied only to BKs, that POP should be green candle only". The POP is sent at its
+// candle's close, so its open and close are final here: the body is the close against the open,
+// in %, green above 0. A reading only: both messages carry `| body 3.21` after `bbo` (a BACK
+// carries its POP's), two decimals ("-1.5" a red candle, "0" a doji), and the operator's program
+// decides by it. No input, no plot.
+var float ppPopBody = na      // the POP candle's close against its open, % (v54)
 if newDay
     ppPopN    := 0
     ppBackN   := 0
@@ -2031,6 +2041,7 @@ if ppRun and not na(ppB) and not na(ppB[1])
                 ppPopRv5  := ppRv5
                 ppPopBbW  := ppBbW
                 ppPopBbO  := ppBbO
+                ppPopBody := open > 0 ? (close / open - 1) * 100 : na
                 ppWeak    := ppVolOn and not ppSurge
                 ppWide    := ppBandMax > 0 and not na(ppBbW) and math.round(ppBbW, 1) > ppBandMax + 1e-9
                 if inWindow and (not ppGainOn or gainer)
@@ -2078,6 +2089,8 @@ ppMsg(bool isBack) =>
         msg += " | bbw " + str.tostring(math.round(ppPopBbW, 1))
     if not na(ppPopBbO)
         msg += " | bbo " + str.tostring(math.round(ppPopBbO, 1))
+    if not na(ppPopBody)
+        msg += " | body " + str.tostring(math.round(ppPopBody, 2))
     msg += " | candle " + ppTf
     if isBack
         msg += " | back " + str.tostring(ppBackN) + " | since " + str.tostring(ppAge) + " | green " + (ppGreen ? "1" : "0")
