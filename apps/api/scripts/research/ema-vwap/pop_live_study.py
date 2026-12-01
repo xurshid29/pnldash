@@ -1462,6 +1462,20 @@ for where, keep in (("every hour", lambda t: True), ("pre-market (before 09:30)"
         if pct:
             print(f"    {label:<40}{len(pct):>4} {100 * sum(x > 0 for x in pct) / len(pct):>5.0f}% {statistics.fmean(pct):>+7.2f}% {sum(4 * x for x in pct):>+7.0f}$ {sum(4 * x for x in pct[2:]):>+7.0f}$")
 
+# ---- 4o: the BK's exit on the POPs. The operator, 2026-12-01, once the BK had its own exit (all the shares at +7%, the
+# stop at −5%): "can we measure POPs with this exit rule, and compare results with current one?" The POP's entry as set
+# (the waiting buy --off above the alert, its 5 minutes), its rules (the ranges, the two conditions, the floor), one
+# trade a ticker a day; the exit as set (a quarter at +10%, the stop −10% and to the entry at +10%, the rest trailing
+# 20%) against plain brackets for all the shares, the BK's first.
+print(f"\n4o) The POPs under the BK's exit (all at +7%, stop −5%) against their own exit as set; the waiting buy +{args.off:g}%; before commission")
+for gname, pool in [(f"{d}", [a for a in POOL if a['day'] == d]) for d in DAYS] * (len(DAYS) <= 4) + ([(f"all {len(DAYS)} days", POOL)] if len(DAYS) > 1 else []):
+    for wname, want in (("as set (the ranges and the two conditions)", lambda a: in_range(a) and conditions(a)), ("every yellow POP in the ranges", in_range)):
+        n_alerts = sum(1 for a in pool if want(a))
+        rows_ = [("the exit as set (a quarter at +10%, stop −10% → entry at +10%, trail 20%)", n_alerts, plain_trades(pool, want, 'stop'))]
+        for tp, sl in ((7, 5), (5, 5), (10, 5), (15, 5), (7, 7), (10, 10)):
+            rows_.append((f"all at +{tp}% / −{sl}%{' (the BK exit)' if (tp, sl) == (7, 5) else ''}", n_alerts, plain_trades(pool, want, 'stop', tp=tp, sl=sl)))
+        back_table(f"{gname}: {wname}", rows_)
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the

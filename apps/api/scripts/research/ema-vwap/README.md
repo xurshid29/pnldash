@@ -1642,6 +1642,25 @@ rising at every touch; the hour split the other way on each set; the pullback's 
 candles and had 6 and 8 trades. So the suggestion is no filter yet: the buy at (or very near) the line and the
 bracket +7% / −5%, then the logged BKs to judge both.
 
+**The BK's exit on the POPs** (section 4o; 12-01: "can we measure POPs with this exit rule, and compare results with
+current one?"). The POP's entry and rules as set (the waiting buy +7%, the ranges, the two conditions, the floor), the
+exit as set (a quarter at +10%, the stop −10% and to the entry at +10%, the rest trailing 20%) against the BK's, all the
+shares at +7% and the stop at −5%. The three real days (TWS candles where saved) / `all.csv` (19 days; Yahoo; its
+earlier days the replica's POPs whose waiting buy filled), dollars on $400 a trade before commission:
+
+| | trades | in profit | avg | sum | without the two best |
+|---|---|---|---|---|---|
+| as set: the exit as set | 8 / 16 | 100% / 88% | +10.4% / +20.5% | +$332 / +$1,310 | +$42 / +$353 |
+| as set: all at +7% / −5% | 8 / 16 | 100% / 88% | +7.0% / +5.4% | +$225 / +$345 | +$168 / +$288 |
+| every yellow POP in the ranges: the exit as set | 19 / 43 | 68% / 63% | +2.6% / +8.8% | +$196 / +$1,510 | −$152 / +$377 |
+| every yellow POP in the ranges: all at +7% / −5% | 19 / 43 | 68% / 65% | +2.9% / +2.5% | +$222 / +$428 | +$165 / +$371 |
+
+The win rate is the same under both. The POP's own exit makes its money on the runners its trail keeps (PARA, OMH,
+SLGL; one on 11-30), so its sum is far higher on the larger set and leans on a few trades; the BK's exit caps every
+winner at +7% and gives a steadier, smaller sum. For the POPs the exit as set stays (the operator's choice of 11-30,
+"great, our exit is the best", holds); the BK's pullback is a different trade, bought at the line, where 4n found the
+nearer exit better.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
