@@ -13,6 +13,28 @@ Memory files under `…/memory/` also carry the durable facts.
 **⚠ Newer than this snapshot — the script is at v53 (2026-12-01).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **12-01: the BK channel in the helper, watching only** (`tools/tws-bridge` README "The BK
+  channel", commit `2f3fb67`). The operator: "I want to add our BKs to our automation, or as a
+  separate automation tool … it must be within 10 candles only after the yellow POPs; it must be
+  below its POP alert; exit rule can be the same as POP", then, while it was being built: "BK
+  should not replace POPs, it should work in parallel, as a second profit channel. For now, we
+  will watch them, and collect data". Built as that: with `auto.backWatch` (on in their file) each
+  BACK alert that is not a gray POP's is judged by its own rule (the POPs' hours and $0.50 floor;
+  `since` ≤ `backMaxCandles` 10; a yellow POP the helper heard, no more than `since` + 2 minutes
+  before; price under that POP's; its POP's band ≤ `backMaxBandWidthPct` 9.6, their answer to my
+  question; its own one a ticker a day and its own count of a range's trades) and written as an
+  `auto_back` line, shown in the panel's list as "BK: would buy at the ask + 3% …" or "BK:
+  <why not>". **It places nothing in any mode and never touches a POP's buy, slots or counts;
+  buying a BK is not built and is built only at their word** (their answers for that day, kept
+  for it: buy at once at the ask + 3%; my two questions about sharing the POP budget and
+  cancelling the POP's waiting buy were overruled by "in parallel"). The measurement behind it:
+  `pop_live_study.py` 4k (33 trades on the two real days, 67% winners, +$236 at $400 a trade
+  bought at the line; +$283 with the band limit). The quote log and the candle saver take a BK
+  like a POP, so each `auto_back` has the ask beside it. **Needs:** the helper restarted, and
+  script v53 in the 1-minute alert with "BACK fires at: The touch of the basis" (not confirmed
+  pasted). **Owed:** after about a week, grade the `auto_back` lines (`would_place` against the
+  skipped ones, by reason) on the helper's TWS candles under the POP exit and under +10% / −10%,
+  with the `auto_quote` ask as the entry, then propose buying or not.
 - **v53 (12-01): the BACK fires at the touch of the basis** (`docs/vwap-setup.md` §22.13), built at
   the operator's "yes" after a long evening of measurements (research README, the sections from
   "The exits put together" to "The pullback bought at the line"): the exit as set was not beaten
@@ -20,12 +42,13 @@ on the paper account through the TWS bridge. What matters now, newest first:
   their alert since; the BACK bought at its close loses, the same pullback bought at the line
   (within 10 candles of a yellow narrow-band POP) came out ahead on the two real days, best under
   +10% / −10%. v53's last input "BACK fires at" defaults to the touch; message piece
-  `| touched <level>`, no `stop`. **Local only: nothing of 11-30 / 12-01 is pushed** ("do not
-  deploy for now if you change anything"); the deployed parser reads a v53 BACK without the new
-  piece. **Owed:** when they allow a deploy, push (it carries the server's `touched`, the Quote
-  Details fix on branch `quote-details-stale-note`, and the docs); after a week of touch alerts,
-  grade them as §22.13 says, on the helper's TWS candles. Nothing buys a BACK; do not automate it
-  without their word.
+  `| touched <level>`, no `stop`. **Deployed 12-01 at their "lets deploy them"** (it lifted
+  11-30's "do not deploy for now"; run 46505984960, head `732920b`: the server's `touched`, the
+  Quote Details fix and the docs; checked on prod: services up, the parser reads `touched`, the
+  new web bundle is served). Not confirmed: v53 pasted and the 1-minute alert recreated. **Owed:**
+  after a week of touch alerts, grade them as §22.13 says, on the helper's TWS candles. Nothing
+  buys a BACK (the helper's BK channel above only watches); do not automate it without their
+  word.
 - **v52 (11-30) colours the POP's mark by the Bollinger filter** ("maybe, change the POP mark
   color based on this filter on TV?"): a POP that is not weak and came out of a band wider than
   the script's new last input (`ppBandMax`, 9.6; 0 = every POP yellow) is orange, the rest
@@ -35,15 +58,15 @@ on the paper account through the TWS bridge. What matters now, newest first:
   time (the helper's log: started with the limit at 9.6, mode Watch only, TWS not running then).
   v52 is pasted (their word, 11-30); the alert does not need recreating for the filter to work
   (the message is v51's), only to keep one version everywhere.
-- **11-30, the first Watch-only session (running from 04:00 New York). ⚠ "do not deploy for now
-  if you change anything" (the operator, during it): nothing is pushed until they say.**
+- **11-30, the first Watch-only session (running from 04:00 New York).** "do not deploy for now
+  if you change anything" (the operator, during it) held until 12-01's "lets deploy them";
+  everything below is pushed and deployed since.
   - The helper logs a decision for every yellow POP with all readings; in the first half hour 12
     decisions, the alerts 4–14 s after the candle's close, no errors.
-  - **Held locally, not pushed: branch `quote-details-stale-note` (`32d1d1f`)**: the Quote
+  - **Merged and deployed 12-01 (`732920b`; was branch `quote-details-stale-note`)**: the Quote
     Details panel says when its figures are a stock's last stored row from an earlier day (off
     the list it showed XHLD's old +49% / 68M volume as if current), dims them, and takes the
-    header's price from `payload.tv_quotes`. Built, not seen in a browser. Merge and push when
-    they allow a deploy. This note itself is a local commit too.
+    header's price from `payload.tv_quotes`. Built, not seen in a browser.
   - **Their next idea, waiting for their word: ignore POPs on weak volume** (XHLD: yellow with
     `vol 11.6x`, but 5,947 shares on the day and a 5% spread). The reading that separates them
     is already in every alert and decision: the script's RVol 1m (`rvol1`): MNDR 3,674%, LAES
