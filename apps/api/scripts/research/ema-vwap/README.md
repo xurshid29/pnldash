@@ -1729,6 +1729,24 @@ real days (11-27, 11-30, 12-01 to 13:45 New York) / `all.csv` (19 days), dollars
 At 10% the rule takes about twice the trades for the same sum or less, a lower win rate and a third of the average
 (and twice the commission); 12% to 13% is where both sets are best. 12% stays.
 
+**The candle after the POP over the band, bought at its close** (section 4u; 12-02: "check if the next candle after the
+POP closes above that bb upper row", "we enter right at the close, exit rules the same as current one"). BB(20, 2) on
+the 1m closes; the POP rule and exit as set otherwise. The three real days (11-27, 11-30, 12-01 to 14:27 New York) /
+`all.csv` (19 days), dollars on $400 a trade before commission:
+
+| | trades | in profit | avg | sum | without the two best |
+|---|---|---|---|---|---|
+| as now (the waiting buy +7%) | 12 / 16 | 83% / 88% | +6.8% / +20.5% | +$327 / +$1,310 | −$31 / +$353 |
+| asked: the next candle closes over the band, bought at that close | 37 / 32 | 38% / 59% | −3.5% / +8.2% | −$511 / +$1,045 | −$737 / +$114 |
+| every POP bought at the next candle's close (the band not asked) | 56 / 42 | 41% / 62% | −2.5% / +7.0% | −$568 / +$1,183 | −$850 / +$252 |
+| the POPs the band leaves out, bought at that close | 21 / 11 | 48% / 64% | −1.1% / +2.2% | −$93 / +$95 | |
+
+The band on the next candle does not sort the POPs (the ones it leaves out do no worse a trade), and buying at that close
+takes three times the trades at half the win rate. What sorts them is the waiting buy: it buys only a POP that goes on
+another 7% within five minutes, and every POP whose buy filled had its next candle over the band anyway (the POPs the
+band takes, bought as now, are exactly the trades as now). On the larger file the rule's sum stands on PARA (+178%),
+NWGL and SLGL, which the waiting buy takes too.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

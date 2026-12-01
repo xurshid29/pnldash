@@ -1671,6 +1671,57 @@ for d in DAYS[-3:]:
     print(f"    {d}: " + "; ".join(f"{x}%: {len(tr)} trades {sum(4 * t['pct'] for t in tr):+.0f}$" for x, (_, _, tr) in
                                   zip((10, 11, 12, 13, 15), [(l, c, [t for t in trs if t['a']['day'] == d]) for l, c, trs in rows_t])))
 
+# ---- 4u: the candle after the POP over the band, bought at its close. The operator, 2026-12-02: "with our current
+# conditions and settings, we add upper row of bollingerbands to 1min chart, and we check every POP, and check if the
+# next candle after the POP closes above that bb upper row …", then: "when the next candle closes above the upper row,
+# we enter right at the close, exit rules the same as current one". BB(20, 2) on the 1m closes (the chart's "BB 20 SMA
+# close 2"; last week's candles in front, so a Monday's first minutes have a band). The POP rule as set otherwise (the
+# ranges, the two conditions, the floor, one trade a stock); bought at that candle's close, the exit as set measured from
+# it (a quarter at +10%, the stop −10% and to the entry at +10%, the rest trailing 20%). For comparison: the POPs as now
+# (the waiting buy +--off), the same POPs bought at the next candle's close whatever it did, and what the rule leaves out.
+def over_band(a, k):
+    """The candle k closed over the upper line of BB(20, 2) on the 1m closes; None when there is no such candle or band."""
+    if k >= len(a['rows']):
+        return None
+    up = upper_line(a['ticker'], a['day'], 20).get(a['rows'][k][0])
+    return None if up is None else a['rows'][k][4] > up
+
+
+def trades_close(pool, want):
+    """One trade a stock: bought at the close of the candle after the POP candle, the exit as set."""
+    seen, out = set(), []
+    for a in sorted(pool, key=lambda a: a['ts']):
+        key, k = (a['ticker'], a['day']), a['i'] + 1
+        if key in seen or not want(a) or k >= len(a['rows']):
+            continue
+        seen.add(key)
+        E = a['rows'][k][4]
+        out.append(dict(a=a, j=k, E=E, **play(a, k, E, E, half=args.half, lock=args.lock, inside=False)))
+    return out
+
+
+rule_u = lambda a: in_range(a) and conditions(a)
+next_over = lambda a: over_band(a, a['i'] + 1) is True
+next_not = lambda a: over_band(a, a['i'] + 1) is False
+print(f"\n4u) The candle after the POP closing over BB(20, 2)'s upper line on the 1m chart, bought at that close; the POP rule and exit as set; before commission")
+for gname, days in [(f"{d}", {d}) for d in DAYS[-3:]] * (len(DAYS) <= 4) + [(f"{DAYS[0]} → {DAYS[-1]} ({len(DAYS)} days)", set(DAYS))]:
+    P = [a for a in POOL if a['day'] in days]
+    n = lambda f: sum(1 for a in P if rule_u(a) and f(a))
+    back_table(gname, (
+        (f"as now: every POP, the waiting buy +{args.off:g}%", n(lambda a: True), trades_multi(P, rule_u)),
+        ("asked: the next candle closes over the band, bought at that close", n(next_over), trades_close(P, lambda a: rule_u(a) and next_over(a))),
+        ("…every POP bought at the next candle's close, the band not asked", n(lambda a: True), trades_close(P, rule_u)),
+        ("…the POPs it leaves out (the next candle at or under the band), bought at that close", n(next_not), trades_close(P, lambda a: rule_u(a) and next_not(a))),
+        (f"…the POPs it takes, bought as now (the waiting buy +{args.off:g}%)", n(next_over), trades_multi(P, lambda a: rule_u(a) and next_over(a))),
+        (f"…the POPs it leaves out, bought as now", n(next_not), trades_multi(P, lambda a: rule_u(a) and next_not(a))),
+    ))
+print(f"\n  The asked rule, one by one; times in {args.tz}")
+for t in sorted(trades_close(POOL, lambda a: rule_u(a) and next_over(a)), key=lambda t: t['a']['ts']):
+    a = t['a']
+    day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+    print(f"    {day:%Y-%m-%d} {a['ticker']:<6} POP {clock(a, a['i'])} at {a['price']:.4g}; bought {t['E']:.4g} at the {clock(a, t['j'])} candle's close; "
+          f"{t['how']} at {clock(a, t['exit_k'])} ({t['exit_px']:.4g}): {t['pct']:+.1f}%")
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the
