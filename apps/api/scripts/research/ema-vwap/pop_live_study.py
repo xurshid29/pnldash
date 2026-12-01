@@ -37,6 +37,7 @@ ap.add_argument('--rows', default='', help='the rows export: compares the replic
 ap.add_argument('--off', type=float, default=5.0)
 ap.add_argument('--half', type=float, default=10.0, help="the take-profit that sells half, %% above the entry")
 ap.add_argument('--lock', type=float, default=10.0, help='the stop goes to the entry once the trade has gained this %%')
+ap.add_argument('--trail', type=float, default=20.0, help="the exit as set: the rest trails this %% under the highest price once the take-profit's part has sold")
 ap.add_argument('--portion', type=float, default=0.5, help='the part of the shares the take-profit sells')
 ap.add_argument('--ranges', default='04:00-05:00,09:30-11:00', help='the hours it trades in, New York, "HH:MM-HH:MM,…"')
 ap.add_argument('--valid', type=int, default=5)
@@ -96,9 +97,10 @@ def yahoo_week(tk, mon):
 
 def yahoo_week_only(tk, mon):
     out = os.path.join(args.candles, f'{tk}_{mon:%Y%m%d}.json')
-    # the running week is fetched again once its file is ten minutes old: a file saved on Monday has no Tuesday in it
+    # the running week is fetched again once its file is an hour old: a file saved on Monday has no Tuesday in it (ten
+    # minutes, the first number, made every run of a session fetch the whole week again, a couple of minutes each)
     running = datetime.datetime.now(ET).date() < mon + datetime.timedelta(days=7)
-    if os.path.exists(out) and not (running and time.time() - os.path.getmtime(out) > 600):
+    if os.path.exists(out) and not (running and time.time() - os.path.getmtime(out) > 3600):
         return json.load(open(out))
     a = datetime.datetime.combine(mon, datetime.time(0), ET)
     b = a + datetime.timedelta(days=6)
@@ -218,7 +220,7 @@ def enter_stop(a, off):
     return None
 
 
-def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0, inside=True, seen=None):
+def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=None, inside=True, seen=None):
     """The exit as set (careful order) → dict(pct, how, half_k, exit_k, exit_px).
 
     The candle that fills the buy: the buy fills at the trigger while the candle is on its way up,
@@ -229,6 +231,7 @@ def play(a, j, E, same, sl=10.0, half=10.0, lock=10.0, trail=20.0, inside=True, 
     bought at 2.856 in a candle that went on to 3.29.)
     """
     rows = a['rows']
+    trail = args.trail if trail is None else trail                  # --trail (default 20, the operator's)
     stop = E * (1 - sl / 100)
     hi, size, banked, half_k = E, 1.0, 0.0, None
     kind = lambda: 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
@@ -766,7 +769,7 @@ def play_mix(a, j, E, same, quarter=False, lock=None, trail=None, band=0.0, basi
     return done(rows[-1][4], 'held to the end of the day', len(rows) - 1, 0.0)
 
 
-MIXES = (("1  as set: a quarter at +10%, stop to the entry, trail 20%", dict(quarter=True, lock=args.lock, trail=20.0)),
+MIXES = ((f"1  as set: a quarter at +10%, stop to the entry, trail {args.trail:g}%", dict(quarter=True, lock=args.lock, trail=args.trail)),
          ("2  the band alone (all out), stop −10%", dict(band=1.0)),
          ("3  the basis alone (all out at a close under it), stop −10%", dict(basis=True)),
          ("4  the basis, with the stop to the entry at +10%", dict(basis=True, lock=args.lock)),
@@ -1719,8 +1722,10 @@ print(f"\n  The asked rule, one by one; times in {args.tz}")
 for t in sorted(trades_close(POOL, lambda a: rule_u(a) and next_over(a)), key=lambda t: t['a']['ts']):
     a = t['a']
     day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
-    print(f"    {day:%Y-%m-%d} {a['ticker']:<6} POP {clock(a, a['i'])} at {a['price']:.4g}; bought {t['E']:.4g} at the {clock(a, t['j'])} candle's close; "
-          f"{t['how']} at {clock(a, t['exit_k'])} ({t['exit_px']:.4g}): {t['pct']:+.1f}%")
+    nxt = a['rows'][t['j']]
+    up = upper_line(a['ticker'], a['day'], 20).get(nxt[0])
+    print(f"    {day:%Y-%m-%d} {a['ticker']:<6} POP {clock(a, a['i'])} at {a['price']:.4g} | next candle {clock(a, t['j'])}: o {nxt[1]:.4g} h {nxt[2]:.4g} "
+          f"l {nxt[3]:.4g} c {nxt[4]:.4g}, BB upper {up:.4g} | bought {t['E']:.4g}; {t['how']} at {clock(a, t['exit_k'])} ({t['exit_px']:.4g}): {t['pct']:+.1f}%")
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run

@@ -1747,6 +1747,13 @@ another 7% within five minutes, and every POP whose buy filled had its next cand
 band takes, bought as now, are exactly the trades as now). On the larger file the rule's sum stands on PARA (+178%),
 NWGL and SLGL, which the waiting buy takes too.
 
+**The trail at 10% instead of 20%** (12-02: "what if the check with 10% trail instead of 20%?"; `--trail`, default 20).
+The exit as set otherwise, the trades of 4u; the three real days / `all.csv`, $400 a trade before commission: the
+waiting buy as now, +$314 / +$1,310 at 20% against +$257 / +$529 at 10% (without the two best: −$31 / +$353 against
++$66 / +$213); bought at the close of a candle after the POP over the band, −$512 / +$1,045 against −$375 / +$392. The
+win rate is the same (the trail moves only once the trade is 10% up). The tighter trail keeps more of the ordinary
+winners and sells the runners early (PARA, NWGL, SLGL give back far more than the rest gain): 20% stays.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
