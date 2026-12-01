@@ -10,10 +10,23 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v53 (2026-12-01).** The snapshot below describes
+**⚠ Newer than this snapshot — the script is at v54 (2026-12-01).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
-- **12-01: the BK channel in the helper, watching only** (`tools/tws-bridge` README "The BK
+- **12-01 evening: the BK channel BUYS, and script v54 (the POP candle's body)** (bridge README
+  "The BK channel", `docs/vwap-setup.md` §22.14). The operator, after the watching channel below:
+  "lets build it then", and "one rule, maybe can be applied only to BKs, that POP should be green
+  candle only". Built: `auto.backBuy` (with the automation On) buys a passing BK at once, a limit
+  at the live ask + 3% for $400, GTD 60 s (`backValidSec`), never more than 6% above the BACK's
+  price (`backMaxChasePct`, a `chase` skip), the POP's take-profit and stop measured from the ask,
+  the POP's exit watch; its orders carry `asked.stage: "back"` and are kept out of every POP count
+  (`isBackOrder`). `auto.backNeedGreenPop` skips a BK whose POP candle was not green, by v54's
+  `| body` (`body_pct`; missing = skipped, so it needs v54 in the 1-minute alert). Their config
+  has `backBuy` and `backNeedGreenPop` on; the automation is still on **Watch only**, so nothing is
+  bought until they switch it On (then the POPs buy too). **Untested against a real TWS:** the GTD
+  limit buy, its expiry note, the exit watch on a BK position. Not measured: the green rule and the
+  ask + 3% entry. The dashboard's TWS panel has a "BK:" line with the channel's counts.
+- **12-01: the BK channel in the helper, watching only (superseded the same evening: it buys now, above)** (`tools/tws-bridge` README "The BK
   channel", commit `2f3fb67`). The operator: "I want to add our BKs to our automation, or as a
   separate automation tool … it must be within 10 candles only after the yellow POPs; it must be
   below its POP alert; exit rule can be the same as POP", then, while it was being built: "BK
@@ -36,8 +49,8 @@ on the paper account through the TWS bridge. What matters now, newest first:
   "The touch of the basis" (read through the TradingView MCP; 37 touch BACKs stored by 05:04 New
   York on 12-01). The operator then set the BACK's "% above the basis" to 0 on the chart; **the
   running alert still had 1 (its input 77) when read, so it fires about 1% above the line until
-  the alert is recreated** (told them; check `in_77` of the 1-minute alert before grading, and
-  split the stored BACKs on the alert's creation time). **Owed:** after about a week, grade the `auto_back` lines (`would_place` against the
+  the alert is recreated** (told them to recreate it once, with v54; check `in_77` of the
+  1-minute alert before grading, and split the stored BACKs on the alert's creation time). **Owed:** after about a week, grade the `auto_back` lines (`would_place` against the
   skipped ones, by reason) on the helper's TWS candles under the POP exit and under +10% / −10%,
   with the `auto_quote` ask as the entry, then propose buying or not.
 - **v53 (12-01): the BACK fires at the touch of the basis** (`docs/vwap-setup.md` §22.13), built at
