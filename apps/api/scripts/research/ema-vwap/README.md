@@ -1754,6 +1754,26 @@ waiting buy as now, +$314 / +$1,310 at 20% against +$257 / +$529 at 10% (without
 win rate is the same (the trail moves only once the trade is 10% up). The tighter trail keeps more of the ordinary
 winners and sells the runners early (PARA, NWGL, SLGL give back far more than the rest gain): 20% stays.
 
+**Stepped trails, and the band's candle + 5%** (section 4v; 12-02: "5% trail till +15% and when price hits the 15%
+change trail to 10%, and after 30-40% change it to 20%", and "change enter rule from candle close to candle close +
+5%"). The trail in steps on the highest price (5%, 10% from +15%, 20% from +30% or +40%), read two ways: from the buy (the
+stop starts 5% under it) or from +10% as the trail does now; the quarter at +10% and the stop to the entry kept. The
+three real days / `all.csv` (19 days), $400 a trade before commission (`4v,` lines):
+
+| entry | exit | trades | in profit | sum | without the two best |
+|---|---|---|---|---|---|
+| as now (+7% over the POP) | as now (20% from +10%) | 12 / 16 | 83% / 88% | +$324 / +$1,310 | −$31 / +$353 |
+| as now | steps from +10% (5, 10 from +15, 20 from +30) | 12 / 16 | 83% / 88% | +$421 / +$614 | +$103 / +$264 |
+| as now | steps from the buy | 12 / 16 | 58% / 62% | +$356 / +$480 | +$38 / +$145 |
+| the band's candle, its close + 5% | as now | 16 / 20 | 69% / 70% | +$26 / +$800 | −$155 / −$18 |
+| the band's candle, its close + 5% | steps from the buy | 16 / 20 | 62% / 75% | +$138 / +$257 | +$52 / +$147 |
+| the band's candle, its close | as now | 37 / 32 | 38% / 59% | −$502 / +$1,045 | −$728 / +$114 |
+
+(+30% or +40% for the last step changes almost nothing.) The steps from +10% are better on the three real days and keep
+the win rate, but on the larger file they sell the runners early (+$614 against +$1,310), as the flat 10% trail did;
+the steps from the buy stop out many trades that would have won (the win rate falls to 60%). The band's candle + 5% is
+far better than its close and still behind the entry as now. The entry and the exit as set stay.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

@@ -1727,6 +1727,102 @@ for t in sorted(trades_close(POOL, lambda a: rule_u(a) and next_over(a)), key=la
     print(f"    {day:%Y-%m-%d} {a['ticker']:<6} POP {clock(a, a['i'])} at {a['price']:.4g} | next candle {clock(a, t['j'])}: o {nxt[1]:.4g} h {nxt[2]:.4g} "
           f"l {nxt[3]:.4g} c {nxt[4]:.4g}, BB upper {up:.4g} | bought {t['E']:.4g}; {t['how']} at {clock(a, t['exit_k'])} ({t['exit_px']:.4g}): {t['pct']:+.1f}%")
 
+# ---- 4v: stepped trails, and the band's candle + 5%. The operator, 2026-12-02: "can we do conditional trails? For
+# example, 5% trail till +15% and when price hits the 15% change trail to 10%, and after 30-40% change it to 20%? Also,
+# lets change enter rule from candle close to candle close + 5%". The trail as steps on the highest price so far: 5%
+# under it, 10% once the trade has been +15%, 20% once it has been +30% (or +40%); the quarter at +10% and the stop to the
+# entry at +10% kept. Two readings of "till +15%": the steps run from the buy (so the stop starts 5% under it, not 10%),
+# or from +10% as the trail does now (−10% until then). Entries: as now (the waiting buy +--off over the POP's price);
+# the candle after the POP closing over BB(20, 2)'s upper line, bought at that close (4u); and that close + 5%, a buy
+# waiting 5% over the close for its 5 minutes, its limit 1% over that. One trade a stock, the POP rule as set.
+def play_steps(a, j, E, same, steps, inside=True, sl=10.0, half=10.0, lock=10.0):
+    """The exit as set with the trail in `steps`, [(gain %, trail %), …] by rising gain: the trail of the highest step
+    the trade's best gain has reached; no step reached = no trail yet. Never lowers the stop."""
+    rows = a['rows']
+    stop = E * (1 - sl / 100)
+    hi, size, banked = E, 1.0, 0.0
+    kind = lambda: 'stop' if stop < E * 0.9999 else ('stop at the entry' if stop <= E * 1.0001 else 'trailing stop')
+
+    def moved(h):
+        nonlocal hi, size, banked, stop
+        if size == 1.0 and h >= E * (1 + half / 100):
+            banked, size = args.portion * half, 1.0 - args.portion
+        hi = max(hi, h)
+        g = (hi / E - 1) * 100
+        if g >= lock:
+            stop = max(stop, E)
+        tr = None
+        for at, pct in steps:
+            if g >= at:
+                tr = pct
+        if tr is not None:
+            stop = max(stop, hi * (1 - tr / 100))
+
+    start = j + 1
+    if inside and rows[j][1] >= E * 0.99999:
+        start = j
+    else:
+        moved(rows[j][2] if inside else same)
+        if same <= stop:
+            return dict(pct=banked + size * (stop * (1 - args.slip / 100) / E - 1) * 100, how=kind(), exit_k=j)
+    for k in range(start, len(rows)):
+        o, h, l, c = rows[k][1:5]
+        if l <= stop:
+            px = min(stop, o)
+            return dict(pct=banked + size * (px * (1 - args.slip / 100) / E - 1) * 100, how=kind(), exit_k=k)
+        moved(h)
+    return dict(pct=banked + size * (rows[-1][4] / E - 1) * 100, how='held to the end of the day', exit_k=len(rows) - 1)
+
+
+def entry_v(a, how):
+    """→ (j, E, same, inside) or None. how: 'now' | 'band_close' | 'band_close5'."""
+    rows, i = a['rows'], a['i']
+    if how == 'now':
+        e = enter_stop(a, args.off)
+        return None if e is None else (e[0], e[1], e[2], True)
+    if i + 1 >= len(rows) or over_band(a, i + 1) is not True:
+        return None
+    if how == 'band_close':
+        return (i + 1, rows[i + 1][4], rows[i + 1][4], False)
+    level = rows[i + 1][4] * 1.05
+    for k in range(i + 2, min(len(rows), i + 2 + args.valid)):
+        if rows[k][2] >= level:
+            px = max(level, rows[k][1])
+            return (k, px, rows[k][4], True) if px <= level * (1 + args.gap / 100) else None
+    return None
+
+
+def trades_v(pool, entry, steps):
+    seen, out = set(), []
+    for a in sorted(pool, key=lambda a: a['ts']):
+        key = (a['ticker'], a['day'])
+        if key in seen or not rule_u(a):
+            continue
+        e = entry_v(a, entry)
+        if e is None:
+            continue
+        seen.add(key)
+        j, E, same, inside = e
+        out.append(dict(a=a, j=j, E=E, **play_steps(a, j, E, same, steps, inside=inside)))
+    return out
+
+
+EXITS_V = (("as now: trail 20% from +10%", [(10, 20)]),
+           ("steps from the buy: 5%, 10% from +15%, 20% from +30%", [(0, 5), (15, 10), (30, 20)]),
+           ("steps from the buy: 5%, 10% from +15%, 20% from +40%", [(0, 5), (15, 10), (40, 20)]),
+           ("steps from +10%: 5%, 10% from +15%, 20% from +30%", [(10, 5), (15, 10), (30, 20)]),
+           ("steps from +10%: 5%, 10% from +15%, 20% from +40%", [(10, 5), (15, 10), (40, 20)]))
+ENTRIES_V = (("now", f"as now (the waiting buy +{args.off:g}%)"), ("band_close", "the band's candle, its close"), ("band_close5", "the band's candle, its close + 5%"))
+print(f"\n4v) Stepped trails and the band's candle + 5%; the POP rule as set; before commission; `4v,` lines: entry | exit, trades, in profit %, avg %, sum $, without the best 2 $")
+for ekey, ename in ENTRIES_V:
+    for xname, steps in EXITS_V:
+        trs = trades_v(POOL, ekey, steps)
+        pct = sorted((t['pct'] for t in trs), reverse=True)
+        if pct:
+            print(f"4v,{ename} | {xname},{len(pct)},{100 * sum(x > 0 for x in pct) / len(pct):.0f},{statistics.fmean(pct):.2f},{sum(4 * x for x in pct):.0f},{sum(4 * x for x in pct[2:]):.0f}")
+        else:
+            print(f"4v,{ename} | {xname},0,0,0,0,0")
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the
