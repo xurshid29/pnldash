@@ -16,16 +16,22 @@ on the paper account through the TWS bridge. What matters now, newest first:
 - **12-01 evening: the BK channel BUYS, and script v54 (the POP candle's body)** (bridge README
   "The BK channel", `docs/vwap-setup.md` §22.14). The operator, after the watching channel below:
   "lets build it then", and "one rule, maybe can be applied only to BKs, that POP should be green
-  candle only". Built: `auto.backBuy` (with the automation On) buys a passing BK at once, a limit
-  at the live ask + 3% for $400, GTD 60 s (`backValidSec`), never more than 6% above the BACK's
-  price (`backMaxChasePct`, a `chase` skip), the POP's take-profit and stop measured from the ask,
-  the POP's exit watch; its orders carry `asked.stage: "back"` and are kept out of every POP count
+  candle only". Built: `auto.backBuy` (with the automation On) buys a passing BK at once, GTD 60 s
+  (`backValidSec`), never more than 6% above the BACK's price (`backMaxChasePct`, a `chase` skip),
+  the POP's exit watch. **Changed the same evening** (research 4n; "we need to improve winrate and
+  avarage profit", then "nice. Let's add them"): the buy is a limit at the line the BACK touched +
+  0.5% (`backLimitPct`; over the ask when the ask is under the line), and its exits are its own,
+  all the shares at +7% (`backTakeProfitPct`) and the stop at −5% (`backStopPct`), from the line
+  (first built as the ask + 3% with the POP's exit); its orders carry `asked.stage: "back"` and are kept out of every POP count
   (`isBackOrder`). `auto.backNeedGreenPop` skips a BK whose POP candle was not green, by v54's
   `| body` (`body_pct`; missing = skipped, so it needs v54 in the 1-minute alert). Their config
   has `backBuy` and `backNeedGreenPop` on; the automation is still on **Watch only**, so nothing is
   bought until they switch it On (then the POPs buy too). **Untested against a real TWS:** the GTD
-  limit buy, its expiry note, the exit watch on a BK position. Not measured: the green rule and the
-  ask + 3% entry. The dashboard's TWS panel has a "BK:" line with the channel's counts.
+  limit buy, its expiry note, the exit watch on a BK position. Measured on 3 real days only (4m, 4n:
+  16 trades): the buy at the line with +7% / −5% for all the shares, 75% in profit, +4.5% a trade
+  before commission. **First thing to read once it runs On:** how often the limit at the line fills
+  and how far over the line; each 1% over it cost about a third of the result. The dashboard's TWS
+  panel has a "BK:" line with the channel's rule, exits and counts.
 - **12-01: the BK channel in the helper, watching only (superseded the same evening: it buys now, above)** (`tools/tws-bridge` README "The BK
   channel", commit `2f3fb67`). The operator: "I want to add our BKs to our automation, or as a
   separate automation tool … it must be within 10 candles only after the yellow POPs; it must be

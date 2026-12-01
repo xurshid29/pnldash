@@ -3797,13 +3797,20 @@ floor; within `auto.backMaxCandles` 10 candles of a yellow POP the bridge heard;
 price; its POP's band no wider than `auto.backMaxBandWidthPct` 9.6; with
 `auto.backNeedGreenPop`, the alert's `body` above 0), on counts of its own (one a ticker a day,
 the range's number of trades), and written down as `auto_back`. With `auto.backBuy` and the
-automation On it is bought at once: a limit at the live ask + `auto.backAskOffsetPct` (3), good for
-`auto.backValidSec` (60 s; IB cancels it then), never more than `auto.backMaxChasePct` (6) above
-the BACK's price, with the POP's take-profit and stop measured from the ask and the POP's exit
-watch. It never touches a POP's order, and the POPs' counts leave its orders out.
+automation On it is bought at once: a limit at the line the BACK touched + `auto.backLimitPct`
+(0.5; over the ask when the ask is under the line), good for `auto.backValidSec` (60 s; IB cancels
+it then), never more than `auto.backMaxChasePct` (6) above the BACK's price, with its own exits
+from the line (or the ask under it): all the shares at `auto.backTakeProfitPct` (+7), the stop at
+`auto.backStopPct` (−5), and the POP's exit watch. It never touches a POP's order, and the POPs'
+counts leave its orders out. (Built first with a limit at the ask + 3% and the POP's exit; changed
+the same evening after research 4n, at "we need to improve winrate and avarage profit" and "nice.
+Let's add them": on the three real days the buy at the line under +7% / −5% for all the shares was
+75% in profit and +4.5% a trade against 62% and +2.4% under the POP's exit, and every 1% the buy
+paid over the line cost about a third of the result.)
 
 **What was measured, and what was not:** the BK's rule as the operator gave it was measured on
 the two real days before (research/ema-vwap README, section 4k: 33 trades, two in three in
 profit, about +$236 on $400 a trade bought at the line, +$283 with the band's limit); bought 1%
 above the line it was far less (+$66), which is why the BACK's "% above the basis" wants to be 0.
-The green POP and the ask + 3% entry were not measured. The paper account is the measurement.
+The green POP was measured after (4l, 4m: no clear sign either way on so few trades). The paper
+account is the measurement, the fills above all: how often a limit at the line fills, and how far over it.
