@@ -1661,6 +1661,29 @@ winner at +7% and gives a steadier, smaller sum. For the POPs the exit as set st
 "great, our exit is the best", holds); the BK's pullback is a different trade, bought at the line, where 4n found the
 nearer exit better.
 
+**Can the BK be improved further** (sections 4p, 4q; 12-01: "we need to improve BKs even further. I'm sure it can be
+imporve as our POP's exit rule"). 4m's trades, the three real days (16) / `all.csv` (20), dollars on $400 a trade
+before commission (these two sections take a target as reached at its price, with no gain for a gap over it, so the
+first row reads lower than 4n's):
+
+| | in profit | avg | sum | without the two best |
+|---|---|---|---|---|
+| at the line, all at +7%, stop −5% (the helper's now) | 75% / 65% | +3.7% / +2.5% | +$239 / +$197 | +$183 / +$141 |
+| half at +7%, stop −5%, the rest trailing 20% (the best of 4p's 84 exits of the POP's shape by its sum) | 75% / 65% | +4.0% / +2.6% | +$259 / +$204 | +$107 / +$52 |
+| three quarters at +7%, the rest trailing 20% (the best of them without the two best trades) | 75% / 65% | +3.9% / +2.5% | +$249 / +$201 | +$145 / +$97 |
+| …with the stop to the entry at +5% | 69% / 60% | +3.5% / +1.9% | +$221 / +$150 | +$120 / +$49 |
+| a buy 1% under the line (fewer fill) | 73% / 56% | +3.5% / +1.3% | +$153 / +$85 | +$97 / +$29 |
+| a buy 2% under the line | 62% / 40% | +2.1% / −0.8% | +$69 / −$31 | |
+| all at the run's high (the bounce's own target) | 62% / 50% | +4.3% / +2.2% | +$276 / +$178 | +$154 / +$55 |
+| out after 15 candles with neither exit reached | 69% / 60% | +3.0% / +1.5% | +$190 / +$120 | +$134 / +$64 |
+
+Nothing beats the plain +7% / −5% at the line on both sets once the two best trades are set aside: a part kept to
+trail adds a little and all of it from the best two; the stop to the entry costs win rate (a pullback often dips back
+to the buy before it goes); a lower buy fills less and keeps the falling ones; the run's high as the target lowers the
+win rate; a time stop cuts bounces that take their time. A pullback to the line is a bounce, not a breakout, and a fixed
+target suits it. What is left to improve is which BKs to take, and 16 trades cannot say that: the helper logs every
+reading for each BK (`auto_back`, the `auto_quote` spread, the TWS candles), to be graded on its paper fills.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

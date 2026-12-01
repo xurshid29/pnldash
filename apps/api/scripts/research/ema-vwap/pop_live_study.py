@@ -1476,6 +1476,117 @@ for gname, pool in [(f"{d}", [a for a in POOL if a['day'] == d]) for d in DAYS] 
             rows_.append((f"all at +{tp}% / −{sl}%{' (the BK exit)' if (tp, sl) == (7, 5) else ''}", n_alerts, plain_trades(pool, want, 'stop', tp=tp, sl=sl)))
         back_table(f"{gname}: {wname}", rows_)
 
+# ---- 4p: an exit for the BK shaped like the POP's. The operator, 2026-12-01, keeping the POP's exit: "we need to
+# improve BKs even further. I'm sure it can be imporve as our POP's exit rule". 4m's trades (the helper's rule, bought
+# at the line) under a grid of exits of the POP's shape: a part of the shares sold at a target, the stop under the buy,
+# moved to the buy once the price has gained `lock` %, and (once the target has traded) trailing `trail` % under the
+# highest price; a part of 1 is the plain bracket the helper has now (all at +7%, stop −5%). Printed as `4p,` lines
+# (one per exit) for a second script to set the two alert files side by side.
+def play_bk_x(a, k, E, sl=5.0, tp=7.0, portion=1.0, lock=None, trail=None):
+    rows = a['rows']
+    stop = E * (1 - sl / 100)
+    if rows[k][3] <= stop:
+        return (stop * (1 - args.slip / 100) / E - 1) * 100
+    hi, size, banked = E, 1.0, 0.0
+
+    def moved(h):
+        nonlocal hi, size, banked, stop
+        if size == 1.0 and h >= E * (1 + tp / 100):
+            banked, size = portion * tp, 1.0 - portion
+        hi = max(hi, h)
+        g = (hi / E - 1) * 100
+        if lock is not None and g >= lock:
+            stop = max(stop, E)
+        if trail is not None and g >= tp:
+            stop = max(stop, hi * (1 - trail / 100))
+
+    moved(rows[k][4])
+    if size <= 1e-9:
+        return banked
+    for m in range(k + 1, len(rows)):
+        o, h, l, c = rows[m][1:5]
+        if l <= stop:
+            return banked + size * (min(stop, o) * (1 - args.slip / 100) / E - 1) * 100
+        moved(h)
+        if size <= 1e-9:
+            return banked
+    return banked + size * (rows[-1][4] / E - 1) * 100
+
+
+bk_trs = sorted(bk_rule(POOL)[1], key=lambda t: t['a']['rows'][t['k']][0])
+grid = [("all at +7%, stop −5% (the helper's now)", dict(tp=7, portion=1.0))]
+for tp in (5, 7, 10):
+    for portion in (0.25, 0.5, 0.75):
+        for lock in (None, 3, 5):
+            for trail in (10, 15, 20):
+                grid.append((f"{int(portion * 100)}% at +{tp}%, stop −5%{f' → entry at +{lock}%' if lock else ''}, trail {trail}%",
+                             dict(tp=tp, portion=portion, lock=lock, trail=trail)))
+for sl in (4, 6, 7):
+    grid.append((f"all at +7%, stop −{sl}%", dict(tp=7, portion=1.0, sl=sl)))
+print(f"\n4p) Exits of the POP's shape for the BK on 4m's {len(bk_trs)} trades (bought at the line); before commission; `4p,` lines: exit, trades, in profit %, avg %, sum $, without the best 2 $")
+for label, kw in grid:
+    pct = sorted((play_bk_x(t['a'], t['k'], t['level'], **kw) for t in bk_trs), reverse=True)
+    if pct:
+        print(f"4p,{label},{len(pct)},{100 * sum(x > 0 for x in pct) / len(pct):.0f},{statistics.fmean(pct):.2f},{sum(4 * x for x in pct):.0f},{sum(4 * x for x in pct[2:]):.0f}")
+
+# ---- 4q: the BK's entry, target and time. 4p found no exit of the POP's shape better than the plain +7% / −5% for
+# the BK (a pullback to the line seldom runs like a pop). Three other places to look, on 4m's trades:
+#   a lower buy      a limit 1–3% under the line, working through the touch candle and the next (the helper's 60 s);
+#                    a BK whose price does not come down to it is not bought
+#   the bounce's own target   all the shares at the run's high (the highest high from the POP candle to the touch), or
+#                    at whichever of that and +7% is nearer
+#   a time stop      sold at a candle's close once so many candles have passed since the buy with neither exit reached
+def play_gen(a, m, E, stop_px, target_px, tmax=None):
+    """Bought at E inside candle m (after the price came down to it); a plain bracket at absolute prices, and a time stop."""
+    rows = a['rows']
+    if rows[m][3] <= stop_px:
+        return (stop_px * (1 - args.slip / 100) / E - 1) * 100
+    if rows[m][4] >= target_px:
+        return (target_px / E - 1) * 100
+    for j in range(m + 1, len(rows)):
+        o, h, l, c = rows[j][1:5]
+        if l <= stop_px:
+            return (min(stop_px, o) * (1 - args.slip / 100) / E - 1) * 100
+        if h >= target_px:
+            return (target_px / E - 1) * 100
+        if tmax is not None and j - m >= tmax:
+            return (c * (1 - args.slip / 100) / E - 1) * 100
+    return (rows[-1][4] / E - 1) * 100
+
+
+def bk_variant(t, under=0.0, target='7', tmax=None, sl=5.0, tp=7.0):
+    a, k, L = t['a'], t['k'], t['level']
+    E = L * (1 - under / 100)
+    m = next((j for j in (k, k + 1) if j < len(a['rows']) and a['rows'][j][3] <= E), None)
+    if m is None:
+        return None                                             # not filled: no trade
+    run_hi = max(r[2] for r in a['rows'][a['i']:k])             # the run's high before the touch
+    if target == '7':
+        tgt = E * (1 + tp / 100)
+    elif target == 'high':
+        tgt = run_hi
+    else:                                                       # 'nearer': the nearer of the run's high and +7%
+        tgt = min(run_hi, E * (1 + tp / 100))
+    if not tgt > E:
+        return None
+    return play_gen(a, m, E, E * (1 - sl / 100), tgt, tmax)
+
+
+print(f"\n4q) The BK's entry, target and time on 4m's {len(bk_trs)} trades; before commission; `4q,` lines: variant, trades, in profit %, avg %, sum $, without the best 2 $")
+variants_q = [("at the line, all at +7%, stop −5% (the helper's now)", {})]
+for under in (1, 2, 3):
+    variants_q.append((f"a buy {under}% under the line, all at +7%, stop −5%", dict(under=under)))
+variants_q.append(("at the line, all at the run's high, stop −5%", dict(target='high')))
+variants_q.append(("at the line, all at the nearer of the run's high and +7%, stop −5%", dict(target='nearer')))
+for tmax in (5, 10, 15, 30):
+    variants_q.append((f"at the line, all at +7%, stop −5%, out after {tmax} candles", dict(tmax=tmax)))
+variants_q.append(("a buy 1% under the line, all at +7%, stop −5%, out after 15 candles", dict(under=1, tmax=15)))
+for label, kw in variants_q:
+    got = [bk_variant(t, **kw) for t in bk_trs]
+    pct = sorted((x for x in got if x is not None), reverse=True)
+    if pct:
+        print(f"4q,{label},{len(pct)},{100 * sum(x > 0 for x in pct) / len(pct):.0f},{statistics.fmean(pct):.2f},{sum(4 * x for x in pct):.0f},{sum(4 * x for x in pct[2:]):.0f}")
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the
