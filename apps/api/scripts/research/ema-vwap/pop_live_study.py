@@ -1605,6 +1605,58 @@ for label, keep in (("no MACD asked (the helper's now)", lambda bk: True),
     else:
         print(f"4r,{label},0,0,0,0,0")
 
+# ---- 4s: the gray POPs and a second trade a stock. The operator, 2026-12-01, with JEM's chart (+800% on the day; the
+# helper's one trade, the yellow POP of 07:26 New York, was stopped at −10.9%): "JEM is almost 800%, but we got -10%".
+# Every POP of JEM's run after 09:50 was gray (the volume test: under 10× the 20 candles before, the stock already
+# trading heavily), and the one-trade-a-stock rule would have kept out even a yellow one. The POP rule as set (the
+# waiting buy, the ranges, the two conditions, the floor, the exit) on the gray POPs, and with a second (third) trade of
+# a stock allowed once its trade before has ended.
+def trades_multi(pool, want, per_day=1):
+    out, last_exit, count = [], {}, collections.Counter()
+    for a in sorted(pool, key=lambda a: a['ts']):
+        key = (a['ticker'], a['day'])
+        if not want(a) or count[key] >= per_day or a['ts'] <= last_exit.get(key, 0):
+            continue
+        e = enter_stop(a, args.off)
+        if e is None:
+            continue
+        j, E, same = e
+        res = play(a, j, E, same, half=args.half, lock=args.lock)
+        count[key] += 1
+        last_exit[key] = a['rows'][res['exit_k']][0] + 60
+        out.append(dict(a=a, j=j, E=E, **res))
+    return out
+
+
+gray_placed = [a for a in ALERTS if a['weak'] and a['price'] is not None and a['price'] >= args.minprice and place(a) is not None]
+rule = lambda a: in_range(a) and conditions(a)
+in_play = lambda a: a['tv_rv1'] is not None and a['tv_rv1'] >= 50000
+rv_ok = lambda a: not a['on_list'] or a['rv1'] is None or a['rv1'] >= RV_MIN
+print(f"\n4s) The gray POPs and a second trade a stock: the POP rule as set (the waiting buy +{args.off:g}%, the ranges, the two conditions, the exit); "
+      f"{len(POOL)} yellow and {len(gray_placed)} gray POPs on the candles; before commission")
+for gname, days in [(f"{d}", {d}) for d in DAYS] + [(f"all {len(DAYS)} days", set(DAYS))]:
+    Y = [a for a in POOL if a['day'] in days]
+    G = [a for a in gray_placed if a['day'] in days]
+    rows_ = [("the yellow POPs, one trade a stock (as set)", sum(1 for a in Y if rule(a)), trades_multi(Y, rule)),
+             ("the gray POPs alone, one trade a stock", sum(1 for a in G if rule(a)), trades_multi(G, rule)),
+             ("…the gray ones with the script's RVol 1m 50,000%+ ('in play')", sum(1 for a in G if rule(a) and in_play(a)), trades_multi(G, lambda a: rule(a) and in_play(a))),
+             ("yellow and gray, one trade a stock", sum(1 for a in Y + G if rule(a)), trades_multi(Y + G, rule)),
+             ("the yellow POPs, up to 2 trades a stock (the second once the first has ended)", sum(1 for a in Y if rule(a)), trades_multi(Y, rule, 2)),
+             ("yellow, and gray 'in play', up to 2 trades a stock", sum(1 for a in Y + G if rule(a) and (not a['weak'] or in_play(a))),
+              trades_multi(Y + G, lambda a: rule(a) and (not a['weak'] or in_play(a)), 2)),
+             ("yellow and gray, up to 3 trades a stock", sum(1 for a in Y + G if rule(a)), trades_multi(Y + G, rule, 3)),
+             # OMH, the same day (the operator: "OMH as well"): its yellow POP of 09:36 New York was skipped for a pop of
+             # 10.9% (the condition asks 12%), and it ran from 4.69 to 11.5
+             ("the yellow POPs with no pop-size condition (the RVol one kept), one trade a stock", sum(1 for a in Y if in_range(a) and rv_ok(a)),
+              trades_multi(Y, lambda a: in_range(a) and rv_ok(a))),
+             ("the yellow POPs with neither condition, one trade a stock", sum(1 for a in Y if in_range(a)), trades_multi(Y, in_range))]
+    back_table(gname, rows_)
+jem = [t for t in trades_multi(POOL + gray_placed, rule, 3) if t['a']['ticker'] == 'JEM']
+jem += [t for t in trades_multi(POOL, in_range) if t['a']['ticker'] == 'OMH' and t['a']['day'] == DAYS[-1]]
+for t in jem:
+    a = t['a']
+    print(f"    {a['ticker']} {'gray' if a['weak'] else 'yellow'} POP {clock(a, a['i'])} at {a['price']}: bought {t['E']:.4g} at {clock(a, t['j'])}, {t['how']} at {clock(a, t['exit_k'])} ({t['exit_px']:.4g}): {t['pct']:+.1f}%")
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the

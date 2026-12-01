@@ -1692,6 +1692,28 @@ it). Asked as a filter it takes out 2 trades (one won, one lost; +$2 between the
 +$237 / +$169, against 75% / 65% and +$239 / +$197 without it. It sorts nothing; with 3 12 5 it is red at every
 touch (4j). No MACD rule for the BK at the touch.
 
+**The runners the rules missed: JEM and OMH** (section 4s; 12-01: "JEM is almost 800%, but we got -10%", "OMH as
+well"). JEM's run after 09:50 New York gave only gray POPs (the volume test: the stock already trading heavily, no
+candle 10× the 20 before), and the one trade a stock had been taken (its yellow POP of 07:26, stopped); OMH's yellow
+POP of 09:36 (4.69, then 11.5) was skipped for a pop of 10.9% (the condition asks 12%). The POP rule as set on every
+real POP of 11-27, 11-30 and 12-01 (to 13:45 New York), dollars on $400 a trade before commission:
+
+| | trades | in profit | sum | without the two best |
+|---|---|---|---|---|
+| the yellow POPs, one trade a stock (as set) | 12 | 83% | +$302 | −$31 |
+| the gray POPs alone | 21 | 33% | −$527 | −$595 |
+| …the gray ones with the script's RVol 1m 50,000%+ | 5 | 40% | −$62 | |
+| yellow and gray | 31 | 48% | −$288 | −$620 |
+| yellow, and gray 'in play', up to 2 trades a stock | 18 | 67% | +$195 | −$149 |
+| the yellow POPs without the pop-size condition (would have taken OMH) | 23 | 65% | +$180 | −$168 |
+| the yellow POPs without either condition | 32 | 56% | −$66 | −$414 |
+
+The gray POPs lose as a group, so the volume test pays for itself; so does the 12% condition; a second trade of a
+stock adds nothing on the yellow POPs. And taken, the runners give much less than their day: JEM's gray POP of 09:55
+(bought 4.56) leaves at 5.39 (+15%) when the trail of 20% is hit at 10:25, before the leg to 17; its next gray POP
+(12.22) is stopped; OMH's POP without the condition makes +7% (the trail out at 5.37, before 11.5). (JEM's yellow
+trade reads +1.7% on Yahoo's candles here and −10.9% on the helper's TWS candles: their 07:26–07:30 differ.)
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
