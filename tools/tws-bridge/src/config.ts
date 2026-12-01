@@ -193,13 +193,21 @@ export interface AutoConfig {
   backMaxCandles: number;
   /** A BK is taken only when its POP came out of a band no wider than this, percent (the alert's `bbw`); 0 = no such rule. */
   backMaxBandWidthPct: number;
-  /** The buy's limit sits this many percent above the ask (the operator's: 3). */
-  backAskOffsetPct: number;
+  /**
+   * The buy's limit: this many percent over the line the BACK touched (the alert's `touched`), or
+   * over the ask when the ask is under the line. The operator, 2026-12-01, after research 4n (every
+   * 1% the buy pays over the line cost about a third of the result): "nice. Let's add them".
+   */
+  backLimitPct: number;
+  /** A BK's take-profit: all its shares, this many percent over the price the buy was worked out from (the line, or the ask under it). */
+  backTakeProfitPct: number;
+  /** A BK's stop: this many percent under that price. (Research 4n: +7% / −5% for all the shares, against the POP's exit.) */
+  backStopPct: number;
   /**
    * The BK channel buys (the operator, 2026-12-01: "lets build it then"): with this on and the
-   * automation On, a BK that passes is bought at once, a limit at the ask + `backAskOffsetPct`,
-   * with the POP's exits measured from the ask and the POP's exit watch. Off, or in Watch only, it
-   * only writes down what it would buy. It never touches a POP's order either way.
+   * automation On, a BK that passes is bought at once, a limit at the line + `backLimitPct`, with
+   * its own exits (`backTakeProfitPct`, `backStopPct`) and the POP's exit watch. Off, or in Watch
+   * only, it only writes down what it would buy. It never touches a POP's order either way.
    */
   backBuy: boolean;
   /** How long a BK's buy waits to fill before IB cancels it (never past its range's end), seconds. */
@@ -246,7 +254,9 @@ export const AUTO_DEFAULTS: AutoConfig = {
   backWatch: false,
   backMaxCandles: 10,
   backMaxBandWidthPct: 9.6,
-  backAskOffsetPct: 3,
+  backLimitPct: 0.5,
+  backTakeProfitPct: 7,
+  backStopPct: 5,
   backBuy: false,
   backValidSec: 60,
   backMaxChasePct: 6,
@@ -634,7 +644,9 @@ export function validateConfig(raw: unknown): Config {
   const autoBackWatch = "backWatch" in auto ? c.boolean(auto, "auto", "backWatch") : D.backWatch;
   const autoBackMaxCandles = c.number(auto, "auto", "backMaxCandles", { integer: true, min: 1, max: 100 }, D.backMaxCandles);
   const autoBackMaxBandWidthPct = c.number(auto, "auto", "backMaxBandWidthPct", { min: 0, max: 1000 }, D.backMaxBandWidthPct);
-  const autoBackAskOffsetPct = c.number(auto, "auto", "backAskOffsetPct", { min: 0, max: 20 }, D.backAskOffsetPct);
+  const autoBackLimitPct = c.number(auto, "auto", "backLimitPct", { min: 0, max: 5 }, D.backLimitPct);
+  const autoBackTakeProfitPct = c.number(auto, "auto", "backTakeProfitPct", { min: 0.5, max: 100 }, D.backTakeProfitPct);
+  const autoBackStopPct = c.number(auto, "auto", "backStopPct", { min: 0.5, max: 50 }, D.backStopPct);
   const autoBackBuy = "backBuy" in auto ? c.boolean(auto, "auto", "backBuy") : D.backBuy;
   const autoBackValidSec = c.number(auto, "auto", "backValidSec", { integer: true, min: 10, max: 3600 }, D.backValidSec);
   const autoBackMaxChasePct = c.number(auto, "auto", "backMaxChasePct", { min: 0, max: 50 }, D.backMaxChasePct);
@@ -675,7 +687,9 @@ export function validateConfig(raw: unknown): Config {
       backWatch: autoBackWatch,
       backMaxCandles: autoBackMaxCandles,
       backMaxBandWidthPct: autoBackMaxBandWidthPct,
-      backAskOffsetPct: autoBackAskOffsetPct,
+      backLimitPct: autoBackLimitPct,
+      backTakeProfitPct: autoBackTakeProfitPct,
+      backStopPct: autoBackStopPct,
       backBuy: autoBackBuy,
       backValidSec: autoBackValidSec,
       backMaxChasePct: autoBackMaxChasePct,

@@ -18,9 +18,9 @@ import type { AutoRig, AutoRigOptions } from "./scenes.js";
 // written down as `auto_back`, and nothing is placed for it in any mode; no POP decision, count or
 // order changes because of one.
 //
-// The default BK here: ABCD at 2.40, three candles after its POP at 2.50, out of a band 5.4% wide.
-// What it would send: a limit 3% above the price (2.47), 161 shares ($400), the POP's exit from the
-// BK's price: take-profit 2.88 (+20%) for 80 of them, stop 2.16 (−10%).
+// The default BK here: ABCD at 2.40, touching the line at 2.40, three candles after its POP at 2.50,
+// out of a band 5.4% wide. What it would send: a limit 0.5% over the line (2.41), 165 shares ($400),
+// the BK's own exits from the line: take-profit 2.57 (+7%) for all of them, stop 2.28 (−5%).
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -73,7 +73,9 @@ const BACK_STATUS = {
   max_candles: 10,
   max_band_width_pct: 9.6,
   need_green_pop: false,
-  ask_offset_pct: 3,
+  limit_pct: 0.5,
+  take_profit_pct: 7,
+  stop_pct: 5,
   valid_sec: 60,
   max_chase_pct: 6,
   would_place: 0,
@@ -93,8 +95,7 @@ test("back: a BACK within 10 candles of a yellow POP, under the POP's price, out
   a.clock.now += 3 * MIN;
   const alert = back(a.clock.now);
   const decision = await a.send(alert);
-  const words =
-    "would buy at the ask + 3% (about 2.47): 161 shares ($400), take-profit 2.88 for 80 of them, stop 2.16; 3 candles after its POP at 2.50";
+  const words = "would buy at up to 2.41 (0.5% over the line 2.40): 165 shares ($400), take-profit 2.57, stop 2.28; 3 candles after its POP at 2.50";
   assert.deepEqual(decision, {
     at: iso(a.clock.now),
     alert_id: alert.id,
@@ -116,7 +117,7 @@ test("back: a BACK within 10 candles of a yellow POP, under the POP's price, out
     text: `BK: ${words}`,
     order_id: null,
     // `trigger` is the price it was worked out from (Watch only: the alert's); it would wait 60 s
-    plan: { trigger: 2.4, limit: 2.47, qty: 161, take_profit: 2.88, stop: 2.16, good_until: iso(a.clock.now + MIN) },
+    plan: { trigger: 2.4, limit: 2.41, qty: 165, take_profit: 2.57, stop: 2.28, good_until: iso(a.clock.now + MIN) },
     stage: "back",
     since_n: 3,
     touched: 2.4,
@@ -194,21 +195,31 @@ test("back: its three rules: within the candles, after a yellow POP the helper h
   assert.deepEqual(a.world.allPlaced(), []);
 });
 
-test("back: the rule's numbers are the config's: the candles, the band (0 = no such rule) and the offset above the ask", async (t) => {
+test("back: the rule's numbers are the config's: the candles, the band (0 = no such rule), the limit over the line and the exits", async (t) => {
   const a = await watching(t, {}, (config) => {
     config.auto.backMaxCandles = 5;
     config.auto.backMaxBandWidthPct = 0;
-    config.auto.backAskOffsetPct = 0;
+    config.auto.backLimitPct = 0;
+    config.auto.backTakeProfitPct = 10;
+    config.auto.backStopPct = 4;
   });
   await a.send(pop(W0));
   await a.send(pop(W0, { ticker: "WXYZ" }));
   a.clock.now = W0 + 6 * MIN;
   assert.deepEqual(verdict(await a.send(back(a.clock.now, { ticker: "WXYZ" }, { since_n: 6 }))), skipped("far"));
-  // No band rule: an alert with no reading is taken, and with no offset the limit is the price itself.
+  // No band rule: an alert with no reading is taken; with no offset the limit is the line itself; the exits are +10% / −4%.
   const taken = await a.send(back(a.clock.now, {}, { since_n: 5, bb_w: undefined }));
   assert.deepEqual(verdict(taken), WOULD);
-  assert.deepEqual(taken?.plan, { trigger: 2.4, limit: 2.4, qty: 166, take_profit: 2.88, stop: 2.16, good_until: iso(a.clock.now + MIN) });
-  assert.deepEqual(a.auto.status().back, { ...BACK_STATUS, max_candles: 5, max_band_width_pct: 0, ask_offset_pct: 0, would_place: 1 });
+  assert.deepEqual(taken?.plan, { trigger: 2.4, limit: 2.4, qty: 166, take_profit: 2.64, stop: 2.3, good_until: iso(a.clock.now + MIN) });
+  assert.deepEqual(a.auto.status().back, {
+    ...BACK_STATUS,
+    max_candles: 5,
+    max_band_width_pct: 0,
+    limit_pct: 0,
+    take_profit_pct: 10,
+    stop_pct: 4,
+    would_place: 1,
+  });
 });
 
 test("back: the POP's hours and floor, by the BK's own time and price; a late alert and one without a price", async (t) => {
@@ -282,7 +293,7 @@ test("back: with the automation On and backBuy off (the default), the POP's buy 
   a.clock.now = W0 + 2 * MIN;
   const decision = await a.send(back(a.clock.now, {}, { since_n: 2 }));
   assert.deepEqual([verdict(decision), decision?.mode, decision?.order_id], [WOULD, "on", null]);
-  assert.match(String(decision?.text), /^BK: would buy at the ask \+ 3% \(about 2\.47\)/);
+  assert.match(String(decision?.text), /^BK: would buy at up to 2\.41 \(0\.5% over the line 2\.40\)/);
   // Not one more order, no change to one, no cancel; the POP's order stands as it stood.
   assert.equal(a.world.allPlaced().length, placed);
   assert.deepEqual(a.world.allModified(), []);

@@ -157,7 +157,7 @@ async function main(): Promise<void> {
       `${
         a.backWatch
           ? (a.backBuy
-              ? `; the BK channel BUYS when the automation is On (at the ask + ${a.backAskOffsetPct}%, waiting ${a.backValidSec} s, at most ${a.backMaxChasePct}% above the alert)`
+              ? `; the BK channel BUYS when the automation is On (at the line + ${a.backLimitPct}%, waiting ${a.backValidSec} s, all at +${a.backTakeProfitPct}%, stop -${a.backStopPct}%)`
               : "; the BK channel WATCHES (it places nothing)") +
             `: a BACK within ${a.backMaxCandles} candles of a yellow POP, under the POP's price` +
             (a.backMaxBandWidthPct > 0 ? `, its POP's band no wider than ${a.backMaxBandWidthPct}%` : "") +

@@ -8,7 +8,7 @@ import { FileJournal } from "../src/journal.js";
 import { ExitWatch } from "../src/watch.js";
 import { sleep, until } from "./fake-tws.js";
 import { TOKEN } from "./harness.js";
-import { autoRig, boughtAll, changes, endedUnfilled, iso, knowMoreTickers, pop, RecordingJournal, taken, tempDir, W0 } from "./scenes.js";
+import { autoRig, boughtAll, endedUnfilled, iso, knowMoreTickers, pop, RecordingJournal, taken, tempDir, W0 } from "./scenes.js";
 import type { AutoRig, AutoRigOptions } from "./scenes.js";
 
 // The BK channel buys (`auto.backBuy`, 2026-12-01). The operator: "lets build it then", after the
@@ -17,15 +17,20 @@ import type { AutoRig, AutoRigOptions } from "./scenes.js";
 // Then: "one rule, maybe can be applied only to BKs, that POP should be green candle only"
 // (`auto.backNeedGreenPop`, the alert's `body`, script v54).
 //
-// With `backBuy` on and the automation On, a BK that passes its rule is bought at once: a limit at
-// the live ask + 3%, good for 60 s (IB cancels it then), never more than 6% above the BACK alert's
-// price, with the POP's take-profit and stop measured from the ask, and the POP's exit watch. Its
-// orders carry `asked.stage: "back"` and are counted apart from the POPs'.
+// Then, after research 4n ("we need to improve winrate and avarage profit"; "nice. Let's add them"):
+// the buy at the line, not at the ask + 3%, and the BK's own exits, all the shares at +7% and a stop
+// at −5%.
 //
-// The default BK here: ABCD at 2.40, three candles after its POP at 2.50 (placed first, as order
-// 1000: a stop entry, its exits 1001 and 1002). With the ask at 2.42 the BK's buy is order 1003:
-// BUY LMT 160 @ 2.49 (2.42 + 3%, $400), good till 60 s after it was sent; take-profit 2.90 (+20% of
-// the ask) for 80 of them (1004); stop 2.17 / 2.10 (−10% of the ask) for all 160 (1005).
+// With `backBuy` on and the automation On, a BK that passes its rule is bought at once: a limit 0.5%
+// over the line the BACK touched (over the ask when the ask is under the line), good for 60 s (IB
+// cancels it then), never more than 6% above the BACK alert's price, with the take-profit for all the
+// shares at +7% and the stop at −5% of the line (or of the ask under it), and the POP's exit watch.
+// Its orders carry `asked.stage: "back"` and are counted apart from the POPs'.
+//
+// The default BK here: ABCD at 2.40, touching the line at 2.40, three candles after its POP at 2.50
+// (placed first, as order 1000: a stop entry, its exits 1001 and 1002). With the ask at 2.42 the BK's
+// buy is order 1003: BUY LMT 165 @ 2.41 (the line + 0.5%, $400), good till 60 s after it was sent;
+// take-profit 2.57 (+7% of the line) for all 165 (1004); stop 2.28 / 2.21 (−5%) for all 165 (1005).
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -84,27 +89,25 @@ async function popThenBack(a: Rig, ask: number | null = 2.42, fields: Record<str
   return a.send(back(a.clock.now, {}, fields));
 }
 
-test("back buys: On with backBuy: a limit at the live ask + 3%, good for 60 s, with the POP's exits measured from the ask; the POP's order is left as it was", async (t) => {
+test("back buys: On with backBuy: a limit 0.5% over the line, good for 60 s, all the shares at +7% and a stop at −5% of the line; the POP's order is left as it was", async (t) => {
   const a = await buying(t);
   const decision = await popThenBack(a);
-  const words =
-    "buys at up to 2.49 (the ask 2.42 + 3%): 160 shares ($400), take-profit 2.90 for 80 of them, stop 2.17, waits 1 min; " +
-    "3 candles after its POP at 2.50";
+  const words = "buys at up to 2.41 (0.5% over the line 2.40): 165 shares ($400), take-profit 2.57, stop 2.28, waits 1 min; 3 candles after its POP at 2.50";
   assert.deepEqual(
     [decision?.action, decision?.reason, decision?.mode, decision?.order_id, decision?.text, decision?.stage, decision?.pop_price],
     ["placed", "placed", "on", 1003, `BK: ${words}`, "back", 2.5],
   );
-  // `trigger` is the price it was priced from: the ask.
-  assert.deepEqual(decision?.plan, { trigger: 2.42, limit: 2.49, qty: 160, take_profit: 2.9, stop: 2.17, good_until: iso(a.clock.now + MIN) });
+  // `trigger` is the price it was priced from: the line (the ask, 2.42, is over it: the buy waits at the line).
+  assert.deepEqual(decision?.plan, { trigger: 2.4, limit: 2.41, qty: 165, take_profit: 2.57, stop: 2.28, good_until: iso(a.clock.now + MIN) });
 
   // What went to TWS: a limit buy good till its time, then the bracket's two exits, as a click's.
   const sent = a.world.allPlaced().slice(3);
   assert.deepEqual(
     sent.map((p) => [p.id, p.order.action, p.order.orderType, p.order.totalQuantity, p.order.lmtPrice, p.order.auxPrice, p.order.tif, p.order.parentId]),
     [
-      [1003, "BUY", "LMT", 160, 2.49, undefined, "GTD", 0],
-      [1004, "SELL", "LMT", 80, 2.9, undefined, "GTC", 1003],
-      [1005, "SELL", "STP LMT", 160, 2.1, 2.17, "GTC", 1003],
+      [1003, "BUY", "LMT", 165, 2.41, undefined, "GTD", 0],
+      [1004, "SELL", "LMT", 165, 2.57, undefined, "GTC", 1003],
+      [1005, "SELL", "STP LMT", 165, 2.21, 2.28, "GTC", 1003],
     ],
   );
   assert.equal(sent[0]?.order.goodTillDate, "20261125-09:34:00");
@@ -121,7 +124,8 @@ test("back buys: On with backBuy: a limit at the live ask + 3%, good for 60 s, w
   );
   const placedLine = a.log.ofType("order_placed").find((line) => line["order_id"] === 1003);
   assert.equal(placedLine?.["good_till_date"], "20261125-09:34:00");
-  assert.ok(a.said.some((line) => /^auto BK order 1003 ABCD: buy 160 @ 2\.49, until /.test(line)), a.said.join("\n"));
+  assert.ok(a.said.some((line) => /^auto BK order 1003 ABCD: buy 165 @ 2\.41, until /.test(line)), a.said.join("\n"));
+  assert.equal(record?.sent.take_profit_qty, 165);
 
   // The two channels' counts: the POP's buy waits on the POPs' side, the BK's on its own.
   const status = a.auto.status();
@@ -130,31 +134,43 @@ test("back buys: On with backBuy: a limit at the live ask + 3%, good for 60 s, w
   assert.deepEqual(a.log.ofType("auto_back").map((line) => [line["action"], line["order_id"]]), [["placed", 1003]]);
 });
 
-test("back buys: no ask from TWS in time: priced from the alert's price, and it says so", async (t) => {
+test("back buys: the ask under the line: the buy is at the ask + 0.5%, and its exits are measured from the ask", async (t) => {
+  const a = await buying(t);
+  const decision = await popThenBack(a, 2.35);
+  assert.equal(
+    decision?.text,
+    "BK: buys at up to 2.36 (0.5% over the ask 2.35, under the line 2.40): 169 shares ($400), take-profit 2.51, stop 2.23, waits 1 min; 3 candles after its POP at 2.50",
+  );
+  assert.deepEqual(decision?.plan, { trigger: 2.35, limit: 2.36, qty: 169, take_profit: 2.51, stop: 2.23, good_until: iso(a.clock.now + MIN) });
+});
+
+test("back buys: no ask from TWS in time: priced from the alert's price under the same cap, and it says so", async (t) => {
   const a = await buying(t);
   const decision = await popThenBack(a, null);
   assert.deepEqual(verdict(decision), PLACED);
   assert.equal(
     decision?.text,
-    "BK: buys at up to 2.47 (no ask from TWS: the alert's 2.40 + 3%): 161 shares ($400), take-profit 2.88 for 80 of them, stop 2.16, waits 1 min; 3 candles after its POP at 2.50",
+    "BK: buys at up to 2.41 (0.5% over the line 2.40; no ask from TWS): 165 shares ($400), take-profit 2.57, stop 2.28, waits 1 min; 3 candles after its POP at 2.50",
   );
   const record = a.bridge.orders().find((order) => order.order_id === 1003);
-  assert.deepEqual([record?.sent.limit, record?.sent.price_from], [2.47, "alert"]);
+  assert.deepEqual([record?.sent.limit, record?.sent.price_from], [2.41, "alert"]);
   assert.match(String(record?.note), /priced from the alert/);
 });
 
-test("back buys: an ask that has run more than 6% past the alert: nothing is bought, and the stock's next BK may be", async (t) => {
+test("back buys: an ask that has run off the line: the buy still waits at the line; an alert priced far under its line is past the chase cap", async (t) => {
   const a = await buying(t);
-  // 2.60 + 3% = 2.68: 11.7% above the alert's 2.40.
-  const ran = await popThenBack(a, 2.6);
-  assert.deepEqual(verdict(ran), ["skipped", "chase"]);
-  assert.equal(ran?.text, "BK: price has run 11.7% past the alert (limit 2.68 against the alert's 2.40; maxChasePct is 6)");
-  assert.equal(a.world.allPlaced().length, 3);
-  // At the edge: 2.48 + 3% = 2.55, 6.25% … over. 2.47 + 3% = 2.54, 5.8%: bought.
-  a.clock.now += 20 * SEC;
-  a.world.asks.set("ABCD", 2.47);
-  const next = await a.send(back(a.clock.now, {}, { since_n: 3 }));
-  assert.deepEqual([verdict(next), next?.plan?.limit], [PLACED, 2.54]);
+  // The ask at 2.60: the limit stays at the line + 0.5%, and the buy waits for the price to come back.
+  const away = await popThenBack(a, 2.6);
+  assert.deepEqual([verdict(away), away?.plan?.limit, away?.plan?.trigger], [PLACED, 2.41, 2.4]);
+
+  // The price fell through the line in one tick: the alert at 2.20, the level touched 2.40. With the
+  // ask back over the line the buy would be at 2.41, 9.5% over the alert: nothing is bought.
+  await a.send(pop(a.clock.now, { ticker: "WXYZ" }));
+  a.clock.now += 3 * MIN;
+  a.world.asks.set("WXYZ", 2.45);
+  const fell = await a.send(back(a.clock.now, { ticker: "WXYZ", price: 2.2 }, { touched: 2.4 }));
+  assert.deepEqual(verdict(fell), ["skipped", "chase"]);
+  assert.equal(fell?.text, "BK: price has run 9.5% past the alert (limit 2.41 against the alert's 2.20; maxChasePct is 6)");
 });
 
 test("back buys: Watch only, and On with backBuy off, still only say what they would buy", async (t) => {
@@ -163,7 +179,7 @@ test("back buys: Watch only, and On with backBuy off, still only say what they w
   watch.clock.now += 3 * MIN;
   watch.world.asks.set("ABCD", 2.42);
   const would = await watch.send(back(watch.clock.now));
-  assert.deepEqual([verdict(would), would?.plan?.limit], [WOULD, 2.47]);
+  assert.deepEqual([verdict(would), would?.plan?.limit], [WOULD, 2.41]);
   assert.deepEqual(watch.world.allPlaced(), []);
 
   const off = await buying(t, {}, (config) => (config.auto.backBuy = false));
@@ -256,23 +272,28 @@ test("back buys: switching away from On cancels a BK buy still waiting, as it do
   assert.deepEqual(a.world.current.callsOf("cancelOrder").map((call) => call.args[0]).sort(), [1000, 1003]);
 });
 
-test("back buys: the POP's exit watch tends a BK's position: the stop to the entry once the bid is 10% above the cost", async (t) => {
+test("back buys: the POP's exit watch tends a BK's position: its stop traded at and not sold in its grace, it sells all of it at the bid", async (t) => {
   const a = await buying(t);
   const watch = new ExitWatch({ auto: a.config.auto, bridge: a.bridge, link: a.link, journal: a.log, clock: () => a.clock.now, idleLookMs: 5 });
   t.after(() => watch.close());
   assert.deepEqual(verdict(await popThenBack(a)), PLACED);
   taken(a, 1003);
   a.clock.now += SEC;
-  boughtAll(a, 1003, 2.43);
+  boughtAll(a, 1003, 2.41);
   a.clock.now += SEC;
   await until(() => a.world.streams().some((stream) => stream.conId === ABCD_CONID), "the watch's quote stream");
-  // +10% of the cost 2.43 is 2.673.
-  a.world.bids.set("ABCD", 2.68);
-  a.world.tick(ABCD_CONID, "bid", 2.68);
-  await until(() => a.log.ofType("auto_stop").length === 1, "the stop to the entry");
-  const [moved] = a.log.ofType("auto_stop");
-  assert.deepEqual([moved?.["order_id"], moved?.["why"], moved?.["stop"], moved?.["qty"]], [1003, "to_entry", 2.43, 160]);
-  assert.deepEqual(changes(a.world.current), [[1005, 160, 2.35, 2.43]]);
+  // A trade at the stop's 2.28 with the bid under it: the stop is due; a second later (stopGraceMs) the watch sells.
+  a.world.bids.set("ABCD", 2.27);
+  a.world.tick(ABCD_CONID, "bid", 2.27);
+  a.world.tick(ABCD_CONID, "last", 2.28);
+  await until(() => a.bridge.orders().find((o) => o.order_id === 1003)?.watch?.state === "stop_due", "the stop due");
+  a.clock.now += a.config.auto.stopGraceMs;
+  await until(() => a.log.ofType("auto_sell").length === 1, "the sell");
+  const [sold] = a.log.ofType("auto_sell");
+  assert.deepEqual([sold?.["order_id"], sold?.["why"]], [1003, "stop_due"]);
+  // The take-profit leg, alive and for all 165, is the one moved down to the bid less 2%.
+  const moved = a.world.current.modified();
+  assert.deepEqual(moved.map((m) => [m.id, m.order.totalQuantity, m.order.lmtPrice]), [[1004, 165, 2.22]]);
   await sleep(20);
 });
 

@@ -188,7 +188,11 @@ export interface AutoStatus {
     max_candles: number;
     max_band_width_pct: number;
     need_green_pop: boolean;
-    ask_offset_pct: number;
+    /** The buy's limit over the line (or over the ask under it), %. */
+    limit_pct: number;
+    /** Its exits, from the line (or the ask under it): the take-profit for all the shares, the stop. */
+    take_profit_pct: number;
+    stop_pct: number;
     valid_sec: number;
     max_chase_pct: number;
     would_place: number;
@@ -544,7 +548,9 @@ export class AutoTrader {
         max_candles: auto.backMaxCandles,
         max_band_width_pct: auto.backMaxBandWidthPct,
         need_green_pop: auto.backNeedGreenPop,
-        ask_offset_pct: auto.backAskOffsetPct,
+        limit_pct: auto.backLimitPct,
+        take_profit_pct: auto.backTakeProfitPct,
+        stop_pct: auto.backStopPct,
         valid_sec: auto.backValidSec,
         max_chase_pct: auto.backMaxChasePct,
         would_place: this.backs.length,
@@ -725,10 +731,13 @@ export class AutoTrader {
   // no hand on any POP order. It decides and writes down (`auto_back`). Measured first on the real
   // alerts of 11-27 and 11-30 (research/ema-vwap/pop_live_study.py 4i, 4k). Then the same day:
   // "lets build it then", and "one rule, maybe can be applied only to BKs, that POP should be green
-  // candle only": with `auto.backBuy` and the automation On it buys at once, a limit at the ask +
-  // `auto.backAskOffsetPct` good for `auto.backValidSec`, with the POP's exits measured from the
-  // ask; the POP's exit watch tends it like a POP's (it is an order of the automation). Its orders
-  // carry `asked.stage: "back"` (`isBackOrder`), which keeps them out of every POP count.
+  // candle only": with `auto.backBuy` and the automation On it buys at once, good for
+  // `auto.backValidSec`; the POP's exit watch tends it like a POP's (it is an order of the
+  // automation). Its orders carry `asked.stage: "back"` (`isBackOrder`), which keeps them out of
+  // every POP count. Then, after research 4n ("we need to improve winrate and avarage profit"; "nice.
+  // Let's add them"): the buy is a limit at the line the BACK touched + `auto.backLimitPct` (at the
+  // ask + that when the ask is under the line), and its exits are its own, all the shares at
+  // `auto.backTakeProfitPct` and the stop at `auto.backStopPct`, from the line (or the ask under it).
 
   /** A yellow POP the helper has decided on, whatever it decided: what a later BK is measured against. */
   private rememberPop(decision: AutoDecision): void {
@@ -893,9 +902,12 @@ export class AutoTrader {
     if (validSec < MIN_VALID_SEC) {
       return skip("window_closing", `its range ends in ${Math.max(0, validSec)} s: too late for a buy`);
     }
+    // The level the BACK touched (v53); a BACK sent at the bounce's close has none: its price, then.
+    const line = finite(setup.setup["touched"]) ?? price;
     const buy: AutoBackBuy = {
       ticker,
       alertPrice: price,
+      line,
       alertAt: setup.at,
       alertId: setup.id,
       validSec: auto.backValidSec,
@@ -903,6 +915,9 @@ export class AutoTrader {
       notAfterMs: range.endMs,
     };
     const after = `; ${plural(since, "candle")} after its POP at ${formatPrice(pop.price)}`;
+    // "the line 2.40", or "the ask 2.35, under the line 2.40"
+    const fromWords = (base: number, source: string): string =>
+      base >= line - 1e-9 ? `the line ${formatPrice(line)}` : `${source} ${formatPrice(base)}, under the line ${formatPrice(line)}`;
 
     if (mode !== "on" || !auto.backBuy) {
       try {
@@ -911,7 +926,7 @@ export class AutoTrader {
           action: "would_place",
           reason: "would_place",
           text:
-            `would buy at the ask + ${auto.backAskOffsetPct}% (about ${formatPrice(plan.limit)}): ${plan.qty.toLocaleString("en-US")} shares ` +
+            `would buy at up to ${formatPrice(plan.limit)} (${auto.backLimitPct}% over ${fromWords(plan.basePrice, "the alert's price")}): ${plan.qty.toLocaleString("en-US")} shares ` +
             `(${formatUsd(buy.amountUsd)})` +
             (plan.takeProfit === null ? "" : `, take-profit ${formatPrice(plan.takeProfit)}${this.forWords(plan.takeProfitQty, plan.qty)}`) +
             (plan.stop === null ? "" : `, stop ${formatPrice(plan.stop)}`) +
@@ -929,12 +944,13 @@ export class AutoTrader {
     try {
       const { record, basePrice } = await this.bridge.autoBackOrder(buy);
       const { sent } = record;
-      const from = sent.price_from === "ask" ? `the ask ${formatPrice(basePrice)}` : `no ask from TWS: the alert's ${formatPrice(basePrice)}`;
+      const from =
+        sent.price_from === "ask" ? fromWords(basePrice, "the ask") : `${fromWords(basePrice, "the alert's price")}; no ask from TWS`;
       return {
         action: "placed",
         reason: "placed",
         text:
-          `buys at up to ${formatPrice(sent.limit)} (${from} + ${auto.backAskOffsetPct}%): ${sent.qty.toLocaleString("en-US")} shares ` +
+          `buys at up to ${formatPrice(sent.limit)} (${auto.backLimitPct}% over ${from}): ${sent.qty.toLocaleString("en-US")} shares ` +
           `(${formatUsd(buy.amountUsd)})` +
           (sent.take_profit === null ? "" : `, take-profit ${formatPrice(sent.take_profit)}${this.forWords(sent.take_profit_qty, sent.qty)}`) +
           (sent.stop === null ? "" : `, stop ${formatPrice(sent.stop)}`) +

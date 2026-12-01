@@ -274,19 +274,26 @@ interface Profile {
   /**
    * The BK channel's buy: a buy now that is good till `entryValidSec` later (never past
    * `notAfterMs`), when IB cancels it if it has not filled; and its exits are measured from the
-   * price its limit was worked out from (the ask), not from the limit. False for every other.
+   * price its limit was worked out from (the line, or the ask under it), not from the limit. False
+   * for every other.
    */
   backBuy: boolean;
+  /** The BK channel's: the line its BACK touched, which the buy's base may not be above. Null for every other. */
+  baseCap: number | null;
 }
 
 /**
- * One buy of the BK channel (`auto.backBuy`): a limit at the ask + `auto.backAskOffsetPct`, for
- * the dollars of the range, good for `validSec`, with the POP's exits measured from the ask.
+ * One buy of the BK channel (`auto.backBuy`): a limit at the line + `auto.backLimitPct` (at the ask
+ * + that when the ask is under the line), for the dollars of the range, good for `validSec`, with
+ * the BK's own exits (`auto.backTakeProfitPct` for all the shares, `auto.backStopPct`) measured
+ * from the line, or from the ask under it.
  */
 export interface AutoBackBuy {
   ticker: string;
-  /** The BACK alert's price: where the pullback touched the basis. The chase cap is measured from it. */
+  /** The BACK alert's price: the price at the moment of the touch. The chase cap is measured from it. */
   alertPrice: number;
+  /** The level the BACK touched (the alert's `touched`; the alert's price for a BACK sent at the bounce's close). */
+  line: number;
   alertAt: string;
   alertId: string;
   /** How many seconds the buy waits at most: `auto.backValidSec`. */
@@ -379,17 +386,22 @@ export function autoOrderConfig(order: OrderConfig, auto: AutoConfig, validSec: 
 }
 
 /**
- * The settings a buy of the BK channel is planned with: the POP's exits (`autoOrderConfig`) on a
- * buy now priced from the ask, `auto.backAskOffsetPct` above it, at most `auto.backMaxChasePct`
- * above the BACK alert's price, and from that price when TWS gives no ask.
+ * The settings a buy of the BK channel is planned with: a buy now priced from the ask (from the
+ * BACK alert's price when TWS gives no ask), its base capped at the line (`AutoBackBuy.line`),
+ * `auto.backLimitPct` above that, at most `auto.backMaxChasePct` above the BACK alert's price; its
+ * own exits, the take-profit for all the shares at `auto.backTakeProfitPct` and the stop at
+ * `auto.backStopPct` (the stop's own limit and the rest as the automation's).
  */
 export function autoBackOrderConfig(order: OrderConfig, auto: AutoConfig, validSec: number, amountUsd: number): OrderConfig {
   return {
     ...autoOrderConfig(order, auto, validSec, amountUsd),
     priceFrom: "ask",
-    limitOffsetPct: auto.backAskOffsetPct,
+    limitOffsetPct: auto.backLimitPct,
     maxChasePct: auto.backMaxChasePct,
     askFallback: "alert",
+    takeProfitPct: auto.backTakeProfitPct,
+    takeProfitPortion: 1,
+    stopPct: auto.backStopPct,
   };
 }
 
@@ -1002,29 +1014,30 @@ export class Bridge {
     const profile = this.autoBackProfile(buy);
     const plan = planOrder(
       { ...profile.order, priceFrom: "alert" },
-      { qty: null, alertPrice: request.alertPrice, alertStop: null, ask: null, entry: "now", exitsFrom: "base" },
+      { qty: null, alertPrice: request.alertPrice, alertStop: null, ask: null, entry: "now", exitsFrom: "base", baseCap: profile.baseCap },
     );
     this.assertSize(plan, profile.order);
     return { plan, goodUntilMs: this.goodUntil(this.clock(), profile) };
   }
 
   /**
-   * Places the BK channel's buy for a BACK: a limit at the live ask + the offset with its exits,
-   * or a refusal that says why. `basePrice` is the price it was worked out from: the ask, or the
-   * alert's price when TWS gave no ask (the record's `note` then says so).
+   * Places the BK channel's buy for a BACK: a limit at the line + the offset (the ask + it when
+   * the ask is under the line) with its exits, or a refusal that says why. `basePrice` is the price
+   * it was worked out from, `capped` whether that was the line (else the ask, or the alert's price
+   * when TWS gave no ask, which the record's `note` then says).
    */
-  async autoBackOrder(buy: AutoBackBuy): Promise<{ record: OrderRecord; basePrice: number }> {
+  async autoBackOrder(buy: AutoBackBuy): Promise<{ record: OrderRecord; basePrice: number; capped: boolean }> {
     const request = this.autoBackRequest(buy);
     const profile = this.autoBackProfile(buy);
-    const { record, basePrice } = await this.serial(async () => {
+    const { record, basePrice, capped } = await this.serial(async () => {
       const { plan, contract, priceNote } = await this.prepare(request, profile);
-      return { record: this.send(request, plan, contract, priceNote, profile), basePrice: plan.basePrice };
+      return { record: this.send(request, plan, contract, priceNote, profile), basePrice: plan.basePrice, capped: plan.capped };
     });
     await this.waitForAck(record);
     if (record.error !== null) {
       throw new BridgeError(502, "tws_refused", `TWS refused order ${record.order_id}: ${record.error}`);
     }
-    return { record, basePrice };
+    return { record, basePrice, capped };
   }
 
   /** The two limits on an order's size, for a plan made without `prepare`. */
@@ -1333,6 +1346,7 @@ export class Bridge {
       paperOnly: false,
       notAfterMs: null,
       backBuy: false,
+      baseCap: null,
     };
   }
 
@@ -1366,6 +1380,7 @@ export class Bridge {
       paperOnly: auto.paperOnly,
       notAfterMs: buy.notAfterMs,
       backBuy: true,
+      baseCap: parsePrice(buy.line, "the line it touched"),
     };
   }
 
@@ -1378,6 +1393,7 @@ export class Bridge {
       paperOnly: auto.paperOnly,
       notAfterMs: buy.notAfterMs,
       backBuy: false,
+      baseCap: null,
     };
   }
 
@@ -1721,6 +1737,7 @@ export class Bridge {
       ask,
       entry: request.entry,
       exitsFrom: profile.backBuy ? "base" : "limit",
+      baseCap: profile.baseCap,
     });
     if (sizedInUsd) {
       const amount = `${formatUsd(orderCfg.amountUsd)} at ${formatPrice(plan.limit)}`;
@@ -1754,7 +1771,7 @@ export class Bridge {
       checks.push({
         name: "limit",
         detail:
-          `${formatPrice(plan.limit)} = the ${plan.priceFrom === "ask" ? "ask" : "alert's price"} ` +
+          `${formatPrice(plan.limit)} = the ${plan.capped ? "line" : plan.priceFrom === "ask" ? "ask" : "alert's price"} ` +
           `${formatPrice(plan.basePrice)} + ${orderCfg.limitOffsetPct}%; ` +
           `${plan.chasePct.toFixed(1)}% past the alert (max ${orderCfg.maxChasePct}%)` +
           (priceNote === null ? "" : ` (${priceNote})`) +

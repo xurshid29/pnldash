@@ -96,6 +96,11 @@ export interface PlanInput {
    * buys at). A stop entry's are measured from its trigger either way.
    */
   exitsFrom?: "limit" | "base";
+  /**
+   * A price the buy now's base may not be above (the BK channel's: the level its BACK touched, so
+   * the buy is at the line, or at the ask when the ask is under it). Null or absent: no cap.
+   */
+  baseCap?: number | null;
 }
 
 export interface OrderPlan {
@@ -128,7 +133,9 @@ export interface OrderPlan {
   /** Why the alert's own stop was not used, when one was given and ignored. */
   alertStopIgnored: string | null;
   /** The price the take-profit and the stop were measured from, and its name in the words. */
-  exitsFrom: "trigger" | "limit" | "ask" | "alert";
+  exitsFrom: "trigger" | "limit" | "ask" | "alert" | "line";
+  /** True when the base was the `baseCap` (the line), the ask or the alert's price being over it. */
+  capped: boolean;
 }
 
 function refuse(code: string, message: string): BridgeError {
@@ -154,6 +161,7 @@ export function planOrder(cfg: OrderConfig, input: PlanInput): OrderPlan {
   let basePrice = alertPrice;
   let priceFrom = cfg.priceFrom;
   let trigger: number | null = null;
+  let capped = false;
   let limit: number;
   if (entry === "stop") {
     if (!(cfg.entryStopPct > 0)) throw stopEntryOff();
@@ -174,6 +182,12 @@ export function planOrder(cfg: OrderConfig, input: PlanInput): OrderPlan {
     if (cfg.priceFrom === "ask") {
       if (input.ask === null || !(input.ask > 0)) throw refuse("no_ask", "no ask price to work from");
       basePrice = input.ask;
+    }
+    // The BK channel's buy is at the line, or lower when the ask (or the alert's price) is under it.
+    const cap = input.baseCap ?? null;
+    if (cap !== null && cap > 0 && basePrice > cap + EPS) {
+      basePrice = cap;
+      capped = true;
     }
     limit = roundNearest(basePrice * (1 + cfg.limitOffsetPct / 100));
     if (!(limit > 0)) throw refuse("bad_prices", "the buy limit rounds to zero");
@@ -212,7 +226,8 @@ export function planOrder(cfg: OrderConfig, input: PlanInput): OrderPlan {
   // The price the exits are measured from, and its name in the texts.
   const fromBase = trigger === null && input.exitsFrom === "base";
   const from = trigger ?? (fromBase ? basePrice : limit);
-  const exitsFrom: OrderPlan["exitsFrom"] = trigger !== null ? "trigger" : fromBase ? (priceFrom === "ask" && input.ask !== null ? "ask" : "alert") : "limit";
+  const exitsFrom: OrderPlan["exitsFrom"] =
+    trigger !== null ? "trigger" : fromBase ? (capped ? "line" : priceFrom === "ask" && input.ask !== null ? "ask" : "alert") : "limit";
   const fromWord = exitsFrom === "alert" ? "alert's price" : exitsFrom;
 
   let takeProfit: number | null = null;
@@ -292,6 +307,7 @@ export function planOrder(cfg: OrderConfig, input: PlanInput): OrderPlan {
     stopFrom,
     alertStopIgnored,
     exitsFrom,
+    capped,
   };
 }
 
