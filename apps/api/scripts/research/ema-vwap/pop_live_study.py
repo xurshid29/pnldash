@@ -1657,6 +1657,20 @@ for t in jem:
     a = t['a']
     print(f"    {a['ticker']} {'gray' if a['weak'] else 'yellow'} POP {clock(a, a['i'])} at {a['price']}: bought {t['E']:.4g} at {clock(a, t['j'])}, {t['how']} at {clock(a, t['exit_k'])} ({t['exit_px']:.4g}): {t['pct']:+.1f}%")
 
+# ---- 4t: the pop-size condition's number. The operator, 2026-12-01, after 4s: "what if decrease 12% rule to 10%?" The
+# script sends a POP only once the pop is 10% over the basis (its own `ppUp`), so 10% asks nothing. The POP rule as set
+# (the ranges, the list's RVol, the floor, the waiting buy, the exit), one trade a stock, at each number.
+print(f"\n4t) The pop-size condition (the alert's `ran` at least so many %), the rest of the POP rule as set; one trade a stock; before commission")
+rows_t = []
+for x in (10, 11, 12, 13, 15):
+    want = lambda a, x=x: in_range(a) and (not a['on_list'] or a['rv1'] is None or a['rv1'] >= RV_MIN) and a['ran'] is not None and a['ran'] >= x - 1e-9
+    rows_t.append((f"the pop {x}%+ over the basis{' (as set)' if x == 12 else ' (asks nothing: every POP is)' if x == 10 else ''}",
+                   sum(1 for a in POOL if want(a)), trades_multi(POOL, want)))
+back_table(f"{DAYS[0]} → {DAYS[-1]} ({len(DAYS)} days)", rows_t)
+for d in DAYS[-3:]:
+    print(f"    {d}: " + "; ".join(f"{x}%: {len(tr)} trades {sum(4 * t['pct'] for t in tr):+.0f}$" for x, (_, _, tr) in
+                                  zip((10, 11, 12, 13, 15), [(l, c, [t for t in trs if t['a']['day'] == d]) for l, c, trs in rows_t])))
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the

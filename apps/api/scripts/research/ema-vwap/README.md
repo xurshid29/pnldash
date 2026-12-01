@@ -1714,6 +1714,21 @@ stock adds nothing on the yellow POPs. And taken, the runners give much less tha
 (12.22) is stopped; OMH's POP without the condition makes +7% (the trail out at 5.37, before 11.5). (JEM's yellow
 trade reads +1.7% on Yahoo's candles here and −10.9% on the helper's TWS candles: their 07:26–07:30 differ.)
 
+**The pop-size condition's number** (section 4t; 12-01: "what if decrease 12% rule to 10%?"). The script sends a POP only
+once the pop is 10% over the basis, so 10% asks nothing. The POP rule otherwise as set, one trade a stock; the three
+real days (11-27, 11-30, 12-01 to 13:45 New York) / `all.csv` (19 days), dollars on $400 a trade before commission:
+
+| the pop at least | trades | in profit | avg | sum | without the two best |
+|---|---|---|---|---|---|
+| 10% (no condition) | 23 / 31 | 65% / 71% | +2.1% / +10.3% | +$189 / +$1,281 | −$159 / +$324 |
+| 11% | 14 / 21 | 71% / 67% | +4.0% / +13.4% | +$223 / +$1,122 | −$118 / +$166 |
+| 12% (as set) | 12 / 16 | 83% / 88% | +6.5% / +20.5% | +$310 / +$1,310 | −$31 / +$353 |
+| 13% | 10 / 14 | 80% / 86% | +7.4% / +23.1% | +$296 / +$1,296 | −$45 / +$339 |
+| 15% | 6 / 8 | 100% / 88% | +13.3% / +16.9% | +$318 / +$539 | +$28 / +$52 |
+
+At 10% the rule takes about twice the trades for the same sum or less, a lower win rate and a third of the average
+(and twice the commission); 12% to 13% is where both sets are best. 12% stays.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
