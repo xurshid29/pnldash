@@ -30,9 +30,14 @@ on the paper account through the TWS bridge. What matters now, newest first:
   cancelling the POP's waiting buy were overruled by "in parallel"). The measurement behind it:
   `pop_live_study.py` 4k (33 trades on the two real days, 67% winners, +$236 at $400 a trade
   bought at the line; +$283 with the band limit). The quote log and the candle saver take a BK
-  like a POP, so each `auto_back` has the ask beside it. **Needs:** the helper restarted, and
-  script v53 in the 1-minute alert with "BACK fires at: The touch of the basis" (not confirmed
-  pasted). **Owed:** after about a week, grade the `auto_back` lines (`would_place` against the
+  like a POP, so each `auto_back` has the ask beside it. **Needs:** the helper restarted (on 12-01 it was still
+  the build started 13:26 Tashkent, before the channel went in at 14:47: no `auto_back` lines
+  yet). Script v53 is live: the 1-minute alert was recreated 11-30 20:32 UTC and runs v53 with
+  "The touch of the basis" (read through the TradingView MCP; 37 touch BACKs stored by 05:04 New
+  York on 12-01). The operator then set the BACK's "% above the basis" to 0 on the chart; **the
+  running alert still had 1 (its input 77) when read, so it fires about 1% above the line until
+  the alert is recreated** (told them; check `in_77` of the 1-minute alert before grading, and
+  split the stored BACKs on the alert's creation time). **Owed:** after about a week, grade the `auto_back` lines (`would_place` against the
   skipped ones, by reason) on the helper's TWS candles under the POP exit and under +10% / −10%,
   with the `auto_quote` ask as the entry, then propose buying or not.
 - **v53 (12-01): the BACK fires at the touch of the basis** (`docs/vwap-setup.md` §22.13), built at
@@ -45,7 +50,7 @@ on the paper account through the TWS bridge. What matters now, newest first:
   `| touched <level>`, no `stop`. **Deployed 12-01 at their "lets deploy them"** (it lifted
   11-30's "do not deploy for now"; run 46505984960, head `732920b`: the server's `touched`, the
   Quote Details fix and the docs; checked on prod: services up, the parser reads `touched`, the
-  new web bundle is served). Not confirmed: v53 pasted and the 1-minute alert recreated. **Owed:**
+  new web bundle is served). v53 is pasted and its 1-minute alert recreated (11-30 20:32 UTC). **Owed:**
   after a week of touch alerts, grade them as §22.13 says, on the helper's TWS candles. Nothing
   buys a BACK (the helper's BK channel above only watches); do not automate it without their
   word.
