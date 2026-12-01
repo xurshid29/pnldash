@@ -160,7 +160,11 @@ function conditionsText(r: AutoStatus['rule']): string[] {
 function exitsText(r: AutoStatus['rule']): string {
   const part = typeof r.take_profit_portion === 'number' && r.take_profit_portion < 1 ? r.take_profit_portion : null;
   const share = part == null ? '' : part === 0.5 ? ' on half' : ` on ${Math.round(part * 100)}%`;
-  const trail = part != null && typeof r.trail_pct === 'number' && r.trail_pct > 0 ? `, the rest trails ${r.trail_pct}% under the high` : '';
+  const steps = Array.isArray(r.trail_steps) ? r.trail_steps.filter((x) => typeof x?.from_pct === 'number' && typeof x?.trail_pct === 'number') : [];
+  // "the rest trails 15% under the high from +10%, 20% from +30%", or one flat trail
+  const trail = part == null ? ''
+    : steps.length > 0 ? `, the rest trails ${steps.map((x, i) => `${x.trail_pct}%${i === 0 ? ' under the high' : ''} from +${x.from_pct}%`).join(', ')}`
+      : typeof r.trail_pct === 'number' && r.trail_pct > 0 ? `, the rest trails ${r.trail_pct}% under the high` : '';
   const even = typeof r.stop_to_entry_at_pct === 'number' && r.stop_to_entry_at_pct > 0 ? `, to the entry at +${r.stop_to_entry_at_pct}%` : '';
   return `take-profit +${r.take_profit_pct}%${share}${trail} · stop −${r.stop_pct}%${even}`;
 }

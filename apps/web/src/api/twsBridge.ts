@@ -283,6 +283,8 @@ export interface AutoRule {
   take_profit_portion?: number;
   stop_to_entry_at_pct?: number;
   trail_pct?: number;
+  // a stepped trail in place of trail_pct when it has steps (2026-12-02): from this gain on, this trail
+  trail_steps?: Array<{ from_pct: number; trail_pct: number }>;
   paper_only: boolean;
   exit_watch: { tp_grace_ms: number; stop_grace_ms: number; resell_ms: number };
 }
