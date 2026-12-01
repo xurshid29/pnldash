@@ -334,7 +334,9 @@ export interface AutoBackStatus {
   max_candles: number;
   max_band_width_pct: number;      // 0 = no band rule
   need_green_pop: boolean;
-  ask_offset_pct: number;
+  limit_pct: number;               // the buy's limit over the line (or over the ask under it), %
+  take_profit_pct: number;         // its exits from the line: the take-profit for all the shares, the stop
+  stop_pct: number;
   valid_sec: number;
   would_place: number;             // today's BKs it would have bought (Watch only, or On without buying)
   placed: number;                  // today's BK buys placed
@@ -610,7 +612,7 @@ function asAuto(d: unknown): AutoStatus {
 // none, a newer one may send another shape) is null, and the panel says nothing of the BK channel.
 function asBack(b: unknown): AutoBackStatus | null {
   if (!isObj(b) || typeof b.watch !== 'boolean' || typeof b.buy !== 'boolean' || typeof b.need_green_pop !== 'boolean') return null;
-  const nums = [b.max_candles, b.max_band_width_pct, b.ask_offset_pct, b.valid_sec, b.would_place, b.placed, b.trades, b.waiting, b.held];
+  const nums = [b.max_candles, b.max_band_width_pct, b.limit_pct, b.take_profit_pct, b.stop_pct, b.valid_sec, b.would_place, b.placed, b.trades, b.waiting, b.held];
   if (!nums.every((v) => isNum(v))) return null;
   return b as unknown as AutoBackStatus;
 }

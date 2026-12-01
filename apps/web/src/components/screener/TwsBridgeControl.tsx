@@ -192,13 +192,15 @@ function autoTodayLine(a: AutoStatus): string {
   return `Today: ${t.held} held · ${pops}`;
 }
 
-// The BK channel, when it is on: "BK: buys at the ask + 3% (1 min) · within 10 candles of a yellow
-// POP, under it, its band ≤ 9.6%, a green POP · today 1 bought, 1 waiting · 1 held", or "BK: watches
-// … · today 3 it would buy". Null when it is off or the bridge says nothing of it.
+// The BK channel, when it is on: "BK: buys at the line + 0.5% (1 min) when On, all at +7%, stop −5% ·
+// within 10 candles of a yellow POP, under it, its band ≤ 9.6%, a green POP · today 1 bought, 1
+// waiting · 1 held", or "BK: watches … · today 3 it would buy". Null when it is off or the bridge says
+// nothing of it.
 function autoBackLine(a: AutoStatus): string | null {
   const b = a.back;
   if (b == null || !b.watch) return null;
-  const how = b.buy ? `buys at the ask + ${b.ask_offset_pct}% (${waitText(b.valid_sec)}) when On` : 'watches (it buys nothing)';
+  const exits = `all at +${b.take_profit_pct}%, stop −${b.stop_pct}%`;
+  const how = b.buy ? `buys at the line + ${b.limit_pct}% (${waitText(b.valid_sec)}) when On, ${exits}` : `watches (it buys nothing; ${exits})`;
   const rule = [`within ${b.max_candles} candles of a yellow POP, under it`]
     .concat(b.max_band_width_pct > 0 ? [`its band ≤ ${b.max_band_width_pct}%`] : [])
     .concat(b.need_green_pop ? ['a green POP'] : [])
