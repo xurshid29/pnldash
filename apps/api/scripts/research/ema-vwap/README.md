@@ -1590,6 +1590,34 @@ so the rule takes out two trades on the real days and four in all, and those few
 wrong, but nothing here says it helps; the stored `body` of every POP (script v54) is what will decide it. Built as
 asked (`auto.backNeedGreenPop` in the helper, on in the operator's file), and said so to them.
 
+**The BK as the helper buys it** (section 4m; 12-01: "Can we measure BK with these rules, with the today and yesterday
+data?"). Every rule of the helper's BK channel (`tools/tws-bridge` README "The BK channel"): a yellow POP; the touch of
+the line within 10 candles; under the POP's price; the POP's band ≤ 9.6% (the alert's own `bbw` when it has one); the
+POP candle green (the alert's `body` when it has one, else close over open); $0.50 and up, inside the ranges; one a
+ticker a day, five a range; the POP's exit. The real POP alerts of 11-27, 11-30 and 12-01 (to 06:00 New York) from
+`export-pops.sql` (which now also exports `bb_w` and `body_pct`), on the helper's own TWS candles where it had saved
+them (`--tws tools/tws-bridge/logs/candles`: 11-30's files, which reach back into 11-27) and Yahoo's elsewhere (12-01's
+files come three hours after a stock's last POP). Dollars on $400 a trade before commission (about $3–4 a trade):
+
+| | trades | in profit | sum | without the two best |
+|---|---|---|---|---|
+| 11-27 | 7 | 86% | +$243 | +$36 |
+| 11-30 | 8 | 38% | −$95 | −$185 |
+| 12-01 (pre-market) | 1 | 100% | +$7 | |
+| the three days | 16 | 62% | +$155 | −$51 |
+| …bought 1% / 2% above the line | 16 / 16 | 62% / 56% | −$9 / +$83 | |
+| …under +10% / −10% | 16 | 62% | +$169 | +$61 |
+| without the green POP | 18 | 61% | +$67 | −$131 |
+| without the band's limit | 21 | 62% | +$182 | −$65 |
+| only the three rules first asked | 23 | 61% | +$94 | −$153 |
+
+One good day and one bad one; POM on 11-27 (+37% from the line after a 300% POP candle) is most of the sum. On 11-30
+four of eight hit the −10% stop (LICN in the minute of the touch: a candle that fell through the line). On these
+candles the green POP kept out trades that lost (the Yahoo-candle check of 4l said the opposite: a candle's colour can
+differ between the two sources, and both samples are tiny). "Under the POP's price" took nothing out on these days.
+The entry's price matters as much as the rule: the helper's real fills (the ask + 3% a few seconds after the touch) are
+what to grade next.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

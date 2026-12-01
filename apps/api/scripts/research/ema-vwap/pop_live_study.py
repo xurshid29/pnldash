@@ -27,7 +27,7 @@ Caution  the alerts exist since 2026-11-26 only: a day or two until more session
 
 Run:  python pop_live_study.py pops_live.csv --candles data/yahoo1m [--rows rows.csv.gz]
 """
-import argparse, bisect, collections, csv, datetime, json, os, statistics, sys, time, urllib.error, urllib.request, zoneinfo
+import argparse, bisect, collections, csv, datetime, glob, json, os, statistics, sys, time, urllib.error, urllib.request, zoneinfo
 
 sys.dont_write_bytecode = True
 ap = argparse.ArgumentParser()
@@ -49,6 +49,8 @@ ap.add_argument('--macd', default='12,26,9', help="the BACK's MACD: fast,slow,si
 ap.add_argument('--backs', default='', help='the real BACK alerts (export-backs.sql): section 4h')
 ap.add_argument('--show', type=int, default=9, help="the rule of table 4e whose trades are listed one by one")
 ap.add_argument('--tz', default='Asia/Tashkent')
+ap.add_argument('--tws', default='', help="the helper's candle folder (tools/tws-bridge/logs/candles): TWS's own 1m candles stand in for "
+                "Yahoo's over the span each file covers (section 4m and every other table)")
 args = ap.parse_args()
 ET = zoneinfo.ZoneInfo('America/New_York')
 TZ = zoneinfo.ZoneInfo(args.tz)
@@ -58,9 +60,43 @@ RAN_MIN, RV_MIN = 12.0, 12000.0
 os.makedirs(args.candles, exist_ok=True)
 
 
+TWS_FILES = {}
+
+
+def tws_candles(tk):
+    """The helper's TWS candles of a ticker (`--tws`): {epoch: [t, o, h, l, c]} and the spans the files cover, [from, to)."""
+    if tk not in TWS_FILES:
+        rows, spans = {}, []
+        for f in sorted(glob.glob(os.path.join(args.tws, '*', f'{tk}.json'))) if args.tws else []:
+            d = json.load(open(f))
+            if not d.get('candles') or d.get('span') is None:
+                continue                                        # a file of the first build (from 04:00 of its day only) is left out
+            for c in d['candles']:
+                rows[int(c[0])] = [int(c[0]), c[1], c[2], c[3], c[4]]
+            to = datetime.datetime.fromisoformat(d['to'].replace('Z', '+00:00')).timestamp()
+            spans.append((min(int(c[0]) for c in d['candles']), int(to)))
+        TWS_FILES[tk] = (rows, spans)
+    return TWS_FILES[tk]
+
+
 def yahoo_week(tk, mon):
+    """The week's 1m candles: Yahoo's, with TWS's own (`--tws`) in their place over the spans the helper saved."""
+    bars = yahoo_week_only(tk, mon)
+    rows, spans = tws_candles(tk)
+    if not rows:
+        return bars
+    a = datetime.datetime.combine(mon, datetime.time(0), ET).timestamp()
+    b = a + 7 * 86400
+    inside = lambda t: any(lo <= t < hi for lo, hi in spans)
+    out = [r for r in bars if not inside(r[0])] + [r for t, r in rows.items() if a <= t < b and inside(t)]
+    return sorted(out, key=lambda r: r[0])
+
+
+def yahoo_week_only(tk, mon):
     out = os.path.join(args.candles, f'{tk}_{mon:%Y%m%d}.json')
-    if os.path.exists(out):
+    # the running week is fetched again once its file is ten minutes old: a file saved on Monday has no Tuesday in it
+    running = datetime.datetime.now(ET).date() < mon + datetime.timedelta(days=7)
+    if os.path.exists(out) and not (running and time.time() - os.path.getmtime(out) > 600):
         return json.load(open(out))
     a = datetime.datetime.combine(mon, datetime.time(0), ET)
     b = a + datetime.timedelta(days=6)
@@ -94,7 +130,9 @@ ALERTS = []
 for r in csv.DictReader(open(args.pops)):
     at = datetime.datetime.fromtimestamp(int(r['ts']), ET)
     ALERTS.append(dict(ticker=r['ticker'], ts=int(r['ts']), at=at, day=at.date(), weak=r['weak'] == 't', price=num(r['price']),
-                       vol_x=num(r['vol_x']), ran=num(r['ran_pct']), tv_rv1=num(r['tv_rv1']), on_list=r['on_screen'] == 't', rv1=num(r['rv1'])))
+                       vol_x=num(r['vol_x']), ran=num(r['ran_pct']), tv_rv1=num(r['tv_rv1']), on_list=r['on_screen'] == 't', rv1=num(r['rv1']),
+                       # the alert's own band width (v51) and POP candle body (v54), when the export has them (section 4m)
+                       alert_bw=num(r.get('bb_w')), body=num(r.get('body_pct'))))
 DAYS = sorted({a['day'] for a in ALERTS})
 WEEKS = {}
 
@@ -1215,6 +1253,86 @@ for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL 
         touched("no band limit, the POP candle green; the POP's exit", pool, pop_green, sl=10.0, below=True),
         touched("no band limit, the POP candle not green; the POP's exit", pool, lambda a: not pop_green(a), sl=10.0, below=True),
     ))
+
+# ---- 4m: the BK as the helper buys it (2026-12-01, `auto.backBuy`, `auto.backNeedGreenPop`). The operator, the same day:
+# "Can we measure BK with these rules, with the today and yesterday data?" Every rule of the helper's BK channel: a yellow
+# POP; the touch of the line (the basis as the candle before left it) within 10 candles; the touch's price under the POP
+# alert's; the POP's band no wider than 9.6% (the alert's own `bbw` when it has one, else read off the candles); the POP
+# candle green (the alert's `body` when it has one, script v54, else close over open on the candles); the touch's price
+# at least $0.50 and its candle inside the ranges; one BK a ticker a day and five a range. The exit is the POP's (a
+# quarter at +10%, the stop −10% and to the entry at +10%, the rest trailing 20%). The helper buys at the ask + 3% a
+# few seconds after the alert, which sits at the line: the fill is somewhere above the line, so the rows after the
+# first one price it 1% and 2% higher. Run with --tws to read the helper's own TWS candles where it saved them.
+BK_MAX_CANDLES, BK_PER_RANGE = 10, 5
+
+
+def bk_green(a):
+    if a.get('body') is not None:
+        return a['body'] > 0
+    row = a['rows'][a['i']]
+    return row[4] > row[1]
+
+
+def bk_band(a):
+    return a['alert_bw'] if a.get('alert_bw') is not None else a['bw']
+
+
+def bk_rule(pool, extra=0.0, bracket=None, kind='line', green=True, band=True, under=True):
+    """The helper's BK rule on `pool` → (candidates, trades). `extra`: the buy that many % above the line."""
+    cand = []
+    for a in pool:
+        hit = find_bk(a)[kind]
+        if hit is None or hit[0] - a['i'] > BK_MAX_CANDLES:
+            continue
+        k, level = hit
+        if under and not level < a['price']:
+            continue
+        if band and (bk_band(a) is None or bk_band(a) > BAND_MAX):
+            continue
+        if green and not bk_green(a):
+            continue
+        if level < args.minprice or not any(lo <= minute_of(a['rows'][k][0]) < hi for lo, hi in RANGES):
+            continue
+        cand.append((a, k, level))
+    cand.sort(key=lambda it: it[0]['rows'][it[1]][0])
+    taken, per_range, out = set(), collections.Counter(), []
+    for a, k, level in cand:
+        rng = next(r for r in RANGES if r[0] <= minute_of(a['rows'][k][0]) < r[1])
+        if (a['ticker'], a['day']) in taken or per_range[(a['day'], rng)] >= BK_PER_RANGE:
+            continue
+        taken.add((a['ticker'], a['day']))
+        per_range[(a['day'], rng)] += 1
+        E = level * (1 + extra / 100)
+        t = touch_plain(a, k, E, *bracket) if bracket else touch_result(a, k, E, 10.0)
+        t['level'] = level
+        out.append(t)
+    return cand, out
+
+
+print(f"\n4m) The BK as the helper buys it: every rule of its BK channel, the POP's exit; before commission"
+      f"{' (TWS candles where the helper saved them, Yahoo elsewhere)' if args.tws else ' (Yahoo candles)'}")
+for gname, pool in [(f"{d}", [a for a in POOL if a['day'] == d]) for d in DAYS] + ([(f"all {len(DAYS)} days", POOL)] if len(DAYS) > 1 else []):
+    rows_ = []
+    for label, kw in (("the helper's rule, bought at the line", {}),
+                      ("…bought 1% above the line", dict(extra=1.0)),
+                      ("…bought 2% above the line", dict(extra=2.0)),
+                      ("…at the line, under +10% / −10% in place of the POP's exit", dict(bracket=(10, 10))),
+                      ("without the green POP (the rule of the morning)", dict(green=False)),
+                      ("without the band's limit", dict(band=False)),
+                      ("without 'under the POP's price'", dict(under=False)),
+                      ("only the three rules first asked (10 candles, under the POP, the POP's exit)", dict(green=False, band=False))):
+        cand, trs = bk_rule(pool, **kw)
+        rows_.append((label, len(cand), trs))
+    back_table(f"{gname}: {len(pool)} yellow POPs on the candles, inside the ranges", rows_)
+print(f"\n  The helper's rule, bought at the line, one by one; times in {args.tz}; 'quarter' = the take-profit of a quarter at +10%")
+print(f"  {'date':<11}{'ticker':<7}{'POP':>6} {'alert':>8} {'band':>6} {'body':>6} | {'BK':>6} {'after':>5} {'line':>8} | {'quarter':>7} | {'out':>6} {'at':>8} {'how':<27} {'result':>7}")
+for t in sorted(bk_rule(POOL)[1], key=lambda t: t['a']['rows'][t['k']][0]):
+    a = t['a']
+    row = a['rows'][a['i']]
+    body = a['body'] if a.get('body') is not None else (row[4] / row[1] - 1) * 100
+    day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+    print(f"  {day:%Y-%m-%d} {a['ticker']:<7}{clock(a, a['i']):>6} {a['price']:>8.4g} {bk_band(a):>5.1f}% {body:>+5.1f}% | {clock(a, t['k']):>6} {t['k'] - a['i']:>4}c {t['level']:>8.4g} | "
+          f"{(clock(a, t['half_k']) if t['half_k'] is not None else '—'):>7} | {clock(a, t['exit_k']):>6} {t['exit_px']:>8.4g} {t['how']:<27} {t['pct']:>+6.1f}%")
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
