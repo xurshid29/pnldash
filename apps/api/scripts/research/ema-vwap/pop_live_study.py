@@ -1891,6 +1891,59 @@ for wname, want in (("the POPs as set (the ranges and the two conditions)", lamb
                      ("…wide (over 9.6%)", lambda b: b['width'] is not None and b['width'] > 9.6)):
         print(split_line(label, [t for t in known if f(t['band'])]))
 
+# ---- 4x: why 4v came out as it did, and other steps. The operator, 2026-12-02: "what was the cause of this - Band
+# candle's close + 5% … and this one - Steps from +10% …? Maybe we should change trail steps?" Trade by trade: the band's
+# candle + 5% against the entry as now (the exit as set), and the steps from +10% against the trail as set (the entry as
+# now); then other step schedules on the POPs as set and on every yellow POP in the ranges (`4x,` lines).
+def by_key(trs):
+    return {(t['a']['ticker'], t['a']['day']): t for t in trs}
+
+
+print(f"\n4x) Why: trade by trade, the POPs as set; times in {args.tz}; pct before commission")
+now_t = by_key(trades_v(POOL, 'now', [(10, 20)]))
+c5_t = by_key(trades_v(POOL, 'band_close5', [(10, 20)]))
+print("  the entry as now (+7% over the POP's price) against the band's candle + 5% (5% over the close of a candle after the POP that closed over the band); the exit as set")
+for key in sorted(set(now_t) | set(c5_t), key=lambda k: (k[1], k[0])):
+    a = (now_t.get(key) or c5_t.get(key))['a']
+    f = lambda t: f"bought {t['E']:.4g} ({(t['E'] / a['price'] - 1) * 100:+.0f}% over the POP) → {t['pct']:+.1f}%" if t else "—"
+    print(f"    {key[1]} {key[0]:<6} POP {a['price']:.4g} | as now: {f(now_t.get(key)):<42} | band + 5%: {f(c5_t.get(key))}")
+steps_t = by_key(trades_v(POOL, 'now', [(10, 5), (15, 10), (30, 20)]))
+print("  the trail as set (20% from +10%) against the steps (5% from +10%, 10% from +15%, 20% from +30%); the entry as now")
+for key in sorted(now_t, key=lambda k: (k[1], k[0])):
+    t0, t1 = now_t[key], steps_t.get(key)
+    a = t0['a']
+    hi = max(r[2] for r in a['rows'][t0['j']:])
+    print(f"    {key[1]} {key[0]:<6} bought {t0['E']:.4g}, the day's high after it {hi:.4g} ({(hi / t0['E'] - 1) * 100:+.0f}%) | as set: {t0['how']} {t0['pct']:+.1f}% | "
+          f"steps: {t1['how'] if t1 else '—'} {t1['pct'] if t1 else 0:+.1f}%")
+SCHEDULES = (("20% from +10% (as set)", [(10, 20)]),
+             ("5% from +10%, 10% from +15%, 20% from +30% (4v)", [(10, 5), (15, 10), (30, 20)]),
+             ("5% from +10%, 20% from +15%", [(10, 5), (15, 20)]),
+             ("5% from +10%, 20% from +20%", [(10, 5), (20, 20)]),
+             ("7% from +10%, 20% from +20%", [(10, 7), (20, 20)]),
+             ("10% from +10%, 20% from +20%", [(10, 10), (20, 20)]),
+             ("10% from +10%, 20% from +30%", [(10, 10), (30, 20)]),
+             ("10% from +10%, 15% from +15%, 20% from +30%", [(10, 10), (15, 15), (30, 20)]),
+             ("15% from +10%, 20% from +30%", [(10, 15), (30, 20)]),
+             ("15% from +10%, 20% from +20%", [(10, 15), (20, 20)]),
+             ("10% from +10%, 20% from +20%, 25% from +50%", [(10, 10), (20, 20), (50, 25)]),
+             ("20% from +10%, 25% from +50%", [(10, 20), (50, 25)]))
+for wname, want in (("as set", rule_u), ("every yellow in the ranges", in_range)):
+    for label, steps in SCHEDULES:
+        seen, trs = set(), []
+        for a in sorted(POOL, key=lambda a: a['ts']):
+            key = (a['ticker'], a['day'])
+            if key in seen or not want(a):
+                continue
+            e = entry_v(a, 'now')
+            if e is None:
+                continue
+            seen.add(key)
+            j, E, same, inside = e
+            trs.append(play_steps(a, j, E, same, steps, inside=inside)['pct'])
+        pct = sorted(trs, reverse=True)
+        if pct:
+            print(f"4x,{wname} | {label},{len(pct)},{100 * sum(x > 0 for x in pct) / len(pct):.0f},{statistics.fmean(pct):.2f},{sum(4 * x for x in pct):.0f},{sum(4 * x for x in pct[2:]):.0f}")
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the

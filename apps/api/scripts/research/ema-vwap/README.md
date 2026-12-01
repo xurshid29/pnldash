@@ -1795,6 +1795,26 @@ show (a pop that rides the upper line as the band opens, against one that spikes
 the POP, and the waiting buy +7% is what reads it: LICN's POP (1.67, 11-30) and LAES's (2.13) never reached their buys
 in the five minutes, so the rule as set did not trade them, where the band's close bought both.
 
+**Why 4v came out so, and other steps** (section 4x; 12-02: "what was the cause of this … Maybe we should change trail
+steps?"). Trade by trade on the POPs as set:
+
+- *The band's candle + 5%* buys other stocks and other prices. It adds POPs that never went 7% over their price (AMOD,
+  BNAI, LNKS, PMVP, LAES, OMH, PRFX: four of the seven stopped at −10.9%, bought only 1–4% over the POP), misses some the
+  waiting buy takes (STEM +17.9%; also BIAF and ICMB, both −10.9%), and on a stock both take often buys far higher: SLGL
+  at 128.4 (+38% over the POP) for +38.6% against 99.51 for +70.8%; CRIS +19% over (+7.6% against +16.8%); NWGL and GP
+  a few % higher and stopped where the waiting buy rode on (+1.7% against +51.2%; −10.9% against +1.7%).
+- *The steps from +10%* help the trades that go +13–34% and come back to the buy before the 20% trail has lifted the stop
+  over it (BBCI, GLXG, XCUR, FCUV, both MNDRs, JEM: "stop at the entry", +1.7%, become +5% to +9%), which is the whole of
+  their gain on the real days; on the larger file they cut the runners (PARA +168.5% → +7.9%, NWGL +51.2% → +7.5%, SMX
+  +24.4% → +6.5%).
+
+Twelve schedules, the entry as now; the POPs as set / every yellow POP in the ranges; the three real days and `all.csv`;
+sum on $400 a trade before commission (without the two best in brackets): the trail as set, +$324 (−$31) and +$1,310
+(+$353) / −$44 (−$399) and +$1,510 (+$377); **15% from +10%, 20% from +30%**, +$348 (−$7) and +$1,349 (+$392) / +$32
+(−$323) and +$1,601 (+$467), the one schedule ahead of the trail as set on both sets and both pools, by a little; every
+schedule with a 5–10% step early is well ahead on the real days and well behind on the larger file (5% from +10% and 20%
+from +20%: +$422 and +$587 on the POPs as set).
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
