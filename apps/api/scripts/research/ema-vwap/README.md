@@ -1568,6 +1568,28 @@ on the real days, and the plain bracket takes the weight off the two best trades
 line is clearly worse than the line under the POP's exit, so the script's "% above the basis" for the BACK wants to
 be 0 for this.
 
+**The green POP** (section 4l; 12-01, while the BK was being built into the helper: "one rule, maybe can be applied
+only to BKs, that POP should be green candle only"). The BK as the helper runs it (the line within 10 candles, under
+the POP's alert, the POP's band ≤ 9.6%) split by the POP candle's colour on these candles (close over open; a doji is
+not green). Run the same evening as 4k was run again: the Yahoo cache had grown since, so 4k's first row now reads 34
+trades and +$195 on the real days (40 BACKs), and its band row 19 trades and +$251. The real POPs of 11-27 and 11-30 /
+every POP of `all.csv`, dollars on $400 a trade before commission:
+
+| | trades | in profit | avg | sum | without the two best |
+|---|---|---|---|---|---|
+| the helper's rule, the POP's exit | 19 / 26 | 68% / 62% | +3.3% / +1.3% | +$251 / +$138 | +$44 / −$68 |
+| …and the POP candle green (the operator's rule) | 17 / 22 | 65% / 55% | +2.9% / +0.3% | +$197 / +$29 | −$9 / −$177 |
+| …the POP candle not green (what the rule leaves out) | 2 / 4 | 100% / 100% | +6.7% / +6.8% | +$54 / +$109 | |
+| the helper's rule, +10% / −10% | 19 / 26 | 68% / 62% | +4.4% / +2.7% | +$331 / +$276 | +$223 / +$169 |
+| …and the POP candle green | 17 / 22 | 65% / 55% | +3.7% / +1.3% | +$251 / +$116 | +$143 / +$9 |
+| no band limit, the POP candle green; the POP's exit | 29 / 40 | 59% / 52% | +1.0% / +2.5% | +$115 / +$393 | −$151 / −$307 |
+| no band limit, the POP candle not green; the POP's exit | 7 / 12 | 86% / 75% | +3.5% / +2.4% | +$97 / +$113 | |
+
+After a POP out of a narrow band, nearly every POP candle is green (it is a candle whose high ran 10% over the basis),
+so the rule takes out two trades on the real days and four in all, and those few won. Too few to say the rule is
+wrong, but nothing here says it helps; the stored `body` of every POP (script v54) is what will decide it. Built as
+asked (`auto.backNeedGreenPop` in the helper, on in the operator's file), and said so to them.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

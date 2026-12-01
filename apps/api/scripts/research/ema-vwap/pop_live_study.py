@@ -1191,6 +1191,31 @@ for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL 
         touched_plain("…1% above the line, +10% / −10%", pool, anyp, 10, 10, below=True, kind='touch'),
     ))
 
+# ---- 4l: the green POP. The operator, 2026-12-01, building the BK into the automation: "one rule, maybe can be applied
+# only to BKs, that POP should be green candle only". The rule as their helper now runs it (the touch of the line within
+# 10 candles, under the POP's alert, the POP's band no wider than 9.6%), split by the POP candle's colour on these
+# candles (its close against its open; script v54 sends it as `body`). A doji is not green.
+def pop_green(a):
+    row = a['rows'][a['i']]
+    return row[4] > row[1]
+
+print(f"\n4l) The green POP: the BK as the helper runs it (the line within 10 candles, under the POP's alert, the POP's band ≤ 9.6%), by the POP candle's colour; before commission")
+for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL if a['day'] in REAL_DAYS]), ("every POP of the alerts file", POOL)):
+    if not pool:
+        continue
+    green_a = lambda a: narrow_a(a) and pop_green(a)
+    red_a = lambda a: narrow_a(a) and not pop_green(a)
+    back_table(f"{gname}, inside the ranges", (
+        touched("the helper's rule, the POP's exit (stop −10%)", pool, narrow_a, sl=10.0, below=True),
+        touched("…and the POP candle green (the operator's rule)", pool, green_a, sl=10.0, below=True),
+        touched("…the POP candle not green (what the rule leaves out)", pool, red_a, sl=10.0, below=True),
+        touched_plain("the helper's rule, +10% / −10%", pool, narrow_a, 10, 10, below=True),
+        touched_plain("…and the POP candle green", pool, green_a, 10, 10, below=True),
+        touched_plain("…the POP candle not green", pool, red_a, 10, 10, below=True),
+        touched("no band limit, the POP candle green; the POP's exit", pool, pop_green, sl=10.0, below=True),
+        touched("no band limit, the POP candle not green; the POP's exit", pool, lambda a: not pop_green(a), sl=10.0, below=True),
+    ))
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the
