@@ -340,6 +340,14 @@ export interface StopMove {
 }
 
 /** Why the automation can place nothing right now: a switch, the connection or the account. */
+/**
+ * A quote read for the log listens at least this long (at most half its whole wait) before it takes
+ * the latest bid and ask: TWS answers a stock read minutes before with the old bid and ask at once
+ * (about 0.2 s, no last trade; seen on every BK of 2026-12-01 that followed its POP's read), and the
+ * fresh ones come after (a first read took 0.4–0.9 s).
+ */
+const QUOTE_SETTLE_MS = 1500;
+
 /** A day of one-minute candles is a few hundred rows: TWS answers in a second or two, more when it is busy. */
 const CANDLES_TIMEOUT_MS = 30_000;
 /** What a candle file holds, in TWS's words: the day of the POP and the trading day before it. */
@@ -352,10 +360,18 @@ export interface AutoBlocker {
 
 /** A stock's live quote as read once for the automation's log: null for what TWS did not send in time. */
 export interface AutoQuote {
+  /** The latest bid, ask and last trade TWS sent within the read. */
   bid: number | null;
   ask: number | null;
   last: number | null;
-  /** How long the read took: until both sides had come, or the whole wait. */
+  /**
+   * The first bid and ask TWS sent. On a stock read minutes before (a BK after its POP) TWS first
+   * answers with the bid and ask it kept from that read, which can be minutes old; the fresh ones
+   * follow within the read's settle time. Kept to show how far apart the two were.
+   */
+  first_bid: number | null;
+  first_ask: number | null;
+  /** How long the read took: until both sides had come and the settle time had passed, or the whole wait. */
   waited_ms: number;
   /** TWS's words when it ended the stream, else null. */
   error: string | null;
@@ -903,25 +919,34 @@ export class Bridge {
     if (!this.link.isReady()) throw new BridgeError(503, "tws_down", `TWS is not connected: no quote for ${ticker}`);
     const contract = this.ibContract(await this.resolveContract(ticker.toUpperCase()));
     const started = Date.now();
+    const settleMs = Math.min(QUOTE_SETTLE_MS, Math.floor(waitMs / 2));
     return new Promise<AutoQuote>((resolve) => {
-      const quote: AutoQuote = { bid: null, ask: null, last: null, waited_ms: 0, error: null };
+      const quote: AutoQuote = { bid: null, ask: null, last: null, first_bid: null, first_ask: null, waited_ms: 0, error: null };
       let streamId: number | null = null;
       let done = false;
+      const both = (): boolean => quote.bid !== null && quote.ask !== null;
       const finish = (error: string | null): void => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        clearTimeout(settle);
         if (streamId !== null) this.link.unwatchQuotes(streamId);
         quote.waited_ms = Date.now() - started;
         quote.error = error;
         resolve(quote);
       };
       const timer = setTimeout(() => finish(null), waitMs);
+      // Both sides by the end of the settle time: the latest of them is the quote.
+      const settle = setTimeout(() => {
+        if (both()) finish(null);
+      }, settleMs);
       try {
         const id = this.link.watchQuotes(contract, {
           onPrice: (field, price) => {
             quote[field] = price;
-            if (quote.bid !== null && quote.ask !== null) finish(null);
+            if (field === "bid" && quote.first_bid === null) quote.first_bid = price;
+            if (field === "ask" && quote.first_ask === null) quote.first_ask = price;
+            if (both() && Date.now() - started >= settleMs) finish(null);
           },
           onError: (code, message) => finish(`${message} (code ${code})`),
         });

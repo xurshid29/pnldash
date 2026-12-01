@@ -1002,6 +1002,8 @@ export class AutoTrader {
           ask,
           last: quote.last,
           spread_pct: spread,
+          // what TWS sent first (an old quote on a stock read minutes before), when it differs from the latest
+          ...(quote.first_bid !== bid || quote.first_ask !== ask ? { first_bid: quote.first_bid, first_ask: quote.first_ask } : {}),
           waited_ms: quote.waited_ms,
           ...(quote.error === null ? {} : { error: quote.error }),
         });

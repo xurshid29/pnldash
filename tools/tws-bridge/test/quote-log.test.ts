@@ -146,3 +146,35 @@ test("quote log: on, the buy goes out as it does without it, and the quote is wr
   assert.equal(a.world.allPlaced().length, placed);
   assert.equal(a.auto.status().decisions[0]?.action, "placed");
 });
+
+test("quote log: TWS's old quote first, the fresh one after: the line carries the fresh one, and the first pair beside it", async (t) => {
+  // 2026-12-01: every BK read on a stock read at its POP minutes before got that POP's bid and ask back
+  // at once (about 0.2 s, no last trade); the read now listens its settle time (half its wait here, 200 ms).
+  const a = await logging(t, "watch", 400);
+  const decision = await a.send(pop(W0));
+  await until(() => a.world.streams().length === 1, "the quote stream");
+  a.world.tick(ABCD_CONID, "bid", 2.6);
+  a.world.tick(ABCD_CONID, "ask", 2.65);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(quotes(a.log), []); // both sides, but inside the settle time: still listening
+  a.world.tick(ABCD_CONID, "bid", 2.48);
+  a.world.tick(ABCD_CONID, "ask", 2.52);
+  await a.auto.quotesIdle();
+  const [line] = quotes(a.log);
+  assert.deepEqual(
+    [line?.["alert_id"], line?.["bid"], line?.["ask"], line?.["spread_pct"], line?.["first_bid"], line?.["first_ask"]],
+    [decision?.alert_id, 2.48, 2.52, 1.6, 2.6, 2.65],
+  );
+  assert.ok(Number(line?.["waited_ms"]) >= 200, String(line?.["waited_ms"]));
+  assert.deepEqual(a.world.streams(), []);
+
+  // A quote that does not change within the settle time is the quote, with no first pair written.
+  await a.send(pop(W0 + 1000, { ticker: "WXYZ" }));
+  await until(() => a.world.streams().length === 1, "the second stream");
+  const conid = a.world.streams()[0]?.conId ?? -1;
+  a.world.tick(conid, "bid", 3.0);
+  a.world.tick(conid, "ask", 3.02);
+  await a.auto.quotesIdle();
+  const second = quotes(a.log)[1];
+  assert.deepEqual([second?.["bid"], second?.["ask"], "first_bid" in (second ?? {})], [3.0, 3.02, false]);
+});
