@@ -323,6 +323,24 @@ export interface AutoStatus {
   };
   today: { date: string; strong_pops: number; weak_pops: number; placed: number; trades: number; waiting: number; held: number; slots_free: number };
   decisions: AutoDecision[];       // today's, newest first, at most 100
+  // The BK channel (2026-12-01): its rule, whether it buys, and its own counts, apart from the
+  // POPs' `today`. Null when the bridge has none (an older one) or sent it in another shape.
+  back: AutoBackStatus | null;
+}
+
+export interface AutoBackStatus {
+  watch: boolean;                  // the channel is on (auto.backWatch)
+  buy: boolean;                    // it buys with the automation On (auto.backBuy); else it only says what it would buy
+  max_candles: number;
+  max_band_width_pct: number;      // 0 = no band rule
+  need_green_pop: boolean;
+  ask_offset_pct: number;
+  valid_sec: number;
+  would_place: number;             // today's BKs it would have bought (Watch only, or On without buying)
+  placed: number;                  // today's BK buys placed
+  trades: number;                  // …of them filled
+  waiting: number;                 // …still waiting now
+  held: number;                    // positions of its buys, any day
 }
 
 export type AutoAction = 'placed' | 'would_place' | 'skipped' | 'failed';
@@ -584,7 +602,17 @@ function asAuto(d: unknown): AutoStatus {
       last_event_at: strOrNull(feed.last_event_at), error: typeof feed.error === 'string' && feed.error !== '' ? feed.error : null,
     },
     decisions: (d.decisions as unknown[]).map(asDecision).filter((x): x is AutoDecision => x != null).slice(0, 100),
+    back: asBack(d.back),
   };
+}
+
+// /auto's `back`, with every field the panel prints checked; anything else (an older bridge sends
+// none, a newer one may send another shape) is null, and the panel says nothing of the BK channel.
+function asBack(b: unknown): AutoBackStatus | null {
+  if (!isObj(b) || typeof b.watch !== 'boolean' || typeof b.buy !== 'boolean' || typeof b.need_green_pop !== 'boolean') return null;
+  const nums = [b.max_candles, b.max_band_width_pct, b.ask_offset_pct, b.valid_sec, b.would_place, b.placed, b.trades, b.waiting, b.held];
+  if (!nums.every((v) => isNum(v))) return null;
+  return b as unknown as AutoBackStatus;
 }
 
 function asChase(d: unknown): BridgeChase {
