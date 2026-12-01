@@ -271,6 +271,29 @@ interface Profile {
    * `entryValidSec` is: the end of the automation's hour. Null for a click.
    */
   notAfterMs: number | null;
+  /**
+   * The BK channel's buy: a buy now that is good till `entryValidSec` later (never past
+   * `notAfterMs`), when IB cancels it if it has not filled; and its exits are measured from the
+   * price its limit was worked out from (the ask), not from the limit. False for every other.
+   */
+  backBuy: boolean;
+}
+
+/**
+ * One buy of the BK channel (`auto.backBuy`): a limit at the ask + `auto.backAskOffsetPct`, for
+ * the dollars of the range, good for `validSec`, with the POP's exits measured from the ask.
+ */
+export interface AutoBackBuy {
+  ticker: string;
+  /** The BACK alert's price: where the pullback touched the basis. The chase cap is measured from it. */
+  alertPrice: number;
+  alertAt: string;
+  alertId: string;
+  /** How many seconds the buy waits at most: `auto.backValidSec`. */
+  validSec: number;
+  amountUsd: number;
+  /** The end of the range: the buy never waits past it. */
+  notAfterMs: number;
 }
 
 /** One buy of the automation: a waiting buy above the price of the alert it answers. */
@@ -355,6 +378,21 @@ export function autoOrderConfig(order: OrderConfig, auto: AutoConfig, validSec: 
   };
 }
 
+/**
+ * The settings a buy of the BK channel is planned with: the POP's exits (`autoOrderConfig`) on a
+ * buy now priced from the ask, `auto.backAskOffsetPct` above it, at most `auto.backMaxChasePct`
+ * above the BACK alert's price, and from that price when TWS gives no ask.
+ */
+export function autoBackOrderConfig(order: OrderConfig, auto: AutoConfig, validSec: number, amountUsd: number): OrderConfig {
+  return {
+    ...autoOrderConfig(order, auto, validSec, amountUsd),
+    priceFrom: "ask",
+    limitOffsetPct: auto.backAskOffsetPct,
+    maxChasePct: auto.backMaxChasePct,
+    askFallback: "alert",
+  };
+}
+
 export interface BridgeOptions {
   config: Config;
   link: TwsLink;
@@ -419,6 +457,11 @@ function parseOrderId(body: unknown): number {
     throw badRequest("order_id must be the order_id of one of the orders in /orders");
   }
   return orderId;
+}
+
+/** The name of the price a plan's exits were measured from, for the words. */
+function exitsWord(plan: OrderPlan): string {
+  return plan.exitsFrom === "alert" ? "alert's price" : plan.exitsFrom;
 }
 
 function differs(a: number, b: number | null): boolean {
@@ -794,7 +837,8 @@ export class Bridge {
     const now = this.clock();
     if (now - upSince < SYNC_SETTLE_MS) return;
     for (const record of this.book.all()) {
-      if (record.entry !== "stop" || record.sent.good_until === null || record.filled_qty > 0) continue;
+      // A stop entry, or a buy now with an end of its own (the BK channel's): IB ends either at its time.
+      if (record.sent.good_until === null || record.filled_qty > 0) continue;
       if (isDone(record.status) || record.status === "PendingCancel") continue;
       const untilMs = Date.parse(record.sent.good_until);
       if (!Number.isFinite(untilMs) || untilMs >= upSince) continue;
@@ -946,6 +990,58 @@ export class Bridge {
       );
     }
     return { plan, goodUntilMs: this.goodUntil(this.clock(), profile) };
+  }
+
+  /**
+   * The buy the BK channel would send for a BACK, from the settings and the alert alone (Watch
+   * only asks TWS for nothing, so no ask): priced from the alert's price as if that were the ask,
+   * with the size limits applied as for `autoPlan`.
+   */
+  autoBackPlan(buy: AutoBackBuy): { plan: OrderPlan; goodUntilMs: number } {
+    const request = this.autoBackRequest(buy);
+    const profile = this.autoBackProfile(buy);
+    const plan = planOrder(
+      { ...profile.order, priceFrom: "alert" },
+      { qty: null, alertPrice: request.alertPrice, alertStop: null, ask: null, entry: "now", exitsFrom: "base" },
+    );
+    this.assertSize(plan, profile.order);
+    return { plan, goodUntilMs: this.goodUntil(this.clock(), profile) };
+  }
+
+  /**
+   * Places the BK channel's buy for a BACK: a limit at the live ask + the offset with its exits,
+   * or a refusal that says why. `basePrice` is the price it was worked out from: the ask, or the
+   * alert's price when TWS gave no ask (the record's `note` then says so).
+   */
+  async autoBackOrder(buy: AutoBackBuy): Promise<{ record: OrderRecord; basePrice: number }> {
+    const request = this.autoBackRequest(buy);
+    const profile = this.autoBackProfile(buy);
+    const { record, basePrice } = await this.serial(async () => {
+      const { plan, contract, priceNote } = await this.prepare(request, profile);
+      return { record: this.send(request, plan, contract, priceNote, profile), basePrice: plan.basePrice };
+    });
+    await this.waitForAck(record);
+    if (record.error !== null) {
+      throw new BridgeError(502, "tws_refused", `TWS refused order ${record.order_id}: ${record.error}`);
+    }
+    return { record, basePrice };
+  }
+
+  /** The two limits on an order's size, for a plan made without `prepare`. */
+  private assertSize(plan: OrderPlan, order: OrderConfig): void {
+    const { limits } = this.config;
+    const amount = `${formatUsd(order.amountUsd)} at ${formatPrice(plan.limit)}`;
+    if (plan.qty > limits.maxShares) {
+      throw new BridgeError(422, "too_many_shares", `${amount} is ${plan.qty.toLocaleString("en-US")} shares, above maxShares (${limits.maxShares})`);
+    }
+    if (plan.notional > limits.maxNotionalUsd + 1e-9) {
+      throw new BridgeError(
+        422,
+        "too_large",
+        `the order is $${plan.notional.toFixed(2)} (${plan.qty} × ${formatPrice(plan.limit)}, sized from ` +
+          `${formatUsd(order.amountUsd)}), above maxNotionalUsd ($${limits.maxNotionalUsd})`,
+      );
+    }
   }
 
   /** Places the automation's buy for an alert: a stop entry with its exits, or a refusal that says why. */
@@ -1236,6 +1332,40 @@ export class Bridge {
       maxOrdersPerDay: this.config.limits.maxOrdersPerDay,
       paperOnly: false,
       notAfterMs: null,
+      backBuy: false,
+    };
+  }
+
+  private autoBackRequest(buy: AutoBackBuy): OrderRequest {
+    if (!Number.isInteger(buy.validSec) || buy.validSec < 10 || buy.validSec > 3600) {
+      throw badRequest("the buy must wait a whole number of seconds, from 10 to 3600");
+    }
+    if (!Number.isFinite(buy.notAfterMs)) throw badRequest("the buy needs the time it may not wait past");
+    if (buy.alertId.length === 0 || buy.alertId.length > 80) throw badRequest("the alert's id must be 1 to 80 characters");
+    const at = parseAlertAt(buy.alertAt);
+    return {
+      ticker: parseTicker(buy.ticker),
+      alertPrice: parsePrice(buy.alertPrice, "the alert's price"),
+      alertStop: null,
+      qty: null,
+      // "back" on the book is what tells the BK channel's orders from the POPs' (`isBackOrder`)
+      stage: "back",
+      alertAtMs: at.ms,
+      alertAt: at.text,
+      alertId: buy.alertId,
+      entry: "now",
+    };
+  }
+
+  private autoBackProfile(buy: AutoBackBuy): Profile {
+    const { auto, order } = this.config;
+    return {
+      source: "auto",
+      order: autoBackOrderConfig(order, auto, buy.validSec, buy.amountUsd),
+      maxOrdersPerDay: auto.maxOrdersPerDay,
+      paperOnly: auto.paperOnly,
+      notAfterMs: buy.notAfterMs,
+      backBuy: true,
     };
   }
 
@@ -1247,6 +1377,7 @@ export class Bridge {
       maxOrdersPerDay: auto.maxOrdersPerDay,
       paperOnly: auto.paperOnly,
       notAfterMs: buy.notAfterMs,
+      backBuy: false,
     };
   }
 
@@ -1473,7 +1604,8 @@ export class Bridge {
     const now = this.clock();
     const { ticker } = request;
     const stopEntry = request.entry === "stop";
-    const goodUntilMs = stopEntry ? this.goodUntil(now, profile) : null;
+    // A stop entry waits till its time, and so does the BK channel's buy now (IB cancels either then).
+    const goodUntilMs = stopEntry || profile.backBuy ? this.goodUntil(now, profile) : null;
 
     this.assertTradingOn();
     checks.push({ name: "switches", detail: "orders are enabled and not halted" });
@@ -1588,6 +1720,7 @@ export class Bridge {
       alertStop: request.alertStop,
       ask,
       entry: request.entry,
+      exitsFrom: profile.backBuy ? "base" : "limit",
     });
     if (sizedInUsd) {
       const amount = `${formatUsd(orderCfg.amountUsd)} at ${formatPrice(plan.limit)}`;
@@ -1624,7 +1757,8 @@ export class Bridge {
           `${formatPrice(plan.limit)} = the ${plan.priceFrom === "ask" ? "ask" : "alert's price"} ` +
           `${formatPrice(plan.basePrice)} + ${orderCfg.limitOffsetPct}%; ` +
           `${plan.chasePct.toFixed(1)}% past the alert (max ${orderCfg.maxChasePct}%)` +
-          (priceNote === null ? "" : ` (${priceNote})`),
+          (priceNote === null ? "" : ` (${priceNote})`) +
+          (goodUntilMs === null ? "" : `; it waits until ${nyTime(goodUntilMs)} New York (${orderCfg.entryValidSec} s), then IB cancels it if nothing has filled`),
       });
     }
     checks.push({
@@ -1632,7 +1766,7 @@ export class Bridge {
       detail:
         plan.takeProfit === null
           ? "none (takeProfitPct is 0)"
-          : `${formatPrice(plan.takeProfit)}, ${orderCfg.takeProfitPct}% above the ${plan.trigger === null ? "limit" : "trigger"}`,
+          : `${formatPrice(plan.takeProfit)}, ${orderCfg.takeProfitPct}% above the ${exitsWord(plan)}`,
     });
     checks.push({ name: "stop", detail: this.describeStop(plan, orderCfg) });
 
@@ -1679,7 +1813,7 @@ export class Bridge {
     if (plan.stop === null || plan.stopLimit === null) return `none (stopPct is 0)${ignored}`;
     const prices = `${formatPrice(plan.stop)}, limit ${formatPrice(plan.stopLimit)}`;
     if (plan.stopFrom === "alert") return `${prices}: the alert's stop`;
-    return `${prices}: ${orderCfg.stopPct}% under the ${plan.trigger === null ? "limit" : "trigger"}${ignored}`;
+    return `${prices}: ${orderCfg.stopPct}% under the ${exitsWord(plan)}${ignored}`;
   }
 
   // ------------------------------------------------------------- sending
@@ -1702,7 +1836,7 @@ export class Bridge {
     // A stop entry waits until this moment; IB cancels it then, and the bridge does nothing about it.
     // Worked out now, at the send: the checks before it took a moment (a contract lookup, a turn
     // in the line), and the automation's buy must not outlive its hour by that moment.
-    const goodUntilMs = plan.entry === "stop" ? this.goodUntil(now, profile) : null;
+    const goodUntilMs = plan.entry === "stop" || profile.backBuy ? this.goodUntil(now, profile) : null;
     if (goodUntilMs !== null) this.assertTimeToWait(now, goodUntilMs);
     let firstId: number;
     try {
@@ -1805,11 +1939,11 @@ export class Bridge {
 
     const buying =
       plan.trigger === null || goodUntilMs === null
-        ? `buy ${plan.qty} @ ${formatPrice(plan.limit)}`
+        ? `buy ${plan.qty} @ ${formatPrice(plan.limit)}${goodUntilMs === null ? "" : `, until ${nyTime(goodUntilMs)} New York`}`
         : `stop buy ${plan.qty}, trigger ${formatPrice(plan.trigger)}, limit ${formatPrice(plan.limit)}, ` +
           `until ${nyTime(goodUntilMs)} New York`;
     this.say(
-      `${profile.source === "auto" ? "auto " : ""}order ${firstId} ${record.ticker}: ${buying}` +
+      `${profile.source === "auto" ? (profile.backBuy ? "auto BK " : "auto ") : ""}order ${firstId} ${record.ticker}: ${buying}` +
         (plan.sizing.amount_usd === undefined ? "" : ` (${formatUsd(plan.sizing.amount_usd)})`) +
         (plan.takeProfit === null ? "" : `, take-profit ${formatPrice(plan.takeProfit)}`) +
         (plan.stop === null || plan.stopLimit === null
@@ -1958,7 +2092,14 @@ export class Bridge {
       {
         leg: "parent",
         orderId: ids.parent,
-        order: buyOrder(this.quantityFor(ids.parent, sent.qty), plan.limit, outsideRth, true),
+        // A buy with an end of its own (the BK channel's) keeps it: a change is the whole order again.
+        order: buyOrder(
+          this.quantityFor(ids.parent, sent.qty),
+          plan.limit,
+          outsideRth,
+          true,
+          sent.good_until === null ? null : ibUtcDateTime(Date.parse(sent.good_until)),
+        ),
         prices: { limit: plan.limit },
         back: { limit: before.limit },
         expect: { lmtPrice: plan.limit, auxPrice: null },
@@ -3170,7 +3311,7 @@ export class Bridge {
    */
   private noteExpiry(record: OrderRecord): void {
     const id = record.order_id;
-    if (record.entry !== "stop" || record.sent.good_until === null) return;
+    if (record.sent.good_until === null) return;
     if (record.status !== "Cancelled" || record.filled_qty > 0) return;
     if (this.book.isExpired(id) || this.book.cancelAsked(id)) return;
     const untilMs = Date.parse(record.sent.good_until);
@@ -3179,7 +3320,7 @@ export class Bridge {
     this.book.markExpired(id);
     record.note = note;
     this.journal.write("entry_expired", { order_id: id, ticker: record.ticker, good_until: record.sent.good_until, note });
-    this.say(`order ${id} ${record.ticker}: the stop entry ${note}`);
+    this.say(`order ${id} ${record.ticker}: the ${record.entry === "stop" ? "stop entry" : "buy"} ${note}`);
   }
 
   /**

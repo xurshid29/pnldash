@@ -193,8 +193,25 @@ export interface AutoConfig {
   backMaxCandles: number;
   /** A BK is taken only when its POP came out of a band no wider than this, percent (the alert's `bbw`); 0 = no such rule. */
   backMaxBandWidthPct: number;
-  /** The buy's limit would sit this many percent above the ask (the operator's: 3). */
+  /** The buy's limit sits this many percent above the ask (the operator's: 3). */
   backAskOffsetPct: number;
+  /**
+   * The BK channel buys (the operator, 2026-12-01: "lets build it then"): with this on and the
+   * automation On, a BK that passes is bought at once, a limit at the ask + `backAskOffsetPct`,
+   * with the POP's exits measured from the ask and the POP's exit watch. Off, or in Watch only, it
+   * only writes down what it would buy. It never touches a POP's order either way.
+   */
+  backBuy: boolean;
+  /** How long a BK's buy waits to fill before IB cancels it (never past its range's end), seconds. */
+  backValidSec: number;
+  /** A BK's limit is at most this many percent above the BACK alert's price: past it, the price has run and nothing is bought. */
+  backMaxChasePct: number;
+  /**
+   * A BK is taken only when its POP's candle closed green (the operator, 2026-12-01: "POP should
+   * be green candle only", for the BKs). The alert's `body` (script v54): the POP candle's close
+   * against its open, %; a BACK carries its POP's. An alert without it is skipped while this is on.
+   */
+  backNeedGreenPop: boolean;
   /** The automation's own lock: it places nothing on an account that is not a paper one. By hand only. */
   paperOnly: boolean;
   /** The take-profit's price has traded and the take-profit has not filled this long after: sell at the bid. */
@@ -230,6 +247,10 @@ export const AUTO_DEFAULTS: AutoConfig = {
   backMaxCandles: 10,
   backMaxBandWidthPct: 9.6,
   backAskOffsetPct: 3,
+  backBuy: false,
+  backValidSec: 60,
+  backMaxChasePct: 6,
+  backNeedGreenPop: false,
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -614,6 +635,10 @@ export function validateConfig(raw: unknown): Config {
   const autoBackMaxCandles = c.number(auto, "auto", "backMaxCandles", { integer: true, min: 1, max: 100 }, D.backMaxCandles);
   const autoBackMaxBandWidthPct = c.number(auto, "auto", "backMaxBandWidthPct", { min: 0, max: 1000 }, D.backMaxBandWidthPct);
   const autoBackAskOffsetPct = c.number(auto, "auto", "backAskOffsetPct", { min: 0, max: 20 }, D.backAskOffsetPct);
+  const autoBackBuy = "backBuy" in auto ? c.boolean(auto, "auto", "backBuy") : D.backBuy;
+  const autoBackValidSec = c.number(auto, "auto", "backValidSec", { integer: true, min: 10, max: 3600 }, D.backValidSec);
+  const autoBackMaxChasePct = c.number(auto, "auto", "backMaxChasePct", { min: 0, max: 50 }, D.backMaxChasePct);
+  const autoBackNeedGreenPop = "backNeedGreenPop" in auto ? c.boolean(auto, "auto", "backNeedGreenPop") : D.backNeedGreenPop;
   const autoPaperOnly = "paperOnly" in auto ? c.boolean(auto, "auto", "paperOnly") : D.paperOnly;
   const tpGraceMs = c.number(auto, "auto", "tpGraceMs", { integer: true, min: 0, max: 60000 }, D.tpGraceMs);
   const stopGraceMs = c.number(auto, "auto", "stopGraceMs", { integer: true, min: 0, max: 60000 }, D.stopGraceMs);
@@ -651,6 +676,10 @@ export function validateConfig(raw: unknown): Config {
       backMaxCandles: autoBackMaxCandles,
       backMaxBandWidthPct: autoBackMaxBandWidthPct,
       backAskOffsetPct: autoBackAskOffsetPct,
+      backBuy: autoBackBuy,
+      backValidSec: autoBackValidSec,
+      backMaxChasePct: autoBackMaxChasePct,
+      backNeedGreenPop: autoBackNeedGreenPop,
       paperOnly: autoPaperOnly,
       tpGraceMs,
       stopGraceMs,

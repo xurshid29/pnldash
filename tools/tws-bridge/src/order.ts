@@ -89,6 +89,13 @@ export interface PlanInput {
   ask: number | null;
   /** "now" when not given. */
   entry?: Entry;
+  /**
+   * Where a buy now's exits are measured from: its limit (the default, a click's), or the price
+   * the limit was worked out from, the ask or the alert's (the BK channel's: its limit sits a few
+   * percent above the ask only so that it fills, and its exits are the POP's from the price it
+   * buys at). A stop entry's are measured from its trigger either way.
+   */
+  exitsFrom?: "limit" | "base";
 }
 
 export interface OrderPlan {
@@ -120,6 +127,8 @@ export interface OrderPlan {
   stopFrom: "alert" | "pct" | null;
   /** Why the alert's own stop was not used, when one was given and ignored. */
   alertStopIgnored: string | null;
+  /** The price the take-profit and the stop were measured from, and its name in the words. */
+  exitsFrom: "trigger" | "limit" | "ask" | "alert";
 }
 
 function refuse(code: string, message: string): BridgeError {
@@ -201,8 +210,10 @@ export function planOrder(cfg: OrderConfig, input: PlanInput): OrderPlan {
   }
 
   // The price the exits are measured from, and its name in the texts.
-  const from = trigger ?? limit;
-  const fromWord = trigger === null ? "limit" : "trigger";
+  const fromBase = trigger === null && input.exitsFrom === "base";
+  const from = trigger ?? (fromBase ? basePrice : limit);
+  const exitsFrom: OrderPlan["exitsFrom"] = trigger !== null ? "trigger" : fromBase ? (priceFrom === "ask" && input.ask !== null ? "ask" : "alert") : "limit";
+  const fromWord = exitsFrom === "alert" ? "alert's price" : exitsFrom;
 
   let takeProfit: number | null = null;
   if (cfg.takeProfitPct > 0) {
@@ -280,6 +291,7 @@ export function planOrder(cfg: OrderConfig, input: PlanInput): OrderPlan {
     chasePct,
     stopFrom,
     alertStopIgnored,
+    exitsFrom,
   };
 }
 
@@ -384,13 +396,17 @@ export interface BracketLeg {
 // sent to an order later is that same order again with only its price (and `transmit`) different.
 // The library sends a missing `transmit` as an empty field, so every order sets it.
 
-export function buyOrder(qty: number, limit: number, outsideRth: boolean, transmit: boolean): Order {
+/**
+ * A buy now: a limit for the day, or (the BK channel's) good till `goodTillDate`, when IB cancels
+ * it itself if it has not filled.
+ */
+export function buyOrder(qty: number, limit: number, outsideRth: boolean, transmit: boolean, goodTillDate: string | null = null): Order {
   return {
     action: OrderAction.BUY,
     orderType: OrderType.LMT,
     totalQuantity: qty,
     lmtPrice: limit,
-    tif: TimeInForce.DAY,
+    ...(goodTillDate === null ? { tif: TimeInForce.DAY } : { tif: TimeInForce.GTD, goodTillDate }),
     outsideRth,
     parentId: 0,
     transmit,
@@ -479,7 +495,8 @@ export function sellOrder(qty: number, limit: number, outsideRth: boolean): Orde
  * `transmit` is false on every leg but the last: TWS holds the earlier ones and sends the whole
  * bracket when the last arrives, so a bracket never goes out without its exits.
  *
- * The buy of a stop entry is a stop-limit good till `goodTillDate`; the exits are the same either way.
+ * The buy of a stop entry is a stop-limit good till `goodTillDate`; a buy now is good till it when
+ * one is given (the BK channel's), else for the day. The exits are the same either way.
  */
 export function buildBracket(
   plan: OrderPlan,
@@ -496,7 +513,7 @@ export function buildBracket(
     if (plan.trigger === null || goodTillDate === null) throw new Error("a stop entry needs its trigger and the time it is good till");
     buy = stopBuyOrder(plan.qty, plan.trigger, plan.limit, outsideRth, goodTillDate, transmitBuy);
   } else {
-    buy = buyOrder(plan.qty, plan.limit, outsideRth, transmitBuy);
+    buy = buyOrder(plan.qty, plan.limit, outsideRth, transmitBuy, goodTillDate);
   }
   const legs: BracketLeg[] = [{ leg: "parent", orderId: firstOrderId, order: buy }];
 

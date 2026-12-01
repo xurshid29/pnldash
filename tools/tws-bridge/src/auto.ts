@@ -1,12 +1,12 @@
 import { isDone } from "./book.js";
 import type { OrderRecord } from "./book.js";
-import type { AutoBlocker, AutoBuy, AutoQuote } from "./bridge.js";
+import type { AutoBackBuy, AutoBlocker, AutoBuy, AutoQuote } from "./bridge.js";
 import { minutesOfDay, windowTrades } from "./config.js";
 import type { AutoConfig, AutoWindow, Config } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
 import type { FeedSetup, FeedStatus } from "./feed.js";
 import type { Journal, JournalFields } from "./journal.js";
-import { formatPrice, formatUsd, roundDown, roundNearest } from "./order.js";
+import { formatPrice, formatUsd } from "./order.js";
 import type { OrderPlan } from "./order.js";
 import { isFeedServer, isFeedToken } from "./state.js";
 import type { AutoMode, BridgeState } from "./state.js";
@@ -38,7 +38,8 @@ const MIN_TOKEN_LENGTH = 20;
 /** A buy that could wait less than this is not placed: IB takes whole seconds, and it would be gone at once. */
 const MIN_VALID_SEC = 10;
 /** Refusals of the bridge that are the rule saying no, not something that failed. */
-const SKIP_CODES = new Set(["duplicate", "duplicate_alert", "daily_limit", "window_closing"]);
+// "chase": a BK whose live ask has run too far above its alert (`auto.backMaxChasePct`), a normal day's skip.
+const SKIP_CODES = new Set(["duplicate", "duplicate_alert", "daily_limit", "window_closing", "chase"]);
 
 export type AutoAction = "placed" | "would_place" | "skipped" | "failed";
 
@@ -83,6 +84,8 @@ export interface AutoDecision {
   text: string;
   order_id: number | null;
   plan: AutoPlan | null;
+  /** The POP candle's close against its open, % (script v54's `body`; a BACK carries its POP's): green above 0. */
+  body_pct?: number | null;
   /** Set on a decision of the BK channel (`auto.backWatch`); a POP's has none. */
   stage?: "back";
   /** A BK's own: how many candles after its POP it came, the level it touched, and its POP's alert as the helper heard it. */
@@ -174,8 +177,26 @@ export interface AutoStatus {
   };
   /** Today's decisions, newest first: the POPs', and the BK channel's among them (`stage: "back"`). */
   decisions: AutoDecision[];
-  /** The BK channel (`auto.backWatch`): its rule, and how many BKs it would have bought today. It places nothing. */
-  back: { watch: boolean; max_candles: number; max_band_width_pct: number; ask_offset_pct: number; would_place: number };
+  /**
+   * The BK channel (`auto.backWatch`): its rule, whether it buys (`auto.backBuy`, with the
+   * automation On), how many BKs it would have bought today (Watch only, or On without buying),
+   * and its own orders: placed today, filled today, waiting now, and positions held (any day).
+   */
+  back: {
+    watch: boolean;
+    buy: boolean;
+    max_candles: number;
+    max_band_width_pct: number;
+    need_green_pop: boolean;
+    ask_offset_pct: number;
+    valid_sec: number;
+    max_chase_pct: number;
+    would_place: number;
+    placed: number;
+    trades: number;
+    waiting: number;
+    held: number;
+  };
 }
 
 /** One range of the day in `GET /auto`. */
@@ -213,6 +234,9 @@ export interface AutoHost {
   autoBlocker(): AutoBlocker | null;
   autoPlan(buy: AutoBuy): { plan: OrderPlan; goodUntilMs: number };
   autoOrder(buy: AutoBuy): Promise<OrderRecord>;
+  /** The BK channel's buy, as Watch only shows it (from the alert alone) and as On places it (from the live ask). */
+  autoBackPlan(buy: AutoBackBuy): { plan: OrderPlan; goodUntilMs: number };
+  autoBackOrder(buy: AutoBackBuy): Promise<{ record: OrderRecord; basePrice: number }>;
   /** A stock's live bid and ask, read once for the log (`auto.logQuotes`); rejects when TWS is down or knows no such stock. */
   autoQuote(ticker: string, waitMs: number): Promise<AutoQuote>;
   /** Cancels the automation's buys that are still waiting with nothing filled (all, or those `only` picks); returns their order ids. */
@@ -274,6 +298,25 @@ function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+/**
+ * An order of the BK channel: placed by the automation for a BACK (`asked.stage` "back"). The
+ * POPs' counts, slots, one-trade-a-ticker and range-full cancels leave these out, and the BK
+ * channel counts only these.
+ */
+export function isBackOrder(record: OrderRecord): boolean {
+  return record.source === "auto" && record.asked.stage === "back";
+}
+
+/** An order of the POP channel: placed by the automation for a POP. */
+export function isPopOrder(record: OrderRecord): boolean {
+  return record.source === "auto" && record.asked.stage !== "back";
+}
+
+/** A BK order that holds its place and its ticker: it has filled something, or it still waits. */
+function backCounts(record: OrderRecord): boolean {
+  return record.filled_qty > 0 || !isDone(record.status);
+}
+
 function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -330,6 +373,8 @@ export function decisionFromJournal(event: JournalFields): AutoDecision | null {
     text: words,
     order_id: finite(event["order_id"]),
     plan: planFromJournal(event["plan"]),
+    // missing from a line written before script v54's `body`: null then
+    body_pct: finite(event["body_pct"]),
     // a BK's line (`auto_back`) carries these; a POP's does not
     ...(event["stage"] === "back"
       ? { stage: "back" as const, since_n: finite(event["since_n"]), touched: finite(event["touched"]), pop_price: finite(event["pop_price"]), pop_at: text(event["pop_at"]) }
@@ -495,10 +540,15 @@ export class AutoTrader {
       decisions: [...this.decisions],
       back: {
         watch: auto.backWatch,
+        buy: auto.backBuy,
         max_candles: auto.backMaxCandles,
         max_band_width_pct: auto.backMaxBandWidthPct,
+        need_green_pop: auto.backNeedGreenPop,
         ask_offset_pct: auto.backAskOffsetPct,
+        valid_sec: auto.backValidSec,
+        max_chase_pct: auto.backMaxChasePct,
         would_place: this.backs.length,
+        ...this.backOrderCounts(),
       },
     };
   }
@@ -610,7 +660,7 @@ export class AutoTrader {
   private async handle(setup: FeedSetup): Promise<void> {
     if (this.closed || this.mode === "off") return;
     if (setup.stage === "back") {
-      this.handleBack(setup);
+      await this.handleBack(setup);
       return;
     }
     if (setup.stage !== "pop") return;
@@ -643,6 +693,7 @@ export class AutoTrader {
       list_rvol1: finite(setup.setup["rv1"]),
       bb_w: finite(setup.setup["bb_w"]),
       bb_over: finite(setup.setup["bb_over"]),
+      body_pct: finite(setup.setup["body_pct"]),
       mode,
       ...outcome,
     };
@@ -671,8 +722,13 @@ export class AutoTrader {
   // parallel, as a second profit channel. For now, we will watch them, and collect data". So this
   // channel stands beside the POP's and shares nothing with it but the day's ranges, the dollars a
   // buy and the exit's numbers: its own one-a-ticker-a-day, its own count of a range's trades, and
-  // no hand on any POP order. It decides and writes down (`auto_back`); it places nothing. Measured
-  // first on the real alerts of 11-27 and 11-30 (research/ema-vwap/pop_live_study.py 4i, 4k).
+  // no hand on any POP order. It decides and writes down (`auto_back`). Measured first on the real
+  // alerts of 11-27 and 11-30 (research/ema-vwap/pop_live_study.py 4i, 4k). Then the same day:
+  // "lets build it then", and "one rule, maybe can be applied only to BKs, that POP should be green
+  // candle only": with `auto.backBuy` and the automation On it buys at once, a limit at the ask +
+  // `auto.backAskOffsetPct` good for `auto.backValidSec`, with the POP's exits measured from the
+  // ask; the POP's exit watch tends it like a POP's (it is an order of the automation). Its orders
+  // carry `asked.stage: "back"` (`isBackOrder`), which keeps them out of every POP count.
 
   /** A yellow POP the helper has decided on, whatever it decided: what a later BK is measured against. */
   private rememberPop(decision: AutoDecision): void {
@@ -683,8 +739,8 @@ export class AutoTrader {
     this.pops.set(decision.ticker, { price: decision.price, atMs, at: decision.alert_at });
   }
 
-  /** One BACK alert, for the BK channel (`auto.backWatch`). Nothing here asks TWS for anything or places anything. */
-  private handleBack(setup: FeedSetup): void {
+  /** One BACK alert, for the BK channel (`auto.backWatch`): bought with `auto.backBuy` and the automation On, else only decided. */
+  private async handleBack(setup: FeedSetup): Promise<void> {
     if (!this.auto.backWatch) return;
     const now = this.clock();
     this.rollDay(now);
@@ -695,7 +751,8 @@ export class AutoTrader {
 
     const ticker = setup.ticker.toUpperCase();
     const pop = this.pops.get(ticker) ?? null;
-    const outcome = this.decideBack(setup, now, ticker, pop);
+    const mode = this.mode;
+    const outcome = await this.decideBack(setup, now, ticker, pop, mode);
     const decision: AutoDecision = {
       at: new Date(this.clock()).toISOString(),
       alert_id: setup.id,
@@ -711,7 +768,8 @@ export class AutoTrader {
       list_rvol1: finite(setup.setup["rv1"]),
       bb_w: finite(setup.setup["bb_w"]),
       bb_over: finite(setup.setup["bb_over"]),
-      mode: this.mode,
+      body_pct: finite(setup.setup["body_pct"]),
+      mode,
       ...outcome,
       // "BK" in front: the dashboard's list prints the words as they are, beside the POPs'
       text: `BK: ${outcome.text}`,
@@ -740,13 +798,14 @@ export class AutoTrader {
     }
   }
 
-  /** The BK's rule, in order. */
-  private decideBack(
+  /** The BK's rule, in order; then its buy (On with `auto.backBuy`) or what it would buy. */
+  private async decideBack(
     setup: FeedSetup,
     now: number,
     ticker: string,
     pop: { price: number; atMs: number; at: string } | null,
-  ): Pick<AutoDecision, "action" | "reason" | "text" | "order_id" | "plan"> {
+    mode: AutoMode,
+  ): Promise<Pick<AutoDecision, "action" | "reason" | "text" | "order_id" | "plan">> {
     const { auto } = this;
     const skip = (reason: string, words: string): Pick<AutoDecision, "action" | "reason" | "text" | "order_id" | "plan"> => ({
       action: "skipped",
@@ -805,37 +864,105 @@ export class AutoTrader {
         return skip("wide_band", `its POP's band was ${width}% wide (the limit is ${auto.backMaxBandWidthPct}%)`);
       }
     }
+    // Its POP's candle closed green (the BACK's message carries its POP's `body`, script v54).
+    if (auto.backNeedGreenPop) {
+      const body = finite(setup.setup["body_pct"]);
+      if (body === null) {
+        return skip("not_green", "the alert does not say whether its POP's candle was green (script v54 must be in the 1-minute alert)");
+      }
+      if (!(body > 0)) return skip("not_green", `its POP's candle was not green (it closed ${body}% against its open)`);
+    }
 
     // Its own one a ticker a day and its own count of the range's trades: a POP's trade of the
-    // same stock, or the POPs' count, is no business of this channel.
-    if (this.backs.some((back) => back.ticker === ticker)) {
+    // same stock, or the POPs' count, is no business of this channel. A BK it would have bought
+    // (Watch only) counts as bought; a buy of its own counts once it has filled or while it still
+    // waits, and one that ended with nothing filled gives its place and its ticker back.
+    const orders = this.bridge.orders().filter((record) => isBackOrder(record) && backCounts(record));
+    if (this.backs.some((back) => back.ticker === ticker) || orders.some((record) => record.ticker === ticker)) {
       return skip("ticker_done", `the BK channel already took ${ticker} today`);
     }
-    const taken = this.backs.filter((back) => back.atMs >= range.startMs && back.atMs < range.endMs).length;
+    const inRange = (ms: number): boolean => ms >= range.startMs && ms < range.endMs;
+    const taken =
+      this.backs.filter((back) => inRange(back.atMs)).length + orders.filter((record) => inRange(Date.parse(record.placed_at))).length;
     if (taken >= range.maxTrades) {
       return skip("day_full", `${taken} of ${plural(range.maxTrades, "BK")} taken in this range (${range.window.start}–${range.window.end})`);
     }
 
-    // What it would send: a limit `backAskOffsetPct` above the ask, worked out here from the
-    // alert's price (the ask of that moment is in the `auto_quote` line beside this one), and the
-    // POP's exit measured from the BK's price.
-    const limit = roundNearest(price * (1 + auto.backAskOffsetPct / 100));
-    const qty = limit > 0 ? Math.floor(range.window.amountUsd / limit + 1e-9) : 0;
-    if (qty < 1) return skip("too_expensive", `one share at ${formatPrice(limit)} costs more than the ${formatUsd(range.window.amountUsd)} of a buy`);
-    const takeProfit = auto.takeProfitPct > 0 ? roundNearest(price * (1 + auto.takeProfitPct / 100)) : null;
-    const takeProfitQty = takeProfit === null ? null : auto.takeProfitPortion >= 1 ? qty : Math.max(1, Math.floor(qty * auto.takeProfitPortion + 1e-9));
-    const stop = auto.stopPct > 0 ? roundDown(price * (1 - auto.stopPct / 100)) : null;
+    // No buy waits past the end of the range.
+    const validSec = Math.min(auto.backValidSec, Math.floor((range.endMs - now) / 1000));
+    if (validSec < MIN_VALID_SEC) {
+      return skip("window_closing", `its range ends in ${Math.max(0, validSec)} s: too late for a buy`);
+    }
+    const buy: AutoBackBuy = {
+      ticker,
+      alertPrice: price,
+      alertAt: setup.at,
+      alertId: setup.id,
+      validSec: auto.backValidSec,
+      amountUsd: range.window.amountUsd,
+      notAfterMs: range.endMs,
+    };
+    const after = `; ${plural(since, "candle")} after its POP at ${formatPrice(pop.price)}`;
+
+    if (mode !== "on" || !auto.backBuy) {
+      try {
+        const { plan, goodUntilMs } = this.bridge.autoBackPlan(buy);
+        return {
+          action: "would_place",
+          reason: "would_place",
+          text:
+            `would buy at the ask + ${auto.backAskOffsetPct}% (about ${formatPrice(plan.limit)}): ${plan.qty.toLocaleString("en-US")} shares ` +
+            `(${formatUsd(buy.amountUsd)})` +
+            (plan.takeProfit === null ? "" : `, take-profit ${formatPrice(plan.takeProfit)}${this.forWords(plan.takeProfitQty, plan.qty)}`) +
+            (plan.stop === null ? "" : `, stop ${formatPrice(plan.stop)}`) +
+            after,
+          order_id: null,
+          plan: { ...this.planOf(plan, goodUntilMs), trigger: plan.basePrice },
+        };
+      } catch (err) {
+        return this.refused(err);
+      }
+    }
+
+    const blocker = this.bridge.autoBlocker();
+    if (blocker !== null) return skip(blocker.code, blocker.text);
+    try {
+      const { record, basePrice } = await this.bridge.autoBackOrder(buy);
+      const { sent } = record;
+      const from = sent.price_from === "ask" ? `the ask ${formatPrice(basePrice)}` : `no ask from TWS: the alert's ${formatPrice(basePrice)}`;
+      return {
+        action: "placed",
+        reason: "placed",
+        text:
+          `buys at up to ${formatPrice(sent.limit)} (${from} + ${auto.backAskOffsetPct}%): ${sent.qty.toLocaleString("en-US")} shares ` +
+          `(${formatUsd(buy.amountUsd)})` +
+          (sent.take_profit === null ? "" : `, take-profit ${formatPrice(sent.take_profit)}${this.forWords(sent.take_profit_qty, sent.qty)}`) +
+          (sent.stop === null ? "" : `, stop ${formatPrice(sent.stop)}`) +
+          `, waits ${this.waitWords(validSec)}` +
+          after,
+        order_id: record.order_id,
+        plan: {
+          trigger: basePrice,
+          limit: sent.limit,
+          qty: sent.qty,
+          take_profit: sent.take_profit,
+          stop: sent.stop,
+          good_until: sent.good_until,
+        },
+      };
+    } catch (err) {
+      return this.refused(err);
+    }
+  }
+
+  /** The BK channel's own orders: placed today, filled today, waiting now, and positions held (any day). */
+  private backOrderCounts(): { placed: number; trades: number; waiting: number; held: number } {
+    const today = this.bridge.orders().filter(isBackOrder);
     return {
-      action: "would_place",
-      reason: "would_place",
-      text:
-        `would buy at the ask + ${auto.backAskOffsetPct}% (about ${formatPrice(limit)}): ${qty.toLocaleString("en-US")} shares ` +
-        `(${formatUsd(range.window.amountUsd)})` +
-        (takeProfit === null ? "" : `, take-profit ${formatPrice(takeProfit)}${this.forWords(takeProfitQty, qty)}`) +
-        (stop === null ? "" : `, stop ${formatPrice(stop)}`) +
-        `; ${plural(since, "candle")} after its POP at ${formatPrice(pop.price)}`,
-      order_id: null,
-      plan: { trigger: price, limit, qty, take_profit: takeProfit, stop, good_until: null },
+      placed: today.length,
+      trades: today.filter((record) => record.filled_qty > 0).length,
+      waiting: today.filter((record) => record.filled_qty === 0 && !isDone(record.status)).length,
+      held: this.bridge.allOrders().filter((record) => isBackOrder(record) && record.held_qty > 0).length,
     };
   }
 
@@ -953,12 +1080,13 @@ export class AutoTrader {
     // One trade per ticker a day, and never a second order beside one that is working or held.
     // Upper-cased as the bridge writes every ticker on its book, so the two are told to be the same.
     const ticker = setup.ticker.toUpperCase();
-    const mine = this.bridge.orders().filter((record) => record.source === "auto");
+    const mine = this.bridge.orders().filter(isPopOrder);
     if (mine.some((record) => record.ticker === ticker && record.filled_qty > 0)) {
       return skip("ticker_done", `${ticker} was already traded today`);
     }
     const imaginedOpen = mode === "watch" && this.imagined.some((buy) => buy.ticker === ticker && buy.untilMs > now);
-    if (imaginedOpen || this.bridge.openOrdersFor(ticker).length > 0) {
+    // A BK's order of the same stock is the other channel's: it does not stop a POP.
+    if (imaginedOpen || this.bridge.openOrdersFor(ticker).some((record) => !isBackOrder(record))) {
       return skip("ticker_open", `an order for ${ticker} is already working or held`);
     }
 
@@ -1110,7 +1238,7 @@ export class AutoTrader {
       waiting: 0,
     }));
     const of = (ms: number): Range | undefined => ranges.find((range) => ms >= range.startMs && ms < range.endMs);
-    const today = this.bridge.orders().filter((record) => record.source === "auto");
+    const today = this.bridge.orders().filter(isPopOrder);
     let trades = 0;
     let waiting = 0;
     for (const record of today) {
@@ -1135,7 +1263,7 @@ export class AutoTrader {
       placed += this.wouldPlaced;
     }
     // A position kept from an earlier day is still a position.
-    const held = this.bridge.allOrders().filter((record) => record.source === "auto" && record.held_qty > 0).length;
+    const held = this.bridge.allOrders().filter((record) => isPopOrder(record) && record.held_qty > 0).length;
     return { ranges, open: ranges.find((range) => range.open) ?? null, placed, trades, waiting, held };
   }
 
@@ -1152,13 +1280,15 @@ export class AutoTrader {
    */
   private onOrderChanged(record: OrderRecord): void {
     if (this.closed || record.source !== "auto" || !(record.filled_qty > 0)) return;
+    // Each channel fills its own range: the POPs' trades cancel the POPs' waiting buys, the BKs' the BKs'.
+    const channel = isBackOrder(record) ? isBackOrder : isPopOrder;
     const placedMs = Date.parse(record.placed_at);
     if (!Number.isFinite(placedMs)) return;
     const range = this.rangesOn(placedMs).find((candidate) => placedMs >= candidate.startMs && placedMs < candidate.endMs);
     if (range === undefined) return;
     const within = (other: OrderRecord): boolean => {
       const ms = Date.parse(other.placed_at);
-      return other.source === "auto" && ms >= range.startMs && ms < range.endMs;
+      return channel(other) && ms >= range.startMs && ms < range.endMs;
     };
     const inRange = this.bridge.allOrders().filter(within);
     const trades = inRange.filter((other) => other.filled_qty > 0).length;
@@ -1167,8 +1297,16 @@ export class AutoTrader {
     const waiting = inRange.filter((other) => other.filled_qty === 0 && !isDone(other.status) && other.status !== "PendingCancel");
     if (waiting.length === 0) return;
     const hours = `${range.window.start}–${range.window.end}`;
-    const cancelled = this.bridge.cancelAutoWaiting(`the range ${hours} has its ${plural(maxTrades, "trade")}`, within);
-    this.journal.write("auto_range_full", { start: range.window.start, end: range.window.end, trades, max_trades: maxTrades, cancelled });
+    const whose = channel === isBackOrder ? "BK" : "trade";
+    const cancelled = this.bridge.cancelAutoWaiting(`the range ${hours} has its ${plural(maxTrades, whose)}`, within);
+    this.journal.write("auto_range_full", {
+      start: range.window.start,
+      end: range.window.end,
+      trades,
+      max_trades: maxTrades,
+      cancelled,
+      ...(channel === isBackOrder ? { channel: "back" } : {}),
+    });
   }
 
   private blockedNow(day: Day, feed: FeedStatus): { code: AutoBlocked; text: string } | null {

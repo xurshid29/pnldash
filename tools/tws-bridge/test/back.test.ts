@@ -38,7 +38,7 @@ function back(at: number, overrides: Partial<FeedSetup> = {}, fields: Record<str
     price: 2.4,
     mode: "notify",
     why: null,
-    setup: { vol_x: 34.5, tv_rv1: 48210, tv_rv5: 11975, ran_pct: 12.4, bb_w: 5.4, bb_over: 1.8, since_n: 3, touched: 2.4, ...fields },
+    setup: { vol_x: 34.5, tv_rv1: 48210, tv_rv5: 11975, ran_pct: 12.4, bb_w: 5.4, bb_over: 1.8, body_pct: 3.2, since_n: 3, touched: 2.4, ...fields },
     ...overrides,
   };
 }
@@ -66,6 +66,22 @@ function verdict(decision: AutoDecision | undefined): [string, string] | undefin
 }
 
 const WOULD: [string, string] = ["would_place", "would_place"];
+/** `GET /auto`'s `back` with the default rule, the channel on and nothing done yet. */
+const BACK_STATUS = {
+  watch: true,
+  buy: false,
+  max_candles: 10,
+  max_band_width_pct: 9.6,
+  need_green_pop: false,
+  ask_offset_pct: 3,
+  valid_sec: 60,
+  max_chase_pct: 6,
+  would_place: 0,
+  placed: 0,
+  trades: 0,
+  waiting: 0,
+  held: 0,
+};
 const skipped = (reason: string): [string, string] => ["skipped", reason];
 const backLines = (log: RecordingJournal) => log.ofType("auto_back");
 const bkSaid = (a: Rig) => a.said.filter((line) => / BK( |:)/.test(line));
@@ -93,12 +109,14 @@ test("back: a BACK within 10 candles of a yellow POP, under the POP's price, out
     list_rvol1: null,
     bb_w: 5.4,
     bb_over: 1.8,
+    body_pct: 3.2,
     mode: "watch",
     action: "would_place",
     reason: "would_place",
     text: `BK: ${words}`,
     order_id: null,
-    plan: { trigger: 2.4, limit: 2.47, qty: 161, take_profit: 2.88, stop: 2.16, good_until: null },
+    // `trigger` is the price it was worked out from (Watch only: the alert's); it would wait 60 s
+    plan: { trigger: 2.4, limit: 2.47, qty: 161, take_profit: 2.88, stop: 2.16, good_until: iso(a.clock.now + MIN) },
     stage: "back",
     since_n: 3,
     touched: 2.4,
@@ -115,7 +133,7 @@ test("back: a BACK within 10 candles of a yellow POP, under the POP's price, out
 
   // GET /auto: the BK is in the day's list (newest first) and in its own count; the POPs' counts do not know it.
   const status = a.auto.status();
-  assert.deepEqual(status.back, { watch: true, max_candles: 10, max_band_width_pct: 9.6, ask_offset_pct: 3, would_place: 1 });
+  assert.deepEqual(status.back, { ...BACK_STATUS, would_place: 1 });
   assert.deepEqual(status.decisions.map((d) => d.stage ?? "pop"), ["back", "pop"]);
   assert.deepEqual([status.today.strong_pops, status.today.weak_pops, status.today.waiting], [1, 0, 1]);
   assert.deepEqual(a.world.allPlaced(), []);
@@ -189,8 +207,8 @@ test("back: the rule's numbers are the config's: the candles, the band (0 = no s
   // No band rule: an alert with no reading is taken, and with no offset the limit is the price itself.
   const taken = await a.send(back(a.clock.now, {}, { since_n: 5, bb_w: undefined }));
   assert.deepEqual(verdict(taken), WOULD);
-  assert.deepEqual(taken?.plan, { trigger: 2.4, limit: 2.4, qty: 166, take_profit: 2.88, stop: 2.16, good_until: null });
-  assert.deepEqual(a.auto.status().back, { watch: true, max_candles: 5, max_band_width_pct: 0, ask_offset_pct: 0, would_place: 1 });
+  assert.deepEqual(taken?.plan, { trigger: 2.4, limit: 2.4, qty: 166, take_profit: 2.88, stop: 2.16, good_until: iso(a.clock.now + MIN) });
+  assert.deepEqual(a.auto.status().back, { ...BACK_STATUS, max_candles: 5, max_band_width_pct: 0, ask_offset_pct: 0, would_place: 1 });
 });
 
 test("back: the POP's hours and floor, by the BK's own time and price; a late alert and one without a price", async (t) => {
@@ -252,7 +270,7 @@ test("back: its own one a ticker a day and its own count of a range's trades; th
   assert.deepEqual(a.world.allPlaced(), []);
 });
 
-test("back: with the automation On, the POP's buy is placed as ever and nothing is placed, changed or cancelled for a BK", async (t) => {
+test("back: with the automation On and backBuy off (the default), the POP's buy is placed as ever and nothing is placed, changed or cancelled for a BK", async (t) => {
   const a = await watching(t, { mode: "on" });
   const bought = await a.send(pop(W0));
   assert.deepEqual(verdict(bought), ["placed", "placed"]);
@@ -281,7 +299,7 @@ test("back: off unless config.json turns it on, and nothing with the automation 
   a.clock.now = W0 + 2 * MIN;
   assert.equal(await a.send(back(a.clock.now, {}, { since_n: 2 })), undefined);
   assert.deepEqual(log.ofType("auto_back"), []);
-  assert.deepEqual(a.auto.status().back, { watch: false, max_candles: 10, max_band_width_pct: 9.6, ask_offset_pct: 3, would_place: 0 });
+  assert.deepEqual(a.auto.status().back, { ...BACK_STATUS, watch: false });
   assert.equal(a.auto.status().decisions.length, 1);
 
   const b = await watching(t);

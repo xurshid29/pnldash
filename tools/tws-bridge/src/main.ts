@@ -154,7 +154,16 @@ async function main(): Promise<void> {
       `${a.maxBandWidthPct > 0 ? `, the band no wider than ${a.maxBandWidthPct}% before the pop` : ""}` +
       `${a.needCloseOverBand ? ", the POP candle closed over the band" : ""}` +
       `${a.paperOnly ? ", paper accounts only" : ", LIVE ACCOUNTS ALLOWED (auto.paperOnly is off)"}` +
-      `${a.backWatch ? `; the BK channel WATCHES (it places nothing): a BACK within ${a.backMaxCandles} candles of a yellow POP, under the POP's price` + (a.backMaxBandWidthPct > 0 ? `, its POP's band no wider than ${a.backMaxBandWidthPct}%` : "") : ""}` +
+      `${
+        a.backWatch
+          ? (a.backBuy
+              ? `; the BK channel BUYS when the automation is On (at the ask + ${a.backAskOffsetPct}%, waiting ${a.backValidSec} s, at most ${a.backMaxChasePct}% above the alert)`
+              : "; the BK channel WATCHES (it places nothing)") +
+            `: a BACK within ${a.backMaxCandles} candles of a yellow POP, under the POP's price` +
+            (a.backMaxBandWidthPct > 0 ? `, its POP's band no wider than ${a.backMaxBandWidthPct}%` : "") +
+            (a.backNeedGreenPop ? ", its POP's candle green" : "")
+          : ""
+      }` +
       `${a.logQuotes || a.saveCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock" : ""].filter(Boolean).join(", ")}` : ""}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );
