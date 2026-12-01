@@ -1774,6 +1774,27 @@ the win rate, but on the larger file they sell the runners early (+$614 against 
 the steps from the buy stop out many trades that would have won (the win rate falls to 60%). The band's candle + 5% is
 far better than its close and still behind the entry as now. The entry and the exit as set stay.
 
+**What the band said at the POP** (section 4w; 12-02, with BB(20, 2) on BIAF, LAES, LICN and OMH: "how can we improve
+it?"). Readings known at the POP candle's close, each split under the entry and exit as set; every yellow POP in the
+ranges, the three real days (28 trades with readings) / `all.csv` (40), $400 a trade before commission:
+
+| at the POP | real days: trades, in profit, sum | 19 days: trades, in profit, sum |
+|---|---|---|
+| the upper line rising over the 5 candles before | 25, 48%, −$66 | 34, 62%, +$1,566 |
+| …not rising | 3, 67%, −$3 | 6, 50%, −$77 |
+| the POP candle 5%+ over the upper line (a spike) | 5, 60%, −$1 | 10, 60%, +$435 |
+| …0–5% over it | 20, 40%, −$94 | 22, 59%, +$1,144 |
+| the band narrow before (under 6.8%) | 16, 44%, −$266 | 15, 60%, +$1,309 |
+| …6.8–9.6% | 6, 67%, +$220 | 12, 75%, +$315 |
+| …wide (over 9.6%) | 6, 50%, −$23 | 13, 46%, −$135 |
+
+Most POPs come with the band already rising, so that reading has little to split; the spike and the narrow band point
+opposite ways on the two sets. Only a band wide before the pop is worse on both, which is the bridge's band limit
+(`auto.maxBandWidthPct` 9.6, off since 11-30); under the two conditions it would take out 0 / 1 trade. What the charts
+show (a pop that rides the upper line as the band opens, against one that spikes and falls back inside) happens after
+the POP, and the waiting buy +7% is what reads it: LICN's POP (1.67, 11-30) and LAES's (2.13) never reached their buys
+in the five minutes, so the rule as set did not trade them, where the band's close bought both.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

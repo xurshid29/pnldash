@@ -1823,6 +1823,74 @@ for ekey, ename in ENTRIES_V:
         else:
             print(f"4v,{ename} | {xname},0,0,0,0,0")
 
+# ---- 4w: what the band said at the POP. The operator, 2026-12-02, with BB(20, 2) on four charts (BIAF and LAES riding
+# the upper line as the band opens; LICN one candle far over a flat narrow band, then back inside; OMH swinging inside a
+# wide band): "how can we improve it?" Readings known at the POP candle's close, on BB(20, 2) of the 1m closes (last
+# week's candles in front): the upper line rising over the 5 candles before the POP (a band already trending) or not; the
+# middle line (SMA 20) rising over them; the POP candle's close over the upper line by more than 5% (a spike) or less;
+# the band's width 3 candles before (narrow under 6.8%, wide over 9.6%). Each split under the entry and exit as set, on
+# the POPs as set and on every yellow POP in the ranges.
+BAND20 = {}
+
+
+def band20(tk, day):
+    """ts → (middle, upper) of BB(20, 2) on the 1m closes, last week's and this week's candles."""
+    mon = day - datetime.timedelta(days=day.weekday())
+    if (tk, mon) not in BAND20:
+        rows = []
+        for m in (mon - datetime.timedelta(days=7), mon):
+            if (tk, m) not in WEEKS:
+                WEEKS[(tk, m)] = yahoo_week(tk, m)
+            rows += [r for r in WEEKS[(tk, m)] if 240 <= minute_of(r[0]) <= 1199]
+        closes = [r[4] for r in rows]
+        out = {}
+        for i in range(19, len(rows)):
+            w = closes[i - 19:i + 1]
+            mid = statistics.fmean(w)
+            out[rows[i][0]] = (mid, mid + 2 * statistics.pstdev(w))
+        BAND20[(tk, mon)] = out
+    return BAND20[(tk, mon)]
+
+
+def band_reads(a):
+    B, rows, i = band20(a['ticker'], a['day']), a['rows'], a['i']
+    if i < 6:
+        return None
+    now, b1, b6 = B.get(rows[i][0]), B.get(rows[i - 1][0]), B.get(rows[i - 6][0])
+    if now is None or b1 is None or b6 is None:
+        return None
+    return dict(up_rising=b1[1] > b6[1] * 1.001, mid_rising=b1[0] > b6[0] * 1.001, over=(rows[i][4] / now[1] - 1) * 100,
+                width=a['bw'])
+
+
+def split_line(label, trs):
+    pct = sorted((t['pct'] for t in trs), reverse=True)
+    if not pct:
+        return f"    {label:<64}{0:>4}"
+    return (f"    {label:<64}{len(pct):>4} {100 * sum(x > 0 for x in pct) / len(pct):>5.0f}% {statistics.fmean(pct):>+7.2f}% "
+            f"{sum(4 * x for x in pct):>+7.0f}$ {sum(4 * x for x in pct[2:]):>+7.0f}$")
+
+
+print(f"\n4w) What the band (BB 20, 2, 1m) said at the POP, under the entry and exit as set; before commission (trades, in profit, avg, sum on $400, without the best 2)")
+for wname, want in (("the POPs as set (the ranges and the two conditions)", lambda a: in_range(a) and conditions(a)), ("every yellow POP in the ranges", in_range)):
+    trs = trades_multi(POOL, want)
+    for t in trs:
+        t['band'] = band_reads(t['a'])
+    known = [t for t in trs if t['band'] is not None]
+    print(f"  {wname}: {len(trs)} trades, {len(known)} with the band's readings")
+    print(split_line("all of them", known))
+    for label, f in (("the upper line rising over the 5 candles before (a trend)", lambda b: b['up_rising']),
+                     ("…not rising (flat: a squeeze or a range)", lambda b: not b['up_rising']),
+                     ("the middle line (SMA 20) rising over the 5 before", lambda b: b['mid_rising']),
+                     ("…not rising", lambda b: not b['mid_rising']),
+                     ("the POP candle closed 5%+ over the upper line (a spike)", lambda b: b['over'] >= 5),
+                     ("…0–5% over it", lambda b: 0 <= b['over'] < 5),
+                     ("…at or under it", lambda b: b['over'] < 0),
+                     ("the band narrow before (under 6.8%)", lambda b: b['width'] is not None and b['width'] < 6.8),
+                     ("…middle (6.8–9.6%)", lambda b: b['width'] is not None and 6.8 <= b['width'] <= 9.6),
+                     ("…wide (over 9.6%)", lambda b: b['width'] is not None and b['width'] > 9.6)):
+        print(split_line(label, [t for t in known if f(t['band'])]))
+
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
     # it: 1m candles from our snapshots, the POP of script v49 with the volume reading from the
