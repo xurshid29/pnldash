@@ -13,6 +13,12 @@ Memory files under `…/memory/` also carry the durable facts.
 **⚠ Newer than this snapshot — the script is at v54 (2026-12-01).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **12-02: a stepped trail for the POP's exit** (`auto.trailSteps`, bridge README; research 4x, the
+  operator's "Amazing. Lets build it now"): once the take-profit's quarter has sold, the rest trails
+  15% under the highest bid, 20% once the best gain reaches +30%, never down. In their file. The
+  research of that evening (4s–4x) kept everything else: the 12% condition, the volume test, one trade a
+  stock, the +7% waiting buy (a band entry, the band's candle + 5%, flat 10% and early-step trails all
+  measured behind it; the flat 10% and 5%-from-+10% trails win the 3 real days and lose the runners).
 - **12-01 evening: the BK channel BUYS, and script v54 (the POP candle's body)** (bridge README
   "The BK channel", `docs/vwap-setup.md` §22.14). The operator, after the watching channel below:
   "lets build it then", and "one rule, maybe can be applied only to BKs, that POP should be green
