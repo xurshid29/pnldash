@@ -1048,13 +1048,16 @@ def touch_result(a, k, E, sl):
     return dict(a=a, k=k, j=k, E=E, **play(a, k, E, rows[k][4], sl=sl, half=args.half, lock=args.lock, inside=False, seen=rows[k][4]))
 
 
-def touched(label, pool, want, kind='line', max_gap=10, sl=5.0, skip=frozenset()):
+def touched(label, pool, want, kind='line', max_gap=10, sl=5.0, skip=frozenset(), below=False):
+    """`below`: only a touch whose price is under its POP alert's price."""
     cand = []
     for a in pool:
         hit = find_bk(a)[kind]
         if hit is None or hit[0] - a['i'] > max_gap or not want(a) or (a['ticker'], a['day']) in skip:
             continue
         k, E = hit
+        if below and not E < a['price']:
+            continue
         if not any(lo <= minute_of(a['rows'][k][0]) < hi for lo, hi in RANGES) or E < args.minprice:
             continue
         cand.append((a, k, E))
@@ -1082,13 +1085,15 @@ def touch_plain(a, k, E, tp, sl):
     return res((rows[-1][4] / E - 1) * 100, 'held to the end of the day', len(rows) - 1, rows[-1][4])
 
 
-def touched_plain(label, pool, want, tp, sl, max_gap=10, skip=frozenset()):
+def touched_plain(label, pool, want, tp, sl, max_gap=10, skip=frozenset(), below=False, kind='line'):
     cand = []
     for a in pool:
-        hit = find_bk(a)['line']
+        hit = find_bk(a)[kind]
         if hit is None or hit[0] - a['i'] > max_gap or not want(a) or (a['ticker'], a['day']) in skip:
             continue
         k, E = hit
+        if below and not E < a['price']:
+            continue
         if not any(lo <= minute_of(a['rows'][k][0]) < hi for lo, hi in RANGES) or E < args.minprice:
             continue
         cand.append((a, k, E))
@@ -1160,6 +1165,30 @@ for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL 
         touched("…the MACD green at the touch itself", pool, mg('line_green_live', True)),
         worked("the BACK at the bounce's close (the MACD green at that close), bought there; +10% / −10%", narrow_a, pool=pool, bracket=(10, 10)),
         worked("…the same BACK, the stops as set, stop −5%", narrow_a, pool=pool),
+    ))
+
+# ---- 4k: the BK the operator wants automated. "I want to add our BKs to our automation … it must be within 10 candles
+# only after the yellow POPs; it must be below its POP alert; exit rule can be the same as POP" (2026-12-01). The
+# buy at the touch (the line itself, and 1% above it, which is where v53's alert fires with the BACK's tolerance at
+# its default), within 10 candles of a yellow POP, only when that price is under the POP alert's price; the exit as
+# the POP's (a quarter at +10%, stop −10% and to the entry at +10%, the rest trailing 20%). No other condition is
+# theirs here; the rows after show what each of the POP's own conditions and the band's limit would add or take.
+print(f"\n4k) The BK as the operator wants it automated: the touch within 10 candles of a yellow POP, priced under the POP's alert, the POP's exit (stop −10%); before commission")
+for gname, pool in (("the real POP alerts of 11-27 and 11-30", [a for a in POOL if a['day'] in REAL_DAYS]), ("every POP of the alerts file", POOL)):
+    if not pool:
+        continue
+    anyp = lambda a: True
+    own_done = frozenset((t['a']['ticker'], t['a']['day']) for t in trades(pool, want=lambda a: in_range(a) and conditions(a)))
+    back_table(f"{gname}, inside the ranges", (
+        touched("as asked, bought at the line", pool, anyp, sl=10.0, below=True),
+        touched("as asked, bought 1% above the line (where the alert fires by default)", pool, anyp, kind='touch', sl=10.0, below=True),
+        touched("…the line, without 'under the POP's alert' (every touch within 10 candles)", pool, anyp, sl=10.0),
+        touched("…the line, only the touches at or over the POP's alert", pool, lambda a: (find_bk(a)['line'] or (0, 0))[1] >= a['price'], sl=10.0),
+        touched("as asked, and the POP's band no wider than 9.6%", pool, narrow_a, sl=10.0, below=True),
+        touched("as asked, and the POP's two conditions (pop 12%+, the list's RVol)", pool, conditions, sl=10.0, below=True),
+        touched("as asked, only on tickers the POP's own buy did not trade that day", pool, anyp, sl=10.0, below=True, skip=own_done),
+        touched_plain("as asked, under a plain +10% / −10% bracket in place of the POP's exit", pool, anyp, 10, 10, below=True),
+        touched_plain("…1% above the line, +10% / −10%", pool, anyp, 10, 10, below=True, kind='touch'),
     ))
 
 if args.rows:

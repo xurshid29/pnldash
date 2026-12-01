@@ -1546,6 +1546,28 @@ lengths the MACD is never green at the touch itself (the price has just fallen t
 is green on nearly every touch, so it does not sort them either. So v53's touch asks no MACD, and the setting keeps
 its use for "The bounce's close". Two days.
 
+**The BK the operator wants automated** (`pop_live_study.py` section 4k; 12-01: "I want to add our BKs to our
+automation … it must be within 10 candles only after the yellow POPs; it must be below its POP alert; exit rule can
+be the same as POP"). The touch within 10 candles of a yellow POP, only when its price is under the POP alert's,
+the POP's exit with its stop at −10%, inside the ranges; the real POPs of 11-27 and 11-30 / every POP of `all.csv`
+(the two real days are the fair set), dollars on $400 a trade before commission:
+
+| | trades | in profit | avg | sum | without the two best |
+|---|---|---|---|---|---|
+| as asked, bought at the line | 33 / 49 | 67% / 59% | +1.8% / +2.7% | +$236 / +$531 | −$30 / −$170 |
+| as asked, bought 1% above the line (where v53's alert fires by default) | 39 / 59 | 64% / 61% | +0.4% / +1.6% | +$66 / +$379 | −$138 / −$310 |
+| the touches at or over the POP's alert (what the rule leaves out) | 5 / 8 | 60% / 50% | −0.3% / −2.7% | −$5 / −$86 | |
+| as asked, and the POP's band ≤ 9.6% | 19 / 26 | 74% / 65% | +3.7% / +1.6% | +$283 / +$170 | +$76 / −$36 |
+| as asked, and the POP's two conditions | 13 / 15 | 62% / 53% | +0.4% / −1.1% | +$20 / −$67 | |
+| as asked, only on tickers the POP's own buy did not trade | 31 / 45 | 65% / 60% | +0.9% / +2.7% | +$110 / +$492 | |
+| as asked, under +10% / −10% in place of the POP's exit | 33 / 49 | 67% / 61% | +2.4% / +1.5% | +$313 / +$284 | +$205 / +$177 |
+
+"Under the POP's alert" leaves out one touch in eight and those few lose, so it costs nothing. As asked it is a
+couple of percent a trade before commission and stands on two trades; the band's limit on the POP makes it steadier
+on the real days, and the plain bracket takes the weight off the two best trades. The level matters: 1% above the
+line is clearly worse than the line under the POP's exit, so the script's "% above the basis" for the BACK wants to
+be 0 for this.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
