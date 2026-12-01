@@ -205,6 +205,8 @@ export interface AutoRigOptions extends RigOptions {
   saveState?: (state: BridgeState) => void;
   /** How long the automation waits for a quote it reads for the log (`auto.logQuotes`). */
   quoteWaitMs?: number;
+  /** Told of every decision once it is written down, as the candle saver is. */
+  onDecided?: (decision: AutoDecision) => void;
 }
 
 export interface AutoRig extends Rig {
@@ -236,6 +238,7 @@ export async function autoRig(t: TestContext, options: AutoRigOptions = {}): Pro
     clock: () => r.clock.now,
     say: (message) => void r.said.push(message),
     ...(options.quoteWaitMs === undefined ? {} : { quoteWaitMs: options.quoteWaitMs }),
+    ...(options.onDecided === undefined ? {} : { onDecided: options.onDecided }),
   });
   t.after(() => auto.close());
   const send = async (setup: FeedSetup): Promise<AutoDecision | undefined> => {

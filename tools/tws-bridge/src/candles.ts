@@ -209,7 +209,8 @@ export class CandleSaver {
         // a day with no log
       }
       for (const line of lines) {
-        if (line["type"] !== "auto_decision") continue;
+        // a POP's decision, or a BK's (the BK channel): either stock's candles are wanted
+        if (line["type"] !== "auto_decision" && line["type"] !== "auto_back") continue;
         const ticker = line["ticker"];
         const at = line["alert_at"];
         if (typeof ticker === "string" && typeof at === "string") this.note(ticker, at);

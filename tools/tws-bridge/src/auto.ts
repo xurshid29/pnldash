@@ -6,7 +6,7 @@ import type { AutoConfig, AutoWindow, Config } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
 import type { FeedSetup, FeedStatus } from "./feed.js";
 import type { Journal, JournalFields } from "./journal.js";
-import { formatPrice, formatUsd } from "./order.js";
+import { formatPrice, formatUsd, roundDown, roundNearest } from "./order.js";
 import type { OrderPlan } from "./order.js";
 import { isFeedServer, isFeedToken } from "./state.js";
 import type { AutoMode, BridgeState } from "./state.js";
@@ -29,6 +29,10 @@ import type { Clock } from "./time.js";
 const QUOTE_WAIT_MS = 3000;
 /** The most decisions kept for `GET /auto`. */
 const MAX_DECISIONS = 100;
+/** The POP and its BACK come from the 1-minute alert: one candle of theirs. */
+const CANDLE_MS = 60_000;
+/** A BK may reach the helper this many candles later than its `since` says and still be its POP's. */
+const BACK_SLACK_CANDLES = 2;
 /** A feed token shorter than this is not one. */
 const MIN_TOKEN_LENGTH = 20;
 /** A buy that could wait less than this is not placed: IB takes whole seconds, and it would be gone at once. */
@@ -79,6 +83,13 @@ export interface AutoDecision {
   text: string;
   order_id: number | null;
   plan: AutoPlan | null;
+  /** Set on a decision of the BK channel (`auto.backWatch`); a POP's has none. */
+  stage?: "back";
+  /** A BK's own: how many candles after its POP it came, the level it touched, and its POP's alert as the helper heard it. */
+  since_n?: number | null;
+  touched?: number | null;
+  pop_price?: number | null;
+  pop_at?: string | null;
 }
 
 export type AutoBlocked =
@@ -161,8 +172,10 @@ export interface AutoStatus {
     /** How many more buys could be waiting right now: 0 outside every range and in a range that has had its trades. */
     slots_free: number;
   };
-  /** Today's decisions, newest first. */
+  /** Today's decisions, newest first: the POPs', and the BK channel's among them (`stage: "back"`). */
   decisions: AutoDecision[];
+  /** The BK channel (`auto.backWatch`): its rule, and how many BKs it would have bought today. It places nothing. */
+  back: { watch: boolean; max_candles: number; max_band_width_pct: number; ask_offset_pct: number; would_place: number };
 }
 
 /** One range of the day in `GET /auto`. */
@@ -317,6 +330,10 @@ export function decisionFromJournal(event: JournalFields): AutoDecision | null {
     text: words,
     order_id: finite(event["order_id"]),
     plan: planFromJournal(event["plan"]),
+    // a BK's line (`auto_back`) carries these; a POP's does not
+    ...(event["stage"] === "back"
+      ? { stage: "back" as const, since_n: finite(event["since_n"]), touched: finite(event["touched"]), pop_price: finite(event["pop_price"]), pop_at: text(event["pop_at"]) }
+      : {}),
   };
 }
 
@@ -338,6 +355,9 @@ export class AutoTrader {
   private decisions: AutoDecision[] = [];
   private strongPops = 0;
   private weakPops = 0;
+  /** The BK channel: each stock's latest yellow POP alert today, and the BKs it would have bought. */
+  private pops = new Map<string, { price: number; atMs: number; at: string }>();
+  private backs: Array<{ ticker: string; atMs: number }> = [];
   /**
    * "Watch only" places nothing, so nothing would ever take a slot or a ticker: each buy it would
    * have placed is remembered here for as long as it would have waited, as if it never filled.
@@ -473,6 +493,13 @@ export class AutoTrader {
         slots_free: free,
       },
       decisions: [...this.decisions],
+      back: {
+        watch: auto.backWatch,
+        max_candles: auto.backMaxCandles,
+        max_band_width_pct: auto.backMaxBandWidthPct,
+        ask_offset_pct: auto.backAskOffsetPct,
+        would_place: this.backs.length,
+      },
     };
   }
 
@@ -582,6 +609,10 @@ export class AutoTrader {
 
   private async handle(setup: FeedSetup): Promise<void> {
     if (this.closed || this.mode === "off") return;
+    if (setup.stage === "back") {
+      this.handleBack(setup);
+      return;
+    }
     if (setup.stage !== "pop") return;
     const now = this.clock();
     this.rollDay(now);
@@ -618,6 +649,7 @@ export class AutoTrader {
     this.decisions.unshift(decision);
     if (this.decisions.length > MAX_DECISIONS) this.decisions.length = MAX_DECISIONS;
     this.journal.write("auto_decision", { ...decision });
+    this.rememberPop(decision);
     if (this.auto.logQuotes) this.logQuote(decision);
     try {
       this.onDecided(decision);
@@ -629,6 +661,182 @@ export class AutoTrader {
       const price = decision.price === null ? "" : ` ${formatPrice(decision.price)}`;
       this.say(`auto ${decision.ticker} POP${price}: ${decision.text}`);
     }
+  }
+
+  // ------------------------------------------------------------ the BK channel
+  //
+  // The operator, 2026-12-01: "I want to add our BKs to our automation, or as a separate automation
+  // tool … it must be within 10 candles only after the yellow POPs; it must be below its POP alert;
+  // exit rule can be the same as POP", and then: "BK should not replace POPs, it should work in
+  // parallel, as a second profit channel. For now, we will watch them, and collect data". So this
+  // channel stands beside the POP's and shares nothing with it but the day's ranges, the dollars a
+  // buy and the exit's numbers: its own one-a-ticker-a-day, its own count of a range's trades, and
+  // no hand on any POP order. It decides and writes down (`auto_back`); it places nothing. Measured
+  // first on the real alerts of 11-27 and 11-30 (research/ema-vwap/pop_live_study.py 4i, 4k).
+
+  /** A yellow POP the helper has decided on, whatever it decided: what a later BK is measured against. */
+  private rememberPop(decision: AutoDecision): void {
+    const atMs = Date.parse(decision.alert_at);
+    if (decision.price === null || !(decision.price > 0) || !Number.isFinite(atMs)) return;
+    const known = this.pops.get(decision.ticker);
+    if (known !== undefined && known.atMs > atMs) return;
+    this.pops.set(decision.ticker, { price: decision.price, atMs, at: decision.alert_at });
+  }
+
+  /** One BACK alert, for the BK channel (`auto.backWatch`). Nothing here asks TWS for anything or places anything. */
+  private handleBack(setup: FeedSetup): void {
+    if (!this.auto.backWatch) return;
+    const now = this.clock();
+    this.rollDay(now);
+    if (this.seen.has(setup.id)) return;
+    this.seen.add(setup.id);
+    // The BACK of a gray POP is left alone, as the gray POP is.
+    if (setup.setup["weak"] === true) return;
+
+    const ticker = setup.ticker.toUpperCase();
+    const pop = this.pops.get(ticker) ?? null;
+    const outcome = this.decideBack(setup, now, ticker, pop);
+    const decision: AutoDecision = {
+      at: new Date(this.clock()).toISOString(),
+      alert_id: setup.id,
+      alert_at: setup.at,
+      ticker,
+      price: setup.price,
+      // a BACK's message carries its POP's readings
+      vol_x: finite(setup.setup["vol_x"]),
+      rvol1: finite(setup.setup["tv_rv1"]),
+      rvol5: finite(setup.setup["tv_rv5"]),
+      ran_pct: finite(setup.setup["ran_pct"]),
+      on_list: typeof setup.setup["on_screen"] === "boolean" ? setup.setup["on_screen"] : null,
+      list_rvol1: finite(setup.setup["rv1"]),
+      bb_w: finite(setup.setup["bb_w"]),
+      bb_over: finite(setup.setup["bb_over"]),
+      mode: this.mode,
+      ...outcome,
+      // "BK" in front: the dashboard's list prints the words as they are, beside the POPs'
+      text: `BK: ${outcome.text}`,
+      stage: "back",
+      since_n: finite(setup.setup["since_n"]),
+      touched: finite(setup.setup["touched"]),
+      pop_price: pop?.price ?? null,
+      pop_at: pop?.at ?? null,
+    };
+    if (decision.action === "would_place") {
+      const alertMs = Date.parse(setup.at);
+      this.backs.push({ ticker, atMs: Number.isFinite(alertMs) ? alertMs : now });
+    }
+    this.decisions.unshift(decision);
+    if (this.decisions.length > MAX_DECISIONS) this.decisions.length = MAX_DECISIONS;
+    this.journal.write("auto_back", { ...decision });
+    if (this.auto.logQuotes) this.logQuote(decision);
+    try {
+      this.onDecided(decision);
+    } catch (err) {
+      console.error("tws-bridge: error in a listener of the automation's decisions:", err);
+    }
+    if (decision.reason !== "outside_hours") {
+      const price = decision.price === null ? "" : ` ${formatPrice(decision.price)}`;
+      this.say(`auto ${decision.ticker} BK${price}: ${outcome.text}`);
+    }
+  }
+
+  /** The BK's rule, in order. */
+  private decideBack(
+    setup: FeedSetup,
+    now: number,
+    ticker: string,
+    pop: { price: number; atMs: number; at: string } | null,
+  ): Pick<AutoDecision, "action" | "reason" | "text" | "order_id" | "plan"> {
+    const { auto } = this;
+    const skip = (reason: string, words: string): Pick<AutoDecision, "action" | "reason" | "text" | "order_id" | "plan"> => ({
+      action: "skipped",
+      reason,
+      text: words,
+      order_id: null,
+      plan: null,
+    });
+
+    // The same hours and the same floor as a POP, by the BK's own time and price.
+    const range = this.dayAt(now).open;
+    const alertMs = Date.parse(setup.at);
+    if (!Number.isFinite(alertMs)) return skip("no_time", "the alert carries no time");
+    if (range === null || alertMs < range.startMs || alertMs >= range.endMs) {
+      return skip("outside_hours", `outside its hours (${this.hoursWords()} New York)`);
+    }
+    if (now - alertMs > auto.maxAlertAgeSec * 1000) {
+      return skip("late", `it reached the helper ${Math.round((now - alertMs) / 1000)} s after the alert (the limit is ${auto.maxAlertAgeSec} s)`);
+    }
+    const price = setup.price;
+    if (price === null || !(price > 0)) return skip("no_price", "the alert carries no price");
+    if (auto.minPrice > 0 && price < auto.minPrice - 1e-9) {
+      return skip("under_min_price", `its price ${formatPrice(price)} is under the floor of ${formatPrice(auto.minPrice)}`);
+    }
+
+    // Their three rules. Within so many candles of its POP: the alert's own count.
+    const since = finite(setup.setup["since_n"]);
+    if (since === null) return skip("no_since", "the alert does not say how many candles after its POP it came");
+    if (since > auto.backMaxCandles) {
+      return skip("far", `it came ${plural(since, "candle")} after its POP (the limit is ${auto.backMaxCandles})`);
+    }
+    // After a yellow POP: one the helper heard today (a gray POP's BACK never gets here), before this alert.
+    if (pop === null || !(pop.atMs < alertMs)) {
+      return skip("no_pop", `the helper heard no yellow POP of ${ticker} before it today`);
+    }
+    // …and that POP is the one this BK follows: a POP alert goes out at its candle's close and a
+    // BK `since` candles later, so more than `since` + 2 minutes between the two means the helper
+    // did not hear this BK's own POP (it was not running, or the feed was away), and the price it
+    // remembers is an older POP's.
+    const gapMs = alertMs - pop.atMs;
+    if (gapMs > (since + BACK_SLACK_CANDLES) * CANDLE_MS) {
+      return skip(
+        "no_pop",
+        `the helper did not hear the POP it follows (the last yellow POP of ${ticker} it heard came ${Math.round(gapMs / 60_000)} min before, and the alert says ${plural(since, "candle")})`,
+      );
+    }
+    // Under its POP's alert.
+    if (!(price < pop.price - 1e-9)) {
+      return skip("above_pop", `its price ${formatPrice(price)} is not under its POP's ${formatPrice(pop.price)}`);
+    }
+    // The band its POP came out of (the BACK's message carries its POP's reading).
+    if (auto.backMaxBandWidthPct > 0) {
+      const width = finite(setup.setup["bb_w"]);
+      if (width === null) return skip("wide_band", `the alert does not say how wide its POP's band was (the limit is ${auto.backMaxBandWidthPct}%)`);
+      if (width > auto.backMaxBandWidthPct + 1e-9) {
+        return skip("wide_band", `its POP's band was ${width}% wide (the limit is ${auto.backMaxBandWidthPct}%)`);
+      }
+    }
+
+    // Its own one a ticker a day and its own count of the range's trades: a POP's trade of the
+    // same stock, or the POPs' count, is no business of this channel.
+    if (this.backs.some((back) => back.ticker === ticker)) {
+      return skip("ticker_done", `the BK channel already took ${ticker} today`);
+    }
+    const taken = this.backs.filter((back) => back.atMs >= range.startMs && back.atMs < range.endMs).length;
+    if (taken >= range.maxTrades) {
+      return skip("day_full", `${taken} of ${plural(range.maxTrades, "BK")} taken in this range (${range.window.start}–${range.window.end})`);
+    }
+
+    // What it would send: a limit `backAskOffsetPct` above the ask, worked out here from the
+    // alert's price (the ask of that moment is in the `auto_quote` line beside this one), and the
+    // POP's exit measured from the BK's price.
+    const limit = roundNearest(price * (1 + auto.backAskOffsetPct / 100));
+    const qty = limit > 0 ? Math.floor(range.window.amountUsd / limit + 1e-9) : 0;
+    if (qty < 1) return skip("too_expensive", `one share at ${formatPrice(limit)} costs more than the ${formatUsd(range.window.amountUsd)} of a buy`);
+    const takeProfit = auto.takeProfitPct > 0 ? roundNearest(price * (1 + auto.takeProfitPct / 100)) : null;
+    const takeProfitQty = takeProfit === null ? null : auto.takeProfitPortion >= 1 ? qty : Math.max(1, Math.floor(qty * auto.takeProfitPortion + 1e-9));
+    const stop = auto.stopPct > 0 ? roundDown(price * (1 - auto.stopPct / 100)) : null;
+    return {
+      action: "would_place",
+      reason: "would_place",
+      text:
+        `would buy at the ask + ${auto.backAskOffsetPct}% (about ${formatPrice(limit)}): ${qty.toLocaleString("en-US")} shares ` +
+        `(${formatUsd(range.window.amountUsd)})` +
+        (takeProfit === null ? "" : `, take-profit ${formatPrice(takeProfit)}${this.forWords(takeProfitQty, qty)}`) +
+        (stop === null ? "" : `, stop ${formatPrice(stop)}`) +
+        `; ${plural(since, "candle")} after its POP at ${formatPrice(pop.price)}`,
+      order_id: null,
+      plan: { trigger: price, limit, qty, take_profit: takeProfit, stop, good_until: null },
+    };
   }
 
   /**
@@ -1013,6 +1221,8 @@ export class AutoTrader {
     this.weakPops = 0;
     this.imagined = [];
     this.wouldPlaced = 0;
+    this.pops = new Map();
+    this.backs = [];
   }
 
   /**
@@ -1033,6 +1243,7 @@ export class AutoTrader {
         this.seen.add(decision.alert_id);
         this.strongPops += 1;
         this.decisions.unshift(decision);
+        this.rememberPop(decision);
         if (decision.action !== "would_place") continue;
         this.wouldPlaced += 1;
         const until = decision.plan?.good_until ?? null;
@@ -1041,6 +1252,13 @@ export class AutoTrader {
         if (Number.isFinite(untilMs) && untilMs > now) {
           this.imagined.push({ ticker: decision.ticker, atMs: Number.isFinite(atMs) ? atMs : now, untilMs });
         }
+      } else if (event["type"] === "auto_back") {
+        const decision = decisionFromJournal(event);
+        if (decision === null || this.seen.has(decision.alert_id)) continue;
+        this.seen.add(decision.alert_id);
+        this.decisions.unshift(decision);
+        const alertMs = Date.parse(decision.alert_at);
+        if (decision.action === "would_place" && Number.isFinite(alertMs)) this.backs.push({ ticker: decision.ticker, atMs: alertMs });
       }
     }
     if (this.decisions.length > MAX_DECISIONS) this.decisions.length = MAX_DECISIONS;

@@ -181,6 +181,20 @@ export interface AutoConfig {
    * A read and a file: no order, no market-data line, nothing waits for it.
    */
   saveCandles: boolean;
+  /**
+   * The BK channel (the operator, 2026-12-01: "BK should not replace POPs, it should work in
+   * parallel, as a second profit channel. For now, we will watch them, and collect data"). With
+   * this on, every BACK alert after a yellow POP is judged by the BK's own rule beside the POPs
+   * (it never touches a POP's buy, its budget or its one trade a ticker) and written down as
+   * `auto_back`: what it would buy, or why not. It places nothing: buying a BK is not built.
+   */
+  backWatch: boolean;
+  /** A BK is taken only within this many candles of its POP (the alert's `since`). */
+  backMaxCandles: number;
+  /** A BK is taken only when its POP came out of a band no wider than this, percent (the alert's `bbw`); 0 = no such rule. */
+  backMaxBandWidthPct: number;
+  /** The buy's limit would sit this many percent above the ask (the operator's: 3). */
+  backAskOffsetPct: number;
   /** The automation's own lock: it places nothing on an account that is not a paper one. By hand only. */
   paperOnly: boolean;
   /** The take-profit's price has traded and the take-profit has not filled this long after: sell at the bid. */
@@ -212,6 +226,10 @@ export const AUTO_DEFAULTS: AutoConfig = {
   needCloseOverBand: false,
   logQuotes: false,
   saveCandles: false,
+  backWatch: false,
+  backMaxCandles: 10,
+  backMaxBandWidthPct: 9.6,
+  backAskOffsetPct: 3,
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -592,6 +610,10 @@ export function validateConfig(raw: unknown): Config {
   const autoNeedCloseOverBand = "needCloseOverBand" in auto ? c.boolean(auto, "auto", "needCloseOverBand") : D.needCloseOverBand;
   const autoLogQuotes = "logQuotes" in auto ? c.boolean(auto, "auto", "logQuotes") : D.logQuotes;
   const autoSaveCandles = "saveCandles" in auto ? c.boolean(auto, "auto", "saveCandles") : D.saveCandles;
+  const autoBackWatch = "backWatch" in auto ? c.boolean(auto, "auto", "backWatch") : D.backWatch;
+  const autoBackMaxCandles = c.number(auto, "auto", "backMaxCandles", { integer: true, min: 1, max: 100 }, D.backMaxCandles);
+  const autoBackMaxBandWidthPct = c.number(auto, "auto", "backMaxBandWidthPct", { min: 0, max: 1000 }, D.backMaxBandWidthPct);
+  const autoBackAskOffsetPct = c.number(auto, "auto", "backAskOffsetPct", { min: 0, max: 20 }, D.backAskOffsetPct);
   const autoPaperOnly = "paperOnly" in auto ? c.boolean(auto, "auto", "paperOnly") : D.paperOnly;
   const tpGraceMs = c.number(auto, "auto", "tpGraceMs", { integer: true, min: 0, max: 60000 }, D.tpGraceMs);
   const stopGraceMs = c.number(auto, "auto", "stopGraceMs", { integer: true, min: 0, max: 60000 }, D.stopGraceMs);
@@ -625,6 +647,10 @@ export function validateConfig(raw: unknown): Config {
       needCloseOverBand: autoNeedCloseOverBand,
       logQuotes: autoLogQuotes,
       saveCandles: autoSaveCandles,
+      backWatch: autoBackWatch,
+      backMaxCandles: autoBackMaxCandles,
+      backMaxBandWidthPct: autoBackMaxBandWidthPct,
+      backAskOffsetPct: autoBackAskOffsetPct,
       paperOnly: autoPaperOnly,
       tpGraceMs,
       stopGraceMs,
