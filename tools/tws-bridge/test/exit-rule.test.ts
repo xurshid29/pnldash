@@ -1078,3 +1078,58 @@ test("restart in the middle of a trailed trade: the watch takes it up again, mak
   assert.deepEqual(changes(b.world.current)[1], [1002, 75, 2.79, 2.88]);
   assert.equal(b.world.current.modified()[1]?.order.parentId, 1000);
 });
+
+// ------------------------------------------------------------- stepped trail
+
+test("rule: stepped trail (the operator's, 2026-12-02): 15% under the highest bid from +10%, 20% from +30%; the wider step never lowers the stop", async (t) => {
+  const r = await ruled(t, {
+    config: (c) =>
+      (c.auto.trailSteps = [
+        { fromPct: 10, trailPct: 15 },
+        { fromPct: 30, trailPct: 20 },
+      ]),
+  });
+  await autoHolding(r); // 150 bought at 2.64; take-profit 3.16 for 75
+  const ib = r.world.current;
+  quote(r, "bid", 2.91); // +10.2%: the stop to the entry, as before
+  await until(() => moves(r).length === 1, "the stop to the entry");
+
+  // +20%: the take-profit sells its 75. The bid 3.14 is +18.9%: the first step, 15% under it (2.669).
+  r.clock.now += 400;
+  quote(r, "bid", 3.14);
+  quote(r, "last", 3.16);
+  halfSold(r);
+  await until(() => watchLines(r).includes("target_sold"), "the half sold");
+  r.clock.now += HALF;
+  await until(() => moves(r).length === 2, "the stop made to fit, 15% under the high");
+
+  // +28.8%: still the first step: 3.40 × 0.85 = 2.89.
+  r.clock.now += 400;
+  quote(r, "bid", 3.4);
+  await until(() => moves(r).length === 3, "the 15% trail");
+  // +30.7%: the second step, 20%: 3.45 × 0.8 = 2.76, under where the stop stands: it stays.
+  r.clock.now += 400;
+  quote(r, "bid", 3.45);
+  await settle();
+  assert.equal(moves(r).length, 3);
+  // +40.2%: 3.70 × 0.8 = 2.96.
+  r.clock.now += 400;
+  quote(r, "bid", 3.7);
+  await until(() => moves(r).length === 4, "the 20% trail");
+
+  assert.deepEqual(moves(r), [
+    ["to_entry", 2.64, 150, "moved"],
+    ["trail", 2.66, 75, "moved"],
+    ["trail", 2.89, 75, "moved"],
+    ["trail", 2.96, 75, "moved"],
+  ]);
+  assert.deepEqual(
+    changes(ib).map(([id, qty, , stop]) => [id, qty, stop]),
+    [
+      [1002, 150, 2.64],
+      [1002, 75, 2.66],
+      [1002, 75, 2.89],
+      [1002, 75, 2.96],
+    ],
+  );
+});

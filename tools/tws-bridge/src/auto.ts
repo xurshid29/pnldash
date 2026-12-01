@@ -145,6 +145,8 @@ export interface AutoStatus {
     stop_to_entry_at_pct: number;
     /** After the take-profit sold, the stop of the rest follows the high this many percent under it; 0 = no trailing. */
     trail_pct: number;
+    /** `auto.trailSteps`: in place of `trail_pct` when there are any. */
+    trail_steps: Array<{ from_pct: number; trail_pct: number }>;
     max_alert_age_sec: number;
     /** An alert under this price is not bought; 0 = no floor. */
     min_price: number;
@@ -521,6 +523,8 @@ export class AutoTrader {
         take_profit_portion: auto.takeProfitPortion,
         stop_to_entry_at_pct: auto.stopToEntryAtPct,
         trail_pct: auto.trailPct,
+        // the stepped trail, in place of trail_pct when there are steps
+        trail_steps: auto.trailSteps.map((step) => ({ from_pct: step.fromPct, trail_pct: step.trailPct })),
         max_alert_age_sec: auto.maxAlertAgeSec,
         min_price: auto.minPrice,
         min_ran_pct: auto.minRanPct,

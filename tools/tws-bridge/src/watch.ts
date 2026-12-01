@@ -2,6 +2,7 @@ import type { Contract } from "@stoqey/ib";
 import { isDone } from "./book.js";
 import type { OrderRecord } from "./book.js";
 import type { SellData, SellScope, StopMove } from "./bridge.js";
+import { trailPctAt } from "./config.js";
 import type { AutoConfig } from "./config.js";
 import { BridgeError, errorMessage } from "./errors.js";
 import type { Journal } from "./journal.js";
@@ -38,7 +39,9 @@ import type { Clock } from "./time.js";
 //   b. The take-profit is for a part of the position (`auto.takeProfitPortion`, half). When it has
 //      sold, the stop is made to fit what is left (TWS may have shrunk it, left it, or taken it
 //      away with the take-profit: all three are handled), stands at the cost at least, and from
-//      then on follows the highest price `auto.trailPct` under it, never down.
+//      then on follows the highest price `auto.trailPct` under it, never down. With
+//      `auto.trailSteps` (2026-12-02) the distance is the step the best gain has reached (15%
+//      from +10%, 20% from +30% in the operator's file): a wider step never lowers the stop.
 //
 // Each of those is `Bridge.autoMoveStop`: one stop order changed, or one placed when the bracket's
 // is gone. A stop cannot be put at or above the bid (it would sell at once), so when the price is
@@ -700,8 +703,9 @@ export class ExitWatch {
       want = cost;
       why = "to_entry";
     }
-    if (targetSold && auto.trailPct > 0 && watch.hiBid !== null && watch.hiBid * (1 - auto.trailPct / 100) > want) {
-      want = watch.hiBid * (1 - auto.trailPct / 100);
+    const trail = trailPctAt(auto, gained);
+    if (targetSold && trail > 0 && watch.hiBid !== null && watch.hiBid * (1 - trail / 100) > want) {
+      want = watch.hiBid * (1 - trail / 100);
       why = "trail";
     }
     want = roundDown(want);

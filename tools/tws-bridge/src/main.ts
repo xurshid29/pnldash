@@ -147,7 +147,13 @@ async function main(): Promise<void> {
       `take-profit +${a.takeProfitPct}%${a.takeProfitPortion < 1 ? ` on ${Math.round(a.takeProfitPortion * 100)}% of the shares` : ""}, ` +
       `stop -${a.stopPct}%` +
       `${a.stopToEntryAtPct > 0 ? `, to the entry at +${a.stopToEntryAtPct}%` : ""}` +
-      `${a.takeProfitPortion < 1 && a.trailPct > 0 ? `, then trailing ${a.trailPct}%` : ""}` +
+      `${
+        a.takeProfitPortion < 1 && a.trailSteps.length > 0
+          ? `, then trailing ${a.trailSteps.map((step) => `${step.trailPct}% from +${step.fromPct}%`).join(", ")}`
+          : a.takeProfitPortion < 1 && a.trailPct > 0
+            ? `, then trailing ${a.trailPct}%`
+            : ""
+      }` +
       `${a.minPrice > 0 ? `, alerts from ${formatUsd(a.minPrice)}` : ""}` +
       `${a.minRanPct > 0 ? `, pops from ${a.minRanPct}% above the basis` : ""}` +
       `${a.minRvol1 > 0 ? `, list stocks from RVol 1m ${a.minRvol1.toLocaleString("en-US")}%` : ""}` +

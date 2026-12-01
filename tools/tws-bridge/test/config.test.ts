@@ -14,6 +14,7 @@ import {
   persistHalted,
   validateConfig,
   windowTrades,
+  trailPctAt,
 } from "../src/config.js";
 import type { AutoConfig, Config } from "../src/config.js";
 
@@ -362,6 +363,7 @@ const AUTO_RULE: AutoConfig = {
   takeProfitPortion: 0.5,
   stopToEntryAtPct: 10,
   trailPct: 20,
+  trailSteps: [],
   maxAlertAgeSec: 60,
   // "maybe we ignore below $0.5?" (the same day, after the build)
   minPrice: 0.5,
@@ -442,6 +444,10 @@ test("auto: each of its keys may be there without the others", () => {
     takeProfitPortion: 1,
     stopToEntryAtPct: 0,
     trailPct: 35,
+    trailSteps: [
+      { fromPct: 10, trailPct: 15 },
+      { fromPct: 30, trailPct: 20 },
+    ],
     maxAlertAgeSec: 30,
     minPrice: 1.25,
     minRanPct: 12,
@@ -739,4 +745,27 @@ test("auto: the exit's settings: takeProfitPortion 0.1 to 1, stopToEntryAtPct 0 
     assert.deepEqual(problemsOf(withChange((c) => (c.auto = change))), [], JSON.stringify(change));
     assert.deepEqual(validateConfig(withChange((c) => (c.auto = change))).auto, { ...AUTO_RULE, ...change });
   }
+});
+
+test("auto: trailSteps: up to 5 steps, each { fromPct 0–1000, trailPct 5–90 }, their gains rising (none: trailPct alone); trailPctAt picks the step reached", () => {
+  const steps = [
+    { fromPct: 10, trailPct: 15 },
+    { fromPct: 30, trailPct: 20 },
+  ];
+  assert.deepEqual(validateConfig(withChange((c) => (c.auto = { trailSteps: steps }))).auto.trailSteps, steps);
+  assert.deepEqual(validateConfig(withChange((c) => (c.auto = { trailSteps: [] }))).auto.trailSteps, []);
+  const refused: Array<[unknown, RegExp]> = [
+    ["15", /^auto\.trailSteps must be a list of up to 5 steps, each \{ "fromPct", "trailPct" \}$/],
+    [Array.from({ length: 6 }, (_, i) => ({ fromPct: i * 10, trailPct: 10 })), /^auto\.trailSteps must be a list of up to 5 steps/],
+    [[{ fromPct: 10 }], /^auto\.trailSteps\[0\]\.trailPct is missing$/],
+    [[{ fromPct: 10, trailPct: 4 }], /^auto\.trailSteps\[0\]\.trailPct must be at least 5$/],
+    [[{ fromPct: -1, trailPct: 10 }], /^auto\.trailSteps\[0\]\.fromPct must be at least 0$/],
+    [[{ fromPct: 30, trailPct: 20 }, { fromPct: 10, trailPct: 15 }], /^auto\.trailSteps\[1\]\.fromPct \(10\) must be above the step before it \(30\)$/],
+    [[{ fromPct: 10, trailPct: 15, at: 1 }], /^auto\.trailSteps\[0\]\.at is not a known setting$/],
+  ];
+  for (const [value, message] of refused) assertRefused(withChange((c) => (c.auto = { trailSteps: value })), message);
+
+  const auto = { trailPct: 20, trailSteps: steps };
+  assert.deepEqual([5, 9.99, 10, 29.9, 30, 140].map((gain) => trailPctAt(auto, gain)), [0, 0, 15, 15, 20, 20]);
+  assert.deepEqual([0, 50].map((gain) => trailPctAt({ trailPct: 20, trailSteps: [] }, gain)), [20, 20]);
 });

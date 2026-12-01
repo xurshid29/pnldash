@@ -103,6 +103,26 @@ export interface AutoWindow {
   budgetUsd: number;
 }
 
+/** One step of a stepped trail: from this gain on (the highest bid over the cost, %), the stop trails this % under the highest bid. */
+export interface AutoTrailStep {
+  fromPct: number;
+  trailPct: number;
+}
+
+/** The most steps a stepped trail may have. */
+export const MAX_TRAIL_STEPS = 5;
+
+/**
+ * The trail for a trade whose best gain so far is `gainedPct`: with `trailSteps`, the `trailPct`
+ * of the highest step it has reached (0 before the first: no trail yet); without them, `trailPct`.
+ */
+export function trailPctAt(auto: Pick<AutoConfig, "trailPct" | "trailSteps">, gainedPct: number): number {
+  if (auto.trailSteps.length === 0) return auto.trailPct;
+  let pct = 0;
+  for (const step of auto.trailSteps) if (gainedPct >= step.fromPct - 1e-9) pct = step.trailPct;
+  return pct;
+}
+
 export interface AutoConfig {
   /** The ranges it buys in. Left out of config.json: one, the first the operator named (04:00–05:00 New York, $400, $2,000). */
   windows: AutoWindow[];
@@ -140,6 +160,13 @@ export interface AutoConfig {
    * this many percent under it, never under the cost and never down. 0 = no trailing.
    */
   trailPct: number;
+  /**
+   * A stepped trail in place of `trailPct` (the operator, 2026-12-02, after research 4x: "15% from
+   * +10%, 20% from +30%"): the stop of what is left trails the highest bid by the `trailPct` of the
+   * highest step whose `fromPct` the best gain has reached, never down (a wider step only waits for
+   * the price to lift it). Empty (the default): `trailPct` alone.
+   */
+  trailSteps: AutoTrailStep[];
   /** An alert older than this when it reaches the bridge is not bought. */
   maxAlertAgeSec: number;
   /** An alert whose price is under this many dollars is not bought. 0 = no floor. */
@@ -243,6 +270,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   takeProfitPortion: 0.5,
   stopToEntryAtPct: 10.0,
   trailPct: 20.0,
+  trailSteps: [],
   maxAlertAgeSec: 60,
   minPrice: 0.5,
   minRanPct: 0,
@@ -633,6 +661,27 @@ export function validateConfig(raw: unknown): Config {
   // A trail under 5% is inside the ordinary swing of a minute in these stocks; 0 switches it off.
   const autoTrailPct = c.number(auto, "auto", "trailPct", { min: 0, max: 90 }, D.trailPct);
   if (autoTrailPct > 0 && autoTrailPct < 5) c.problems.push("auto.trailPct must be 0 (no trailing) or at least 5");
+  // The stepped trail: up to MAX_TRAIL_STEPS steps, each { fromPct, trailPct }, their gains rising
+  // (an empty list, what the defaults write, is no steps: `trailPct` alone).
+  const autoTrailSteps: AutoTrailStep[] = [];
+  if ("trailSteps" in auto) {
+    const list = auto["trailSteps"];
+    if (!Array.isArray(list) || list.length > MAX_TRAIL_STEPS) {
+      c.problems.push(`auto.trailSteps must be a list of up to ${MAX_TRAIL_STEPS} steps, each { "fromPct", "trailPct" }`);
+    } else {
+      list.forEach((item, index) => {
+        const where = `auto.trailSteps[${index}]`;
+        const step = c.section(item, where, ["fromPct", "trailPct"]);
+        const fromPct = c.number(step, where, "fromPct", { min: 0, max: 1000 });
+        const trailPct = c.number(step, where, "trailPct", { min: 5, max: 90 });
+        const before = autoTrailSteps[autoTrailSteps.length - 1];
+        if (before !== undefined && !(fromPct > before.fromPct)) {
+          c.problems.push(`${where}.fromPct (${fromPct}) must be above the step before it (${before.fromPct})`);
+        }
+        autoTrailSteps.push({ fromPct, trailPct });
+      });
+    }
+  }
   const autoMaxAlertAgeSec = c.number(auto, "auto", "maxAlertAgeSec", { integer: true, min: 5, max: 600 }, D.maxAlertAgeSec);
   const autoMinPrice = c.number(auto, "auto", "minPrice", { min: 0, max: 10000 }, D.minPrice);
   const autoMinRanPct = c.number(auto, "auto", "minRanPct", { min: 0, max: 1000 }, D.minRanPct);
@@ -676,6 +725,7 @@ export function validateConfig(raw: unknown): Config {
       takeProfitPortion: autoTakeProfitPortion,
       stopToEntryAtPct: autoStopToEntryAtPct,
       trailPct: autoTrailPct,
+      trailSteps: autoTrailSteps,
       maxAlertAgeSec: autoMaxAlertAgeSec,
       minPrice: autoMinPrice,
       minRanPct: autoMinRanPct,
