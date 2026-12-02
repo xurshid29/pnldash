@@ -12,8 +12,9 @@ import type { Clock } from "./time.js";
 // data, the data which can help us build proper conditions and pick high quality moves". What a
 // POP did afterwards had been read off Yahoo's one-minute candles, which in the pre-market carry
 // prints TradingView does not show and no volume at all; two of the day's three ranges are
-// pre-market. TWS has the true candles, so this keeps them: for every stock that had a yellow POP,
-// the one-minute candles (trades, every session) of the day and of the trading day before it, up
+// pre-market. TWS has the true candles, so this keeps them: for every stock that had a yellow POP
+// (and a BK decision of the BK channel; since 2026-12-02 a gray POP too, for the 3-minute alert,
+// where most POPs are gray), the one-minute candles (trades, every session) of the day and of the trading day before it, up
 // to three hours after its last POP, in `logs/candles/<New York date>/<TICKER>.json`. The day
 // before is there for the chart's lines: a band of 30 candles or an average of 15 at 04:05 New
 // York is made of the evening before (the first files, of 2026-11-30, began at 04:00 and could
@@ -99,7 +100,7 @@ export class CandleSaver {
     this.timer = null;
   }
 
-  /** A yellow POP was decided: its stock's candles are wanted up to `afterMs` past it. Never throws. */
+  /** A POP was heard (a yellow one decided, a gray one, or a BK decided): its stock's candles are wanted up to `afterMs` past it. Never throws. */
   note(ticker: string, alertAt: string): void {
     const alertMs = Date.parse(alertAt);
     if (typeof ticker !== "string" || ticker === "" || !Number.isFinite(alertMs)) return;
@@ -198,7 +199,7 @@ export class CandleSaver {
     return to;
   }
 
-  /** The POPs the log already holds for today and yesterday: what a restart would otherwise forget. */
+  /** The POPs (gray ones too) and BKs the log already holds for today and yesterday: what a restart would otherwise forget. */
   private restore(): void {
     const now = this.clock();
     for (const day of new Set([nyDate(now - 24 * 60 * MINUTE), nyDate(now)])) {
@@ -209,8 +210,9 @@ export class CandleSaver {
         // a day with no log
       }
       for (const line of lines) {
-        // a POP's decision, or a BK's (the BK channel): either stock's candles are wanted
-        if (line["type"] !== "auto_decision" && line["type"] !== "auto_back") continue;
+        // a POP's decision, a BK's (the BK channel), or a gray POP (since 2026-12-02): each stock's candles are wanted
+        const gray = line["type"] === "auto_alert" && line["weak"] === true;
+        if (line["type"] !== "auto_decision" && line["type"] !== "auto_back" && !gray) continue;
         const ticker = line["ticker"];
         const at = line["alert_at"];
         if (typeof ticker === "string" && typeof at === "string") this.note(ticker, at);

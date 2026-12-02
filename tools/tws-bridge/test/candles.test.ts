@@ -167,7 +167,7 @@ test("candles: a failure is tried again after five minutes and three times at mo
   assert.deepEqual(lines(d.journal).map((line) => line["candles"]), [1]);
 });
 
-test("candles: after a restart the log's POPs of today and yesterday are still wanted; a file already on disk is not asked for again, one of an older build is", async (t) => {
+test("candles: after a restart the log's POPs (gray ones too) and BKs of today and yesterday are still wanted; a file already on disk is not asked for again, one of an older build is", async (t) => {
   const journal = new DayJournal();
   journal.days.set(DAY, [
     { type: "auto_decision", ticker: "ABCD", alert_at: iso(W0) },
@@ -183,9 +183,10 @@ test("candles: after a restart the log's POPs of today and yesterday are still w
   fs.writeFileSync(path.join(s.dir, DAY, "ABCD.json"), JSON.stringify({ ticker: "ABCD", to: iso(W0 + 3 * HOUR), span: "2 trading days", candles: [] }));
   // WXYZ's file is of the first build (the day from 04:00 only, no `span`): it does not count.
   fs.writeFileSync(path.join(s.dir, DAY, "WXYZ.json"), JSON.stringify({ ticker: "WXYZ", from: iso(DAY_OPEN), to: iso(W0 + MIN + 3 * HOUR), candles: [] }));
-  assert.deepEqual(s.saver.pending().map((job) => [job.day, job.ticker]), [["2026-11-24", "LATE"], [DAY, "WXYZ"], [DAY, "BACK"]]);
+  // GRAY, a gray POP's stock, is wanted since 2026-12-02 (until then its line was passed over).
+  assert.deepEqual(s.saver.pending().map((job) => [job.day, job.ticker]), [["2026-11-24", "LATE"], [DAY, "GRAY"], [DAY, "WXYZ"], [DAY, "BACK"]]);
   await s.saver.sweep();
-  assert.deepEqual(s.host.asked.map((ask) => ask.ticker), ["LATE", "WXYZ"]);
+  assert.deepEqual(s.host.asked.map((ask) => ask.ticker), ["LATE", "GRAY"]);
   assert.equal(fs.existsSync(path.join(s.dir, "2026-11-24", "LATE.json")), true);
 });
 
@@ -214,8 +215,9 @@ test("candles: the bridge asks TWS for one-minute trades of every session, two t
   await assert.rejects(r.bridge.autoCandles("ABCD", end), (err: unknown) => err instanceof BridgeError && err.code === "tws_down");
 });
 
-test("candles: the automation tells of every yellow POP it decides, skipped ones too, and of no gray one; a listener that throws harms nothing", async (t) => {
+test("candles: the automation tells of every yellow POP it decides, skipped ones too, and (apart) of every gray one; a listener that throws harms nothing", async (t) => {
   const heard: string[] = [];
+  const grays: string[] = [];
   const a = await autoRig(t, { mode: "watch" });
   // autoRig makes its own AutoTrader; a second one over the same bridge shows the hook.
   const { AutoTrader } = await import("../src/auto.js");
@@ -231,12 +233,19 @@ test("candles: the automation tells of every yellow POP it decides, skipped ones
       heard.push(`${decision.ticker} ${decision.action}`);
       throw new Error("a listener's own trouble");
     },
+    onGrayPop: (ticker, alertAt) => {
+      grays.push(`${ticker} ${alertAt}`);
+      throw new Error("a listener's own trouble");
+    },
   });
   t.after(() => auto.close());
   auto.onSetup(pop(W0));
   auto.onSetup(pop(W0, { ticker: "PENY", price: 0.3 }));
-  auto.onSetup(pop(W0, { ticker: "WXYZ", setup: { weak: true } }));
+  auto.onSetup(pop(W0, { ticker: "wxyz", setup: { weak: true } }));
+  auto.onSetup(pop(W0 + MIN, { ticker: "QQQQ", setup: { weak: true } }));
   await auto.idle();
   assert.deepEqual(heard, ["ABCD would_place", "PENY skipped"]);
+  assert.deepEqual(grays, [`WXYZ ${iso(W0)}`, `QQQQ ${iso(W0 + MIN)}`]);
+  assert.equal(auto.status().today.weak_pops, 2);
   assert.equal(auto.status().decisions.length, 2);
 });

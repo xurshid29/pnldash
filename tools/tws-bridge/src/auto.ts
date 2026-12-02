@@ -277,6 +277,12 @@ export interface AutoOptions {
   quoteWaitMs?: number;
   /** Told of every yellow POP once it is decided and written down (the candle saver listens). What it throws is dropped. */
   onDecided?: (decision: AutoDecision) => void;
+  /**
+   * Told of every gray POP (it failed the script's volume test) once it is written down: its stock and
+   * its alert's time. The candle saver listens (2026-12-02: on the 3-minute alert most POPs are gray,
+   * and their stocks' candles are wanted for the studies too). What it throws is dropped.
+   */
+  onGrayPop?: (ticker: string, alertAt: string) => void;
 }
 
 /** One range of the day as instants, with today's count of the automation's buys placed in it. */
@@ -456,6 +462,7 @@ export class AutoTrader {
   private readonly quotes = new Set<Promise<void>>();
   private readonly quoteWaitMs: number;
   private readonly onDecided: (decision: AutoDecision) => void;
+  private readonly onGrayPop: (ticker: string, alertAt: string) => void;
   private closed = false;
 
   constructor(options: AutoOptions) {
@@ -469,6 +476,7 @@ export class AutoTrader {
     this.say = options.say ?? (() => undefined);
     this.quoteWaitMs = options.quoteWaitMs ?? QUOTE_WAIT_MS;
     this.onDecided = options.onDecided ?? (() => undefined);
+    this.onGrayPop = options.onGrayPop ?? (() => undefined);
     this.day = nyDate(this.clock());
     this.restore();
     this.unlisten = this.bridge.addOrderListener((record) => this.onOrderChanged(record));
@@ -721,6 +729,11 @@ export class AutoTrader {
       this.weakPops += 1;
       this.journal.write("auto_alert", { alert_id: setup.id, ticker: setup.ticker, alert_at: setup.at, weak: true, price: setup.price });
       if (this.auto.backWatch && this.auto.backAnyPop) this.rememberPop(setup.ticker.toUpperCase(), setup.price, setup.at);
+      try {
+        this.onGrayPop(setup.ticker.toUpperCase(), setup.at);
+      } catch (err) {
+        console.error("tws-bridge: error in a listener of the automation's gray POPs:", err);
+      }
       return;
     }
     this.strongPops += 1;

@@ -97,6 +97,8 @@ async function main(): Promise<void> {
     feed: (onSetup) => new AlertFeed({ onSetup }),
     say,
     onDecided: (decision) => candles?.note(decision.ticker, decision.alert_at),
+    // 2026-12-02: a gray POP's stock too (on the 3-minute alert most POPs are gray)
+    onGrayPop: (ticker, alertAt) => candles?.note(ticker, alertAt),
   });
   const server = createBridgeServer({
     bridge,
@@ -175,7 +177,7 @@ async function main(): Promise<void> {
             (a.backPerTicker > 1 ? `, up to ${a.backPerTicker} a stock, one after the other` : "")
           : ""
       }` +
-      `${a.logQuotes || a.saveCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock" : ""].filter(Boolean).join(", ")}` : ""}` +
+      `${a.logQuotes || a.saveCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock (gray POPs too) and BK stock" : ""].filter(Boolean).join(", ")}` : ""}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );
   journal.write("start", {
