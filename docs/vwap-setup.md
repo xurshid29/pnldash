@@ -3861,3 +3861,25 @@ candles too: at its 1-minute timeframe it sends nothing from a 3-minute alert (s
 it, as a 3-minute TURN). **What was not measured**: real 3-minute alerts (the replica builds its
 candles from TWS's 1-minute ones), and fills at the close + 0.5%; 8 of the 26 trades were still
 open when the saved candles ended. The paper account is the measurement.
+
+### 22.16 The POP candle's high, and the POP bought over it (script v56 and the bridge, 2026-12-03)
+
+The operator, after the first 3-minute morning (OMH, BNGO and LOBO bought 7% over their POP's close, inside their POP
+candle's long upper wick, and stopped): "initially, POPs were designed to catch sudden, fast moves, And, after changing it
+to 3min tf, I think it's almost impossible catch such moves. And, that's why buying above the POP candle high seems like a
+good opportunity to catch the stock who has an intention to move higher" (AKAN, EZGO 12-02, OMH 12-01). Measured on the
+helper's TWS candles (`research/ema-vwap/pop_break_study.py`, 4 days): on 3-minute candles, the pop at 10% with the 12%
+rule, the buy stop 1% over the POP candle's high waiting 15 minutes made 35 trades, 71% in profit, +$1,161 on $400 a trade
+(+$541 without the two best), in profit on all four days, against +$768 (+$145) and two days for the buy 7% over the close
+for 5 minutes; 0.5% over the high about the same, 2% less; a buy after a candle closed over the high lost; a smaller pop
+helps the POP a little and costs the BK more (the setting is one for both), so it stays at 10%. "lets build it".
+
+**The script (v56)** puts the POP candle's high in the POP's and the BACK's message, after `body` (a BACK carries its
+POP's): `| high 11.87`, as a price. A reading only: no input, no plot, no rule; the POP is sent at its candle's close, so
+the high is final. **The server** reads it as `pop_high` (not the day's `| day high +44%`) and passes it with the other POP
+readings (`popBandFields`); `pinesim.simulate_pop(high=True)` (`selftest_pop_high`). Compiled on TradingView.
+
+**The bridge**: `auto.entryFrom` `"high"` prices the POP's waiting buy at `auto.entryOverHighPct` (1) over the alert's
+`pop_high` instead of `auto.entryStopPct` over its close, with `auto.entryValidSec` 900 in the operator's file; the limit
+(1% over the trigger), the exits (from the trigger), the counts and every other rule as before; an alert without the high
+is skipped (`no_high`). The operator pastes v56 and recreates the 3-minute alert; Watch only first.

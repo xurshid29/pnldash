@@ -10,9 +10,15 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v55 (2026-12-02).** The snapshot below describes
+**⚠ Newer than this snapshot — the script is at v56 (2026-12-03).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **12-03: the POP is bought over its candle's high** (`docs/vwap-setup.md` §22.16; research `pop_break_study.py`):
+  script v56 sends the POP candle's high (`| high`, `pop_high`); the helper's `auto.entryFrom` "high" puts the buy stop
+  1% over it for 15 minutes (their file), not 7% over the close for 5. Also that day, measured and kept as they are: the
+  POP's wick skip (cuts winners), ATR triggers, a smaller pop (costs the BK), the price floor ($0.50), the green-POP rule
+  for BKs, the VWAP distance for BKs; and the PULLBACK bought at its alert loses on both alerts (not a profit entry). Owed:
+  grade the real 3m POP buys over the high after a week; the Mac slept 12-02 21:27–22:41 (lid closed): keep it awake.
 - **12-02: the 3-minute alert and the BK at its candle's close** (`docs/vwap-setup.md` §22.15, bridge
   README "The 3-minute BK"; research `bk_close_study.py`, `tf_switch_study.py`). Their subscription
   allows two alerts, so the 1-minute alert moves to a 3-minute chart: POPs as before (yellow, the
