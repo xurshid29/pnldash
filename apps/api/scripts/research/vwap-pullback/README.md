@@ -213,3 +213,30 @@ study.py's: a bar high +10% above the entry, or a bar close under the line first
 alert, and treating "no close above the basis" as a reason to stand aside, not the close above
 it as a better price. Not measured: a tighter stop for the later entry (under the pullback's
 low), the month and year lines, and the real 15-second line.
+
+## The blue PULLBACK bought at its alert, the stop under its line, the BK's exit (2026-12-02)
+
+`pullback_bk_exit_study.py`. The operator, with EZGO's 3m chart: "measure only blue ones, with enter when alert
+received, and stop below the vwap, and exit is the BK rule", then "only with momentum list with high rvol filter if
+possible". The real PULLBACK alerts of the 1-minute alert (and the 3-minute one on 12-02) from 11-03 to 12-02, from
+tier_events (blue = not `capped`: under 2 failed pullbacks on its line); bought at the open of the one-minute candle
+running when the alert arrived (Yahoo's candles, every session), the stop 0.5% under the line it touched (two lines: the
+lower), then the BK's exit as set (a quarter at +10%, the stop to the entry at +10%, the rest trailing 15% / 20% from
++30%); each alert its own trade; $400; net = after an estimate of IB's commission (IBKR Pro Fixed assumed). 1,467
+alerts had no Yahoo candle at their minute (thin pre-market minutes; the week of 11-03 is at Yahoo's 30-day edge).
+
+| blue PULLBACKs | trades | in profit | avg | gross | net |
+|---|---|---|---|---|---|
+| all | 2,663 | 31% | −1.24% | −$13,261 | −$24,947 |
+| the stop on the line / 1% / 2% under it | 2,590 / 2,706 / 2,746 | 29% / 33% / 37% | −1.21% / −1.28% / −1.28% | | |
+| gray (past the cap) | 843 | 27% | −1.33% | −$4,473 | −$8,885 |
+| on the Momentum list | 975 | 31% | −1.27% | −$4,958 | −$9,358 |
+| on the list, RVol 1m ≥ 12,000% | 365 | 30% | −1.18% | −$1,725 | −$3,413 |
+| …$0.50 and over, in the helper's hours | 207 | 30% | −0.94% | −$775 | −$1,484 |
+| on the list, RVol 1m ≥ 50,000%, $0.50+, in the hours | 102 | 32% | −0.56% | −$230 | −$553 |
+| on the list, RVol 1m ≥ 12,000%, grade A+/A | 146 | 33% | −0.01% | −$4 | −$715 |
+
+Every split loses: the line (session −1.64% a trade, month −0.71%), the touch number, the hours, the price, each week.
+Two trades in three end at the first stop (1,678, −5.3% each), 181 at the entry, 243 on the trail (+13.5%). The RVol
+and the list do not change it; the best corner (grade A+/A with RVol ≥ 12,000%) is even before commission. In line with
+the live grading of 10-18 (§13.5: about even with a stop): bought at the alert, the PULLBACK has no edge under this exit.
