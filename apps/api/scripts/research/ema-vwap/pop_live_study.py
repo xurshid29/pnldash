@@ -1764,14 +1764,14 @@ def play_steps(a, j, E, same, steps, inside=True, sl=10.0, half=10.0, lock=10.0)
     else:
         moved(rows[j][2] if inside else same)
         if same <= stop:
-            return dict(pct=banked + size * (stop * (1 - args.slip / 100) / E - 1) * 100, how=kind(), exit_k=j)
+            return dict(pct=banked + size * (stop * (1 - args.slip / 100) / E - 1) * 100, how=kind(), exit_k=j, exit_px=stop)
     for k in range(start, len(rows)):
         o, h, l, c = rows[k][1:5]
         if l <= stop:
             px = min(stop, o)
-            return dict(pct=banked + size * (px * (1 - args.slip / 100) / E - 1) * 100, how=kind(), exit_k=k)
+            return dict(pct=banked + size * (px * (1 - args.slip / 100) / E - 1) * 100, how=kind(), exit_k=k, exit_px=px)
         moved(h)
-    return dict(pct=banked + size * (rows[-1][4] / E - 1) * 100, how='held to the end of the day', exit_k=len(rows) - 1)
+    return dict(pct=banked + size * (rows[-1][4] / E - 1) * 100, how='held to the end of the day', exit_k=len(rows) - 1, exit_px=rows[-1][4])
 
 
 def entry_v(a, how):
@@ -1943,6 +1943,30 @@ for wname, want in (("as set", rule_u), ("every yellow in the ranges", in_range)
         pct = sorted(trs, reverse=True)
         if pct:
             print(f"4x,{wname} | {label},{len(pct)},{100 * sum(x > 0 for x in pct) / len(pct):.0f},{statistics.fmean(pct):.2f},{sum(4 * x for x in pct):.0f},{sum(4 * x for x in pct[2:]):.0f}")
+
+# ---- 4y: the trades of 4x, one by one, for the chart. The operator, 2026-12-02: "list some of the ticker from this
+# study, I want to check with TV". The POPs as set, the entry as now; where each of four trails sells the rest (after the
+# quarter at +10%), times on the --tz clock.
+print(f"\n4y) 4x's trades one by one: the POPs as set, bought as now; where each trail sells; times in {args.tz}")
+Y_SCHED = (("20% (as was)", [(10, 20)]), ("15%→20% at +30% (now)", [(10, 15), (30, 20)]),
+           ("5%→20% at +20%", [(10, 5), (20, 20)]), ("10%→20% at +30%", [(10, 10), (30, 20)]))
+seen_y = set()
+for a in sorted(POOL, key=lambda a: a['ts']):
+    key = (a['ticker'], a['day'])
+    if key in seen_y or not rule_u(a):
+        continue
+    e = entry_v(a, 'now')
+    if e is None:
+        continue
+    seen_y.add(key)
+    j, E, same, inside = e
+    day = datetime.datetime.fromtimestamp(a['rows'][a['i']][0], TZ)
+    hi_k = max(range(j, len(a['rows'])), key=lambda k: a['rows'][k][2])
+    print(f"  {day:%Y-%m-%d} {a['ticker']:<6} POP {clock(a, a['i'])} at {a['price']:.4g}; bought {E:.4g} at {clock(a, j)}; "
+          f"the day's high after it {a['rows'][hi_k][2]:.4g} at {clock(a, hi_k)}")
+    for name, steps in Y_SCHED:
+        r = play_steps(a, j, E, same, steps, inside=inside)
+        print(f"      {name:<24} out {clock(a, r['exit_k'])} at {r['exit_px']:.4g} ({r['how']}): {r['pct']:+.1f}%")
 
 if args.rows:
     # ---- 5: the replica against the real alerts, the same days. The replica as the POP studies run
