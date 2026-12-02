@@ -1925,6 +1925,35 @@ and JEM +51%, the other nine −$160 with five stops) against 8 only with 15 (+$
 runners and its win rate is lower, and its POPs are a little worse. A pop of 12% costs the BK more than half. Kept: basis
 15, pop 10%.
 
+**The 3m BK by its distance to the VWAP lines** (`bk_vwap_study.py`; 12-02, the operator testing on charts: "our new rule
+for the BK enter works even better if there is vwap line (any vwap, session, monthly, yearly) is near. Too many BKs failed
+if vwap is too far, even if they closed over basis"; "let's just measure for now"). The BKs of `bk_close_study.py` as
+built, on a frozen copy of the helper's candles (351 stock-days, 11-27 / 11-30 / 12-01); each BK's close against the
+session, month and year VWAP at its candle's close. The session line from TWS's candles (hlc3 × volume from 04:00) is
+TradingView's within 0.3% (median, 849 real alerts); the month and year lines need earlier days, and built from TWS's day
+before plus Yahoo's daily candles they were off (median 0.7% and 5%, the year line up to 36%), so where a stock-day has two
+or more real POP / BACK alerts the earlier days' sums are fitted to TradingView's own `mVWAP` / `yVWAP` in them (left-out
+check: median 0.1% / 0.04%, 96% within 2%). $400 a trade before commission:
+
+| | trades | in profit | sum | without the two best |
+|---|---|---|---|---|
+| all (as built) | 28 | 79% | +$951 | +$413 |
+| nearest line 0–2% away | 13 | 69% | +$460 | +$115 |
+| nearest line 2–5% away | 10 | 90% | +$479 | +$99 |
+| nearest line over 5% away | 5 | 80% | +$12 | |
+| the close under the session line | 15 | 87% | +$787 | +$343 |
+| the close 0–5% over the session line | 10 | 70% | +$194 | −$52 |
+| the close under the month line | 17 | 88% | +$958 | +$421 |
+| the close 0–5% over the month line | 6 | 50% | −$71 | −$103 |
+
+As a rule asked before the five a range, no cut beats taking them all: a line within 3% +$327, within 5% +$852, within 8%
++$909, a line under the close within 5% +$383, the close under the month line +$872 (23 trades), under the session line
++$708. The far BKs are few and about flat (one of the five lost, TWG 11-27, −10.9%); five of the six losers had a line
+within about 2%, four of them closing just over it (NMTC, CALC, BNAI, LNKS). So on these three days distance does not sort
+the BK and the side of the line does, the other way from a line under the close as support; 28 trades are too few to build
+either. The real 3m BACK alerts carry the three lines (`sVWAP` / `mVWAP` / `yVWAP`, stored in tier_events), so this can be
+graded on them.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
