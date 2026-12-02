@@ -1837,6 +1837,30 @@ settings worse. The 1m replica finds every BK the helper itself would have bough
 its trades. 2m with the alert's own settings comes out ahead on two of the three days and behind on the third; the
 chart's 20 / 12% is worse than both. Three days, a replica, 22–29 trades: a lead to follow, not a reason to switch.
 
+**The POP on 2-minute candles** (`pop_tf_study.py`; 12-02: "can measure our POP rules as well, with 2min tf?"). The same
+replica and stock-days as `bk_tf_study.py` (whose loader it uses), the helper's POP rule from the operator's file (a yellow
+POP, ran ≥ 12%, ≥ $0.50, the three ranges, one a stock, five a range; the list's RVol rule not applied, the file has no list),
+the buy stop +7% for 5 minutes from the POP candle's close and the exit as set (a quarter at +10%, stop −10% → entry at
++10%, trail 15% from +10% and 20% from +30%), played on 1-minute candles. $400 a trade before commission:
+
+| | trades | in profit | avg | median | sum | without the two best | 11-27 / 11-30 / 12-01 |
+|---|---|---|---|---|---|---|---|
+| 1m, basis 15, pop 10% (the alert's) | 17 | 53% | +5.4% | +1.2% | +$368 | −$168 | −$63 / +$277 / +$154 |
+| 2m, basis 15, pop 10% | 20 | 60% | +3.4% | +1.8% | +$273 | −$127 | +$28 / +$47 / +$198 |
+| 2m, basis 20, pop 10% | 24 | 54% | +1.8% | +1.2% | +$168 | −$231 | +$21 / −$36 / +$183 |
+| 2m, basis 20, pop 12% (the chart's) | 26 | 62% | +3.0% | +1.8% | +$311 | −$88 | +$28 / +$50 / +$233 |
+| 2m, basis 15, pop 12% | 24 | 62% | +3.5% | +1.8% | +$331 | −$68 | +$28 / +$55 / +$249 |
+| 3m, basis 15, pop 10% | 23 | 61% | +4.7% | +2.7% | +$436 | +$12 | −$11 / +$157 / +$290 |
+| 1m, basis 20, pop 10% | 17 | 53% | +1.8% | +1.2% | +$120 | −$226 | −$19 / +$233 / −$94 |
+
+1m and 2m (basis 15, pop 10%) share 13 trades; on those the 1m made +$436 and the 2m +$350, because the 2m POP closes a
+minute later and higher on the same move (SLGL 11-30: bought 99.51 on 1m, 130.80 on 2m). The rest is which stocks each
+takes: four only on 1m (−$68: three stops and MNDR +15.8%), seven only on 2m (−$78: four stops). The 3m comes out ahead
+(+$12 without the two best, the one row above zero) on 13 trades of its own (APUS +24%, PRFX +11.6%, OMH +7% among them),
+while on the 10 it shares with 1m it made +$394 against +$562. The faster candle buys the same move earlier; the slower ones
+pick other stocks, and with 17–26 trades on three days that difference is not yet a result. Nothing here says the POP
+should leave 1 minute.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
