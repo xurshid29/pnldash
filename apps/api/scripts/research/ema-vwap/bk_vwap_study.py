@@ -197,7 +197,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('candles')
     ap.add_argument('--real', required=True)
+    ap.add_argument('--all-hours', action='store_true', help="every BK 04:00-20:00 New York, no five a range, by the session line, in and out of the ranges")
     args = ap.parse_args()
+    if args.all_hours:
+        # 12-02, the operator's after-hours examples (FCHL, BOXL: the close far under the lines)
+        bk.RANGES = ((240, 300), (300, 420), (420, 570), (570, 960), (960, 1200))
+        bk.in_ranges = lambda t: 240 <= t.hour * 60 + t.minute < 1200
     data, closes = load(args.candles), bk.regular_closes(args.candles)
     days = sorted({d for _, d in data})
     cache, dailies = {}, {}
@@ -227,6 +232,18 @@ def main():
         c['d'] = {'session': dist(close, s), 'month': dist(close, m), 'year': dist(close, y)}
         known = [x for x in c['d'].values() if x is not None]
         c['near'] = min(known, key=abs) if known else None
+    if args.all_hours:
+        trs = bk.trades(cands, 'close', 'pop', several=True, cap=False)
+        minute = lambda t: t['one'][t['k']]['t'].hour * 60 + t['one'][t['k']]['t'].minute
+        inside = lambda t: 240 <= minute(t) < 300 or 420 <= minute(t) < 960
+        for name, want in (('in the ranges (04:00-05:00, 07:00-16:00 New York)', inside), ('outside them (05:00-07:00, 16:00-20:00)', lambda t: not inside(t))):
+            sub = [t for t in trs if want(t)]
+            print(f'\n{name}: every BK, no five-a-range cap, by the session line')
+            print(line('all', sub, days))
+            for lo, hi, lab in ((-1e9, -20, 'the close over 20% under it'), (-20, -10, '10-20% under'), (-10, 0, '0-10% under'),
+                                (0, 10, '0-10% over'), (10, 1e9, 'over 10% over')):
+                print(line(lab, [t for t in sub if t['d']['session'] is not None and lo <= t['d']['session'] < hi], days))
+        return
     trs = bk.trades(cands, 'close', 'pop', several=True)
     print(f"\n{len(data)} stock-days, {days[0]} → {days[-1]}; the 3m BK as built (any BK, close > basis, at the close, the POP's exit, "
           f"several a stock, five a range); $400 a trade before commission")

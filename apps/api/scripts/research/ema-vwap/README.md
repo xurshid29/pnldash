@@ -1954,6 +1954,12 @@ the BK and the side of the line does, the other way from a line under the close 
 either. The real 3m BACK alerts carry the three lines (`sVWAP` / `mVWAP` / `yVWAP`, stored in tier_events), so this can be
 graded on them.
 
+The operator's examples were after-hours BKs far under the lines (FCHL, BOXL 12-01). `--all-hours`: every BK from 04:00 to
+20:00, no five a range, by the session line. In the ranges, 46 BKs, +$1,044; only 3 closed over 10% under the session line
+(+$109), and 7 that closed over 10% over it made +$26. Outside them (05:00–07:00, 16:00–20:00), 12 BKs, +$49; the two that
+closed over 20% under the session line both lost (−$77), as in the operator's examples, which the helper does not trade
+(outside its hours; FCHL also under the $0.50 floor).
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
