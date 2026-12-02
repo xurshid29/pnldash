@@ -10,9 +10,19 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v54 (2026-12-01).** The snapshot below describes
+**⚠ Newer than this snapshot — the script is at v55 (2026-12-02).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **12-02: the 3-minute alert and the BK at its candle's close** (`docs/vwap-setup.md` §22.15, bridge
+  README "The 3-minute BK"; research `bk_close_study.py`, `tf_switch_study.py`). Their subscription
+  allows two alerts, so the 1-minute alert moves to a 3-minute chart: POPs as before (yellow, the
+  helper's rule), and the BK on 3m after any POP (gray too), sent by script v55 at the touch candle's
+  close only when it closes above the basis (`| at close`), bought at that close + 0.5% with the
+  POP's exit, up to 5 a stock one after another (`auto.backAnyPop`, `backNeedClose`, `backExit`
+  "pop", `backPerTicker`, `backMaxBandWidthPct` 0: all in their file). Replica: +$1,524 for both
+  channels on 3m against +$584 now (3 days). Owed: confirm the 3m alert's messages carry `candle 3`
+  and `at close`, and the start-up line; grade real 3m BKs and their fills after a week (rerun the
+  two studies on more saved candles); TURN on the 3m alert sends nothing unless its timeframe is 3.
 - **12-02: a stepped trail for the POP's exit** (`auto.trailSteps`, bridge README; research 4x, the
   operator's "Amazing. Lets build it now"): once the take-profit's quarter has sold, the rest trails
   15% under the highest bid, 20% once the best gain reaches +30%, never down. In their file. The

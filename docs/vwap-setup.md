@@ -3814,3 +3814,50 @@ profit, about +$236 on $400 a trade bought at the line, +$283 with the band's li
 above the line it was far less (+$66), which is why the BACK's "% above the basis" wants to be 0.
 The green POP was measured after (4l, 4m: no clear sign either way on so few trades). The paper
 account is the measurement, the fills above all: how often a limit at the line fills, and how far over it.
+
+### 22.15 The 3-minute alert and the BK at its candle's close (script v55 and the bridge, 2026-12-02)
+
+The operator, on a 3-minute chart of JEM (12-01): "for BKs, what if 3m, basis 15, pop 10% and for any
+BK, enter only if the candle closes above basis? For top gainers, if I measure this manually, it
+works very well". Measured on the helper's own TWS candles (research/ema-vwap README,
+`bk_close_study.py`, a replica on 11-27, 11-30, 12-01): on 3-minute candles, every BK (after a gray POP
+too: on 3m nearly every POP after a stock's first fails the volume test, and the bands are wide),
+bought at the close of the touch candle when it closed above the basis, with the POP's exit, made
+26 trades, 85% in profit, +$1,088 on $400 a trade (+$551 without the two best), positive on all
+three days; with the BK's own +7% / −5% the same entry was no better than the line, and on 1-minute
+candles it lost without its two best. Their subscription allows no third alert, so the 1-minute
+alert moves to 3 minutes; `tf_switch_study.py` measured the two channels together: POP (yellow, the
+helper's rule) + the new BK on the 3-minute alert +$1,524 (+$887 without the best two) against
++$584 for today's 1-minute POP + BK; the 3m POP alone +$436 against +$368. "lets build this".
+
+**The script (v55)**: "BACK fires at" gets a third choice, the default, "The touch's close above the
+basis": v53's touch (the same first candle after the POP whose low comes down to the basis the
+candle before left, within the tolerance and the N candles; it uses up the POP either way), sent at
+that candle's close (`alert.freq_once_per_bar_close`) and only when the candle closes above its own
+basis, the line as it stands at that close. Its message is the touch's with `| at close` after
+`touched`, the price that close:
+
+    BACK MNDR 0.66 | sVWAP 0.6 (+3.3%) | sma 15 0.64 (+3.1%) | ran 43.5% | vol 2.6x | bbw 23.4 | bbo 4.1 | body 3.2 | candle 3 | back 1 | since 3 | green 1 | touched 0.62 | at close | weak | day high +44% | vwap 30s | tf 3
+
+No input moved (an option added to the last input), so no Reset settings. On a 3-minute chart the
+RVol pieces are not sent (they need candles of a minute or less). `pinesim.simulate_pop(back_at=
+'touch_close')` is the same rule (`selftest_pop_touch_close`). Compiled on TradingView's compiler
+before the paste. **The server** reads `| at close` as `at_close` and passes it with `touched`
+(`popBandFields`); the BACK's announcement says it was sent at the close.
+
+**The bridge** (README "The BK channel", "The 3-minute BK"): four switches, off by default and on
+in the operator's file: `auto.backAnyPop` (a gray POP is remembered, also across a restart, and its
+BACK judged), `auto.backNeedClose` (only an `at close` BACK; bought from that close + 0.5%, its
+touched level must be under the POP's price), `auto.backExit` `"pop"` (the bracket takes the POP's
+take-profit for a quarter at +10% and stop −10%, and the exit watch moves the stop to the entry and
+trails as for a POP's) and `auto.backPerTicker` 5 (the next BK of a stock once its last one is
+over). The BK's band limit is 0 in their file. The gap test to its POP counts the alert's own
+candles (`candle_tf`). The POP channel is unchanged: it buys the 3-minute alert's yellow POPs.
+
+**To set on TradingView**: v55 pasted; the alert that was the 1-minute one recreated on a 3-minute
+chart with the POP section's "the basis's timeframe" at 3, basis 15, pop 10%, the BACK's "% above
+the basis" 0, "BACK fires at" "The touch's close above the basis". TURN reads the chart's own
+candles too: at its 1-minute timeframe it sends nothing from a 3-minute alert (set it to 3 to keep
+it, as a 3-minute TURN). **What was not measured**: real 3-minute alerts (the replica builds its
+candles from TWS's 1-minute ones), and fills at the close + 0.5%; 8 of the 26 trades were still
+open when the saved candles ended. The paper account is the measurement.
