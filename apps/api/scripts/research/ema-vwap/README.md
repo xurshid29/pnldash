@@ -1815,6 +1815,25 @@ sum on $400 a trade before commission (without the two best in brackets): the tr
 schedule with a 5–10% step early is well ahead on the real days and well behind on the larger file (5% from +10% and 20%
 from +20%: +$422 and +$587 on the POPs as set).
 
+**The BK on 2-minute candles** (`bk_tf_study.py`; 12-02: "is it possible measure/study our BK rules with 2min
+timeframe?"). No real 2-minute alerts exist, so the script's POP and BACK at the touch (`pinesim.simulate_pop`: the volume
+test, the band, the body) run on the helper's TWS 1-minute candles and on 2- and 3-minute candles built from them, the
+same 262 stock-days (11-27, 11-30, 12-01; every stock the helper had decided a yellow POP on, so the universe leans to 1m
+POPs), and the helper's BK rule is applied to each; the buy at the line and the exit (all at +7%, stop −5%) are played
+out on the 1-minute candles either way. Dollars on $400 a trade before commission:
+
+| | trades | in profit | avg | sum | without the two best | 11-27 / 11-30 / 12-01 |
+|---|---|---|---|---|---|---|
+| 1m, basis 15, pop 10% (the alert's), within 10 candles | 26 | 62% | +2.1% | +$216 | +$146 | +$47 / +$64 / +$105 |
+| 2m, basis 15, pop 10%, within 10 candles (20 min) | 29 | 69% | +3.1% | +$359 | +$268 | +$104 / +$201 / +$54 |
+| 2m, basis 15, pop 10%, within 5 candles (10 min) | 23 | 70% | +3.2% | +$297 | +$205 | +$100 / +$93 / +$104 |
+| 2m, basis 20, pop 12% (the operator's chart), within 10 | 22 | 55% | +1.3% | +$118 | +$38 | +$8 / +$118 / −$9 |
+| 3m, basis 15, pop 10%, within 10 candles (30 min) | 26 | 65% | +2.4% | +$249 | +$191 | +$116 / +$177 / −$44 |
+
+The 1m replica finds every BK the helper itself would have bought on 12-01 (AMBR, INLF, MRKR, CODX, APUS, WKHS, RETO) among
+its trades. 2m with the alert's own settings comes out ahead on two of the three days and behind on the third; the
+chart's 20 / 12% is worse than both. Three days, a replica, 22–29 trades: a lead to follow, not a reason to switch.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
