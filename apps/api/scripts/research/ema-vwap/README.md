@@ -1910,6 +1910,21 @@ The 3m POP adds to the new BK rather than costing it, so moving the 1-minute ale
 dropping the POP; gray POPs do not belong in the POP channel. Keeping the 1m POP and building the 3m BK inside the 1m
 alert comes out about the same as moving the whole alert, at the cost of a second POP engine in the script.
 
+The basis (12-02, with the alert on 3m: "Another measurement, same BK rules, only 12% basis instead of 15%"; read as the
+basis's length, which the POP and the BACK share; the pop's size beside it; 276 stock-days, three days, $400 a trade):
+
+| 3m alert | BK trades / in profit / sum / without the two best | POP sum / without the two best | both | 11-27 / 11-30 / 12-01 (both) |
+|---|---|---|---|---|
+| basis 15, pop 10% (as set) | 26 / 85% / +$1,088 / +$551 | +$436 / +$12 | +$1,524 | +$341 / +$417 / +$766 |
+| basis 12, pop 10% | 29 / 76% / +$1,251 / +$701 | +$392 / −$32 | +$1,643 | +$348 / +$469 / +$827 |
+| basis 15, pop 12% | 23 / 65% / +$444 / +$109 | +$367 / −$56 | +$812 | −$25 / +$235 / +$601 |
+| basis 12, pop 12% | 25 / 64% / +$750 / +$298 | +$356 / −$68 | +$1,107 | +$34 / +$343 / +$729 |
+
+Basis 12 and 15 share 18 BKs, the same trades to the cent (+$974). The rest is 11 BKs only with 12 (+$277: RETO +58%
+and JEM +51%, the other nine −$160 with five stops) against 8 only with 15 (+$114); so the lead of the shorter basis is two
+runners and its win rate is lower, and its POPs are a little worse. A pop of 12% costs the BK more than half. Kept: basis
+15, pop 10%.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

@@ -65,6 +65,15 @@ def main():
                        ("the alert on 3m: the new BK only, no POPs", bk3),
                        ("1m POP + 3m BK (the script builds 3m in the 1m alert)", pop1 + bk3)):
         print(line(label, trs, days))
+    # 12-02, after the alert moved to 3m: "Another measurement, same BK rules, only 12% basis instead of 15%" (the basis's
+    # length, shared by the POP and the BACK; the pop's size beside it in case that was meant)
+    print("\n  the 3m alert's basis and pop (both channels change with them)")
+    for name, q in (("basis 15, pop 10% (as set)", base), ("basis 12, pop 10%", dict(base, len=12)),
+                    ("basis 15, pop 12%", dict(base, up=12.0)), ("basis 12, pop 12%", dict(base, len=12, up=12.0))):
+        b = bk.trades(bk.candidates(data, closes, 3, q, True), 'close', 'pop', several=True)
+        po = pt.study(data, 3, q)[3]
+        for part, trs in (('BK', b), ('POP', po), ('both', b + po)):
+            print(line(f"{name}: {part}", trs, days))
     clk = lambda x: x.astimezone(bt.TZ).strftime('%H:%M')
     print("\n  POP 3m, the helper's rule: the trades one by one; times in Asia/Tashkent")
     for t in pop3:
