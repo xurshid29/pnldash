@@ -2001,6 +2001,27 @@ under $0.20 3 trades, −$53 net, none in profit after commission (2,000 shares 
 trip); $0.20–0.50 POPs +$50 net (6, a third in profit), BKs +$89 (5). $0.30 and $0.50 are the same result; under $0.20
 the commission takes the trade, and $1 cuts winners. Kept at $0.50.
 
+**The POP's buy against its candle's upper wick and the ATR** (`pop_wick_study.py`; 12-03, the operator with OMH, BNGO and
+LOBO 12-02, each POP candle's high above the +7% buy: "These are the pop loosers. We need to improve enter rules ... maybe
+apply some indicators, such as ATR maybe, or ignore if POP candle high is above the candle where we're entering"). The POP
+replica on the helper's TWS candles, 643 stock-days 11-27 → 12-02 (12-02 partly saved), the helper's rule and exit, $400:
+
+| the buy | 3m: trades / in profit / sum / without the two best | 1m: the same |
+|---|---|---|
+| as set, +7% over the close | 35 / 57% / +$768 / +$145 | 22 / 50% / +$307 / −$229 |
+| none when the POP's high is at or over that +7% | 23 / 57% / +$276 / −$132 | 15 / 40% / −$22 / −$324 |
+| over the POP's high + 0.5% (at least +7%) | 28 / 61% / +$838 / +$251 | 20 / 45% / +$202 / −$287 |
+| 1 ATR (14, the POP's candles) over the close | 46 / 54% / +$495 / +$11 | 47 / 47% / +$442 / −$223 |
+| 2 ATR over the close | 38 / 63% / +$799 / +$192 | 39 / 49% / +$533 / −$112 |
+
+Among the buys as set, a POP candle with an upper wick of 7% or more did better on average (3m 13 trades +$451; 1m 8,
++$286): some push through their wick and run, so skipping them costs; breaking over the high keeps them and avoids buying
+inside the wick (the three losers of 12-02 never came back over their POP's high within 5 minutes). ATR 3–5% of the price
+(3m 8 trades +$454, 1m 4 +$280) against under 3% (3m 27 +$315, 1m 17 +$3): a lead on few trades. On the helper's real POPs
+of 12-01 (1m) and 12-02 (3m) with TWS candles (8 bought; 19 of 12-02's not saved yet): as set −$155, skipping the wick −$31
+(4 trades), over the high −$75 (5; CHAI 12-01 broke its high and stopped). The replica and the real alerts disagree on
+skipping; a rule waits for more real POPs, which need the POP candle's high in the alert.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
