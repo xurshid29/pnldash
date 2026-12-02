@@ -145,7 +145,7 @@ async function main(): Promise<void> {
     )
     .join("; ");
   console.log(
-    `  auto     ${autoMode}. Yellow POPs, ${ranges}. At most ${a.maxWaiting} buys waiting at once, buy if >= +${a.entryStopPct}%, ` +
+    `  auto     ${autoMode}. Yellow POPs, ${ranges}. At most ${a.maxWaiting} buys waiting at once, buy if >= ${a.entryFrom === "high" ? `the POP candle's high + ${a.entryOverHighPct}%` : `+${a.entryStopPct}%`} (${Math.round(a.entryValidSec / 60)} min), ` +
       `take-profit +${a.takeProfitPct}%${a.takeProfitPortion < 1 ? ` on ${Math.round(a.takeProfitPortion * 100)}% of the shares` : ""}, ` +
       `stop -${a.stopPct}%` +
       `${a.stopToEntryAtPct > 0 ? `, to the entry at +${a.stopToEntryAtPct}%` : ""}` +

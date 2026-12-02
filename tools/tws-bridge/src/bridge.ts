@@ -316,6 +316,11 @@ export interface AutoBuy {
   alertId: string;
   /** How many seconds the buy waits at most: `auto.entryValidSec`. */
   validSec: number;
+  /**
+   * This buy's trigger, percent over the alert's price, in place of `auto.entryStopPct`: with
+   * `auto.entryFrom` "high" the distance from the POP's close to its candle's high + `entryOverHighPct`.
+   */
+  entryStopPct?: number;
   /** Dollars for this buy: the `amountUsd` of the range of the day the alert fell in. */
   amountUsd: number;
   /**
@@ -1355,6 +1360,9 @@ export class Bridge {
     if (!Number.isInteger(buy.validSec) || buy.validSec < 10 || buy.validSec > 3600) {
       throw badRequest("the buy must wait a whole number of seconds, from 10 to 3600");
     }
+    if (buy.entryStopPct !== undefined && !(Number.isFinite(buy.entryStopPct) && buy.entryStopPct > 0 && buy.entryStopPct <= 100)) {
+      throw badRequest("the buy's trigger must be over the alert's price, by at most 100%");
+    }
     if (!Number.isFinite(buy.notAfterMs)) throw badRequest("the buy needs the time it may not wait past");
     if (buy.alertId.length === 0 || buy.alertId.length > 80) throw badRequest("the alert's id must be 1 to 80 characters");
     const at = parseAlertAt(buy.alertAt);
@@ -1419,9 +1427,11 @@ export class Bridge {
 
   private autoProfile(buy: AutoBuy): Profile {
     const { auto, order } = this.config;
+    const config = autoOrderConfig(order, auto, buy.validSec, buy.amountUsd);
     return {
       source: "auto",
-      order: autoOrderConfig(order, auto, buy.validSec, buy.amountUsd),
+      // with `auto.entryFrom` "high" the trigger is the buy's own (its POP candle's high + `entryOverHighPct`)
+      order: buy.entryStopPct === undefined ? config : { ...config, entryStopPct: buy.entryStopPct },
       maxOrdersPerDay: auto.maxOrdersPerDay,
       paperOnly: auto.paperOnly,
       notAfterMs: buy.notAfterMs,

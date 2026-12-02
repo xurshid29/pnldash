@@ -103,7 +103,7 @@ function autoConfirmText(a: AutoStatus, s: BridgeStatus): string {
   const only = conditionsText(r);
   return `The helper will place orders by itself on ${account}: every ${r.strong_only ? 'yellow ' : ''}POP in ${when}`
     + `${floor != null ? `, priced ${floor} or more` : ''}${only.length > 0 ? `, with ${only.join(' and ')}` : ''}; `
-    + `a waiting buy ${r.entry_stop_pct}% above the alert's price (cancelled after ${waitText(r.entry_valid_sec)} if the price does not get there), `
+    + `a waiting buy ${entryWords(r)} (cancelled after ${waitText(r.entry_valid_sec)} if the price does not get there), `
     + `${waiting}${exitsText(r)}. It runs while the helper runs, also with this page closed.`;
 }
 
@@ -157,6 +157,11 @@ function conditionsText(r: AutoStatus['rule']): string[] {
 
 // The exits in words, from the rule: "take-profit +20% on half, the rest trails 20% under the
 // high · stop −10%, to the entry at +10%". A bridge from before the rule: "take-profit +20% · stop −10%".
+// Where the waiting buy triggers: "7% above the alert's price", or (2026-12-03) "1% above the POP candle's high"
+function entryWords(r: AutoStatus['rule']): string {
+  return r.entry_from === 'high' ? `${r.entry_over_high_pct ?? '?'}% above the POP candle's high` : `${r.entry_stop_pct}% above the alert's price`;
+}
+
 function exitsText(r: AutoStatus['rule']): string {
   const part = typeof r.take_profit_portion === 'number' && r.take_profit_portion < 1 ? r.take_profit_portion : null;
   const share = part == null ? '' : part === 0.5 ? ' on half' : ` on ${Math.round(part * 100)}%`;
@@ -176,7 +181,8 @@ function autoRuleLine(a: AutoStatus): string {
   const floor = minPriceText(r.min_price);
   const waiting = typeof r.max_waiting === 'number' ? ` · ${r.max_waiting} waiting at most` : '';
   const only = conditionsText(r).map((c) => ` · ${c}`).join('');
-  return `buy if ≥ +${r.entry_stop_pct}% (${waitText(r.entry_valid_sec)})${waiting} · ${exitsText(r)}${floor != null ? ` · ${floor} and over` : ''}${only}`;
+  const trigger = r.entry_from === 'high' ? `the POP's high + ${r.entry_over_high_pct ?? '?'}%` : `+${r.entry_stop_pct}%`;
+  return `buy if ≥ ${trigger} (${waitText(r.entry_valid_sec)})${waiting} · ${exitsText(r)}${floor != null ? ` · ${floor} and over` : ''}${only}`;
 }
 
 // One line per range of the day: "14:00–15:00 · $400 × 5 = $2,000 · 2 of 5 filled, 3 waiting"

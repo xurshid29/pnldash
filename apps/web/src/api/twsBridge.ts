@@ -260,6 +260,10 @@ export interface AutoRule {
   entry_stop_pct: number;
   entry_limit_pct: number;
   entry_valid_sec: number;
+  // 2026-12-03 (an older bridge sends neither): the buy's trigger from the POP candle's close (entry_stop_pct over it) or
+  // its high (entry_over_high_pct over it)
+  entry_from?: 'close' | 'high';
+  entry_over_high_pct?: number;
   take_profit_pct: number;
   stop_pct: number;
   stop_limit_offset_pct: number;

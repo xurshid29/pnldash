@@ -86,6 +86,8 @@ export interface AutoDecision {
   plan: AutoPlan | null;
   /** The POP candle's close against its open, % (script v54's `body`; a BACK carries its POP's): green above 0. */
   body_pct?: number | null;
+  /** The POP candle's high (script v56's `high`; a BACK carries its POP's). */
+  pop_high?: number | null;
   /** Set on a decision of the BK channel (`auto.backWatch`); a POP's has none. */
   stage?: "back";
   /** A BK's own: how many candles after its POP it came, the level it touched, and its POP's alert as the helper heard it. */
@@ -138,6 +140,9 @@ export interface AutoStatus {
     entry_stop_pct: number;
     entry_limit_pct: number;
     entry_valid_sec: number;
+    /** Where the buy's trigger is measured from: "close" (`entry_stop_pct` over the alert's price) or "high" (`entry_over_high_pct` over the POP candle's high). */
+    entry_from: "close" | "high";
+    entry_over_high_pct: number;
     take_profit_pct: number;
     stop_pct: number;
     stop_limit_offset_pct: number;
@@ -412,6 +417,8 @@ export function decisionFromJournal(event: JournalFields): AutoDecision | null {
     plan: planFromJournal(event["plan"]),
     // missing from a line written before script v54's `body`: null then
     body_pct: finite(event["body_pct"]),
+    // missing from a line written before script v56's `high`: null then
+    pop_high: finite(event["pop_high"]),
     // a BK's line (`auto_back`) carries these; a POP's does not
     ...(event["stage"] === "back"
       ? {
@@ -557,6 +564,8 @@ export class AutoTrader {
         entry_stop_pct: auto.entryStopPct,
         entry_limit_pct: auto.entryStopLimitPct,
         entry_valid_sec: auto.entryValidSec,
+        entry_from: auto.entryFrom,
+        entry_over_high_pct: auto.entryOverHighPct,
         take_profit_pct: auto.takeProfitPct,
         stop_pct: auto.stopPct,
         stop_limit_offset_pct: auto.stopLimitOffsetPct,
@@ -755,6 +764,7 @@ export class AutoTrader {
       bb_w: finite(setup.setup["bb_w"]),
       bb_over: finite(setup.setup["bb_over"]),
       body_pct: finite(setup.setup["body_pct"]),
+      pop_high: finite(setup.setup["pop_high"]),
       mode,
       ...outcome,
     };
@@ -844,6 +854,7 @@ export class AutoTrader {
       since_n: finite(setup.setup["since_n"]),
       touched: finite(setup.setup["touched"]),
       at_close: setup.setup["at_close"] === true,
+      pop_high: finite(setup.setup["pop_high"]),
       pop_price: pop?.price ?? null,
       pop_at: pop?.at ?? null,
     };
@@ -1216,12 +1227,27 @@ export class AutoTrader {
       return skip("window_closing", `its range ends in ${Math.max(0, validSec)} s: too late for a waiting buy`);
     }
 
+    // `auto.entryFrom` "high" (2026-12-03, research/ema-vwap/pop_break_study.py): the buy triggers
+    // `entryOverHighPct` over the POP candle's high (script v56's `high`), not `entryStopPct` over its close.
+    let entryStopPct: number | undefined;
+    let highWords = "";
+    if (auto.entryFrom === "high") {
+      const high = finite(setup.setup["pop_high"]);
+      if (high === null || !(high > 0)) {
+        return skip("no_high", "the alert does not say its POP candle's high (script v56 must be in the alert)");
+      }
+      const level = Math.max(high, price) * (1 + auto.entryOverHighPct / 100);
+      entryStopPct = (level / price - 1) * 100;
+      highWords = ` (${auto.entryOverHighPct}% over its POP candle's high ${formatPrice(high)})`;
+    }
+
     const buy: AutoBuy = {
       ticker,
       alertPrice: price,
       alertAt: setup.at,
       alertId: setup.id,
       validSec: auto.entryValidSec,
+      ...(entryStopPct === undefined ? {} : { entryStopPct }),
       amountUsd: range.window.amountUsd,
       notAfterMs: range.endMs,
     };
@@ -1234,7 +1260,7 @@ export class AutoTrader {
         return {
           action: "would_place",
           reason: "would_place",
-          text: `would buy ${this.describe(plan, validSec, buy.amountUsd)}`,
+          text: `would buy ${this.describe(plan, validSec, buy.amountUsd, highWords)}`,
           order_id: null,
           plan: this.planOf(plan, goodUntilMs),
         };
@@ -1253,7 +1279,7 @@ export class AutoTrader {
         action: "placed",
         reason: "placed",
         text:
-          `buys if ≥ ${formatPrice(sent.trigger ?? sent.limit)}: ${sent.qty.toLocaleString("en-US")} shares ` +
+          `buys if ≥ ${formatPrice(sent.trigger ?? sent.limit)}${highWords}: ${sent.qty.toLocaleString("en-US")} shares ` +
           `(${formatUsd(buy.amountUsd)})` +
           (sent.take_profit === null ? "" : `, take-profit ${formatPrice(sent.take_profit)}${this.forWords(sent.take_profit_qty, sent.qty)}`) +
           (sent.stop === null ? "" : `, stop ${formatPrice(sent.stop)}`) +
@@ -1286,9 +1312,9 @@ export class AutoTrader {
     };
   }
 
-  private describe(plan: OrderPlan, validSec: number, amountUsd: number): string {
+  private describe(plan: OrderPlan, validSec: number, amountUsd: number, triggerWords = ""): string {
     return (
-      `if ≥ ${formatPrice(plan.trigger ?? plan.limit)}: ${plan.qty.toLocaleString("en-US")} shares ` +
+      `if ≥ ${formatPrice(plan.trigger ?? plan.limit)}${triggerWords}: ${plan.qty.toLocaleString("en-US")} shares ` +
       `(${formatUsd(amountUsd)})` +
       (plan.takeProfit === null ? "" : `, take-profit ${formatPrice(plan.takeProfit)}${this.forWords(plan.takeProfitQty, plan.qty)}`) +
       (plan.stop === null ? "" : `, stop ${formatPrice(plan.stop)}`) +

@@ -115,6 +115,7 @@ test("back: a BACK within 10 candles of a yellow POP, under the POP's price, out
     bb_w: 5.4,
     bb_over: 1.8,
     body_pct: 3.2,
+    pop_high: null,
     mode: "watch",
     action: "would_place",
     reason: "would_place",

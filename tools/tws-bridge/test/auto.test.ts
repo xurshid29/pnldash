@@ -146,6 +146,7 @@ test("auto: watch only: the rule is applied, the decision is would_place with it
     bb_w: null,
     bb_over: null,
     body_pct: null,
+    pop_high: null,
     mode: "watch",
     action: "would_place",
     reason: "would_place",

@@ -135,12 +135,22 @@ export interface AutoConfig {
   maxWaiting: number;
   /** The most buys it may place in one New York day, filled or not, over all ranges. */
   maxOrdersPerDay: number;
-  /** The waiting buy triggers this many percent above the alert's price. */
+  /** The waiting buy triggers this many percent above the alert's price (with `entryFrom` "close"). */
   entryStopPct: number;
   /** Its limit sits this many percent above the trigger. */
   entryStopLimitPct: number;
   /** It waits this many seconds, and never past `windowEnd`; then IB cancels it. */
   entryValidSec: number;
+  /**
+   * Where the waiting buy's trigger is measured from (2026-12-03, the operator's "buying above the POP
+   * candle high seems like a good opportunity to catch the stock who has an intention to move higher",
+   * then "let's build it", after research/ema-vwap/pop_break_study.py): "close" = `entryStopPct` over the
+   * alert's price (the POP candle's close), as before; "high" = `entryOverHighPct` over the POP candle's
+   * high (script v56's `| high`, the alert's `pop_high`). An alert without the high is skipped (`no_high`).
+   */
+  entryFrom: "close" | "high";
+  /** With `entryFrom` "high": the trigger this many percent over the POP candle's high. */
+  entryOverHighPct: number;
   /** The exits, measured from the trigger. */
   takeProfitPct: number;
   stopPct: number;
@@ -292,6 +302,8 @@ export const AUTO_DEFAULTS: AutoConfig = {
   entryStopPct: 5.0,
   entryStopLimitPct: 1.0,
   entryValidSec: 300,
+  entryFrom: "close",
+  entryOverHighPct: 1,
   takeProfitPct: 20.0,
   stopPct: 10.0,
   stopLimitOffsetPct: 3.0,
@@ -683,6 +695,10 @@ export function validateConfig(raw: unknown): Config {
   const autoEntryStopPct = c.number(auto, "auto", "entryStopPct", { above: 0, max: 50 }, D.entryStopPct);
   const autoEntryStopLimitPct = c.number(auto, "auto", "entryStopLimitPct", { min: 0.1, max: 20 }, D.entryStopLimitPct);
   const autoEntryValidSec = c.number(auto, "auto", "entryValidSec", { integer: true, min: 10, max: 3600 }, D.entryValidSec);
+  const entryFromRaw = "entryFrom" in auto ? auto["entryFrom"] : D.entryFrom;
+  if (entryFromRaw !== "close" && entryFromRaw !== "high") c.problems.push('auto.entryFrom must be "close" or "high"');
+  const autoEntryFrom: "close" | "high" = entryFromRaw === "high" ? "high" : "close";
+  const autoEntryOverHighPct = c.number(auto, "auto", "entryOverHighPct", { min: 0, max: 20 }, D.entryOverHighPct);
   // The automation never places a buy without both exits.
   const autoTakeProfitPct = c.number(auto, "auto", "takeProfitPct", { above: 0 }, D.takeProfitPct);
   const autoStopPct = c.number(auto, "auto", "stopPct", { above: 0, below: 100 }, D.stopPct);
@@ -757,6 +773,8 @@ export function validateConfig(raw: unknown): Config {
       entryStopPct: autoEntryStopPct,
       entryStopLimitPct: autoEntryStopLimitPct,
       entryValidSec: autoEntryValidSec,
+      entryFrom: autoEntryFrom,
+      entryOverHighPct: autoEntryOverHighPct,
       takeProfitPct: autoTakeProfitPct,
       stopPct: autoStopPct,
       stopLimitOffsetPct: autoStopLimitOffsetPct,
