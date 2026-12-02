@@ -46,10 +46,11 @@ def week_of(day):
     return day - datetime.timedelta(days=day.weekday())
 
 
-def yahoo_week(folder, tk, mon):
-    """The week's one-minute candles [[t, o, h, l, c]] (cached; the running week fetched again once its file is an hour old)."""
+def yahoo_week(folder, tk, mon, cached=False):
+    """The week's one-minute candles [[t, o, h, l, c]] (cached; the running week fetched again once its file is an hour old,
+    unless `cached`)."""
     out = os.path.join(folder, f'{tk}_{mon:%Y%m%d}.json')
-    running = datetime.datetime.now(ET).date() < mon + datetime.timedelta(days=7)
+    running = not cached and datetime.datetime.now(ET).date() < mon + datetime.timedelta(days=7)
     if os.path.exists(out) and not (running and time.time() - os.path.getmtime(out) > 3600):
         return json.load(open(out))
     a = datetime.datetime.combine(mon, datetime.time(0), ET)
@@ -124,17 +125,18 @@ def main():
     ap.add_argument('alerts')
     ap.add_argument('--candles', required=True)
     ap.add_argument('--under', type=float, default=0.5)
+    ap.add_argument('--cached', action='store_true', help='use the cached candles as they are (no fetch of the running week)')
     args = ap.parse_args()
     alerts = list(csv.DictReader(open(args.alerts)))
     weeks = {}
-    trades = {u: [] for u in (0.0, 0.5, 1.0, 2.0)}
+    trades = {u: [] for u in sorted({0.0, 0.5, 1.0, 2.0, 3.0, 5.0, args.under})}
     no_candle = no_room = 0
     for r in alerts:
         at = datetime.datetime.fromtimestamp(int(r['ts']), ET)
         day = at.date()
         key = (r['ticker'], week_of(day))
         if key not in weeks:
-            weeks[key] = yahoo_week(args.candles, r['ticker'], key[1])
+            weeks[key] = yahoo_week(args.candles, r['ticker'], key[1], args.cached)
         one = [b for b in weeks[key] if datetime.datetime.fromtimestamp(b[0], ET).date() == day
                and 240 <= (lambda t: t.hour * 60 + t.minute)(datetime.datetime.fromtimestamp(b[0], ET)) < 1200]
         start = int(r['ts']) // 60 * 60

@@ -240,3 +240,8 @@ Every split loses: the line (session −1.64% a trade, month −0.71%), the touc
 Two trades in three end at the first stop (1,678, −5.3% each), 181 at the entry, 243 on the trail (+13.5%). The RVol
 and the list do not change it; the best corner (grade A+/A with RVol ≥ 12,000%) is even before commission. In line with
 the live grading of 10-18 (§13.5: about even with a stop): bought at the alert, the PULLBACK has no edge under this exit.
+
+The stop 5% under the line (12-02, "if 5% under the vwap?"; `--under 5`): 2,785 blue trades, 45% in profit, −1.07% a
+trade, −$11,971 (−$24,373 net); 3% under: −1.13%. On the list with RVol 1m ≥ 12,000%: 369 trades, 41%, −2.02%, −$2,977
+(worse than 0.5% under); with $0.50+ in the hours 210, −$1,189. Fewer trades reach the stop (1,092, −9.4% each) and more
+float to the day's end (1,063, +2.1%): a wider stop trades a smaller loss rate for bigger losses, and the sum stays under.
