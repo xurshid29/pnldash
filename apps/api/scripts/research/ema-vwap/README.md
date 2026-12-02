@@ -1993,6 +1993,14 @@ without the two best); any colour 29 trades, 76%, +$734 (+$290): the red-POP BKs
 BKs 7 trades, 29% in profit, −$122. Kept. The day's two skipped for it on the 3m alert, on Yahoo's candles at 17:20
 Tashkent: DDC (14:15) −5.0% and AIXI (17:18) +11.5%, both still open.
 
+**The price floor** (`floor_study.py`; 12-02: "and, what about floor $0.5?"). Both 3m channels at several floors, frozen
+candles, $400 a trade, before and after an estimate of IB's commission (IBKR Pro Fixed assumed: $0.005 a share, $1 to 1%
+of the order's value an order; the buy and one or two sells). Both channels, net: no floor +$975 (61 trades), $0.20
++$1,069, $0.30 +$1,175, **$0.50 (as set) +$1,159** (52), $0.75 +$1,061, $1.00 +$624 (42). By price with no floor: POPs
+under $0.20 3 trades, −$53 net, none in profit after commission (2,000 shares at $0.20 pay the 1% cap, about 2% a round
+trip); $0.20–0.50 POPs +$50 net (6, a third in profit), BKs +$89 (5). $0.30 and $0.50 are the same result; under $0.20
+the commission takes the trade, and $1 cuts winners. Kept at $0.50.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
