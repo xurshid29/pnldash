@@ -1,5 +1,5 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v55 (2026-12-02). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v56 (2026-12-03). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
@@ -45,6 +45,9 @@
 // v55 adds a third choice to "BACK fires at" (section 9), now the default: "The touch's close above the
 // basis", the same touch as v53's, sent at that candle's close and only when the candle closes above its
 // basis (`| touched <the level> | at close`). For the operator's alert on 3-minute candles.
+// v56 puts the POP candle's high in the POP's and the BACK's message (`| high 11.87`, section 9, after
+// `body`; a BACK carries its POP's). A reading only, for the operator's program, which buys a POP on a
+// break of that high: no input, no plot, no rule here.
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
 //   PULLBACK  a close back within 5% above the line after a bar high ≥15% above it → be ready
@@ -2003,6 +2006,11 @@ var bool  ppWide    = false   // the POP came out of a band wider than ppBandMax
 // carries its POP's), two decimals ("-1.5" a red candle, "0" a doji), and the operator's program
 // decides by it. No input, no plot.
 var float ppPopBody = na      // the POP candle's close against its open, % (v54)
+// v56, the POP candle's high. Operator, 12-03, after research/ema-vwap/pop_break_study.py (on 3-minute
+// candles a buy over the POP candle's high beat the buy 7% over its close on every day measured): "lets
+// build it". The POP is sent at its candle's close, so the high is final: a reading only, `| high 11.87`
+// after `body` in both messages (a BACK carries its POP's), for the operator's program. No input, no plot.
+var float ppPopHigh = na      // the POP candle's high (v56)
 if newDay
     ppPopN    := 0
     ppBackN   := 0
@@ -2055,6 +2063,7 @@ if ppRun and not na(ppB) and not na(ppB[1])
                 ppPopBbW  := ppBbW
                 ppPopBbO  := ppBbO
                 ppPopBody := open > 0 ? (close / open - 1) * 100 : na
+                ppPopHigh := high
                 ppWeak    := ppVolOn and not ppSurge
                 ppWide    := ppBandMax > 0 and not na(ppBbW) and math.round(ppBbW, 1) > ppBandMax + 1e-9
                 if inWindow and (not ppGainOn or gainer)
@@ -2104,6 +2113,8 @@ ppMsg(bool isBack) =>
         msg += " | bbo " + str.tostring(math.round(ppPopBbO, 1))
     if not na(ppPopBody)
         msg += " | body " + str.tostring(math.round(ppPopBody, 2))
+    if not na(ppPopHigh)
+        msg += " | high " + str.tostring(ppPopHigh, format.mintick)
     msg += " | candle " + ppTf
     if isBack
         msg += " | back " + str.tostring(ppBackN) + " | since " + str.tostring(ppAge) + " | green " + (ppGreen ? "1" : "0")

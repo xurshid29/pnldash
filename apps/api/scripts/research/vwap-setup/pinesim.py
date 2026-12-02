@@ -2647,7 +2647,7 @@ def pop_wide(bb_w, band_max):
     return int(bb_w * 10 + 0.5) / 10 > band_max + 1e-9      # a width is never negative, so int() is the floor
 
 
-def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, band=False, band_max=None, back_at='close', body=False):
+def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, band=False, band_max=None, back_at='close', body=False, high=False):
     """The script's POP and BACK section (v48, with v49's volume test and v50's RVol), statement for
     statement, on the bars of the setup's own timeframe, a 1-minute chart (dicts with 't', 'o', 'h',
     'l', 'c' and the volume 'v'; the script's ppRun is taken as true).
@@ -2672,12 +2672,15 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
     under it sends nothing and still uses up the POP. Such a BACK carries 'touched' and 'at_close' (the message's `| at close`).
     `body=True` (v54) adds 'body_pct' to every alert: the POP candle's close against its open, in % (the script's
     `ppPopBody := open > 0 ? (close / open - 1) * 100 : na`, the message's `| body 3.21`, printed to two decimals), a
-    BACK carrying its POP's. Green = above 0. Nothing else of an alert depends on it."""
+    BACK carrying its POP's. Green = above 0. Nothing else of an alert depends on it.
+    `high=True` (v56) adds 'pop_high' to every alert: the POP candle's high (the message's `| high 11.87`), a BACK carrying
+    its POP's. Nothing else of an alert depends on it."""
     p = dict(POP_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
     bands = pop_band(closes) if band else None                              # ppBbW, ppBbO per candle
     pop_bb = (None, None)                                                   # ppPopBbW, ppPopBbO
     pop_body = None                                                         # ppPopBody (v54)
+    pop_high = None                                                         # ppPopHigh (v56)
     basis = sma_series(closes, p['len'])                                    # ppB
     hist = macd_hist_series(closes, p['fast'], p['slow'], p['sig'])         # ppHist
     volume = [b.get('v') for b in bars]                                     # volume; None = na
@@ -2759,6 +2762,7 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
                         pop_vol = vol_x
                         pop_rv1, pop_rv5 = rv1, rv5                         # ppPopRv1, ppPopRv5
                         pop_body = (c / o - 1) * 100 if o > 0 else None     # ppPopBody (v54)
+                        pop_high = h                                        # ppPopHigh (v56)
                         if band:
                             pop_bb = bands[i]                               # ppPopBbW, ppPopBbO
                         weak = bool(p['vol_on']) and not surge
@@ -2803,6 +2807,9 @@ def simulate_pop(bars, p=None, tick=0.01, gainer_of=None, in_window_of=None, ban
         if body and (pop_fire or back_fire):
             for alert in out[-(int(pop_fire) + int(back_fire)):]:
                 alert['body_pct'] = pop_body
+        if high and (pop_fire or back_fire):
+            for alert in out[-(int(pop_fire) + int(back_fire)):]:
+                alert['pop_high'] = pop_high
     return out
 
 
@@ -2939,6 +2946,44 @@ def selftest_pop_touch_close():
     print(f"POP touch's close (v55): on a hand-made tape the dip candle closing at 1.10 over its basis {basis_dip:.4f} sends the BACK at "
           f"its close, one closing under its basis sends none; on 40 random tapes the same POPs, and {n_close} of the {n_touch} touches "
           f"(exactly those whose candle closed above its basis) sent at the close", '→', 'OK' if good else 'UNEXPECTED')
+    return good
+
+
+def selftest_pop_high():
+    """v56's `high` on a hand-made tape: the POP candle's high rides on the POP and on its BACK; with `high` off the alerts
+    are the ones they were; on random tapes every POP's reading is its own candle's high."""
+    import datetime as dt
+    import random
+    t0 = dt.datetime(2026, 11, 27, 9, 30, tzinfo=ET)
+    rows = [(1.0, 1.0, 1.0, 1.0)] * 30 + [(1.0, 1.21, 1.0, 1.15), (1.14, 1.14, 1.02, 1.10), (1.10, 1.12, 1.09, 1.11)]
+    bars = [{'t': t0 + dt.timedelta(minutes=i), 'o': o, 'h': h, 'l': l, 'c': c, 'v': 1000.0 if i < 30 else 50000.0} for i, (o, h, l, c) in enumerate(rows)]
+    plain = simulate_pop(bars, back_at='touch_close', body=True)
+    with_high = simulate_pop(bars, back_at='touch_close', body=True, high=True)
+    same = [{k: v for k, v in a.items() if k != 'pop_high'} for a in with_high] == plain and len(plain) >= 2
+    by_hand = same and all(a['pop_high'] == 1.21 for a in with_high) and {a['kind'] for a in with_high} == {'pop', 'back'}
+    rnd = random.Random(56)
+    ok, n = True, 0
+    for _ in range(30):
+        px, tape = 1.0, []
+        for i in range(400):
+            step = rnd.gauss(0, 0.012) + (0.08 if rnd.random() < 0.02 else 0.0)
+            o = px
+            c = max(0.05, px * (1 + step))
+            h, l = max(o, c) * (1 + abs(rnd.gauss(0, 0.004))), min(o, c) * (1 - abs(rnd.gauss(0, 0.004)))
+            tape.append({'t': t0 + dt.timedelta(minutes=i), 'o': o, 'h': h, 'l': l, 'c': c, 'v': 1000.0 * (1 + 40 * (step > 0.05))})
+            px = c
+        index = {b['t']: b for b in tape}
+        last = None
+        for a in simulate_pop(tape, back_at='touch', high=True):
+            if a['kind'] == 'pop':
+                ok = ok and a['pop_high'] == index[a['t']]['h']
+                last = a['pop_high']
+                n += 1
+            else:
+                ok = ok and a['pop_high'] == last
+    good = by_hand and ok and n > 0
+    print(f"POP high (v56): on a hand-made tape the POP candle's high 1.21 rides on the POP and its BACK, the alerts otherwise as they "
+          f"were; on 30 random tapes {n} POPs each carry their own candle's high and every BACK its POP's", '→', 'OK' if good else 'UNEXPECTED')
     return good
 
 
@@ -4035,5 +4080,5 @@ def selftest_pop():
 
 if __name__ == '__main__':
     raise SystemExit(0 if (selftest() & selftest_pullback() & selftest_breakout() & selftest_vb() & selftest_rsi() & selftest_ema()
-                           & selftest_turn() & selftest_pop() & selftest_pop_band() & selftest_pop_touch() & selftest_pop_touch_close()
+                           & selftest_turn() & selftest_pop() & selftest_pop_band() & selftest_pop_touch() & selftest_pop_touch_close() & selftest_pop_high()
                            & selftest_pop_body()) else 1)

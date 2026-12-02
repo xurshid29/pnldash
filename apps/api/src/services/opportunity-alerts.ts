@@ -100,6 +100,7 @@ export interface TvSetupInfo {
   touched?: number | null;    // v53, a BACK sent at the touch of the basis: the level it touched (null = sent at the bounce's close)
   at_close?: boolean;         // v55, a BACK sent at the touch candle's close, which closed above its basis
   body_pct?: number | null;   // v54, the POP candle's close against its open, % (a BACK carries its POP's; green above 0)
+  pop_high?: number | null;   // v56, the POP candle's high (a BACK carries its POP's)
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

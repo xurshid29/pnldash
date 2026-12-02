@@ -288,6 +288,9 @@ export interface TvSetupSignal {
   // POP's): `| body 3.21`, green above 0. Null = the message has no such piece. A reading only here:
   // the operator's bridge buys a BK only after a green POP (`auto.backNeedGreenPop`).
   body_pct?: number | null;
+  // v56 (2026-12-03): the POP candle's high (a BACK carries its POP's): `| high 11.87`. A reading only
+  // here: the operator's bridge buys a POP on a break of it (`auto.entryFrom: "high"`).
+  pop_high?: number | null;
 }
 export type TvBounceFrom = 'ema' | 'vwap' | 'ema+vwap';
 
@@ -517,11 +520,14 @@ export function popFields(sig: TvSetupSignal): {
 // the bounce's close), by the same road and for the same readers.
 // v54: both take `body_pct` along, the POP candle's body (a BACK's is its POP's), for the same readers.
 // v55: a BACK also takes `at_close` along (sent at the touch candle's close, above the basis), for the bridge.
-export function popBandFields(sig: TvSetupSignal): { bb_w?: number | null; bb_over?: number | null; body_pct?: number | null; touched?: number | null; at_close?: boolean } {
-  if (sig.stage === 'pop') return { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null, body_pct: sig.body_pct ?? null };
+// v56: both take `pop_high` along, the POP candle's high (a BACK's is its POP's), for the bridge.
+export function popBandFields(sig: TvSetupSignal): {
+  bb_w?: number | null; bb_over?: number | null; body_pct?: number | null; touched?: number | null; at_close?: boolean; pop_high?: number | null;
+} {
+  if (sig.stage === 'pop') return { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null, body_pct: sig.body_pct ?? null, pop_high: sig.pop_high ?? null };
   if (sig.stage === 'back') {
     return { bb_w: sig.bb_w ?? null, bb_over: sig.bb_over ?? null, body_pct: sig.body_pct ?? null, touched: sig.touched ?? null,
-      at_close: sig.at_close === true };
+      at_close: sig.at_close === true, pop_high: sig.pop_high ?? null };
   }
   return {};
 }
@@ -727,6 +733,7 @@ function fromJson(o: Record<string, unknown>): TvMessageAsSent | null {
     touched: toNum(o.touched),   // v53
     at_close: o.at_close === true || o.at_close === 'true' || o.at_close === 1 || o.at_close === '1',   // v55
     body_pct: toNum(o.body_pct ?? o.body),   // v54
+    pop_high: toNum(o.pop_high ?? o.high),   // v56
     basis: toNum(o.basis),
   };
 }
@@ -880,6 +887,9 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
   // v54 POP / BACK: "| body 3.21" — the POP candle's close against its open, % (signed: "-1.5" = a
   // red candle). Read like the band's pieces.
   const bodyAt = /\|\s*body\s+([-+]?\d*\.?\d+)\s*(?=\||$)/i.exec(text);
+  // v56 POP / BACK: "| high 11.87" — the POP candle's high, a plain price after a "|" and the whole name (the day's
+  // "| day high +44%" begins with another word and is not it).
+  const popHighAt = /\|\s*high\s+\$?(\d*\.?\d+)\s*(?=\||$)/i.exec(text);
   return {
     stage: STAGES[head[1].toLowerCase()],
     ticker,
@@ -935,6 +945,7 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     touched: toNum(touchedAt?.[1]),
     at_close: atClose,
     body_pct: toNum(bodyAt?.[1]),
+    pop_high: toNum(popHighAt?.[1]),
     basis: toNum(bsLine?.[1]),
   };
 }
