@@ -166,7 +166,11 @@ def main():
             ("2m candles, basis 20, pop 12% (the chart's), within 10 candles", 2, dict(base, len=20, up=12.0), 10),
             ("2m candles, basis 20, pop 12%, within 5 candles", 2, dict(base, len=20, up=12.0), 5),
             ("3m candles, basis 15, pop 10%, within 10 candles (30 min)", 3, base, 10),
-            ("3m candles, basis 15, pop 10%, within 4 candles (12 min)", 3, base, 4))
+            ("3m candles, basis 15, pop 10%, within 4 candles (12 min)", 3, base, 4),
+            # 12-02: "if basis 20, pop 10%?"
+            ("1m candles, basis 20, pop 10%, within 10 candles", 1, dict(base, len=20), 10),
+            ("2m candles, basis 20, pop 10%, within 10 candles", 2, dict(base, len=20), 10),
+            ("2m candles, basis 20, pop 10%, within 5 candles", 2, dict(base, len=20), 5))
     results = {}
     for d in [None] + days:
         sub = data if d is None else {k: v for k, v in data.items() if k[1] == d}

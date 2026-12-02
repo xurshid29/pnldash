@@ -1830,7 +1830,10 @@ out on the 1-minute candles either way. Dollars on $400 a trade before commissio
 | 2m, basis 20, pop 12% (the operator's chart), within 10 | 22 | 55% | +1.3% | +$118 | +$38 | +$8 / +$118 / −$9 |
 | 3m, basis 15, pop 10%, within 10 candles (30 min) | 26 | 65% | +2.4% | +$249 | +$191 | +$116 / +$177 / −$44 |
 
-The 1m replica finds every BK the helper itself would have bought on 12-01 (AMBR, INLF, MRKR, CODX, APUS, WKHS, RETO) among
+Basis 20 with pop 10% (12-02: "if basis 20, pop 10%?"): 1m, 27 trades, 67%, +$252 (+$181 without the two best; +$23 /
++$177 / +$52); 2m within 10 candles, 25 trades, 68%, +$323 (+$230; +$53 / +$198 / +$72); 2m within 5, 20 trades, +$222.
+The basis's length moves the days around without a clear winner; the pop of 12% in the script is what made the chart's
+settings worse. The 1m replica finds every BK the helper itself would have bought on 12-01 (AMBR, INLF, MRKR, CODX, APUS, WKHS, RETO) among
 its trades. 2m with the alert's own settings comes out ahead on two of the three days and behind on the third; the
 chart's 20 / 12% is worse than both. Three days, a replica, 22–29 trades: a lead to follow, not a reason to switch.
 
