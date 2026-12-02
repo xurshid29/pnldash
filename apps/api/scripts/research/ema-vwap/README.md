@@ -1960,6 +1960,24 @@ The operator's examples were after-hours BKs far under the lines (FCHL, BOXL 12-
 closed over 20% under the session line both lost (−$77), as in the operator's examples, which the helper does not trade
 (outside its hours; FCHL also under the $0.50 floor).
 
+**"At most 5 buys waiting" against "place every POP, count the fills"** (`pop_waiting_study.py`; 12-02, the first 3m
+morning, BYAH skipped for a slot: "Isn't it better to apply any matched one but count only which gets filled first?").
+The POP replica of `pop_tf_study.py` (which counted fills only, so its numbers were already the operator's way) replayed
+minute by minute under the helper's counting: a buy waits 5 minutes or until it fills, at most N wait at once, a range's
+5th fill cancels its other waiting buys. Frozen candles, 351 stock-days, $400 a trade:
+
+| | 1m: trades / sum / without the two best / POPs skipped for a slot | 3m: the same |
+|---|---|---|
+| at most 5 waiting (as set) | 16 / +$59 / −$274 / 6 | 20 / +$247 / −$176 / 12 |
+| at most 10 waiting | 17 / +$368 / −$168 / 0 | 24 / +$392 / −$32 / 0 |
+| no limit | the same as 10 | the same as 10 |
+
+POPs come in bunches at a candle's close (up to 7 at once on 1m, 10 on 3m), and the slots go to the first of a bunch. The
+limit cost JEM 12-01 on 1m (its first POP at 14:02 Tashkent skipped; bought at a later POP, +1.7% against +63.3%) and
+MNDR 11-30 (+15.8%); on 3m MNDR, OMH and STEM, and LGHL bought at a worse POP, against WFF (−10.9%) avoided. Ten waiting
+was never reached, and no range had a second fill in the minute of its 5th (no overshoot). In the helper's own Watch-only
+log the limit stopped one POP on 12-01 (1m) and one in the first three minutes of the 3m alert (BYAH, 12-02).
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
