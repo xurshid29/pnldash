@@ -1986,6 +1986,13 @@ would run them: three ranges of 5 trades, both channels 52 trades +$1,343 (+$706
 trades 62 trades +$1,375 (+$738), the BK at 68% in profit against 79%; one range of 5 trades (its budget left at $2,000)
 30 trades +$856. One range is the same result if its budget is the three ranges' together, and worse if it is not.
 
+**The BK without the green-POP rule** (`bk_close_study.candidates(green=False)`; 12-02: "there was a one rule for BK, the
+POP must be green, what if we remove it?"). Frozen candles, $400 a trade. 3m: green only 28 trades, 79%, +$951 (+$413
+without the two best); any colour 29 trades, 76%, +$734 (+$290): the red-POP BKs are few (4 in three days with no cap,
+−$34) and take range places from better ones (11-30: +$261 → +$37). 1m: green only +$389; any colour +$161; the red-POP
+BKs 7 trades, 29% in profit, −$122. Kept. The day's two skipped for it on the 3m alert, on Yahoo's candles at 17:20
+Tashkent: DDC (14:15) −5.0% and AIXI (17:18) +11.5%, both still open.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

@@ -95,7 +95,7 @@ def play_pop(one, j, E, at_open):
     return banked + size * (one[-1]['c'] / E - 1) * 100, 'open at the end', one[-1]['t']
 
 
-def candidates(data, closes, minutes, p, any_bk, max_candles=10):
+def candidates(data, closes, minutes, p, any_bk, max_candles=10, green=True):
     """Every BACK that passes the rule → dicts with what both entries need."""
     out = []
     for (tk, day), rows in data.items():
@@ -117,7 +117,8 @@ def candidates(data, closes, minutes, p, any_bk, max_candles=10):
                 continue
             if not any_bk and (pop.get('bb_w') is None or pop['bb_w'] > BAND_MAX + 1e-9):
                 continue
-            if pop.get('body_pct') is None or not pop['body_pct'] > 0:
+            # the green-POP rule (auto.backNeedGreenPop); green=False (12-02, "what if we remove it?") asks nothing of the body
+            if green and (pop.get('body_pct') is None or not pop['body_pct'] > 0):
                 continue
             if level < MIN_PRICE or not in_ranges(a['t']):
                 continue
