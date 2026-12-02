@@ -258,3 +258,25 @@ stop 0.5% under the line: within 1% of the line 330 trades, 22% in profit, −1.
 678, −0.96%; 3–5% 675, −1.34%; 5–10% 314, −1.02%; over 10% 105, +0.26%. The ones close to the line lose the most (the
 stop under it is a few cents away and the noise takes it); near the line on the list with RVol ≥ 12,000%: 73 trades, 15%
 in profit, −0.74%.
+
+**Correction, and the 30-second alert (12-02, after LICN 12-01 14:22 / 14:23:30).** The dashboard's History row "14:22
+$2.62, 30s+1m" is two alerts merged: the 1m alert's at 14:22:01 ($2.62, the 1m candle's low touched the month line at
+1.96 and it closed 34% over it) and the 30s alert's at 14:23:30 ($2.17, the line at 2.05), which is the operator's 30s
+mark. Measuring the 30s alert's PULLBACKs (bought at the alert's own price when it arrives at :30, half way through the
+minute; of that minute's candle only the close asked against the stop) showed +$160,000: Yahoo adjusts its candles for a
+later reverse split and the alerts keep the day's price (LICN 11-17: 0.0285 against Yahoo's 2.91). Every alert whose
+price is not within 5% of its minute's candle is now left out (163 of the 1m alert's, 162 of the 30s alert's); the 1m
+tables above included them (their buy came from Yahoo's candle, the stop from the alert's line). After the fix, stop 0.5%
+under the line, $400 a trade:
+
+| | 1m alert: trades / in profit / avg / gross / net | 30s alert: the same |
+|---|---|---|
+| blue | 2,613 / 31% / −0.99% / −$10,398 / −$21,946 | 2,998 / 32% / −0.72% / −$8,593 / −$21,917 |
+| blue, the stop 5% under | 2,685 / 46% / −0.86% / −$9,248 | 3,045 / 46% / −0.73% / −$8,912 |
+| gray | 817 / 27% / −0.98% / −$3,209 | 1,012 / 27% / −0.98% / −$3,955 |
+| on the list, RVol 1m ≥ 12,000% | 360 / 30% / −0.81% / −$1,165 / −$2,836 | 442 / 31% / −0.97% / −$1,709 / −$3,801 |
+| on the list, RVol 1m ≥ 50,000% | 158 / 32% / −1.00% / −$633 | 198 / 31% / −1.52% / −$1,202 |
+
+30s alert by the alert's price over its line: within 1% −0.49%, 1–2% −1.28%, 2–3% −0.72%, 3–5% −0.08%, 5–10% −0.98%,
+over 10% −2.74%. Neither alert's PULLBACK, bought at the alert with the stop under its line and the BK's exit, has an edge,
+with or without the list and its RVol.

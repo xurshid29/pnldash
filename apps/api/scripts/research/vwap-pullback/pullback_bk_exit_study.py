@@ -9,7 +9,9 @@ The alerts: tier_events, stage 'pullback', from the 1-minute alert (and the 3-mi
 ticker, ts, tf, price, line, svwap, mvwap, yvwap, fails, touch, peak_pct, capped, on_screen, grade, chg, rv1, float_m. The candles:
 Yahoo's one-minute candles of every session (the week's file, the same cache as research/ema-vwap/pop_live_study.py).
 
-  the buy    at the open of the one-minute candle running when the alert arrived (a buy at once);
+  the buy    at the open of the one-minute candle running when the alert arrived (a buy at once); an alert of the
+             30-second alert that arrives in the middle of its minute (at :30) is bought at its own price instead, and
+             of that minute's candle only the close is asked against the stop (its high may have come before the buy);
   the stop   under the line the PULLBACK touched as its message gave it (session, month or year VWAP; two or three
              lines together: the lowest), by `--under` % (0.5); a stop at or over the buy is no trade (no room);
   the exit   the BK's as set (the POP's numbers): a quarter at +10%, the stop to the entry once the best gain is +10%,
@@ -103,6 +105,18 @@ def play(one, j, E, stop0):
     return banked + size * (one[-1][4] / E - 1) * 100, 'open at the end'
 
 
+def play_from(one, j, E, stop0, inside):
+    """`play`, or for a buy inside candle j (the alert half way through the minute): that candle's close against the stop,
+    then from the next one."""
+    if not inside:
+        return play(one, j, E, stop0)
+    if one[j][4] <= stop0:
+        return (stop0 * (1 - SLIP / 100) / E - 1) * 100, 'stop'
+    if j + 1 >= len(one):
+        return (one[j][4] / E - 1) * 100, 'open at the end'
+    return play(one, j + 1, E, stop0)
+
+
 def fee(qty, px):
     return min(max(1.0, 0.005 * qty), 0.01 * qty * px)
 
@@ -130,7 +144,7 @@ def main():
     alerts = list(csv.DictReader(open(args.alerts)))
     weeks = {}
     trades = {u: [] for u in sorted({0.0, 0.5, 1.0, 2.0, 3.0, 5.0, args.under})}
-    no_candle = no_room = 0
+    no_candle = no_room = other_scale = 0
     for r in alerts:
         at = datetime.datetime.fromtimestamp(int(r['ts']), ET)
         day = at.date()
@@ -145,14 +159,20 @@ def main():
         if j is None or one[j][0] > start + 120 or L is None:
             no_candle += 1
             continue
-        E = one[j][1]
+        # Yahoo adjusts its candles for a later (reverse) split, the alert keeps the day's price: an alert whose price is not
+        # within 5% of its minute's candle is on another scale (LICN 11-17: 0.0285 against 2.91) and is left out
+        if not (one[j][3] * 0.95 <= float(r['price']) <= one[j][2] * 1.05):
+            other_scale += 1
+            continue
+        inside = int(r['ts']) - start > 10
+        E = float(r['price']) if inside else one[j][1]
         for u in trades:
             stop0 = L * (1 - u / 100)
             if stop0 >= E * 0.999:
                 if u == args.under:
                     no_room += 1
                 continue
-            pct, how = play(one, j, E, stop0)
+            pct, how = play_from(one, j, E, stop0, inside)
             m = at.hour * 60 + at.minute
             trades[u].append(dict(r=r, day=day, at=at, E=E, risk=(1 - stop0 / E) * 100, pct=pct, how=how,
                                   blue=r['capped'] == 'f', line=r['line'], touch=int(r['touch'] or 0), tf=r['tf'],
@@ -161,7 +181,8 @@ def main():
                                   gap=(float(r['price']) / L - 1) * 100))
     days = sorted({t['day'] for t in trades[args.under]})
     print(f"{len(alerts)} PULLBACK alerts ({days[0]} → {days[-1]}), {no_candle} with no candle at the alert or no line, "
-          f"{no_room} with the line not under the buy; the stop {args.under}% under the line; $400 a trade")
+          f"{other_scale} whose price is not that of Yahoo's candle (a split since), {no_room} with the line not under the buy; "
+          f"the stop {args.under}% under the line; $400 a trade")
 
     def row(label, trs):
         if not trs:
@@ -183,7 +204,7 @@ def main():
     print(row('gray (past the cap), the stop as asked', [t for t in T if not t['blue']]))
     print('\nthe blue ones, split (the stop as asked)')
     print(head)
-    for label, f in (('1m alert', lambda t: t['tf'] == '1'), ('3m alert (12-02)', lambda t: t['tf'] == '3'),
+    for label, f in (('1m alert', lambda t: t['tf'] == '1'), ('3m alert (12-02)', lambda t: t['tf'] == '3'), ('30s alert', lambda t: t['tf'] == '30S'),
                      ('in the helper\'s hours', lambda t: t['in_hours']), ('outside them', lambda t: not t['in_hours']),
                      ('$0.50 and over', lambda t: t['price'] >= 0.5), ('under $0.50', lambda t: t['price'] < 0.5),
                      ('$0.50 and over, in the hours', lambda t: t['price'] >= 0.5 and t['in_hours']),
