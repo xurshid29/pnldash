@@ -1861,6 +1861,37 @@ while on the 10 it shares with 1m it made +$394 against +$562. The faster candle
 pick other stocks, and with 17–26 trades on three days that difference is not yet a result. Nothing here says the POP
 should leave 1 minute.
 
+**The BK on 3-minute candles, bought when its candle closes above the basis** (`bk_close_study.py`; 12-02: "for BKs, what
+if 3m, basis 15, pop 10% and for any BK, enter only if the candle closes above basis? For top gainers, if I measure this
+manually, it works very well", with JEM 12-01 on the 3m chart). The same replica and stock-days; the 3m replica's POPs and
+BKs on JEM fall where the operator's chart draws them. "Any BK" = gray POPs too and no band limit (on 3m nearly every POP
+after a stock's first is gray: the volume test compares against 3m candles of a stock already moving; JEM's bands were
+15–38% wide), the rest of the helper's BK rule kept, and a stock may trade again after its last trade ended. "Close > basis":
+the BK's 3m candle closes above that candle's basis, bought with a limit at that close + 0.5% for the next minute. Exits on
+1m candles: the BK's (+7% all, stop −5%) or the POP's as set (a quarter at +10%, stop −10% → entry at +10%, trail 15% / 20%
+from +30%). $400 a trade before commission:
+
+| | trades | in profit | avg | sum | without the two best | 11-27 / 11-30 / 12-01 |
+|---|---|---|---|---|---|---|
+| 1m, the helper's BKs, at the line, +7/−5 (as now) | 26 | 62% | +2.1% | +$216 | +$146 | +$47 / +$64 / +$105 |
+| 3m, the helper's BKs, close > basis, POP's exit | 20 | 60% | +1.4% | +$113 | −$16 | +$14 / −$39 / +$138 |
+| 3m, any BK, at the line, +7/−5 | 33 | 67% | +2.6% | +$348 | +$287 | +$97 / +$204 / +$47 |
+| 3m, any BK, at the line, POP's exit | 32 | 72% | +4.1% | +$529 | +$107 | +$539 / +$8 / −$18 |
+| 3m, any BK, close > basis, +7/−5 | 26 | 65% | +2.4% | +$251 | +$189 | −$11 / +$231 / +$30 |
+| **3m, any BK, close > basis, POP's exit** | 26 | 85% | +10.5% | +$1,088 | +$551 | +$351 / +$261 / +$476 |
+| 1m, any BK, close > basis, POP's exit | 31 | 61% | +3.1% | +$379 | −$74 | −$72 / −$54 / +$505 |
+| 3m, any BK, close > basis, POP's exit, no five-a-range cap | 42 | 69% | +6.6% | +$1,110 | +$572 | +$345 / +$212 / +$553 |
+
+The asked rule wins only with all three parts: the 3-minute candle, any BK, and the POP's exit. With the BK's +7/−5 the
+close above the basis is no better than the line (it confirms the bounce at a worse price); the POP's exit after a buy at
+the line is one day's result; on 1m the same rule loses without its two best. Of the best row's 26 trades 4 hit the −10%
+stop, 7 ended at the entry after the quarter sold (+1.7%), and 8 were still open when the file ended (valued at its last
+candle: the trail holds for hours). JEM's two BKs at 12:39 and 14:54 New York (+25.5%, +8.3%) are left out of the main
+rows by the five a range (the 09:30–16:00 range had its five by 10:45); a rule on the day's gain at the buy (high so far
+against the day before's close) does not sort them: day ≥ +30% / +50% / +100%: 12 / 9 / 4 trades, +$199 / +$161 / +$131
+with the POP's exit (11-27 has no close before it). Three days, a replica, 26 trades: the strongest BK result so far, and
+the first to be positive on every day without its two best, but not yet a measured edge.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
