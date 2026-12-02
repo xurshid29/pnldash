@@ -280,3 +280,8 @@ under the line, $400 a trade:
 30s alert by the alert's price over its line: within 1% −0.49%, 1–2% −1.28%, 2–3% −0.72%, 3–5% −0.08%, 5–10% −0.98%,
 over 10% −2.74%. Neither alert's PULLBACK, bought at the alert with the stop under its line and the BK's exit, has an edge,
 with or without the list and its RVol.
+
+10% under the line, after the fix (12-02, asked again): 30s alert blue 3,047 trades, 53% in profit, −0.49% a trade,
+−$5,961 (−$19,716 net); on the list with RVol 1m ≥ 12,000% 446, −2.57%, −$4,587. 1m alert blue 2,687, 52%, −0.76%,
+−$8,143; on the list with RVol ≥ 12,000% 364, −2.41%. Gray 1m about even before commission (+0.02%, 838 trades). 1,408 of
+the 30s alert's 3,047 are still open at the day's end (+1.8%); the 749 stopped lose −14.1% each.
