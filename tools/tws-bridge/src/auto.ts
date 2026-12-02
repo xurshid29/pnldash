@@ -29,7 +29,7 @@ import type { Clock } from "./time.js";
 const QUOTE_WAIT_MS = 3000;
 /** The most decisions kept for `GET /auto`. */
 const MAX_DECISIONS = 100;
-/** The POP and its BACK come from the 1-minute alert: one candle of theirs. */
+/** One candle of the POP and its BACK when the alert does not say its candle (`candle_tf`): the 1-minute alert's. */
 const CANDLE_MS = 60_000;
 /** A BK may reach the helper this many candles later than its `since` says and still be its POP's. */
 const BACK_SLACK_CANDLES = 2;
@@ -91,6 +91,8 @@ export interface AutoDecision {
   /** A BK's own: how many candles after its POP it came, the level it touched, and its POP's alert as the helper heard it. */
   since_n?: number | null;
   touched?: number | null;
+  /** A BK sent at its touch candle's close above the basis (script v55's `at close`); bought from its own price. */
+  at_close?: boolean;
   pop_price?: number | null;
   pop_at?: string | null;
 }
@@ -190,6 +192,14 @@ export interface AutoStatus {
     max_candles: number;
     max_band_width_pct: number;
     need_green_pop: boolean;
+    /** BKs after gray POPs too (`auto.backAnyPop`). */
+    any_pop: boolean;
+    /** Only BACKs sent at their touch candle's close above the basis (`auto.backNeedClose`, script v55). */
+    need_close: boolean;
+    /** Its exits: "back" = `take_profit_pct` for all the shares and `stop_pct`; "pop" = the POP's (the rule's). */
+    exit: "back" | "pop";
+    /** BKs of one stock a day, one after the other (`auto.backPerTicker`). */
+    per_ticker: number;
     /** The buy's limit over the line (or over the ask under it), %. */
     limit_pct: number;
     /** Its exits, from the line (or the ask under it): the take-profit for all the shares, the stop. */
@@ -323,6 +333,21 @@ function backCounts(record: OrderRecord): boolean {
   return record.filled_qty > 0 || !isDone(record.status);
 }
 
+/**
+ * How long one candle of the alert's POP and BACK is: its `candle_tf` ("1", "3", "45S", "1H"), the
+ * basis's timeframe in the script's message (`| candle 3`). The 1-minute alert's when it says none.
+ */
+export function candleMsOf(setup: Record<string, unknown>): number {
+  const tf = setup["candle_tf"];
+  if (typeof tf !== "string") return CANDLE_MS;
+  const m = /^(\d+)\s*([SMH]?)$/i.exec(tf.trim());
+  if (m === null) return CANDLE_MS;
+  const n = Number(m[1]);
+  if (!(n > 0)) return CANDLE_MS;
+  const unit = (m[2] ?? "").toUpperCase();
+  return n * (unit === "S" ? 1000 : unit === "H" ? 3_600_000 : 60_000);
+}
+
 function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -383,7 +408,14 @@ export function decisionFromJournal(event: JournalFields): AutoDecision | null {
     body_pct: finite(event["body_pct"]),
     // a BK's line (`auto_back`) carries these; a POP's does not
     ...(event["stage"] === "back"
-      ? { stage: "back" as const, since_n: finite(event["since_n"]), touched: finite(event["touched"]), pop_price: finite(event["pop_price"]), pop_at: text(event["pop_at"]) }
+      ? {
+          stage: "back" as const,
+          since_n: finite(event["since_n"]),
+          touched: finite(event["touched"]),
+          at_close: event["at_close"] === true,
+          pop_price: finite(event["pop_price"]),
+          pop_at: text(event["pop_at"]),
+        }
       : {}),
   };
 }
@@ -552,6 +584,10 @@ export class AutoTrader {
         max_candles: auto.backMaxCandles,
         max_band_width_pct: auto.backMaxBandWidthPct,
         need_green_pop: auto.backNeedGreenPop,
+        any_pop: auto.backAnyPop,
+        need_close: auto.backNeedClose,
+        exit: auto.backExit,
+        per_ticker: auto.backPerTicker,
         limit_pct: auto.backLimitPct,
         take_profit_pct: auto.backTakeProfitPct,
         stop_pct: auto.backStopPct,
@@ -679,10 +715,12 @@ export class AutoTrader {
     if (this.seen.has(setup.id)) return;
     this.seen.add(setup.id);
 
-    // A gray POP (it failed the script's volume test) is counted and left alone.
+    // A gray POP (it failed the script's volume test) is counted and left alone; with
+    // `auto.backAnyPop` the BK channel remembers it, for the BACK that may follow it.
     if (setup.setup["weak"] === true) {
       this.weakPops += 1;
-      this.journal.write("auto_alert", { alert_id: setup.id, ticker: setup.ticker, alert_at: setup.at, weak: true });
+      this.journal.write("auto_alert", { alert_id: setup.id, ticker: setup.ticker, alert_at: setup.at, weak: true, price: setup.price });
+      if (this.auto.backWatch && this.auto.backAnyPop) this.rememberPop(setup.ticker.toUpperCase(), setup.price, setup.at);
       return;
     }
     this.strongPops += 1;
@@ -710,7 +748,7 @@ export class AutoTrader {
     this.decisions.unshift(decision);
     if (this.decisions.length > MAX_DECISIONS) this.decisions.length = MAX_DECISIONS;
     this.journal.write("auto_decision", { ...decision });
-    this.rememberPop(decision);
+    this.rememberPop(decision.ticker, decision.price, decision.alert_at);
     if (this.auto.logQuotes) this.logQuote(decision);
     try {
       this.onDecided(decision);
@@ -743,13 +781,16 @@ export class AutoTrader {
   // ask + that when the ask is under the line), and its exits are its own, all the shares at
   // `auto.backTakeProfitPct` and the stop at `auto.backStopPct`, from the line (or the ask under it).
 
-  /** A yellow POP the helper has decided on, whatever it decided: what a later BK is measured against. */
-  private rememberPop(decision: AutoDecision): void {
-    const atMs = Date.parse(decision.alert_at);
-    if (decision.price === null || !(decision.price > 0) || !Number.isFinite(atMs)) return;
-    const known = this.pops.get(decision.ticker);
+  /**
+   * A POP the helper has heard: a yellow one it decided on, whatever it decided, and with
+   * `auto.backAnyPop` a gray one too. What a later BK is measured against.
+   */
+  private rememberPop(ticker: string, price: number | null, alertAt: string): void {
+    const atMs = Date.parse(alertAt);
+    if (price === null || !(price > 0) || !Number.isFinite(atMs)) return;
+    const known = this.pops.get(ticker);
     if (known !== undefined && known.atMs > atMs) return;
-    this.pops.set(decision.ticker, { price: decision.price, atMs, at: decision.alert_at });
+    this.pops.set(ticker, { price, atMs, at: alertAt });
   }
 
   /** One BACK alert, for the BK channel (`auto.backWatch`): bought with `auto.backBuy` and the automation On, else only decided. */
@@ -759,8 +800,8 @@ export class AutoTrader {
     this.rollDay(now);
     if (this.seen.has(setup.id)) return;
     this.seen.add(setup.id);
-    // The BACK of a gray POP is left alone, as the gray POP is.
-    if (setup.setup["weak"] === true) return;
+    // The BACK of a gray POP is left alone, as the gray POP is (`auto.backAnyPop`: it is a BK too).
+    if (setup.setup["weak"] === true && !this.auto.backAnyPop) return;
 
     const ticker = setup.ticker.toUpperCase();
     const pop = this.pops.get(ticker) ?? null;
@@ -789,6 +830,7 @@ export class AutoTrader {
       stage: "back",
       since_n: finite(setup.setup["since_n"]),
       touched: finite(setup.setup["touched"]),
+      at_close: setup.setup["at_close"] === true,
       pop_price: pop?.price ?? null,
       pop_at: pop?.at ?? null,
     };
@@ -850,23 +892,37 @@ export class AutoTrader {
     if (since > auto.backMaxCandles) {
       return skip("far", `it came ${plural(since, "candle")} after its POP (the limit is ${auto.backMaxCandles})`);
     }
-    // After a yellow POP: one the helper heard today (a gray POP's BACK never gets here), before this alert.
+    // v55: with `auto.backNeedClose`, only a BACK sent at its touch candle's close above the basis.
+    const atClose = setup.setup["at_close"] === true;
+    if (auto.backNeedClose && !atClose) {
+      return skip("not_at_close", `it was not sent at its candle's close above the basis (script v55's "The touch's close above the basis" must be in the alert)`);
+    }
+    // After a yellow POP (with `auto.backAnyPop`, any POP): one the helper heard today (a gray POP's
+    // BACK gets here only then), before this alert.
+    const popWord = auto.backAnyPop ? "POP" : "yellow POP";
     if (pop === null || !(pop.atMs < alertMs)) {
-      return skip("no_pop", `the helper heard no yellow POP of ${ticker} before it today`);
+      return skip("no_pop", `the helper heard no ${popWord} of ${ticker} before it today`);
     }
     // …and that POP is the one this BK follows: a POP alert goes out at its candle's close and a
     // BK `since` candles later, so more than `since` + 2 minutes between the two means the helper
     // did not hear this BK's own POP (it was not running, or the feed was away), and the price it
     // remembers is an older POP's.
+    // (A candle is the alert's own: 3 minutes for the 3-minute alert.)
     const gapMs = alertMs - pop.atMs;
-    if (gapMs > (since + BACK_SLACK_CANDLES) * CANDLE_MS) {
+    if (gapMs > (since + BACK_SLACK_CANDLES) * candleMsOf(setup.setup)) {
       return skip(
         "no_pop",
-        `the helper did not hear the POP it follows (the last yellow POP of ${ticker} it heard came ${Math.round(gapMs / 60_000)} min before, and the alert says ${plural(since, "candle")})`,
+        `the helper did not hear the POP it follows (the last ${popWord} of ${ticker} it heard came ${Math.round(gapMs / 60_000)} min before, and the alert says ${plural(since, "candle")})`,
       );
     }
-    // Under its POP's alert.
-    if (!(price < pop.price - 1e-9)) {
+    // Under its POP's alert: its price, or for a BK sent at its candle's close the level it touched
+    // (the close may be back over the POP's price; the dip was not).
+    const touchedAt = finite(setup.setup["touched"]);
+    if (atClose && touchedAt !== null) {
+      if (!(touchedAt < pop.price - 1e-9)) {
+        return skip("above_pop", `the level it touched ${formatPrice(touchedAt)} is not under its POP's ${formatPrice(pop.price)}`);
+      }
+    } else if (!(price < pop.price - 1e-9)) {
       return skip("above_pop", `its price ${formatPrice(price)} is not under its POP's ${formatPrice(pop.price)}`);
     }
     // The band its POP came out of (the BACK's message carries its POP's reading).
@@ -890,9 +946,22 @@ export class AutoTrader {
     // same stock, or the POPs' count, is no business of this channel. A BK it would have bought
     // (Watch only) counts as bought; a buy of its own counts once it has filled or while it still
     // waits, and one that ended with nothing filled gives its place and its ticker back.
+    // With `auto.backPerTicker` over 1 a stock may have more, one after the other: the next only once
+    // its last one is over (nothing waiting, nothing held). Watch only cannot know when an imagined
+    // one would have ended, so there they count against the number alone.
     const orders = this.bridge.orders().filter((record) => isBackOrder(record) && backCounts(record));
-    if (this.backs.some((back) => back.ticker === ticker) || orders.some((record) => record.ticker === ticker)) {
-      return skip("ticker_done", `the BK channel already took ${ticker} today`);
+    const mine = orders.filter((record) => record.ticker === ticker);
+    const tookN = this.backs.filter((back) => back.ticker === ticker).length + mine.length;
+    if (tookN >= auto.backPerTicker) {
+      return skip(
+        "ticker_done",
+        auto.backPerTicker === 1
+          ? `the BK channel already took ${ticker} today`
+          : `the BK channel already took ${ticker} ${plural(tookN, "time")} today (the limit is ${auto.backPerTicker})`,
+      );
+    }
+    if (mine.some((record) => !isDone(record.status) || record.held_qty > 0)) {
+      return skip("ticker_busy", `the BK channel's last trade of ${ticker} is not over yet`);
     }
     const inRange = (ms: number): boolean => ms >= range.startMs && ms < range.endMs;
     const taken =
@@ -907,7 +976,9 @@ export class AutoTrader {
       return skip("window_closing", `its range ends in ${Math.max(0, validSec)} s: too late for a buy`);
     }
     // The level the BACK touched (v53); a BACK sent at the bounce's close has none: its price, then.
-    const line = finite(setup.setup["touched"]) ?? price;
+    // A BACK sent at its touch candle's close (v55) is bought from that close, its price.
+    const line = atClose ? price : (touchedAt ?? price);
+    const lineName = atClose ? "the close" : "the line";
     const buy: AutoBackBuy = {
       ticker,
       alertPrice: price,
@@ -921,7 +992,7 @@ export class AutoTrader {
     const after = `; ${plural(since, "candle")} after its POP at ${formatPrice(pop.price)}`;
     // "the line 2.40", or "the ask 2.35, under the line 2.40"
     const fromWords = (base: number, source: string): string =>
-      base >= line - 1e-9 ? `the line ${formatPrice(line)}` : `${source} ${formatPrice(base)}, under the line ${formatPrice(line)}`;
+      base >= line - 1e-9 ? `${lineName} ${formatPrice(line)}` : `${source} ${formatPrice(base)}, under ${lineName} ${formatPrice(line)}`;
 
     if (mode !== "on" || !auto.backBuy) {
       try {
@@ -1396,14 +1467,22 @@ export class AutoTrader {
         const id = text(event["alert_id"]);
         if (id === null || this.seen.has(id)) continue;
         this.seen.add(id);
-        if (event["weak"] === true) this.weakPops += 1;
+        if (event["weak"] === true) {
+          this.weakPops += 1;
+          // a gray POP is remembered for the BK channel again (its line carries its price since 2026-12-02)
+          const ticker = text(event["ticker"]);
+          const at = text(event["alert_at"]);
+          if (this.auto.backWatch && this.auto.backAnyPop && ticker !== null && at !== null) {
+            this.rememberPop(ticker.toUpperCase(), finite(event["price"]), at);
+          }
+        }
       } else if (event["type"] === "auto_decision") {
         const decision = decisionFromJournal(event);
         if (decision === null || this.seen.has(decision.alert_id)) continue;
         this.seen.add(decision.alert_id);
         this.strongPops += 1;
         this.decisions.unshift(decision);
-        this.rememberPop(decision);
+        this.rememberPop(decision.ticker, decision.price, decision.alert_at);
         if (decision.action !== "would_place") continue;
         this.wouldPlaced += 1;
         const until = decision.plan?.good_until ?? null;

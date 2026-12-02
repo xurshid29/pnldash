@@ -163,11 +163,16 @@ async function main(): Promise<void> {
       `${
         a.backWatch
           ? (a.backBuy
-              ? `; the BK channel BUYS when the automation is On (at the line + ${a.backLimitPct}%, waiting ${a.backValidSec} s, all at +${a.backTakeProfitPct}%, stop -${a.backStopPct}%)`
+              ? `; the BK channel BUYS when the automation is On (at the ${a.backNeedClose ? "close" : "line"} + ${a.backLimitPct}%, waiting ${a.backValidSec} s, ` +
+                (a.backExit === "pop"
+                  ? `the POP's exit: ${Math.round(a.takeProfitPortion * 100)}% at +${a.takeProfitPct}%, stop -${a.stopPct}%)`
+                  : `all at +${a.backTakeProfitPct}%, stop -${a.backStopPct}%)`)
               : "; the BK channel WATCHES (it places nothing)") +
-            `: a BACK within ${a.backMaxCandles} candles of a yellow POP, under the POP's price` +
+            `: a BACK within ${a.backMaxCandles} candles of a ${a.backAnyPop ? "POP (gray ones too)" : "yellow POP"}, under the POP's price` +
+            (a.backNeedClose ? ", sent at its candle's close above the basis" : "") +
             (a.backMaxBandWidthPct > 0 ? `, its POP's band no wider than ${a.backMaxBandWidthPct}%` : "") +
-            (a.backNeedGreenPop ? ", its POP's candle green" : "")
+            (a.backNeedGreenPop ? ", its POP's candle green" : "") +
+            (a.backPerTicker > 1 ? `, up to ${a.backPerTicker} a stock, one after the other` : "")
           : ""
       }` +
       `${a.logQuotes || a.saveCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock" : ""].filter(Boolean).join(", ")}` : ""}` +

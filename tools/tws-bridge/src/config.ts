@@ -247,6 +247,34 @@ export interface AutoConfig {
    * against its open, %; a BACK carries its POP's. An alert without it is skipped while this is on.
    */
   backNeedGreenPop: boolean;
+  /**
+   * The operator, 2026-12-02, moving the 1-minute alert to 3-minute candles for the BK measured in
+   * research/ema-vwap/bk_close_study.py and tf_switch_study.py ("lets build this"): four switches of
+   * the BK channel, all off by default.
+   *
+   * A BK after a gray POP counts too (on 3m nearly every POP after a stock's first fails the
+   * script's volume test): the helper remembers every POP, gray ones included, and takes a BACK
+   * whether or not its POP was gray. The green-POP rule and the rest still apply.
+   */
+  backAnyPop: boolean;
+  /**
+   * Only a BACK sent at its touch candle's close above the basis (script v55, `| at close`) is a
+   * BK; one sent at the touch itself, or at the bounce's close, is skipped (`not_at_close`). Such a
+   * BK is bought from its own price, that close (not from the line it touched), whatever this says.
+   */
+  backNeedClose: boolean;
+  /**
+   * A BK's exits: "back" = its own (`backTakeProfitPct` for all the shares, `backStopPct`); "pop" =
+   * the POP's (`takeProfitPct` for `takeProfitPortion` of the shares, `stopPct`, the stop to the
+   * entry at `stopToEntryAtPct`, the rest trailing as `trailPct` / `trailSteps` say), measured from
+   * the price the buy was worked out from.
+   */
+  backExit: "back" | "pop";
+  /**
+   * BKs of one stock a day: the next only once the stock's last BK is over (nothing waiting, nothing
+   * held). 1 = one a stock a day, as before.
+   */
+  backPerTicker: number;
   /** The automation's own lock: it places nothing on an account that is not a paper one. By hand only. */
   paperOnly: boolean;
   /** The take-profit's price has traded and the take-profit has not filled this long after: sell at the bid. */
@@ -289,6 +317,10 @@ export const AUTO_DEFAULTS: AutoConfig = {
   backValidSec: 60,
   backMaxChasePct: 6,
   backNeedGreenPop: false,
+  backAnyPop: false,
+  backNeedClose: false,
+  backExit: "back",
+  backPerTicker: 1,
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -700,6 +732,12 @@ export function validateConfig(raw: unknown): Config {
   const autoBackValidSec = c.number(auto, "auto", "backValidSec", { integer: true, min: 10, max: 3600 }, D.backValidSec);
   const autoBackMaxChasePct = c.number(auto, "auto", "backMaxChasePct", { min: 0, max: 50 }, D.backMaxChasePct);
   const autoBackNeedGreenPop = "backNeedGreenPop" in auto ? c.boolean(auto, "auto", "backNeedGreenPop") : D.backNeedGreenPop;
+  const autoBackAnyPop = "backAnyPop" in auto ? c.boolean(auto, "auto", "backAnyPop") : D.backAnyPop;
+  const autoBackNeedClose = "backNeedClose" in auto ? c.boolean(auto, "auto", "backNeedClose") : D.backNeedClose;
+  const backExitRaw = "backExit" in auto ? auto["backExit"] : D.backExit;
+  if (backExitRaw !== "back" && backExitRaw !== "pop") c.problems.push('auto.backExit must be "back" or "pop"');
+  const autoBackExit: "back" | "pop" = backExitRaw === "pop" ? "pop" : "back";
+  const autoBackPerTicker = c.number(auto, "auto", "backPerTicker", { integer: true, min: 1, max: 10 }, D.backPerTicker);
   const autoPaperOnly = "paperOnly" in auto ? c.boolean(auto, "auto", "paperOnly") : D.paperOnly;
   const tpGraceMs = c.number(auto, "auto", "tpGraceMs", { integer: true, min: 0, max: 60000 }, D.tpGraceMs);
   const stopGraceMs = c.number(auto, "auto", "stopGraceMs", { integer: true, min: 0, max: 60000 }, D.stopGraceMs);
@@ -744,6 +782,10 @@ export function validateConfig(raw: unknown): Config {
       backValidSec: autoBackValidSec,
       backMaxChasePct: autoBackMaxChasePct,
       backNeedGreenPop: autoBackNeedGreenPop,
+      backAnyPop: autoBackAnyPop,
+      backNeedClose: autoBackNeedClose,
+      backExit: autoBackExit,
+      backPerTicker: autoBackPerTicker,
       paperOnly: autoPaperOnly,
       tpGraceMs,
       stopGraceMs,

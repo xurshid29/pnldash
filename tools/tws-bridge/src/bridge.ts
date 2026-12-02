@@ -292,7 +292,11 @@ export interface AutoBackBuy {
   ticker: string;
   /** The BACK alert's price: the price at the moment of the touch. The chase cap is measured from it. */
   alertPrice: number;
-  /** The level the BACK touched (the alert's `touched`; the alert's price for a BACK sent at the bounce's close). */
+  /**
+   * The price the buy may not be based above: the level the BACK touched (the alert's `touched`),
+   * or the alert's price for a BACK sent at its touch candle's close (v55's `at close`) or at the
+   * bounce's close.
+   */
   line: number;
   alertAt: string;
   alertId: string;
@@ -406,18 +410,22 @@ export function autoOrderConfig(order: OrderConfig, auto: AutoConfig, validSec: 
  * BACK alert's price when TWS gives no ask), its base capped at the line (`AutoBackBuy.line`),
  * `auto.backLimitPct` above that, at most `auto.backMaxChasePct` above the BACK alert's price; its
  * own exits, the take-profit for all the shares at `auto.backTakeProfitPct` and the stop at
- * `auto.backStopPct` (the stop's own limit and the rest as the automation's).
+ * `auto.backStopPct` (the stop's own limit and the rest as the automation's). With `auto.backExit`
+ * "pop" (2026-12-02) the exits are the POP's numbers instead: the take-profit for
+ * `auto.takeProfitPortion` of the shares at `auto.takeProfitPct`, the stop at `auto.stopPct` (the
+ * exit watch then moves the stop to the entry and trails the rest, as for a POP's).
  */
 export function autoBackOrderConfig(order: OrderConfig, auto: AutoConfig, validSec: number, amountUsd: number): OrderConfig {
+  const popExit = auto.backExit === "pop";
   return {
     ...autoOrderConfig(order, auto, validSec, amountUsd),
     priceFrom: "ask",
     limitOffsetPct: auto.backLimitPct,
     maxChasePct: auto.backMaxChasePct,
     askFallback: "alert",
-    takeProfitPct: auto.backTakeProfitPct,
-    takeProfitPortion: 1,
-    stopPct: auto.backStopPct,
+    takeProfitPct: popExit ? auto.takeProfitPct : auto.backTakeProfitPct,
+    takeProfitPortion: popExit ? auto.takeProfitPortion : 1,
+    stopPct: popExit ? auto.stopPct : auto.backStopPct,
   };
 }
 

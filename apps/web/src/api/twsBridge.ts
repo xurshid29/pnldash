@@ -336,6 +336,13 @@ export interface AutoBackStatus {
   max_candles: number;
   max_band_width_pct: number;      // 0 = no band rule
   need_green_pop: boolean;
+  // 2026-12-02 (an older bridge sends none of these four): BKs after gray POPs too; only a BACK sent at its
+  // candle's close above the basis (script v55), bought from that close; the exit ('pop' = the POP's, the
+  // rule's numbers); BKs of one stock a day, one after the other
+  any_pop?: boolean;
+  need_close?: boolean;
+  exit?: 'back' | 'pop';
+  per_ticker?: number;
   limit_pct: number;               // the buy's limit over the line (or over the ask under it), %
   take_profit_pct: number;         // its exits from the line: the take-profit for all the shares, the stop
   stop_pct: number;

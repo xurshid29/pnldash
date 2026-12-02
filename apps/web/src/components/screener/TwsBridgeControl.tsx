@@ -198,16 +198,21 @@ function autoTodayLine(a: AutoStatus): string {
 
 // The BK channel, when it is on: "BK: buys at the line + 0.5% (1 min) when On, all at +7%, stop −5% ·
 // within 10 candles of a yellow POP, under it, its band ≤ 9.6%, a green POP · today 1 bought, 1
-// waiting · 1 held", or "BK: watches … · today 3 it would buy". Null when it is off or the bridge says
-// nothing of it.
+// waiting · 1 held", or "BK: watches … · today 3 it would buy". Since 2026-12-02, the operator's
+// 3-minute BK: "BK: buys at the close + 0.5% (1 min) when On, the POP's exit (take-profit +10% on 25%,
+// …) · within 10 candles of a POP, under it, its candle closed above the basis, a green POP, up to 5 a
+// stock · …". Null when it is off or the bridge says nothing of it.
 function autoBackLine(a: AutoStatus): string | null {
   const b = a.back;
   if (b == null || !b.watch) return null;
-  const exits = `all at +${b.take_profit_pct}%, stop −${b.stop_pct}%`;
-  const how = b.buy ? `buys at the line + ${b.limit_pct}% (${waitText(b.valid_sec)}) when On, ${exits}` : `watches (it buys nothing; ${exits})`;
-  const rule = [`within ${b.max_candles} candles of a yellow POP, under it`]
+  const exits = b.exit === 'pop' ? `the POP's exit (${exitsText(a.rule)})` : `all at +${b.take_profit_pct}%, stop −${b.stop_pct}%`;
+  const at = b.need_close === true ? 'the close' : 'the line';
+  const how = b.buy ? `buys at ${at} + ${b.limit_pct}% (${waitText(b.valid_sec)}) when On, ${exits}` : `watches (it buys nothing; ${exits})`;
+  const rule = [`within ${b.max_candles} candles of a ${b.any_pop === true ? '' : 'yellow '}POP, under it`]
+    .concat(b.need_close === true ? ['its candle closed above the basis'] : [])
     .concat(b.max_band_width_pct > 0 ? [`its band ≤ ${b.max_band_width_pct}%`] : [])
     .concat(b.need_green_pop ? ['a green POP'] : [])
+    .concat(typeof b.per_ticker === 'number' && b.per_ticker > 1 ? [`up to ${b.per_ticker} a stock`] : [])
     .join(', ');
   const counts = [`${b.trades} bought`]
     .concat(b.waiting > 0 ? [`${b.waiting} waiting`] : [])

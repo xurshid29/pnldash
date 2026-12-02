@@ -73,6 +73,10 @@ const BACK_STATUS = {
   max_candles: 10,
   max_band_width_pct: 9.6,
   need_green_pop: false,
+  any_pop: false,
+  need_close: false,
+  exit: "back",
+  per_ticker: 1,
   limit_pct: 0.5,
   take_profit_pct: 7,
   stop_pct: 5,
@@ -121,6 +125,7 @@ test("back: a BACK within 10 candles of a yellow POP, under the POP's price, out
     stage: "back",
     since_n: 3,
     touched: 2.4,
+    at_close: false,
     pop_price: 2.5,
     pop_at: iso(popAt),
   });
