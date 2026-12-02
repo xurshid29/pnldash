@@ -245,3 +245,8 @@ The stop 5% under the line (12-02, "if 5% under the vwap?"; `--under 5`): 2,785 
 trade, −$11,971 (−$24,373 net); 3% under: −1.13%. On the list with RVol 1m ≥ 12,000%: 369 trades, 41%, −2.02%, −$2,977
 (worse than 0.5% under); with $0.50+ in the hours 210, −$1,189. Fewer trades reach the stop (1,092, −9.4% each) and more
 float to the day's end (1,063, +2.1%): a wider stop trades a smaller loss rate for bigger losses, and the sum stays under.
+
+10% under (12-02, "if 10% under the vwap?"): 2,803 blue trades, 51% in profit, −0.94% a trade, −$10,484 (−$23,027 net),
+the first stop 14% under the buy on average; on the list with RVol 1m ≥ 12,000% 369 trades, −2.76%, −$4,067. Half the
+trades (1,365) are still open at the day's end (+1.0%); the 687 stopped lose −14.2% each. Every distance from the line
+itself to 10% under it loses before commission, by −0.9% to −1.3% a trade.
