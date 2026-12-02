@@ -1892,6 +1892,24 @@ against the day before's close) does not sort them: day ≥ +30% / +50% / +100%:
 with the POP's exit (11-27 has no close before it). Three days, a replica, 26 trades: the strongest BK result so far, and
 the first to be positive on every day without its two best, but not yet a measured edge.
 
+**Both channels by the alert's timeframe** (`tf_switch_study.py`; 12-02: "we can't add 3rd tv alert, our subscription
+doesn't allow it. Maybe we measure our POPs with 3min as well? Or, worse case, … if BK is better drop the POP from
+helper?"). The POP channel as `pop_tf_study.py` plays it and the BK channel as `bk_close_study.py`, side by side with their
+own counts, as the helper runs them. $400 a trade before commission:
+
+| | trades | in profit | sum | without the two best | 11-27 / 11-30 / 12-01 |
+|---|---|---|---|---|---|
+| POP 3m, the helper's rule (yellow, ran ≥ 12%) | 23 | 61% | +$436 | +$12 | −$11 / +$157 / +$290 |
+| POP 3m, gray POPs too | 28 | 46% | +$208 | −$216 | −$141 / +$103 / +$246 |
+| now: the 1m alert, POP + BK | 43 | 58% | +$584 | +$48 | −$16 / +$341 / +$259 |
+| **the alert on 3m: POP (yellow) + the new BK** | 49 | 73% | +$1,524 | +$887 | +$341 / +$417 / +$766 |
+| the alert on 3m: the new BK only | 26 | 85% | +$1,088 | +$551 | +$351 / +$261 / +$476 |
+| 1m POP + 3m BK (a script building 3m candles in the 1m alert) | 43 | 72% | +$1,456 | +$855 | +$289 / +$537 / +$630 |
+
+The 3m POP adds to the new BK rather than costing it, so moving the 1-minute alert to 3 minutes with both channels beats
+dropping the POP; gray POPs do not belong in the POP channel. Keeping the 1m POP and building the 3m BK inside the 1m
+alert comes out about the same as moving the whole alert, at the cost of a second POP engine in the script.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

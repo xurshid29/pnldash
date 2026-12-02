@@ -88,18 +88,18 @@ def play(one, j, E):
     return banked + size * (one[-1]['c'] / E - 1) * 100, 'open at the end', one[-1]['t'], size < 1
 
 
-def study(data, minutes, p):
-    """→ (yellow POPs, POPs the rule takes, buys that filled before the counts, the trades)."""
+def study(data, minutes, p, any_pop=False, ran_min=RAN_MIN):
+    """→ (yellow POPs, POPs the rule takes, buys that filled before the counts, the trades). any_pop: gray POPs too."""
     cand, n_pop, n_rule = [], 0, 0
     for (tk, day), rows in data.items():
         alerts = simulate_pop(aggregate(rows, minutes), p=p, back_at='touch', band=True, body=True)
         one = [r for r in rows if r['t'].date() == day]
         for a in alerts:
-            if a['kind'] != 'pop' or a['weak'] or a['t'].date() != day:
+            if a['kind'] != 'pop' or (a['weak'] and not any_pop) or a['t'].date() != day:
                 continue
             n_pop += 1
             sent = a['t'] + datetime.timedelta(minutes=minutes)          # the alert: the POP candle's close
-            if a['ran_pct'] is None or a['ran_pct'] < RAN_MIN - 1e-9 or a['close'] < MIN_PRICE:
+            if a['ran_pct'] is None or a['ran_pct'] < ran_min - 1e-9 or a['close'] < MIN_PRICE:
                 continue
             if not any(lo <= minute_of(sent) < hi for lo, hi in RANGES):
                 continue
