@@ -157,7 +157,8 @@ def main():
             trades[u].append(dict(r=r, day=day, at=at, E=E, risk=(1 - stop0 / E) * 100, pct=pct, how=how,
                                   blue=r['capped'] == 'f', line=r['line'], touch=int(r['touch'] or 0), tf=r['tf'],
                                   price=float(r['price']), in_hours=any(lo <= m < hi for lo, hi in RANGES),
-                                  on_list=r['on_screen'] == 't', rv1=float(r['rv1']) if r.get('rv1') else None, grade=r.get('grade') or ''))
+                                  on_list=r['on_screen'] == 't', rv1=float(r['rv1']) if r.get('rv1') else None, grade=r.get('grade') or '',
+                                  gap=(float(r['price']) / L - 1) * 100))
     days = sorted({t['day'] for t in trades[args.under]})
     print(f"{len(alerts)} PULLBACK alerts ({days[0]} → {days[-1]}), {no_candle} with no candle at the alert or no line, "
           f"{no_room} with the line not under the buy; the stop {args.under}% under the line; $400 a trade")
@@ -215,6 +216,13 @@ def main():
             print(row(label, [t for t in hi if f(t)]))
     for mon in sorted({week_of(t['day']) for t in hi}):
         print(row(f'week of {mon}', [t for t in hi if week_of(t['day']) == mon]))
+
+    # 12-02, LICN 12-01 14:22 on the operator's 10s chart: a month-line PULLBACK may fire on a candle whose low touched the
+    # line and whose close ran 30% above it (the v24 trial); the alert's price against its line, %
+    print('\nthe blue ones by the alert\'s price over the line it touched (the stop as asked)')
+    print(head)
+    for lo, hi in ((-99, 1), (1, 2), (2, 3), (3, 5), (5, 10), (10, 999)):
+        print(row(f"{'under' if lo == -99 else lo}–{hi if hi < 999 else '…'}% over the line", [t for t in blue if lo <= t['gap'] < hi]))
 
     print('\nthe blue ones by week')
     print(head)

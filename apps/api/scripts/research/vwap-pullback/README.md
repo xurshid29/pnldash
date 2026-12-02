@@ -250,3 +250,11 @@ float to the day's end (1,063, +2.1%): a wider stop trades a smaller loss rate f
 the first stop 14% under the buy on average; on the list with RVol 1m ≥ 12,000% 369 trades, −2.76%, −$4,067. Half the
 trades (1,365) are still open at the day's end (+1.0%); the 687 stopped lose −14.2% each. Every distance from the line
 itself to 10% under it loses before commission, by −0.9% to −1.3% a trade.
+
+By the alert's price over the line it touched (12-02, LICN 12-01 14:22 on the operator's 10s chart: the 1m candle dipped
+to the month line, about 1.96, and closed at 2.62; a month or year PULLBACK may fire on the low's touch, v24, so the alert
+came 33% over its line and the stop "under the line" 25% under the buy; Yahoo's candle showed no such low). Blue, the
+stop 0.5% under the line: within 1% of the line 330 trades, 22% in profit, −1.60% a trade; 1–2% 561, 24%, −1.67%; 2–3%
+678, −0.96%; 3–5% 675, −1.34%; 5–10% 314, −1.02%; over 10% 105, +0.26%. The ones close to the line lose the most (the
+stop under it is a few cents away and the noise takes it); near the line on the list with RVol ≥ 12,000%: 73 trades, 15%
+in profit, −0.74%.
