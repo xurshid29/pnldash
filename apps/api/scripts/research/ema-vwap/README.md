@@ -2022,6 +2022,30 @@ of 12-01 (1m) and 12-02 (3m) with TWS candles (8 bought; 19 of 12-02's not saved
 (4 trades), over the high −$75 (5; CHAI 12-01 broke its high and stopped). The replica and the real alerts disagree on
 skipping; a rule waits for more real POPs, which need the POP candle's high in the alert.
 
+**The POP bought on a break of its candle's high** (`pop_break_study.py`; 12-03: "after changing it to 3min tf, I think
+it's almost impossible catch such moves ... buying above the POP candle high seems like a good opportunity to catch the
+stock who has an intention to move higher ... measure it thoroughly (also, lower the 10% from basis rule maybe if needed)",
+with AKAN, EZGO 12-02 and OMH 12-01). The POP replica on the helper's TWS candles (frozen copy, 643 stock-days, 11-27 →
+12-02, 12-02 partly saved), the helper's rule, one trade a stock, five a range by the fills, the exit as set, $400. 3m, the
+pop at 10% with the "ran ≥ 12%" rule (as set):
+
+| the buy | trades | in profit | gross | without the two best | net | days in profit |
+|---|---|---|---|---|---|---|
+| as set: +7% over the close, 5 min | 35 | 57% | +$768 | +$145 | +$644 | 2 of 4 |
+| over the POP's high + 0.5%, 5 min | 34 | 65% | +$971 | +$346 | +$842 | 3 of 4 |
+| over the high + 0.5%, 15 min | 37 | 68% | +$1,146 | +$521 | +$1,009 | 4 of 4 |
+| over the high + 1%, 15 min | 35 | 71% | +$1,161 | +$541 | +$1,029 | 4 of 4 |
+| over the high + 2%, 15 min | 35 | 63% | +$839 | +$231 | +$711 | 4 of 4 |
+| a 3m candle closes over the high (within 3), next 1m open | 28 | 32% | −$253 | −$646 | −$350 | 1 of 4 |
+
+The same order at a pop of 8%, 7% and 5% (with the 12% rule: over the high + 1%, 15 min, +$1,185 / +$1,327 / +$1,193, all
+four days in profit; without the 12% rule each entry earns less). On 1m the break also beats the +7% (pop 10%, + 1%,
+15 min: +$689 against +$307) but a smaller pop does not help. Lowering the pop costs the 3m BK more than it gives the POP
+(the same candles, the BK as built: pop 10% +$797, 8% +$612, 7% +$413, 5% +$546), and the setting is one for both. Buying
+once a candle has closed over the high is too late. So: the buy stop 0.5–1% over the POP candle's high, good for 15
+minutes, the pop left at 10% and the 12% rule kept; four days, about 35 trades — a lead, the first entry to be in profit
+on every day.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
