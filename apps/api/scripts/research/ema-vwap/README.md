@@ -1978,6 +1978,14 @@ MNDR 11-30 (+15.8%); on 3m MNDR, OMH and STEM, and LGHL bought at a worse POP, a
 was never reached, and no range had a second fill in the minute of its 5th (no overshoot). In the helper's own Watch-only
 log the limit stopped one POP on 12-01 (1m) and one in the first three minutes of the 3m alert (BYAH, 12-02).
 
+**Three ranges against one, 04:00–16:00** (`ranges_study.py`; 12-02, five BKs of the morning between 05:00 and 07:00:
+"maybe, we should run it with only one range, from 14:00 to 02:00?"). Both 3m channels, frozen candles, $400 a trade.
+By hour with no counts: POPs 04–05 +$355 (5), 05–07 none, 07–09:30 −$89 (7, 29% in profit), 09:30–16:00 +$126 (12); BKs
+04–05 −$31 (2), 05–07 +$212 (5; −$13 without the two best), 07–09:30 +$503 (13), 09:30–16:00 +$573 (31). As the helper
+would run them: three ranges of 5 trades, both channels 52 trades +$1,343 (+$706 without the two best); one range of 15
+trades 62 trades +$1,375 (+$738), the BK at 68% in profit against 79%; one range of 5 trades (its budget left at $2,000)
+30 trades +$856. One range is the same result if its budget is the three ranges' together, and worse if it is not.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
