@@ -1,5 +1,5 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v54 (2026-12-01). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v55 (2026-12-02). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
@@ -42,6 +42,9 @@
 // v54 puts the POP candle's body in the POP's and the BACK's message (`| body 3.21`, section 9): its
 // close against its open, in %, green above 0 (a BACK carries its POP's). A reading only, for the
 // operator's program, which buys a BK only after a green POP: no input, no plot, no rule here.
+// v55 adds a third choice to "BACK fires at" (section 9), now the default: "The touch's close above the
+// basis", the same touch as v53's, sent at that candle's close and only when the candle closes above its
+// basis (`| touched <the level> | at close`). For the operator's alert on 3-minute candles.
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
 //   PULLBACK  a close back within 5% above the line after a bar high ≥15% above it → be ready
@@ -1895,8 +1898,18 @@ ppBandMax = input.float(9.6,     "POP: a pop out of a Bollinger band (20, 2) wid
 //   The bounce's close      v48's BACK, unchanged.
 // The piece is `touched`, not `touch`: a PULLBACK's `touch N` is a count, and the server reads that name.
 // One BACK per POP in either; a weak POP's is weak; the day's `back N` counts both alike.
-ppBackAt = input.string("The touch of the basis", "BACK fires at (v53): the touch of the basis = inside the candle, the moment its low comes down to the basis after a POP (within the % above it set for the BACK; 0 = the line itself); the bounce's close = v48's BACK, the green close above the basis after that low", options = ["The touch of the basis", "The bounce's close"], group = "POP and BACK: a pop off the basis and its first pullback (v48)")
+// v55, a third choice, the default. Operator, 12-02, after research/ema-vwap/bk_close_study.py and
+// tf_switch_study.py (3-minute candles, any BK, bought only when the BK's candle closes above the basis:
+// the best BK measured, and with the 3m POP the best of the two channels together): "lets build this".
+//   The touch's close above the basis  the touch as v53 finds it (the same first candle, the same level,
+//                           the same N candles; it uses up the POP either way), sent at that candle's
+//                           close and only when the candle closes above its own basis, the line as it
+//                           stands at that close: `BACK … | touched <the level> | at close`, the price
+//                           the close, no `stop`. A touch candle that closes at or under it sends nothing.
+ppBackAt = input.string("The touch's close above the basis", "BACK fires at (v53, v55): the touch of the basis = inside the candle, the moment its low comes down to the basis after a POP (within the % above it set for the BACK; 0 = the line itself); the touch's close above the basis = the same touch, sent at that candle's close and only when it closes above the basis; the bounce's close = v48's BACK, the green close above the basis after that low", options = ["The touch's close above the basis", "The touch of the basis", "The bounce's close"], group = "POP and BACK: a pop off the basis and its first pullback (v48)")
 ppTouchOn = ppBackAt == "The touch of the basis"
+ppTchCl   = ppBackAt == "The touch's close above the basis"
+ppTchAny  = ppTouchOn or ppTchCl
 ppRun    = ppOn and timeframe.in_seconds(ppTf) == chartSec
 // the volume surge at this candle: the largest volume among it and the two candles before it,
 // against the average of the 20 candles before those three (no volume at all in those 20 and
@@ -2004,11 +2017,11 @@ float ppLevel    = na      // the level a BACK at the touch touched (v53)
 // ppWaiting is the wait as the candle before left it, so the POP's own candle never counts.
 // Its message (the price is the one of that moment; no `stop`; `touched` is the level):
 //   BACK MNDR 0.62 | sVWAP 0.6 (+3.3%) | sma 15 0.62 (+0.3%) | ran 43.5% | vol 27.6x | rvol1 48210 | rvol5 11975 | bbw 5.2 | bbo 3.1 | candle 1 | back 1 | since 4 | green 0 | touched 0.62 | day high +44% | vwap 30s | tf 1
-if ppRun and ppTouchOn and ppWaiting and not na(ppB[1]) and (ppWaitN == 0 or bar_index - ppPopBar <= ppWaitN)
+if ppRun and ppTchAny and ppWaiting and not na(ppB[1]) and (ppWaitN == 0 or bar_index - ppPopBar <= ppWaitN)
     if low <= ppB[1] * (1 + ppTol / 100)
-        // the touch: it uses up the POP, whether or not the filters let it send
+        // the touch: it uses up the POP, whether or not the filters let it send (v55: sent at the close, above the basis)
         ppWaiting := false
-        if inWindow and (not ppGainOn or gainer)
+        if inWindow and (not ppGainOn or gainer) and (ppTouchOn or (not na(ppB) and close > ppB))
             ppBackFire := true
             ppLevel    := ppB[1] * (1 + ppTol / 100)
             ppAge      := bar_index - ppPopBar
@@ -2049,9 +2062,9 @@ if ppRun and not na(ppB) and not na(ppB[1])
                     if not ppWeak
                         ppPopN += 1
         else if ppWaiting
-            if not ppTouchOn and low <= ppB * (1 + ppTol / 100)
+            if not ppTchAny and low <= ppB * (1 + ppTol / 100)
                 ppTouched := true
-            if not ppTouchOn and ppTouched and close > open and close > ppB and ppB > ppB[1] and (not ppMacdOn or ppGreen)
+            if not ppTchAny and ppTouched and close > open and close > ppB and ppB > ppB[1] and (not ppMacdOn or ppGreen)
                 // the bounce: it uses up the POP, whether or not the filters let it send
                 ppWaiting := false
                 if inWindow and (not ppGainOn or gainer)
@@ -2096,6 +2109,8 @@ ppMsg(bool isBack) =>
         msg += " | back " + str.tostring(ppBackN) + " | since " + str.tostring(ppAge) + " | green " + (ppGreen ? "1" : "0")
         if not na(ppLevel)
             msg += " | touched " + str.tostring(ppLevel, format.mintick)
+            if ppTchCl
+                msg += " | at close"
     else
         msg += " | pop " + str.tostring(ppPopN)
     if ppWeak

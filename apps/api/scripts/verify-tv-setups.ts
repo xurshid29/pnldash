@@ -2319,7 +2319,7 @@ console.log('POP and BACK: the Bollinger band at the POP (v51, 2026-11-29)');
   // v54: both also get `body_pct` (null here: these messages have no `body`); until v54 a POP's was '{"bb_w":5.2,"bb_over":3.1}'.
   check('v51 / v53 / v54: popBandFields gives a POP both keys and (v54) `body_pct`, a BACK those and `touched` (null when the message had none), and every other stage nothing; popFields is as it was',
     JSON.stringify(popBandFields(bb!)) === '{"bb_w":5.2,"bb_over":3.1,"body_pct":null}' && JSON.stringify(popBandFields(rv!)) === '{"bb_w":null,"bb_over":null,"body_pct":null}'
-      && JSON.stringify(popBandFields(parseTvMessage(BACK_RV_MSG)!)) === '{"bb_w":null,"bb_over":null,"body_pct":null,"touched":null}'
+      && JSON.stringify(popBandFields(parseTvMessage(BACK_RV_MSG)!)) === '{"bb_w":null,"bb_over":null,"body_pct":null,"touched":null,"at_close":false}'
       && [PB_MSG, TURN_MSG].every((m) => Object.keys(popBandFields(parseTvMessage(m)!)).length === 0)
       && !('bb_w' in popFields(bb!)) && !('bb_over' in popFields(bb!)));
   const deliver = pollerSrc.slice(pollerSrc.indexOf('  deliverTvSetup(sig: TvSetupSignal'), pollerSrc.indexOf('  private pushOpportunityAlerts('));
@@ -2374,20 +2374,23 @@ console.log('POP and BACK: the Bollinger band at the POP (v51, 2026-11-29)');
       && [BACK_MSG, BACK_VOL_MSG, BACK_RV_MSG, POP_BB_MSG, TURN_MSG].every((m) => parseTvMessage(m)?.touched === null)
       && parseTvMessage(PB_MSG)?.touched === null && typeof parseTvMessage(PB_MSG)?.touch === 'number');
   check('v53: popBandFields hands a BACK its `touched` beside the band\'s two (the alert, the row and the feed carry it); a POP has no such key',
-    JSON.stringify(popBandFields(touchSig!)) === '{"bb_w":5.2,"bb_over":3.1,"body_pct":null,"touched":0.62}' && !('touched' in popBandFields(bb!)));   // v54: body_pct beside them
+    JSON.stringify(popBandFields(touchSig!)) === '{"bb_w":5.2,"bb_over":3.1,"body_pct":null,"touched":0.62,"at_close":false}' && !('touched' in popBandFields(bb!)));   // v54: body_pct beside them
   const touchText = formatTvSetupAlert(touchSig!, null);
   check('v53: the announcement of a BACK at the touch says so and names the level; one at the bounce\'s close reads as before',
     touchText.includes('sent at the touch') && touchText.includes('touched') && !touchText.includes('and bounced (at the')
       && formatTvSetupAlert(parseTvMessage(BACK_RV_MSG)!, null).includes('and bounced (at the') && !formatTvSetupAlert(parseTvMessage(BACK_RV_MSG)!, null).includes('sent at the touch'),
     touchText.split('\n').slice(0, 3).join(' ⏎ '));
   check('v53: the script — its last input chooses where the BACK fires (the touch by default); the touch is asked before the run\'s block, of the wait the candle before left, against the basis of the candle before, within the BACK\'s candles; it uses up the POP, takes the day\'s number unless weak, and sets no stop',
-    code.includes('\nppBackAt = input.string("The touch of the basis", ') && /\nppBackAt = input\.string\([^\n]*options = \["The touch of the basis", "The bounce's close"\], group = "POP and BACK: a pop off the basis and its first pullback \(v48\)"\)\n/.test(code)
-      && code.includes('\nppTouchOn = ppBackAt == "The touch of the basis"\n')
-      && /\nfloat ppLevel    = na[^\n]*\nif ppRun and ppTouchOn and ppWaiting/.test(code)
-      && code.includes('\nif ppRun and ppTouchOn and ppWaiting and not na(ppB[1]) and (ppWaitN == 0 or bar_index - ppPopBar <= ppWaitN)\n'
+    // v55: a third choice first, the default, and the touch's block serves both touch choices (until v55: the default
+    // "The touch of the basis", options ["The touch of the basis", "The bounce's close"], `if ppRun and ppTouchOn and
+    // ppWaiting …` and `if inWindow and (not ppGainOn or gainer)`)
+    code.includes('\nppBackAt = input.string("The touch\'s close above the basis", ') && /\nppBackAt = input\.string\([^\n]*options = \["The touch's close above the basis", "The touch of the basis", "The bounce's close"\], group = "POP and BACK: a pop off the basis and its first pullback \(v48\)"\)\n/.test(code)
+      && code.includes('\nppTouchOn = ppBackAt == "The touch of the basis"\nppTchCl   = ppBackAt == "The touch\'s close above the basis"\nppTchAny  = ppTouchOn or ppTchCl\n')
+      && /\nfloat ppLevel    = na[^\n]*\nif ppRun and ppTchAny and ppWaiting/.test(code)
+      && code.includes('\nif ppRun and ppTchAny and ppWaiting and not na(ppB[1]) and (ppWaitN == 0 or bar_index - ppPopBar <= ppWaitN)\n'
         + '    if low <= ppB[1] * (1 + ppTol / 100)\n'
         + '        ppWaiting := false\n'
-        + '        if inWindow and (not ppGainOn or gainer)\n'
+        + '        if inWindow and (not ppGainOn or gainer) and (ppTouchOn or (not na(ppB) and close > ppB))\n'
         + '            ppBackFire := true\n'
         + '            ppLevel    := ppB[1] * (1 + ppTol / 100)\n'
         + '            ppAge      := bar_index - ppPopBar\n'
@@ -2395,7 +2398,7 @@ console.log('POP and BACK: the Bollinger band at the POP (v51, 2026-11-29)');
         + '                ppBackN += 1\n'
         + 'if ppRun and not na(ppB) and not na(ppB[1])\n')
       && (code.match(/\bppLevel\s*:=/g) ?? []).length === 1 && (code.match(/\bppStop\s*:=/g) ?? []).length === 1
-      && code.indexOf('ppStop     := ppLowNow - syminfo.mintick') > code.indexOf('if not ppTouchOn and ppTouched and close > open'));
+      && code.indexOf('ppStop     := ppLowNow - syminfo.mintick') > code.indexOf('if not ppTchAny and ppTouched and close > open'));
   check('v53: the example in the script\'s comments is the message pinned above, and the comment names the piece `touched`, not the PULLBACK\'s `touch`',
     pine.includes(`\n//   ${BACK_TOUCH_MSG}\n`) && pine.includes('// The piece is `touched`, not `touch`: a PULLBACK\'s `touch N` is a count, and the server reads that name.\n')
       && !/" \| touch " \+ str\.tostring\(ppLevel/.test(pine));
@@ -2422,8 +2425,37 @@ console.log('POP and BACK: the Bollinger band at the POP (v51, 2026-11-29)');
     parseTvMessage({ stage: 'pop', ticker: 'MNDR', body: '-1.5' })?.body_pct === -1.5 && parseTvMessage({ stage: 'back', ticker: 'MNDR', body_pct: 2, body: 9 })?.body_pct === 2);
   check('v54: popBandFields hands the POP and the BACK their `body_pct` (the alert, the row and the feed carry it, so the bridge sees it); no other stage gets one',
     JSON.stringify(popBandFields(popBody!)) === '{"bb_w":5.2,"bb_over":3.1,"body_pct":8.97}'
-      && JSON.stringify(popBandFields(backBody!)) === '{"bb_w":5.2,"bb_over":3.1,"body_pct":-1.25,"touched":0.62}'
+      && JSON.stringify(popBandFields(backBody!)) === '{"bb_w":5.2,"bb_over":3.1,"body_pct":-1.25,"touched":0.62,"at_close":false}'
       && [PB_MSG, TURN_MSG].every((m) => !('body_pct' in popBandFields(parseTvMessage(m)!))));
+  // v55 (2026-12-02). Operator, after research/ema-vwap/bk_close_study.py and tf_switch_study.py: "lets build this". A
+  // third "BACK fires at", the default: the same touch, sent at that candle's close and only when it closes above its
+  // basis, `| touched <the level> | at close` (price = that close). The bridge buys such a BK at its price; the server
+  // reads the piece as `at_close` and passes it on with `touched`.
+  const BACK_CLOSE_MSG = BACK_BODY_MSG.replace('BACK MNDR 0.62 ', 'BACK MNDR 0.66 ').replace(' | touched 0.62', ' | touched 0.62 | at close').replace('| tf 1', '| tf 3');
+  const closeSig = parseTvMessage(BACK_CLOSE_MSG);
+  check('v55: a BACK sent at the touch\'s close parses — at_close true, its price the close, `touched` the level, `tf 3`, every other field as the touch\'s message; one without the piece reads false',
+    closeSig?.stage === 'back' && closeSig.at_close === true && closeSig.price === 0.66 && closeSig.touched === 0.62 && closeSig.tf === '3' && closeSig.body_pct === -1.25
+      && JSON.stringify({ ...closeSig, at_close: false, price: 0.62, tf: '1' }) === JSON.stringify(backBody)
+      && backBody?.at_close === false && parseTvMessage(BACK_TOUCH_MSG)?.at_close === false && parseTvMessage(BACK_RV_MSG)?.at_close === false,
+    JSON.stringify(closeSig));
+  const withClose = (piece: string) => parseTvMessage(BACK_TOUCH_MSG.replace(' | touched 0.62', ` | touched 0.62${piece}`))?.at_close;
+  check('v55: `at close` is read as a piece of its own, upper or lower case, at the end too; other words are not it; a JSON body by its name',
+    withClose(' | at close') === true && withClose(' | AT CLOSE') === true && withClose(' |  at  close ') === true
+      && parseTvMessage(BACK_TOUCH_MSG.replace(' | tf 1', ' | tf 1 | at close'))?.at_close === true
+      && [' | at closed', ' | at close 1', ' | close', ' | at', ' | atclose'].every((piece) => withClose(piece) === false)
+      && parseTvMessage({ stage: 'back', ticker: 'MNDR', at_close: true })?.at_close === true && parseTvMessage({ stage: 'back', ticker: 'MNDR', at_close: 'true' })?.at_close === true
+      && parseTvMessage({ stage: 'back', ticker: 'MNDR' })?.at_close === false);
+  check('v55: popBandFields hands a BACK its `at_close` beside `touched` (the alert, the row and the feed carry it, so the bridge sees it); a POP has no such key',
+    JSON.stringify(popBandFields(closeSig!)) === '{"bb_w":5.2,"bb_over":3.1,"body_pct":-1.25,"touched":0.62,"at_close":true}'
+      && !('at_close' in popBandFields(popBody!)) && [PB_MSG, TURN_MSG].every((m) => !('at_close' in popBandFields(parseTvMessage(m)!))));
+  const closeText = formatTvSetupAlert(closeSig!, null);
+  check('v55: the announcement of a BACK at the touch\'s close says the candle closed above the basis and it was sent at the close; one at the touch reads as before',
+    closeText.includes('closed above it, sent at the close') && !closeText.includes('sent at the touch') && closeText.includes('touched')
+      && formatTvSetupAlert(touchSig!, null).includes('sent at the touch') && !formatTvSetupAlert(touchSig!, null).includes('sent at the close'), closeText);
+  check('v55: the script — the touch\'s block sends at the touch\'s close only above the candle\'s own basis, at the candle\'s close; `| at close` follows `touched` once',
+    (pine.match(/" \| at close"/g) ?? []).length === 1
+      && code.includes('\nif ppBackFire\n    if ppTouchOn\n        alert(ppMsg(true), alert.freq_once_per_bar)\n    else\n        alert(ppMsg(true), alert.freq_once_per_bar_close)\n')
+      && (code.match(/\bppTchCl\b/g) ?? []).length === 3 && (code.match(/\bppTchAny\b/g) ?? []).length === 4);
   const bodyLines = code.split('\n').filter((l) => /\bppPopBody\b/.test(l)).map((l) => l.replace(/\s*\/\/.*$/, '').trimEnd());
   check('v54: the script — the body is kept at the POP candle (its close against its open, none when the open is 0), beside the band\'s readings, and read by the message alone, two decimals; no input, no plot, no rule',
     JSON.stringify(bodyLines) === JSON.stringify([
@@ -2474,7 +2506,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // before it "Three setups … the EMA cross)"; v49 is the same day's second version, v48 until then; v50 (2026-11-28),
     // 'Script version: v49 (2026-11-26)' until then)
     // v53 (2026-12-01): 'Script version: v52 (2026-11-30)' until then; v54 (the same day): 'Script version: v53 (2026-12-01)' until then
-    'Script version: v54 (2026-12-01)', 'Five setups in one script (PULLBACK, the VWAP + BB cross, the EMA cross, TURN, POP with its BACK)', '"RETEST "', '" | stop "', '" | retest "',
+    'Script version: v55 (2026-12-02)', 'Five setups in one script (PULLBACK, the VWAP + BB cross, the EMA cross, TURN, POP with its BACK)', '"RETEST "', '" | stop "', '" | retest "',
     // v49's paragraph in the header: the POP's volume test, the weak POP and BACK, the reading in every POP / BACK message
     '// v49 gives the POP a volume test (section 9): a POP is weak (gray, `| weak`, not announced) when',
     '// the biggest of its candle and the two before it traded under 10 times the average of the 20',
@@ -2600,8 +2632,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
   // v53: the version is v53 (2026-12-01), and v53's paragraph comes between v52's and the walkthrough.
   // v54: the version is v54 (2026-12-01), and v54's paragraph comes between v53's and the walkthrough (until v54 this
   // check pinned 'Script version: v53 (2026-12-01). ' and v53's paragraph followed directly by '// 1) PULLBACK (v10): ').
-  check('v49 / v50 / v51 / v52 / v53 / v54: the header says v54 (2026-12-01), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v54\'s, right before the walkthrough of the setups',
-    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v54 (2026-12-01). ')
+  // v55: the version is v55 (2026-12-02), and v55's paragraph comes between v54's and the walkthrough.
+  check('v49 / v50 / v51 / v52 / v53 / v54 / v55: the header says v55 (2026-12-02), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v55\'s, right before the walkthrough of the setups',
+    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v55 (2026-12-02). ')
       && (pine.match(/Script version: v\d+/g) ?? []).length === 1 && !pine.includes('Script version: v49') && !pine.includes('Script version: v48')
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') > 0
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') < pine.indexOf('// v49 gives the POP a volume test (section 9)')
@@ -2622,7 +2655,10 @@ console.log('Contract — the Pine script still emits what the parser reads');
         + '// basis after a POP, with `| touched <the level>` and no stop; "The bounce\'s close" is v48\'s BACK.\n'
         + '// v54 puts the POP candle\'s body in the POP\'s and the BACK\'s message (`| body 3.21`, section 9): its\n'
         + '// close against its open, in %, green above 0 (a BACK carries its POP\'s). A reading only, for the\n'
-        + '// operator\'s program, which buys a BK only after a green POP: no input, no plot, no rule here.\n// 1) PULLBACK (v10): '));
+        + '// operator\'s program, which buys a BK only after a green POP: no input, no plot, no rule here.\n'
+        + '// v55 adds a third choice to "BACK fires at" (section 9), now the default: "The touch\'s close above the\n'
+        + '// basis", the same touch as v53\'s, sent at that candle\'s close and only when the candle closes above its\n'
+        + '// basis (`| touched <the level> | at close`). For the operator\'s alert on 3-minute candles.\n// 1) PULLBACK (v10): '));
   // v40: the EMA's own crosses, bounce and marks read the EMA whichever line is chosen (only emOk switches them)
   check('v40: the EMA\'s block still reads the EMA, and its marks carry no band switch', !pine.includes('emSig') && !pine.includes('emUseBb')
     && pine.includes('bool emX1 = emSession and emS.crossUp(emHS, emLive[1], svwap[1])') && pine.includes('bool emX4 = emSession and emS.crossUp(emHS, emLive, svwap)')
@@ -2860,8 +2896,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
       // how far a high of the run got above the basis, and the POP at ppUp %
       'ppRan := math.max(ppRan, (high / ppB - 1) * 100)', 'if ppRan >= ppUp', 'ppPopBar  := bar_index',
       // the touch, the bounce, the wait's end; the pullback's low starts over at a new high of the run
-      // (v53: both ask `not ppTouchOn` first; until v53 they began 'if low <= …' and 'if ppTouched and …')
-      'if not ppTouchOn and low <= ppB * (1 + ppTol / 100)', 'if not ppTouchOn and ppTouched and close > open and close > ppB and ppB > ppB[1] and (not ppMacdOn or ppGreen)',
+      // (v53: both ask `not ppTouchOn` first; until v53 they began 'if low <= …' and 'if ppTouched and …'; v55: `not ppTchAny`)
+      'if not ppTchAny and low <= ppB * (1 + ppTol / 100)', 'if not ppTchAny and ppTouched and close > open and close > ppB and ppB > ppB[1] and (not ppMacdOn or ppGreen)',
       'else if ppWaitN > 0 and bar_index - ppPopBar >= ppWaitN', 'float ppLowNow = na(ppPbLow) ? low : math.min(ppPbLow, low)',
       'if na(ppTop) or high > ppTop', 'ppPbLow := ppLowNow',
       // what lets either send, the stop a tick under the pullback's low, the day's numbers (v49: a weak one takes none;
@@ -2929,8 +2965,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
         + '                    if not ppWeak\n                        ppPopN += 1\n'));
     // (Until v49 the block's count line was 'ppBackN    += 1', unconditional.)
     check('v48 / v49: the BACK is judged on a candle after the POP candle (the `else` of "not popped yet"), one per POP, sent on its own candle\'s filters; (v49) one after a weak POP takes no day\'s number',
-      pop.includes('\n        else if ppWaiting\n            if not ppTouchOn and low <= ppB * (1 + ppTol / 100)\n                ppTouched := true\n'
-        + '            if not ppTouchOn and ppTouched and close > open and close > ppB and ppB > ppB[1] and (not ppMacdOn or ppGreen)\n                ppWaiting := false\n'
+      pop.includes('\n        else if ppWaiting\n            if not ppTchAny and low <= ppB * (1 + ppTol / 100)\n                ppTouched := true\n'
+        + '            if not ppTchAny and ppTouched and close > open and close > ppB and ppB > ppB[1] and (not ppMacdOn or ppGreen)\n                ppWaiting := false\n'
         + '                if inWindow and (not ppGainOn or gainer)\n                    ppBackFire := true\n                    ppStop     := ppLowNow - syminfo.mintick\n'
         + '                    ppAge      := bar_index - ppPopBar\n                    if not ppWeak\n                        ppBackN += 1\n'
         + '            else if ppWaitN > 0 and bar_index - ppPopBar >= ppWaitN\n                ppWaiting := false\n'));
@@ -3057,6 +3093,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
     check('v49: `| weak` comes right after `pop N` (a POP) or `green N` (a BACK) and right before `day high`, for a weak POP and the BACK after it alike',
       body.includes('\n    if isBack\n        msg += " | back " + str.tostring(ppBackN) + " | since " + str.tostring(ppAge) + " | green " + (ppGreen ? "1" : "0")\n'
         + '        if not na(ppLevel)\n            msg += " | touched " + str.tostring(ppLevel, format.mintick)\n'   // v53: a BACK at the touch says the level, right after `green`
+        + '            if ppTchCl\n                msg += " | at close"\n'   // v55: and one sent at the touch's close says so, right after it
         + '    else\n        msg += " | pop " + str.tostring(ppPopN)\n    if ppWeak\n        msg += " | weak"\n    if not na(dayHighGain)\n        msg += " | day high "')
         && (body.match(/" \| weak"/g) ?? []).length === 1);
     check('v48: the stop, the `back` number, `since` and `green` go into a BACK alone, the `pop` number into a POP alone',
@@ -3074,7 +3111,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
       ppInputs.length === 16 && ppInputs.every((l) => l.includes('group = "POP and BACK: a pop off the basis and its first pullback (v48)")'))
         && (code.match(/group = "POP and BACK: a pop off the basis and its first pullback \(v48\)"/g) ?? []).length === 16
         && ppInputs.slice(0, 12).every((l) => !/^ppVol/.test(l)) && ppInputs[12].startsWith('ppVolOn  = input.bool(') && ppInputs[13].startsWith('ppVolMin = input.float(')
-        && ppInputs[14].startsWith('ppBandMax = input.float(9.6,') && ppInputs[15].startsWith('ppBackAt = input.string("The touch of the basis",'),
+        && ppInputs[14].startsWith('ppBandMax = input.float(9.6,') && ppInputs[15].startsWith('ppBackAt = input.string("The touch\'s close above the basis",'),
       String(ppInputs.length));
     check('v49: the volume test\'s defaults — on, and a reading of at least 10 (the biggest of the POP candle and the two before it against the average of the 20 before them; 0 allowed: every POP with a reading passes)',
       pop.includes('\nppVolOn  = input.bool(true,') && pop.includes('\nppVolMin = input.float(10.0,')
