@@ -2151,6 +2151,33 @@ little traded at their alert (MNDR 0.07x, JEM 0.34x, GLAS 0.05x, LICN 12-03 0.01
 York, before the day's volume. Against the day before's shares by the same clock time it is noise (3–10x −$261, 10x and
 over −$71). Since 12-02 the script's RVol (`rvol1`, `rvol5`) comes empty in every 3-minute POP.
 
+**Skipping a stock's first POP and buying its later ones, gray too, on the top gainers** (`pop_later_study.py`; 12-04: "what
+if we skip the first POP and get later POPs even if they [gray], with the same current rules (also check volume
+information, such as vol, rvol, avg.vol, before entering)? ... only top gainer if possible (maybe, A-, A, A+ setups)"). The
+script's POPs on 3-minute candles, yellow and gray, numbered within the stock's day; frozen candles 11-27 → 12-03 (428 POPs
+the rule's candle side takes, 140 buys that would fill); the buy and the exit as set that day (1% over the POP candle's
+high, all at +20%, the stop −10%), $300, net; the grade, the list and the list RVol 1m from the nearest real alert
+(`--real`, an export of tier_events; a reading for 364 of the 428):
+
+| which POPs | every fill | 5 a day |
+|---|---|---|
+| now: yellow POPs | 90 trades, +$72 | 25, +$454 (5 of 5 days) |
+| later POPs only, yellow or gray | 46, 37% in profit, −$104 | 25, −$49 |
+| later POPs only, gray | 29, 31%, −$227 | 20, −$230 |
+| later POPs only, yellow | 21, +$169 | 18, +$185 |
+| later POPs, grade A−/A/A+ at the alert | 21, 48%, +$208 (+$92 without the two best) | 17, +$69 |
+| the first POP, grade A−/A/A+ | 14, 29%, −$228 (0 of 5 days) | 13, −$251 |
+| later POPs, day change ≥ 30% by the candles | 23, −$135 | 21, −$251 |
+
+On stocks already graded A−, A or A+ the later POP is the better one, and their first POP loses; gray POPs lose wherever
+they are; the day's change is no stand-in for the grade. But the plan's own profit is elsewhere: of its 25 trades 13 are
+on stocks off the Momentum list (+$374 of the +$454; 21 are a stock's first POP, 11 come at 04:00–05:00 New York, +$319),
+5 on A-graded ones (+$8). As a second channel beside the plan (later yellow POPs on A-graded stocks it did not trade): 5
+trades in the five days, +$100. The volume at the alert, on the 29 later POPs of top gainers (A-graded or +30% on the
+day): the script's `vol` under 10x (the gray ones) 17 trades −$113, 10x and over 12 +$155; list RVol 1m 12,000% and over
+4 +$138, under 19 +$22; shares so far 10x an average day and over 10 +$133, under 3x 17 −$114; the average day's dollars
+sort nothing. The two rules there already (yellow, the list's RVol 1m) are the volume's use. Not built.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
