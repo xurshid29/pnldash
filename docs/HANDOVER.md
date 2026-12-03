@@ -20,6 +20,9 @@ on the paper account through the TWS bridge. What matters now, newest first:
   the day's change, dollars traded and RVol at the alert do not sort the POPs (the best ones are the start of the move);
   a fixed +10% exit is far worse, all at +20% steadier; a buy 7% over the POP's high takes fewer, steadier trades; a stop
   under the nearest VWAP line −1% is a little better. The hour is what sorts them (04:00–05:00 New York best).
+  Chosen that night from those numbers, in their file: the exit is ALL the shares at +20%, the stop left at −10%
+  (`takeProfitPct` 20, `takeProfitPortion` 1, `stopToEntryAtPct` 0): five replica days +$454 (5 of 5 days, +$338 without
+  the best two) against +$486 (4 of 5, +$82) for the quarter + trail. Grade the paper days against both.
 - **12-03 evening: the live plan, run on paper** (research `live_start_study.py`; the operator will start a real
   account with $1,500–1,600, a cash account): POPs only (the BK channel only writes down), one range 04:00–16:00 New
   York, $300 × 5 a day, and the helper's new day's money: `auto.cashUsd` 1500 (by the fills, both channels) and
