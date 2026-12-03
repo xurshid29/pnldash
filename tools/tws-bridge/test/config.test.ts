@@ -353,6 +353,9 @@ const AUTO_RULE: AutoConfig = {
   // "with 5 waiting"
   maxWaiting: 5,
   maxOrdersPerDay: 60,
+  // no money limit and no cash check: off until set (2026-12-03)
+  cashUsd: 0,
+  checkCash: false,
   entryStopPct: 5,
   entryStopLimitPct: 1,
   entryValidSec: 300,
@@ -443,6 +446,8 @@ test("auto: each of its keys may be there without the others", () => {
     ],
     maxWaiting: 3,
     maxOrdersPerDay: 12,
+    cashUsd: 1500,
+    checkCash: true,
     entryStopPct: 4,
     entryStopLimitPct: 0.5,
     entryValidSec: 120,
@@ -720,6 +725,17 @@ test("auto: a range's amountUsd above limits.maxNotionalUsd is not a config erro
   assert.deepEqual([config.auto.windows[0]?.amountUsd, config.limits.maxNotionalUsd], [1500, 1000]);
   // Unlike order.amountUsd, which is.
   assertRefused(withChange((c) => (c.order.amountUsd = 1500)), /order\.amountUsd \(1500\) is above limits\.maxNotionalUsd/);
+});
+
+test("auto: cashUsd is 0 (off) or at least the largest range's amountUsd; checkCash is a switch", () => {
+  const config = validateConfig(withChange((c) => (c.auto = { windows: [range({ amountUsd: 300, budgetUsd: 1500 })], cashUsd: 1500, checkCash: true })));
+  assert.deepEqual([config.auto.cashUsd, config.auto.checkCash], [1500, true]);
+  assertRefused(
+    withChange((c) => (c.auto = { windows: [range({ amountUsd: 300, budgetUsd: 1500 }), range({ start: "09:30", end: "16:00", amountUsd: 400, budgetUsd: 2000 })], cashUsd: 350 })),
+    /^auto\.cashUsd \(350\) is under a range's amountUsd \(400\): no buy of that range would fit; 0 turns it off$/,
+  );
+  assertRefused(withChange((c) => (c.auto = { cashUsd: -1 })), /auto\.cashUsd/);
+  assertRefused(withChange((c) => (c.auto = { checkCash: "yes" })), /auto\.checkCash/);
 });
 
 test("minutesOfDay: HH:MM as minutes after midnight, else null", () => {

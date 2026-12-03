@@ -295,6 +295,29 @@ export class FakeIb implements IbApi {
     return this;
   }
 
+  /** As TWS does: one line per account and tag asked for, then the end marker. */
+  reqAccountSummary(reqId: number, group: string, tags: string): this {
+    this.calls.push({ name: "reqAccountSummary", args: [reqId, group, tags] });
+    if (this.world.silentSummary) return this;
+    queueMicrotask(() => {
+      const wanted = new Set(tags.split(","));
+      const account = (this.world.accounts ?? "").split(",")[0] ?? "";
+      for (const [tag, value] of this.world.accountValues) {
+        if (wanted.has(tag)) this.emit("accountSummary", reqId, account, tag, value, "USD");
+      }
+      for (const row of this.world.otherAccountValues) {
+        if (wanted.has(row.tag)) this.emit("accountSummary", reqId, row.account, row.tag, row.value, row.currency);
+      }
+      this.emit("accountSummaryEnd", reqId);
+    });
+    return this;
+  }
+
+  cancelAccountSummary(reqId: number): this {
+    this.calls.push({ name: "cancelAccountSummary", args: [reqId] });
+    return this;
+  }
+
   queryDisplayGroups(reqId: number): this {
     this.calls.push({ name: "queryDisplayGroups", args: [reqId] });
     const groups = this.world.groups;
@@ -374,6 +397,12 @@ export class FakeTws {
   otherPositions: Array<{ account: string; conId: number; shares: number | undefined }> = [];
   /** TWS never answers the positions request. */
   silentPositions = false;
+  /** The (first) account's summary values by tag, in USD: "SettledCash" → "1500.00". A tag not in here has no line. */
+  readonly accountValues = new Map<string, string>();
+  /** Summary lines of other accounts, or in another currency. */
+  otherAccountValues: Array<{ account: string; tag: string; value: string; currency: string }> = [];
+  /** TWS never answers the account summary request. */
+  silentSummary = false;
   /** Every order id TWS has been sent, on any connection: a `placeOrder` for one of them is a change. */
   readonly orderIds = new Set<number>();
   /** Make the Nth change to an order on a connection throw (1 = the first). */

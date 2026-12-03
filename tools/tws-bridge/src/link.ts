@@ -101,6 +101,14 @@ export interface OpenOrderEvent {
   auxPrice: number | null;
 }
 
+/** One value of an account's summary (`reqAccountSummary`): "SettledCash" = "1500.00" "USD", and the like. */
+export interface AccountValue {
+  account: string;
+  tag: string;
+  value: string;
+  currency: string;
+}
+
 /** One line of the accounts' positions. */
 export interface PositionRow {
   account: string;
@@ -197,6 +205,13 @@ type Pending =
       kind: "candles";
       items: Candle[];
       resolve: (items: Candle[]) => void;
+      reject: (err: Error) => void;
+      timer: NodeJS.Timeout;
+    }
+  | {
+      kind: "summary";
+      items: AccountValue[];
+      resolve: (items: AccountValue[]) => void;
       reject: (err: Error) => void;
       timer: NodeJS.Timeout;
     }
@@ -396,6 +411,31 @@ export class TwsLink {
       }, timeoutMs);
       this.positionsRead = { rows: [], waiters: [{ resolve, reject }], timer };
       api.reqPositions();
+    });
+  }
+
+  /**
+   * The accounts' values under these tags, read once (`reqAccountSummary` of the group "All"; the
+   * subscription is cancelled with the answer: TWS allows two at a time). Rejects on a TWS error or
+   * after `timeoutMs`. A read.
+   */
+  accountValues(tags: string[], timeoutMs: number): Promise<AccountValue[]> {
+    const api = this.requireApi();
+    const reqId = this.takeRequestId();
+    return new Promise<AccountValue[]>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        if (this.api === api) {
+          try {
+            api.cancelAccountSummary(reqId);
+          } catch (err) {
+            this.reportFailure("the cancel of an account summary", err);
+          }
+        }
+        reject(new TwsTimeoutError(`TWS did not report the account's values within ${timeoutMs} ms`));
+      }, timeoutMs);
+      this.pending.set(reqId, { kind: "summary", items: [], resolve, reject, timer });
+      api.reqAccountSummary(reqId, "All", tags.join(","));
     });
   }
 
@@ -666,6 +706,25 @@ export class TwsLink {
       const pending = this.pending.get(reqId);
       if (pending?.kind !== "contract") return;
       this.settle(reqId);
+      pending.resolve(pending.items);
+    });
+
+    on(EventName.accountSummary, (reqId: number, account: string, tag: string, value: string, currency: string) => {
+      const pending = this.pending.get(reqId);
+      if (pending?.kind !== "summary") return;
+      pending.items.push({ account: String(account), tag: String(tag), value: String(value), currency: String(currency ?? "") });
+    });
+
+    on(EventName.accountSummaryEnd, (reqId: number) => {
+      const pending = this.pending.get(reqId);
+      if (pending?.kind !== "summary") return;
+      this.settle(reqId);
+      // Only the one reading was wanted: the stream of later changes is switched off again.
+      try {
+        api.cancelAccountSummary(reqId);
+      } catch (err) {
+        this.reportFailure("the cancel of an account summary", err);
+      }
       pending.resolve(pending.items);
     });
 

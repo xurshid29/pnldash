@@ -13,6 +13,12 @@ Memory files under `…/memory/` also carry the durable facts.
 **⚠ Newer than this snapshot — the script is at v56 (2026-12-03).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **12-03 evening: the live plan, run on paper** (research `live_start_study.py`; the operator will start a real
+  account with $1,500–1,600, a cash account): POPs only (the BK channel only writes down), one range 04:00–16:00 New
+  York, $300 × 5 a day, and the helper's new day's money: `auto.cashUsd` 1500 (by the fills, both channels) and
+  `auto.checkCash` (TWS's settled cash before each buy). 5 × $300 measured far ahead of 15 × $100 (commissions 1% vs 2%
+  a trade, the day's first POPs the best); counting waiting buys against the money lost most of the profit, so they don't.
+  It only shows On (Watch only fills nothing). Grade the paper days against the replica.
 - **12-03: the POP is bought over its candle's high** (`docs/vwap-setup.md` §22.16; research `pop_break_study.py`):
   script v56 sends the POP candle's high (`| high`, `pop_high`); the helper's `auto.entryFrom` "high" puts the buy stop
   1% over it for 15 minutes (their file), not 7% over the close for 5. Also that day, measured and kept as they are: the

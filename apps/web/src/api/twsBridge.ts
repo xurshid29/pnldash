@@ -245,7 +245,7 @@ export type AutoMode = 'off' | 'watch' | 'on';
 // Why it would place no order right now (null = it would place the next strong POP).
 export type AutoBlocked =
   | 'off' | 'watch' | 'disabled' | 'halted' | 'tws_down' | 'tws_offline' | 'not_paper'
-  | 'no_feed' | 'outside_hours' | 'day_full' | 'no_slot';
+  | 'no_feed' | 'outside_hours' | 'day_full' | 'no_slot' | 'no_cash';
 
 export type AutoFeedState = 'off' | 'connecting' | 'connected' | 'retrying' | 'unauthorized';
 
@@ -332,6 +332,18 @@ export interface AutoStatus {
   // The BK channel (2026-12-01): its rule, whether it buys, and its own counts, apart from the
   // POPs' `today`. Null when the bridge has none (an older one) or sent it in another shape.
   back: AutoBackStatus | null;
+  // The day's money (2026-12-03, auto.cashUsd / auto.checkCash): POPs and BKs together, by what filled; a
+  // position from an earlier day at cost. Null when the bridge sends none (an older one) or another shape.
+  money: AutoMoneyStatus | null;
+}
+
+export interface AutoMoneyStatus {
+  cash_usd: number;                // auto.cashUsd; 0 = no limit
+  spent_usd: number;               // today's buys that filled, at cost
+  held_usd: number;                // positions from an earlier day, at cost
+  free_usd: number | null;         // what is left; null with no limit
+  check_cash: boolean;             // the settled cash is read from TWS before each buy
+  settled_cash: { usd: number | null; error: string | null; at: string } | null;   // the last reading
 }
 
 export interface AutoBackStatus {
@@ -619,7 +631,19 @@ function asAuto(d: unknown): AutoStatus {
     },
     decisions: (d.decisions as unknown[]).map(asDecision).filter((x): x is AutoDecision => x != null).slice(0, 100),
     back: asBack(d.back),
+    money: asMoney(d.money),
   };
+}
+
+// /auto's `money`, checked; anything else is null and the panel prints no money line.
+function asMoney(m: unknown): AutoMoneyStatus | null {
+  if (!isObj(m) || !isNum(m.cash_usd) || !isNum(m.spent_usd) || !isNum(m.held_usd) || typeof m.check_cash !== 'boolean') return null;
+  const free = isNum(m.free_usd) ? m.free_usd : null;
+  const c = m.settled_cash;
+  const settled = isObj(c) && typeof c.at === 'string'
+    ? { usd: isNum(c.usd) ? c.usd : null, error: typeof c.error === 'string' ? c.error : null, at: c.at }
+    : null;
+  return { cash_usd: m.cash_usd, spent_usd: m.spent_usd, held_usd: m.held_usd, free_usd: free, check_cash: m.check_cash, settled_cash: settled };
 }
 
 // /auto's `back`, with every field the panel prints checked; anything else (an older bridge sends

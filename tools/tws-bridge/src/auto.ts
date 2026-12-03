@@ -1,6 +1,6 @@
 import { isDone } from "./book.js";
 import type { OrderRecord } from "./book.js";
-import type { AutoBackBuy, AutoBlocker, AutoBuy, AutoQuote } from "./bridge.js";
+import type { AutoBackBuy, AutoBlocker, AutoBuy, AutoQuote, SettledCash } from "./bridge.js";
 import { minutesOfDay, windowTrades } from "./config.js";
 import type { AutoConfig, AutoWindow, Config } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
@@ -110,7 +110,8 @@ export type AutoBlocked =
   | "no_feed"
   | "outside_hours"
   | "day_full"
-  | "no_slot";
+  | "no_slot"
+  | "no_cash";
 
 export interface AutoStatus {
   mode: AutoMode;
@@ -187,6 +188,22 @@ export interface AutoStatus {
   /** Today's decisions, newest first: the POPs', and the BK channel's among them (`stage: "back"`). */
   decisions: AutoDecision[];
   /**
+   * The day's money (`auto.cashUsd`, `auto.checkCash`), as a cash account counts it: both channels'
+   * buys that filled today, at cost, and the positions from an earlier day, at cost; waiting buys
+   * count for nothing.
+   */
+  money: {
+    /** `auto.cashUsd`; 0 = no such limit. */
+    cash_usd: number;
+    spent_usd: number;
+    held_usd: number;
+    /** `cash_usd` less the two; null with no limit. */
+    free_usd: number | null;
+    check_cash: boolean;
+    /** The last reading of the account's settled cash from TWS (`auto.checkCash`, at a buy); null before one. */
+    settled_cash: { usd: number | null; error: string | null; at: string } | null;
+  };
+  /**
    * The BK channel (`auto.backWatch`): its rule, whether it buys (`auto.backBuy`, with the
    * automation On), how many BKs it would have bought today (Watch only, or On without buying),
    * and its own orders: placed today, filled today, waiting now, and positions held (any day).
@@ -262,6 +279,8 @@ export interface AutoHost {
   autoBackOrder(buy: AutoBackBuy): Promise<{ record: OrderRecord; basePrice: number }>;
   /** A stock's live bid and ask, read once for the log (`auto.logQuotes`); rejects when TWS is down or knows no such stock. */
   autoQuote(ticker: string, waitMs: number): Promise<AutoQuote>;
+  /** The account's settled cash, read from TWS now (`auto.checkCash`). */
+  settledCash(): Promise<SettledCash>;
   /** Cancels the automation's buys that are still waiting with nothing filled (all, or those `only` picks); returns their order ids. */
   cancelAutoWaiting(why: string, only?: (record: OrderRecord) => boolean): number[];
   /** Told after anything changed on an order: how a range learns that its last trade has filled. */
@@ -465,6 +484,14 @@ export class AutoTrader {
   private readonly unlisten: () => void;
   /** How many buys "watch only" would have placed today: they count against the day's limit as placed ones would. */
   private wouldPlaced = 0;
+  /**
+   * `auto.cashUsd`: each position from an earlier day, by its buy's order id, with what it held at
+   * cost when it was first seen today. It counts the whole day, sold or not: a sale's money settles
+   * the next business day.
+   */
+  private carried = new Map<number, number>();
+  /** The last reading of the settled cash (`auto.checkCash`), for `GET /auto`. */
+  private lastCash: { usd: number | null; error: string | null; at: string } | null = null;
   /** Alerts are decided one at a time, in the order they came. */
   private queue: Promise<void> = Promise.resolve();
   /** The quotes being read for the log: outside the queue, so no decision waits for one. */
@@ -597,6 +624,17 @@ export class AutoTrader {
         slots_free: free,
       },
       decisions: [...this.decisions],
+      money: (() => {
+        const money = this.moneyAt();
+        return {
+          cash_usd: auto.cashUsd,
+          spent_usd: money.spent,
+          held_usd: money.held,
+          free_usd: money.free,
+          check_cash: auto.checkCash,
+          settled_cash: this.lastCash === null ? null : { ...this.lastCash },
+        };
+      })(),
       back: {
         watch: auto.backWatch,
         buy: auto.backBuy,
@@ -996,6 +1034,9 @@ export class AutoTrader {
     if (taken >= range.maxTrades) {
       return skip("day_full", `${taken} of ${plural(range.maxTrades, "BK")} taken in this range (${range.window.start}–${range.window.end})`);
     }
+    // The day's money (`auto.cashUsd`), shared with the POPs. Watch only fills nothing, so spends nothing.
+    const noMoney = this.moneyWords(range.window.amountUsd);
+    if (noMoney !== null) return skip("no_cash", noMoney);
 
     // No buy waits past the end of the range.
     const validSec = Math.min(auto.backValidSec, Math.floor((range.endMs - now) / 1000));
@@ -1043,6 +1084,8 @@ export class AutoTrader {
 
     const blocker = this.bridge.autoBlocker();
     if (blocker !== null) return skip(blocker.code, blocker.text);
+    const noCash = await this.cashWords(buy.amountUsd);
+    if (noCash !== null) return skip("no_cash", noCash);
     try {
       const { record, basePrice } = await this.bridge.autoBackOrder(buy);
       const { sent } = record;
@@ -1217,6 +1260,9 @@ export class AutoTrader {
     if (range.trades >= range.maxTrades) {
       return skip("day_full", `${range.trades} of ${plural(range.maxTrades, "trade")} filled in this range (${range.window.start}–${range.window.end})`);
     }
+    // The day's money (`auto.cashUsd`): POPs and BKs together, by what filled.
+    const noMoney = this.moneyWords(range.window.amountUsd);
+    if (noMoney !== null) return skip("no_cash", noMoney);
     if (day.placed >= auto.maxOrdersPerDay) {
       return skip("daily_limit", `${day.placed} buys placed today (the limit is ${auto.maxOrdersPerDay})`);
     }
@@ -1274,6 +1320,8 @@ export class AutoTrader {
 
     const blocker = this.bridge.autoBlocker();
     if (blocker !== null) return skip(blocker.code, blocker.text);
+    const noCash = await this.cashWords(buy.amountUsd);
+    if (noCash !== null) return skip("no_cash", noCash);
 
     try {
       const record = await this.bridge.autoOrder(buy);
@@ -1402,6 +1450,86 @@ export class AutoTrader {
     return { ranges, open: ranges.find((range) => range.open) ?? null, placed, trades, waiting, held };
   }
 
+  /**
+   * The day's money (`auto.cashUsd`), as a cash account counts it, over both channels' orders: what
+   * today's buys that filled cost, and what the positions from an earlier day held when first seen
+   * today (they count all day: a sale gives its money back the next business day). A buy still
+   * waiting counts for nothing (the operator's rule for the ranges; research/ema-vwap/
+   * live_start_study.py). The book holds only today's orders after a restart: a position kept from
+   * an earlier day counts while the helper has run since; `auto.checkCash` sees every one.
+   */
+  private moneyAt(): { spent: number; held: number; free: number | null } {
+    const costOf = (record: OrderRecord, qty: number): number => qty * (record.avg_fill_price ?? record.sent.limit);
+    let spent = 0;
+    for (const record of this.bridge.orders()) {
+      if (record.source === "auto" && record.filled_qty > 0) spent += costOf(record, record.filled_qty);
+    }
+    for (const record of this.bridge.allOrders()) {
+      if (record.source !== "auto" || record.held_qty <= 0) continue;
+      const placedMs = Date.parse(record.placed_at);
+      if (!Number.isFinite(placedMs) || nyDate(placedMs) === this.day) continue;
+      const cost = costOf(record, record.held_qty);
+      if (cost > (this.carried.get(record.order_id) ?? 0)) this.carried.set(record.order_id, cost);
+    }
+    let held = 0;
+    for (const cost of this.carried.values()) held += cost;
+    spent = Math.round(spent * 100) / 100;
+    held = Math.round(held * 100) / 100;
+    const free = this.auto.cashUsd > 0 ? Math.round((this.auto.cashUsd - spent - held) * 100) / 100 : null;
+    return { spent, held, free };
+  }
+
+  /** Why a buy of `amountUsd` does not fit in the day's money (`auto.cashUsd`), or null when it does or there is no limit. */
+  private moneyWords(amountUsd: number): string | null {
+    const money = this.moneyAt();
+    if (money.free === null || money.free + 0.005 >= amountUsd) return null;
+    const used = money.spent + money.held;
+    const parts =
+      money.held > 0 ? ` (today's buys ${formatUsd(money.spent)}, positions from an earlier day ${formatUsd(money.held)})` : "";
+    return `${formatUsd(used)} of the day's ${formatUsd(this.auto.cashUsd)} is spent${parts}: a ${formatUsd(amountUsd)} buy does not fit`;
+  }
+
+  /**
+   * `auto.checkCash`: the account's settled cash, read from TWS now, against a buy of `amountUsd`.
+   * Why the buy does not fit, or null when it does or the check is off. While TWS does not say, no buy fits.
+   */
+  private async cashWords(amountUsd: number): Promise<string | null> {
+    if (!this.auto.checkCash) return null;
+    let cash: SettledCash;
+    try {
+      cash = await this.bridge.settledCash();
+    } catch (err) {
+      cash = { usd: null, error: errorMessage(err) };
+    }
+    this.lastCash = { ...cash, at: new Date(this.clock()).toISOString() };
+    if (cash.usd === null) return `the account's settled cash is not known (${cash.error ?? "TWS did not say"})`;
+    if (cash.usd + 0.005 < amountUsd) return `the account's settled cash is ${formatUsd(cash.usd)}: a ${formatUsd(amountUsd)} buy does not fit`;
+    return null;
+  }
+
+  /**
+   * A buy filled. When the day's money (`auto.cashUsd`) no longer fits the smallest buy of a range,
+   * the buys still waiting, both channels', are cancelled: nothing more can be paid for today.
+   */
+  private onMoneySpent(): void {
+    if (this.auto.cashUsd <= 0) return;
+    this.rollDay(this.clock());
+    const money = this.moneyAt();
+    const smallest = Math.min(...this.auto.windows.map((window) => window.amountUsd));
+    if (money.free === null || money.free + 0.005 >= smallest) return;
+    const waiting = this.bridge
+      .orders()
+      .filter((record) => record.source === "auto" && record.filled_qty === 0 && !isDone(record.status) && record.status !== "PendingCancel");
+    if (waiting.length === 0) return;
+    const cancelled = this.bridge.cancelAutoWaiting(`the day's money is spent (${formatUsd(money.spent + money.held)} of ${formatUsd(this.auto.cashUsd)})`);
+    this.journal.write("auto_cash_full", {
+      cash_usd: this.auto.cashUsd,
+      spent_usd: money.spent,
+      held_usd: money.held,
+      cancelled,
+    });
+  }
+
   /** "04:00–05:00" or "04:00–05:00, 07:30–09:00": the ranges as set. */
   private hoursWords(): string {
     return this.auto.windows.map((window) => `${window.start}–${window.end}`).join(", ");
@@ -1415,6 +1543,7 @@ export class AutoTrader {
    */
   private onOrderChanged(record: OrderRecord): void {
     if (this.closed || record.source !== "auto" || !(record.filled_qty > 0)) return;
+    this.onMoneySpent();
     // Each channel fills its own range: the POPs' trades cancel the POPs' waiting buys, the BKs' the BKs'.
     const channel = isBackOrder(record) ? isBackOrder : isPopOrder;
     const placedMs = Date.parse(record.placed_at);
@@ -1477,6 +1606,10 @@ export class AutoTrader {
     if (day.placed >= auto.maxOrdersPerDay) {
       return { code: "day_full", text: `${day.placed} buys placed today (the limit is ${auto.maxOrdersPerDay}): it buys nothing more today.` };
     }
+    const money = this.moneyWords(range.window.amountUsd);
+    if (money !== null) {
+      return { code: "no_cash", text: `${money}. It buys nothing more today.` };
+    }
     if (day.waiting >= auto.maxWaiting) {
       return { code: "no_slot", text: `${plural(day.waiting, "buy is", "buys are")} waiting (at most ${auto.maxWaiting} at once): the next goes out when one fills or ends.` };
     }
@@ -1494,6 +1627,7 @@ export class AutoTrader {
     this.weakPops = 0;
     this.imagined = [];
     this.wouldPlaced = 0;
+    this.carried = new Map();
     this.pops = new Map();
     this.backs = [];
   }

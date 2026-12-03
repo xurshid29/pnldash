@@ -75,7 +75,7 @@ const ACTION_WORD: Record<AutoAction, string> = { placed: 'placed', would_place:
 // placed green, would place blue, skipped the default gray, failed red
 const ACTION_COLOR: Record<AutoAction, string> = { placed: '#95de64', would_place: '#69b1ff', skipped: '#8c8c8c', failed: '#ff4d4f' };
 // Reasons for placing nothing that are part of a normal day, not something to fix.
-const CALM_BLOCKS = new Set<string>(['outside_hours', 'day_full', 'no_slot']);
+const CALM_BLOCKS = new Set<string>(['outside_hours', 'day_full', 'no_slot', 'no_cash']);
 
 // "$400", "$2,000"
 function usd(n: number): string {
@@ -229,6 +229,25 @@ function autoBackLine(a: AutoStatus): string | null {
   return `BK: ${how} · ${rule} · today ${counts}${b.held > 0 ? ` · ${b.held} held` : ''}`;
 }
 
+// The day's money (2026-12-03, auto.cashUsd): "Money: $600 of $1,500 spent today, $900 left · settled cash $1,480.20 (TWS, 17:03)",
+// or with a position from an earlier day "Money: $300 today + $300 held from earlier of $1,500, $900 left". Null with
+// no limit and no cash check, or when the bridge says nothing of it.
+function autoMoneyLine(a: AutoStatus): string | null {
+  const m = a.money;
+  if (m == null || (m.cash_usd <= 0 && !m.check_cash)) return null;
+  const parts: string[] = [];
+  if (m.cash_usd > 0) {
+    const spent = m.held_usd > 0 ? `${usd(m.spent_usd)} today + ${usd(m.held_usd)} held from earlier` : `${usd(m.spent_usd)}`;
+    parts.push(`${spent} of ${usd(m.cash_usd)} spent today, ${usd(Math.max(0, m.free_usd ?? 0))} left (by the fills)`);
+  }
+  if (m.check_cash) {
+    const c = m.settled_cash;
+    const when = c == null ? '' : new Date(c.at).toLocaleTimeString('en-GB', { timeZone: 'Asia/Tashkent', hour: '2-digit', minute: '2-digit' });
+    parts.push(c == null ? 'settled cash read from TWS at each buy' : c.usd != null ? `settled cash ${usd(c.usd)} (TWS, ${when})` : `settled cash unknown at ${when}: ${c.error ?? 'TWS did not say'}`);
+  }
+  return `Money: ${parts.join(' · ')}`;
+}
+
 // Whether the helper hears the server's alerts.
 function autoFeedLine(a: AutoStatus): { text: string; tone: BridgeTone } {
   const f = a.feed;
@@ -306,6 +325,7 @@ function AutomationBlock({ bridge, status }: { bridge: TwsBridge; status: Bridge
       <div style={{ fontSize: 11 }}>{autoRuleLine(auto)}</div>
       <div style={{ fontSize: 11 }}>{autoTodayLine(auto)}</div>
       {autoBackLine(auto) != null && <div style={{ fontSize: 11 }}>{autoBackLine(auto)}</div>}
+      {autoMoneyLine(auto) != null && <div style={{ fontSize: 11 }}>{autoMoneyLine(auto)}</div>}
       {line(feed.text, feed.tone)}
       {linkError != null && auto.feed.state !== 'connected' && line(linkError, 'warn')}
       {autoError != null && line(`The switch did not take: ${autoError}`, 'danger')}

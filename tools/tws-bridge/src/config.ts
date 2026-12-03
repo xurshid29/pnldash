@@ -144,6 +144,26 @@ export interface AutoConfig {
   maxWaiting: number;
   /** The most buys it may place in one New York day, filled or not, over all ranges. */
   maxOrdersPerDay: number;
+  /**
+   * The money of a cash account (the operator, 2026-12-03, ahead of a first real account of
+   * $1,500: "keep running paper but with this new limits, so it simulates the live account"): what
+   * the automation may spend in one New York day, POPs and BKs together. Spent = what today's buys
+   * that filled cost (a sale gives nothing back the same day: its money settles the next business
+   * day) + what its positions from an earlier day still hold, at cost. A buy still waiting counts
+   * for nothing, as for the ranges (research/ema-vwap/live_start_study.py: counting the waiting ones
+   * too lost most of the profit, the first POPs of a bunch holding the money for their 15 minutes).
+   * A buy that does not fit in what is left is skipped (`no_cash`); once no buy fits, the buys still
+   * waiting are cancelled. Several waiting buys filling in the same moment can still go over it.
+   * 0 = off (the default).
+   */
+  cashUsd: number;
+  /**
+   * Before each buy (with the automation On) the account's settled cash is read from TWS (its
+   * "SettledCash") and a buy it does not cover is skipped (`no_cash`), as is every buy while TWS does
+   * not say. The real account's guard: it sees losses, positions kept overnight and clicks, which
+   * `cashUsd` does not. Off by default.
+   */
+  checkCash: boolean;
   /** The waiting buy triggers this many percent above the alert's price (with `entryFrom` "close"). */
   entryStopPct: number;
   /** Its limit sits this many percent above the trigger. */
@@ -315,6 +335,8 @@ export const AUTO_DEFAULTS: AutoConfig = {
   windows: [{ start: "04:00", end: "05:00", amountUsd: 400, budgetUsd: 2000 }],
   maxWaiting: 5,
   maxOrdersPerDay: 60,
+  cashUsd: 0,
+  checkCash: false,
   entryStopPct: 5.0,
   entryStopLimitPct: 1.0,
   entryValidSec: 300,
@@ -708,6 +730,12 @@ export function validateConfig(raw: unknown): Config {
   }
   const autoMaxWaiting = c.number(auto, "auto", "maxWaiting", { integer: true, min: 1, max: 50 }, D.maxWaiting);
   const autoMaxOrders = c.number(auto, "auto", "maxOrdersPerDay", { integer: true, min: 1, max: 500 }, D.maxOrdersPerDay);
+  const autoCashUsd = c.number(auto, "auto", "cashUsd", { min: 0, max: 10_000_000 }, D.cashUsd);
+  const autoCheckCash = "checkCash" in auto ? c.boolean(auto, "auto", "checkCash") : D.checkCash;
+  const largestBuy = Math.max(0, ...autoWindows.map((window) => window.amountUsd));
+  if (autoCashUsd > 0 && autoCashUsd < largestBuy) {
+    c.problems.push(`auto.cashUsd (${autoCashUsd}) is under a range's amountUsd (${largestBuy}): no buy of that range would fit; 0 turns it off`);
+  }
   // A waiting buy needs a trigger above the alert: 0 is not "off" here, the dashboard's switch is.
   const autoEntryStopPct = c.number(auto, "auto", "entryStopPct", { above: 0, max: 50 }, D.entryStopPct);
   const autoEntryStopLimitPct = c.number(auto, "auto", "entryStopLimitPct", { min: 0.1, max: 20 }, D.entryStopLimitPct);
@@ -792,6 +820,8 @@ export function validateConfig(raw: unknown): Config {
       windows: autoWindows,
       maxWaiting: autoMaxWaiting,
       maxOrdersPerDay: autoMaxOrders,
+      cashUsd: autoCashUsd,
+      checkCash: autoCheckCash,
       entryStopPct: autoEntryStopPct,
       entryStopLimitPct: autoEntryStopLimitPct,
       entryValidSec: autoEntryValidSec,

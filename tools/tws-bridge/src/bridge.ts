@@ -17,6 +17,7 @@ import type {
   OrderMessageEvent,
   OrderStatusEvent,
   PositionRow,
+  AccountValue,
   TwsLink,
 } from "./link.js";
 import {
@@ -367,6 +368,14 @@ export interface AutoBlocker {
   text: string;
 }
 
+/** The account's settled cash as TWS reported it, for `auto.checkCash`. */
+export interface SettledCash {
+  /** In US dollars; null when TWS did not say (no answer in time, no line in US dollars, a value that is not a number). */
+  usd: number | null;
+  /** Why it is null; null when it is not. */
+  error: string | null;
+}
+
 /** A stock's live quote as read once for the automation's log: null for what TWS did not send in time. */
 export interface AutoQuote {
   /** The latest bid, ask and last trade TWS sent within the read. */
@@ -451,6 +460,8 @@ export interface BridgeOptions {
   askTimeoutMs?: number;
   /** How long a `/sell` waits for TWS to report the account's position. */
   positionTimeoutMs?: number;
+  /** How long a buy of the automation waits for TWS to report the settled cash (`auto.checkCash`). */
+  cashTimeoutMs?: number;
   /** How long a `/sell` waits for TWS to confirm a cancel it had to send first. */
   cancelWaitMs?: number;
   /** Once the buy's cancel is confirmed, how long a `/sell` gives TWS to say whether the exits went with it. */
@@ -464,6 +475,24 @@ export interface BridgeOptions {
   groupReportMs?: number;
   /** How long to wait for the ticker of a contract id a display group shows. */
   groupLookupTimeoutMs?: number;
+}
+
+/**
+ * The settled cash in US dollars from TWS's summary lines: the smallest of the login's accounts
+ * (an order may go to any of them). Null, with the reason, when an account has no such line in US
+ * dollars or its value is not a number.
+ */
+export function settledCashOf(rows: AccountValue[], accounts: string[]): SettledCash {
+  if (accounts.length === 0) return { usd: null, error: "TWS named no account" };
+  let usd = Number.POSITIVE_INFINITY;
+  for (const account of accounts) {
+    const line = rows.find((row) => row.account === account && row.tag === "SettledCash" && row.currency === "USD");
+    if (line === undefined) return { usd: null, error: `TWS gave no settled cash in US dollars for ${maskAccount(account)}` };
+    const value = Number(line.value);
+    if (line.value.trim() === "" || !Number.isFinite(value)) return { usd: null, error: `the settled cash of ${maskAccount(account)} could not be read` };
+    usd = Math.min(usd, value);
+  }
+  return { usd: Math.round(usd * 100) / 100, error: null };
 }
 
 export function maskAccount(account: string): string {
@@ -646,6 +675,9 @@ export class Bridge {
   private readonly contractTimeoutMs: number;
   private readonly askTimeoutMs: number;
   private readonly positionTimeoutMs: number;
+  private readonly cashTimeoutMs: number;
+  /** The read of the settled cash in flight: a second buy meanwhile waits for the same answer. */
+  private cashRead: Promise<SettledCash> | null = null;
   private readonly cancelWaitMs: number;
   private readonly exitsSettleMs: number;
   private readonly exitGraceMs: number;
@@ -717,6 +749,7 @@ export class Bridge {
     this.contractTimeoutMs = options.contractTimeoutMs ?? 3000;
     this.askTimeoutMs = options.askTimeoutMs ?? 800;
     this.positionTimeoutMs = options.positionTimeoutMs ?? 1000;
+    this.cashTimeoutMs = options.cashTimeoutMs ?? 2000;
     this.cancelWaitMs = options.cancelWaitMs ?? 1500;
     this.exitsSettleMs = options.exitsSettleMs ?? 250;
     this.exitGraceMs = options.exitGraceMs ?? 1000;
@@ -991,6 +1024,38 @@ export class Bridge {
       if (err instanceof TwsRequestError) throw new BridgeError(502, "tws_error", `TWS gave no candles for ${symbol}: ${err.message} (code ${err.code})`);
       throw this.linkError(err, symbol);
     }
+  }
+
+  /**
+   * The account's settled cash, read from TWS now (`auto.checkCash`): its "SettledCash", which for a
+   * cash account is what a buy may use (cash recognised at settlement, less the purchases made, at
+   * the time of trade, less commissions). With several accounts in the login, the smallest. One read
+   * at a time: a buy that asks meanwhile gets the same answer. Every read is a `tws_cash` log line
+   * (the amount, never the account's number). A read only.
+   */
+  settledCash(): Promise<SettledCash> {
+    if (this.cashRead !== null) return this.cashRead;
+    const read = this.readSettledCash().finally(() => {
+      this.cashRead = null;
+    });
+    this.cashRead = read;
+    return read;
+  }
+
+  private async readSettledCash(): Promise<SettledCash> {
+    let rows: AccountValue[];
+    let found: SettledCash;
+    try {
+      rows = await this.link.accountValues(["SettledCash"], this.cashTimeoutMs);
+      found = settledCashOf(rows, this.link.getAccounts());
+    } catch (err) {
+      found = {
+        usd: null,
+        error: err instanceof TwsTimeoutError ? `TWS did not report it within ${this.cashTimeoutMs} ms` : `TWS could not be asked (${errorMessage(err)})`,
+      };
+    }
+    this.journal.write("tws_cash", { usd: found.usd, error: found.error });
+    return found;
   }
 
   /** Why the automation could place nothing right now, or null: the switches, the connection, the account. */

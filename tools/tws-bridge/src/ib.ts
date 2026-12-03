@@ -47,6 +47,9 @@ export interface IbApi {
   /** Starts the stream of the accounts' positions: all of them, `positionEnd`, then every change. */
   reqPositions(): unknown;
   cancelPositions(): unknown;
+  /** The accounts' values under some tags (`accountSummary` events, then `accountSummaryEnd`), and every change after. A read. */
+  reqAccountSummary(reqId: number, group: string, tags: string): unknown;
+  cancelAccountSummary(reqId: number): unknown;
   queryDisplayGroups(reqId: number): unknown;
   subscribeToGroupEvents(reqId: number, groupId: number): unknown;
   updateDisplayGroup(reqId: number, contractInfo: string): unknown;
