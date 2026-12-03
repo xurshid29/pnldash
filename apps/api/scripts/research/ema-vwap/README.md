@@ -2091,6 +2091,29 @@ Where the 10% trail starts (12-03, "can you measure 10% once up 40% instead of 5
 +$1,055 (+$508 without the two best), +40% +$1,113 (+$566), +50% +$1,086 (+$540), +60% +$1,064 (+$517); 40% to 60% all four
 days in profit; the differences are within a trade or two.
 
+**The first live account: which channel, and how to split $1,500 a day** (`live_start_study.py`; 12-03, a real account of
+$1,500–1,600 later: "keep POP and BK separately, with one big range and 1500 daily total with $100 for each trade, for each
+channel ... keep only one channel (better one)"). Both channels as built (POP over its high with its trail, the 3m BK with
+its own), each alone, frozen candles 11-27 → 12-02; net after IBKR Pro Fixed ($1 an order at least, 1% of it at most):
+
+| plan ($1,500 a day) | POP trades | POP net | without its two best | BK trades | BK net | without its two best |
+|---|---|---|---|---|---|---|
+| one range 04:00–16:00, 15 a day, $100 | 52 | +$152 (3 of 4 days) | +$19 | 53 | +$80 (3 of 4) | −$50 |
+| three ranges × 5, $100 | 42 | +$202 (3 of 4) | +$69 | 39 | +$146 (4 of 4) | +$16 |
+| one range, 10 a day, $150 | 38 | +$262 (3 of 4) | +$62 | 38 | +$150 (3 of 4) | −$46 |
+| one range, 7 a day, $200 | 28 | +$297 (3 of 4) | +$29 | 28 | +$265 (2 of 4) | +$3 |
+| one range, 5 a day, $300 | 20 | +$592 (4 of 4) | +$188 | 20 | +$212 (2 of 4) | −$161 |
+
+At $100 a trade the commissions are about $2 a trade, 2% of it: a third of the POP's gross (+$287 → +$202) and a third of
+the BK's, and the trades in profit after them fall to 45%. The POP is ahead of the BK in every plan. One range with 15 a
+day is the worst split for both: it adds 05:00–07:00, where the POP lost (6 trades, one in profit) and the BK was even.
+With no counts at all, at $100, the POP's net by hour is +$153 for 04:00–05:00 (7 trades), −$32 for 05:00–07:00, −$15 for
+07:00–09:30, −$79 for 09:30–16:00; the BK's −$11, −$1, +$107, +$79. So fewer, bigger trades take the day's first POPs
+(04:00–05:00 and early 07:00) and pay 1% in commissions rather than 2%: five at $300 is the best split, with the same
+worst day as fifteen at $100 (every trade stopped: about −$165). Four days and 20 trades, two of them (JEM 12-01 +81%,
+GLAS +56%) two-thirds of the profit: a direction, not a number. The replica holds trades open past 20:00 (POP 4 of 52 at
+$100, BK 12 of 53), which on a cash account hold the next day's cash.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
