@@ -2087,6 +2087,9 @@ The band, under the exit as set: 0–6% 18 trades +$829, 6–9.6% 15 +$261, 9.6�
 (over 9.6%) 16 trades on their own, −$82. As a rule the 9.6% limit gives +$989 against +$1,060 with none (a 15% limit
 +$1,051): with the entry over the high the wide bands are about even, not losers, so the limit stays off (LICN 12-03, an
 orange POP, was the morning's best trade).
+Where the 10% trail starts (12-03, "can you measure 10% once up 40% instead of 50%?"; 15% from +10% before it): from +30%
++$1,055 (+$508 without the two best), +40% +$1,113 (+$566), +50% +$1,086 (+$540), +60% +$1,064 (+$517); 40% to 60% all four
+days in profit; the differences are within a trade or two.
 
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
