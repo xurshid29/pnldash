@@ -2134,7 +2134,24 @@ lower price), so that rule sets the stop on 15 buys and changes almost nothing. 
 and changes 11 results: 9 losers stopped sooner (−11% → −2% to −10%), 2 made worse (WFF 11-30 a small winner stopped out at
 −7%, GLE 12-02); no runner was touched; each of the four days the same or better; the average stopped trade −11.5% → −9.8%.
 Small and spread over many trades, on four days of the replica.
- (`watch_report.py <the helper's log of the day>`; since
+
+**The POP by the stock's day at the alert** (`pop_day_study.py`; 12-03, after the first paper day of the live plan: the
+losers PAVS, EHGO, PARA flat on the day with 100K–450K shares, the untraded gainers LICN +71% with 21.6M shares and QXL +117%
+with 117M). The POPs as built, frozen candles 11-27 → 12-03 (the helper's TWS files of 12-03 read that night), 89 buys, the
+day's change at the alert (against the day before's close) and the dollars traded since 04:00. Every fill: day change under
+10% 19 trades, 32% in profit, −$159; 10–20% 37, +$213; 20–50% 28, −$69; 50% and over 5, +$91. As rules for the live plan
+(5 a day, +$486 as now): day change ≥ 10% +$307, ≥ 20% +$86, ≥ 30% +$84; $1M traded ≥ +$29, $2M +$30; both together
++$44–64. Every rule costs: the best POPs are the start of the move (JEM 12-01 +16% on the day and $90K traded at its alert,
++81%; GLAS +7% and $170K, +56%; MNDR +9%, +26%; LICN 12-03 +21% and $90K, +35%), and a top gainer's volume and change come
+after. Not a rule. The RVol at the alert (the operator: "also, their rvols are too different"; Finviz showed 0.24–0.93
+for the losers, 21 and 3,044 for the gainers, at the day's end) sorts no better: the shares traded since 04:00 against an
+average day of the 20 sessions before, every fill: under 0.25x 52 trades +$200, 0.25–1x 21 +$99, 1–3x 7 −$130, 3–10x 4
+−$112, 10x and over 5 +$19; as rules for the live plan ≥ 0.5x −$190, ≥ 1x −$86, ≥ 3x −$72 (as now +$486). The winners had
+little traded at their alert (MNDR 0.07x, JEM 0.34x, GLAS 0.05x, LICN 12-03 0.01x): most POPs come at 04:00–05:00 New
+York, before the day's volume. Against the day before's shares by the same clock time it is noise (3–10x −$261, 10x and
+over −$71). Since 12-02 the script's RVol (`rvol1`, `rvol5`) comes empty in every 3-minute POP.
+
+**The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
 `auto_decision` lines (`tools/tws-bridge/logs/<New York date>.jsonl`: one per yellow POP, with
