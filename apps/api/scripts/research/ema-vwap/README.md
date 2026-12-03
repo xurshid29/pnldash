@@ -2065,6 +2065,29 @@ in profit, +$200 (+$151 net, all four days), but −$18 without its two best, an
 without its two best. The deeper the pullback, the worse; the top gainers are the least bad. No entry of this kind earns
 on its own on these four days.
 
+**The POP bought over its high: the trail and the band** (`pop_break_exit_study.py`; 12-03, after LICN, bought 1.74 over
+its POP's high and sold 20% under its top near 3.25 while the price went on: "How to fix this trail problem? Also, should
+we really apply bb width filter even after we changed POPs entry rule?"). The new entry as built (3m, pop 10%, the 12%
+rule, 1% over the POP candle's high for 15 minutes), frozen candles 11-27 → 12-02, 192 POPs, 42 trades, $400:
+
+| the exit | gross | without the two best | net | days in profit |
+|---|---|---|---|---|
+| as set: 1/4 at +10%; trail 15% from +10%, 20% from +30% | +$1,060 | +$440 | +$907 | 3 of 4 |
+| trail 15% from +10%, 10% from +50% | +$1,086 | +$540 | +$933 | 4 of 4 |
+| trail 15% from +10%, 10% from +30% | +$1,055 | +$508 | +$902 | 3 of 4 |
+| trail 10% from +10%, 15% from +30% | +$1,045 | +$488 | +$892 | 4 of 4 |
+| trail 10% flat | +$1,030 | +$483 | +$877 | 4 of 4 |
+| trail 20% flat | +$973 | +$353 | +$820 | 3 of 4 |
+| 1/4 at +10% and at +30%; trail 15% / 20% | +$965 | +$486 | +$812 | 4 of 4 |
+| 1/4 at +10%, +30% and +50%; trail 15% / 20% | +$878 | +$498 | +$725 | 4 of 4 |
+
+The trail changes little: every schedule from 10% to 15% is within $60 of the one as set, a tighter trail once the trade is
+up 50% the best by a little (and LICN's rest sold near 2.93 rather than 2.60); selling more at fixed gains earns less.
+The band, under the exit as set: 0–6% 18 trades +$829, 6–9.6% 15 +$261, 9.6–15% 7 +$7, 15–25% 2 −$37; the wide ones
+(over 9.6%) 16 trades on their own, −$82. As a rule the 9.6% limit gives +$989 against +$1,060 with none (a 15% limit
++$1,051): with the entry over the high the wide bands are about even, not losers, so the limit stays off (LICN 12-03, an
+orange POP, was the morning's best trade).
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
