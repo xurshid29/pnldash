@@ -2046,6 +2046,25 @@ once a candle has closed over the high is too late. So: the buy stop 0.5–1% ov
 minutes, the pop left at 10% and the 12% rule kept; four days, about 35 trades — a lead, the first entry to be in profit
 on every day.
 
+**The break of the session's high on the day's top gainers** (`session_high_study.py`; 12-03: "For only top gainers of the
+session, can we measure entering the breakouts of the session high", with EZGO 12-02 near 2.89 and 4.22 and TWG near 3.50
+and 5.45). The helper's TWS candles, 769 stock-days 11-27 → 12-02 (frozen copy); the day's high from 04:00, a pullback of at
+least P% from it and 3 minutes, then a buy stop over it; the day high's gain over the day before's close as the "top gainer"
+test; the POP's exit; one trade of a stock at a time. It finds the operator's breaks (EZGO 2.86 at 19:13 Tashkent +14.3%,
+4.20 at 20:05 −10.9%: the minute after the buy dipped over 10% before the run to 5.40; TWG 3.48 at 16:52, outside the
+helper's hours, and 5.44 at 17:08 +9.5%). In the helper's hours, the stop 0.5% over the high:
+
+| | pullback ≥ 10% | ≥ 20% | ≥ 30% |
+|---|---|---|---|
+| any gain | 179 trades, +$303, −$312 net | 52, −$146 | 22, −$363 |
+| day high ≥ +50% | 54, −$136 | 29, −$47 | 14, −$276 |
+| day high ≥ +100% | 27, −$62 | 19, +$33, −$19 net | 10, −$168 |
+
+Over the high + 2% with the first stop at −5% (the one corner above zero): day high ≥ +50%, pullback ≥ 20%, 19 trades, 42%
+in profit, +$200 (+$151 net, all four days), but −$18 without its two best, and every filter of that kind is below zero
+without its two best. The deeper the pullback, the worse; the top gainers are the least bad. No entry of this kind earns
+on its own on these four days.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
