@@ -2114,7 +2114,27 @@ worst day as fifteen at $100 (every trade stopped: about −$165). Four days and
 GLAS +56%) two-thirds of the profit: a direction, not a number. The replica holds trades open past 20:00 (POP 4 of 52 at
 $100, BK 12 of 53), which on a cash account hold the next day's cash.
 
-**The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
+**The POP's first stop under a VWAP line** (`pop_vwap_stop_study.py`; 12-03, after PAVS on the first paper morning of the
+live plan, bought 3.35 and stopped at 2.90 three minutes later: "if the lowest vwap-1% is under the entry point but above our
+default -10% stp, place that stp below that vwap-1%, otherwise use the default one (or maybe, vwap-2%)"). The POPs as built,
+one range 04:00–16:00, frozen candles 11-27 → 12-02, the three lines at the buy as `bk_vwap_study.py` builds them (month and
+year fitted to TradingView's values in the real alerts, `--real` an export of 11-27 → 12-03), $300 a trade, net after the
+commission estimate:
+
+| the first stop | every fill: 71 trades, net | without the two best | the live plan (5 a day): 20 trades, net |
+|---|---|---|---|
+| as set: 10% under the buy | +$301 (3 of 4 days) | −$103 | +$592 (4 of 4) |
+| the lowest line − 1% (when between) | +$311 | −$93 | +$605 |
+| the lowest line − 2% | +$303 | −$101 | +$603 |
+| the nearest line under the buy − 1% | +$397 | −$7 | +$642 |
+| the nearest line under the buy − 2% | +$366 | −$39 | +$632 |
+
+The lowest line is nearly always far away (for 51 of the 71 buys more than 10% under it: a month or year line from a
+lower price), so that rule sets the stop on 15 buys and changes almost nothing. The nearest line under the buy sets it on 31
+and changes 11 results: 9 losers stopped sooner (−11% → −2% to −10%), 2 made worse (WFF 11-30 a small winner stopped out at
+−7%, GLE 12-02); no runner was touched; each of the four days the same or better; the average stopped trade −11.5% → −9.8%.
+Small and spread over many trades, on four days of the replica.
+ (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
 `auto_decision` lines (`tools/tws-bridge/logs/<New York date>.jsonl`: one per yellow POP, with
