@@ -211,7 +211,9 @@ function autoTodayLine(a: AutoStatus): string {
 function autoBackLine(a: AutoStatus): string | null {
   const b = a.back;
   if (b == null || !b.watch) return null;
-  const exits = b.exit === 'pop' ? `the POP's exit (${exitsText(a.rule)})` : `all at +${b.take_profit_pct}%, stop −${b.stop_pct}%`;
+  const own = Array.isArray(b.trail_steps) ? b.trail_steps.filter((x) => typeof x?.from_pct === 'number' && typeof x?.trail_pct === 'number') : [];
+  const ownTrail = own.length > 0 ? `, its own trail ${own.map((x) => `${x.trail_pct}% from +${x.from_pct}%`).join(', ')}` : '';
+  const exits = b.exit === 'pop' ? `the POP's exit (${exitsText(a.rule)})${ownTrail}` : `all at +${b.take_profit_pct}%, stop −${b.stop_pct}%`;
   const at = b.need_close === true ? 'the close' : 'the line';
   const how = b.buy ? `buys at ${at} + ${b.limit_pct}% (${waitText(b.valid_sec)}) when On, ${exits}` : `watches (it buys nothing; ${exits})`;
   const rule = [`within ${b.max_candles} candles of a ${b.any_pop === true ? '' : 'yellow '}POP, under it`]

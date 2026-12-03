@@ -123,6 +123,15 @@ export function trailPctAt(auto: Pick<AutoConfig, "trailPct" | "trailSteps">, ga
   return pct;
 }
 
+/**
+ * The trail of one of the automation's trades: a BK's (`back` true) by `backTrailSteps` when it has any
+ * (2026-12-03: the BK kept the trail the POP gave up), else everyone's by `trailPctAt`.
+ */
+export function trailPctFor(auto: Pick<AutoConfig, "trailPct" | "trailSteps" | "backTrailSteps">, back: boolean, gainedPct: number): number {
+  if (back && auto.backTrailSteps.length > 0) return trailPctAt({ trailPct: auto.trailPct, trailSteps: auto.backTrailSteps }, gainedPct);
+  return trailPctAt(auto, gainedPct);
+}
+
 export interface AutoConfig {
   /** The ranges it buys in. Left out of config.json: one, the first the operator named (04:00–05:00 New York, $400, $2,000). */
   windows: AutoWindow[];
@@ -285,6 +294,13 @@ export interface AutoConfig {
    * held). 1 = one a stock a day, as before.
    */
   backPerTicker: number;
+  /**
+   * The BK channel's own stepped trail, in place of `trailSteps` for its trades (2026-12-03): the
+   * operator moved the POP's trail to 15% from +10% and 10% from +50%, which cost the 3m BK more
+   * than it gave the POP (research/ema-vwap/pop_break_exit_study.py), so the BK keeps the one before.
+   * Empty (the default) = the BKs trail as the POPs do.
+   */
+  backTrailSteps: AutoTrailStep[];
   /** The automation's own lock: it places nothing on an account that is not a paper one. By hand only. */
   paperOnly: boolean;
   /** The take-profit's price has traded and the take-profit has not filled this long after: sell at the bid. */
@@ -333,6 +349,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   backNeedClose: false,
   backExit: "back",
   backPerTicker: 1,
+  backTrailSteps: [],
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -711,25 +728,30 @@ export function validateConfig(raw: unknown): Config {
   if (autoTrailPct > 0 && autoTrailPct < 5) c.problems.push("auto.trailPct must be 0 (no trailing) or at least 5");
   // The stepped trail: up to MAX_TRAIL_STEPS steps, each { fromPct, trailPct }, their gains rising
   // (an empty list, what the defaults write, is no steps: `trailPct` alone).
-  const autoTrailSteps: AutoTrailStep[] = [];
-  if ("trailSteps" in auto) {
-    const list = auto["trailSteps"];
+  // `backTrailSteps` (2026-12-03) is read the same way.
+  const readSteps = (name: "trailSteps" | "backTrailSteps"): AutoTrailStep[] => {
+    const steps: AutoTrailStep[] = [];
+    if (!(name in auto)) return steps;
+    const list = auto[name];
     if (!Array.isArray(list) || list.length > MAX_TRAIL_STEPS) {
-      c.problems.push(`auto.trailSteps must be a list of up to ${MAX_TRAIL_STEPS} steps, each { "fromPct", "trailPct" }`);
-    } else {
-      list.forEach((item, index) => {
-        const where = `auto.trailSteps[${index}]`;
-        const step = c.section(item, where, ["fromPct", "trailPct"]);
-        const fromPct = c.number(step, where, "fromPct", { min: 0, max: 1000 });
-        const trailPct = c.number(step, where, "trailPct", { min: 5, max: 90 });
-        const before = autoTrailSteps[autoTrailSteps.length - 1];
-        if (before !== undefined && !(fromPct > before.fromPct)) {
-          c.problems.push(`${where}.fromPct (${fromPct}) must be above the step before it (${before.fromPct})`);
-        }
-        autoTrailSteps.push({ fromPct, trailPct });
-      });
+      c.problems.push(`auto.${name} must be a list of up to ${MAX_TRAIL_STEPS} steps, each { "fromPct", "trailPct" }`);
+      return steps;
     }
-  }
+    list.forEach((item, index) => {
+      const where = `auto.${name}[${index}]`;
+      const step = c.section(item, where, ["fromPct", "trailPct"]);
+      const fromPct = c.number(step, where, "fromPct", { min: 0, max: 1000 });
+      const trailPct = c.number(step, where, "trailPct", { min: 5, max: 90 });
+      const before = steps[steps.length - 1];
+      if (before !== undefined && !(fromPct > before.fromPct)) {
+        c.problems.push(`${where}.fromPct (${fromPct}) must be above the step before it (${before.fromPct})`);
+      }
+      steps.push({ fromPct, trailPct });
+    });
+    return steps;
+  };
+  const autoTrailSteps = readSteps("trailSteps");
+  const autoBackTrailSteps = readSteps("backTrailSteps");
   const autoMaxAlertAgeSec = c.number(auto, "auto", "maxAlertAgeSec", { integer: true, min: 5, max: 600 }, D.maxAlertAgeSec);
   const autoMinPrice = c.number(auto, "auto", "minPrice", { min: 0, max: 10000 }, D.minPrice);
   const autoMinRanPct = c.number(auto, "auto", "minRanPct", { min: 0, max: 1000 }, D.minRanPct);
@@ -804,6 +826,7 @@ export function validateConfig(raw: unknown): Config {
       backNeedClose: autoBackNeedClose,
       backExit: autoBackExit,
       backPerTicker: autoBackPerTicker,
+      backTrailSteps: autoBackTrailSteps,
       paperOnly: autoPaperOnly,
       tpGraceMs,
       stopGraceMs,

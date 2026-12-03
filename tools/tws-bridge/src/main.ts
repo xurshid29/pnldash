@@ -167,7 +167,9 @@ async function main(): Promise<void> {
           ? (a.backBuy
               ? `; the BK channel BUYS when the automation is On (at the ${a.backNeedClose ? "close" : "line"} + ${a.backLimitPct}%, waiting ${a.backValidSec} s, ` +
                 (a.backExit === "pop"
-                  ? `the POP's exit: ${Math.round(a.takeProfitPortion * 100)}% at +${a.takeProfitPct}%, stop -${a.stopPct}%)`
+                  ? `the POP's exit: ${Math.round(a.takeProfitPortion * 100)}% at +${a.takeProfitPct}%, stop -${a.stopPct}%` +
+                    (a.backTrailSteps.length > 0 ? `, its own trail ${a.backTrailSteps.map((step) => `${step.trailPct}% from +${step.fromPct}%`).join(", ")}` : "") +
+                    ")"
                   : `all at +${a.backTakeProfitPct}%, stop -${a.backStopPct}%)`)
               : "; the BK channel WATCHES (it places nothing)") +
             `: a BACK within ${a.backMaxCandles} candles of a ${a.backAnyPop ? "POP (gray ones too)" : "yellow POP"}, under the POP's price` +

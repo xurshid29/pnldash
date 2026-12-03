@@ -205,6 +205,8 @@ export interface AutoStatus {
     exit: "back" | "pop";
     /** BKs of one stock a day, one after the other (`auto.backPerTicker`). */
     per_ticker: number;
+    /** The BKs' own stepped trail (`auto.backTrailSteps`); empty = they trail as the POPs do (`rule.trail_steps`). */
+    trail_steps: Array<{ from_pct: number; trail_pct: number }>;
     /** The buy's limit over the line (or over the ask under it), %. */
     limit_pct: number;
     /** Its exits, from the line (or the ask under it): the take-profit for all the shares, the stop. */
@@ -605,6 +607,7 @@ export class AutoTrader {
         need_close: auto.backNeedClose,
         exit: auto.backExit,
         per_ticker: auto.backPerTicker,
+        trail_steps: auto.backTrailSteps.map((step) => ({ from_pct: step.fromPct, trail_pct: step.trailPct })),
         limit_pct: auto.backLimitPct,
         take_profit_pct: auto.backTakeProfitPct,
         stop_pct: auto.backStopPct,

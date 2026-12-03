@@ -15,6 +15,7 @@ import {
   validateConfig,
   windowTrades,
   trailPctAt,
+  trailPctFor,
 } from "../src/config.js";
 import type { AutoConfig, Config } from "../src/config.js";
 
@@ -392,6 +393,7 @@ const AUTO_RULE: AutoConfig = {
   backNeedClose: false,
   backExit: "back",
   backPerTicker: 1,
+  backTrailSteps: [],
   paperOnly: true,
   tpGraceMs: 1500,
   stopGraceMs: 1000,
@@ -478,6 +480,10 @@ test("auto: each of its keys may be there without the others", () => {
     backNeedClose: true,
     backExit: "pop",
     backPerTicker: 3,
+    backTrailSteps: [
+      { fromPct: 10, trailPct: 15 },
+      { fromPct: 30, trailPct: 20 },
+    ],
     paperOnly: false,
     tpGraceMs: 500,
     stopGraceMs: 0,
@@ -780,4 +786,29 @@ test("auto: trailSteps: up to 5 steps, each { fromPct 0–1000, trailPct 5–90 
   const auto = { trailPct: 20, trailSteps: steps };
   assert.deepEqual([5, 9.99, 10, 29.9, 30, 140].map((gain) => trailPctAt(auto, gain)), [0, 0, 15, 15, 20, 20]);
   assert.deepEqual([0, 50].map((gain) => trailPctAt({ trailPct: 20, trailSteps: [] }, gain)), [20, 20]);
+});
+
+test("auto.backTrailSteps: the BKs' own trail; without it a BK trails as a POP; read and checked as trailSteps is", () => {
+  const auto = {
+    trailPct: 20,
+    trailSteps: [{ fromPct: 10, trailPct: 15 }, { fromPct: 50, trailPct: 10 }],
+    backTrailSteps: [{ fromPct: 10, trailPct: 15 }, { fromPct: 30, trailPct: 20 }],
+  };
+  // a POP's: 15% from +10%, 10% from +50%; a BK's: 15% from +10%, 20% from +30%
+  assert.deepEqual([5, 10, 30, 49, 50, 90].map((g) => trailPctFor(auto, false, g)), [0, 15, 15, 15, 10, 10]);
+  assert.deepEqual([5, 10, 30, 49, 50, 90].map((g) => trailPctFor(auto, true, g)), [0, 15, 20, 20, 20, 20]);
+  // no BK steps: the BK trails as a POP does
+  assert.deepEqual([10, 60].map((g) => trailPctFor({ ...auto, backTrailSteps: [] }, true, g)), [15, 10]);
+  const read = (backTrailSteps: unknown) => {
+    try {
+      return validateConfig(withChange((c) => (c.auto = { backTrailSteps }))).auto.backTrailSteps;
+    } catch {
+      return problemsOf(withChange((c) => (c.auto = { backTrailSteps }))).join(" | ");
+    }
+  };
+  assert.deepEqual(read([{ fromPct: 10, trailPct: 15 }, { fromPct: 30, trailPct: 20 }]), [{ fromPct: 10, trailPct: 15 }, { fromPct: 30, trailPct: 20 }]);
+  assert.deepEqual(read([]), []);
+  assert.match(String(read([{ fromPct: 30, trailPct: 15 }, { fromPct: 10, trailPct: 20 }])), /auto\.backTrailSteps\[1\]\.fromPct \(10\) must be above the step before it \(30\)/);
+  assert.match(String(read("15")), /auto\.backTrailSteps must be a list of up to 5 steps/);
+  assert.match(String(read([{ fromPct: 10, trailPct: 2 }])), /auto\.backTrailSteps\[0\]\.trailPct/);
 });

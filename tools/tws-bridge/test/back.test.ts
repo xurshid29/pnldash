@@ -77,6 +77,7 @@ const BACK_STATUS = {
   need_close: false,
   exit: "back",
   per_ticker: 1,
+  trail_steps: [],
   limit_pct: 0.5,
   take_profit_pct: 7,
   stop_pct: 5,

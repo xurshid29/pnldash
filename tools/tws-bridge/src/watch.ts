@@ -2,7 +2,7 @@ import type { Contract } from "@stoqey/ib";
 import { isDone } from "./book.js";
 import type { OrderRecord } from "./book.js";
 import type { SellData, SellScope, StopMove } from "./bridge.js";
-import { trailPctAt } from "./config.js";
+import { trailPctFor } from "./config.js";
 import type { AutoConfig } from "./config.js";
 import { BridgeError, errorMessage } from "./errors.js";
 import type { Journal } from "./journal.js";
@@ -703,7 +703,8 @@ export class ExitWatch {
       want = cost;
       why = "to_entry";
     }
-    const trail = trailPctAt(auto, gained);
+    // a BK's own trail when `auto.backTrailSteps` has steps (an order of the automation for a BACK)
+    const trail = trailPctFor(auto, record.source === "auto" && record.asked.stage === "back", gained);
     if (targetSold && trail > 0 && watch.hiBid !== null && watch.hiBid * (1 - trail / 100) > want) {
       want = watch.hiBid * (1 - trail / 100);
       why = "trail";

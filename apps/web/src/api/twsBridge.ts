@@ -347,6 +347,7 @@ export interface AutoBackStatus {
   need_close?: boolean;
   exit?: 'back' | 'pop';
   per_ticker?: number;
+  trail_steps?: Array<{ from_pct: number; trail_pct: number }>;   // 2026-12-03: the BKs' own trail; empty = the POPs'
   limit_pct: number;               // the buy's limit over the line (or over the ask under it), %
   take_profit_pct: number;         // its exits from the line: the take-profit for all the shares, the stop
   stop_pct: number;
