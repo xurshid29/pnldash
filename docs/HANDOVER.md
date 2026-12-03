@@ -13,6 +13,13 @@ Memory files under `…/memory/` also carry the durable facts.
 **⚠ Newer than this snapshot — the script is at v56 (2026-12-03).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **12-04: after the first paper day of the live plan** (12-03 from 16:35 Tashkent: BKYI flat, PAVS / PARA / EHGO / GP stopped,
+  −$119): the helper's spread rule (`auto.maxSpreadPct` 5, `wide_spread`) and TWS's order sizes in the log (`tws_qty`) with
+  the take-profit put back to its part when TWS reports it larger (`tp_resized`; TWS's list showed 0/270 for one sent for
+  67: read the first bracket's lines). `checkCash` is off on paper (no SettledCash line). Measured that night and NOT built:
+  the day's change, dollars traded and RVol at the alert do not sort the POPs (the best ones are the start of the move);
+  a fixed +10% exit is far worse, all at +20% steadier; a buy 7% over the POP's high takes fewer, steadier trades; a stop
+  under the nearest VWAP line −1% is a little better. The hour is what sorts them (04:00–05:00 New York best).
 - **12-03 evening: the live plan, run on paper** (research `live_start_study.py`; the operator will start a real
   account with $1,500–1,600, a cash account): POPs only (the BK channel only writes down), one range 04:00–16:00 New
   York, $300 × 5 a day, and the helper's new day's money: `auto.cashUsd` 1500 (by the fills, both channels) and

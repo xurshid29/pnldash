@@ -280,6 +280,7 @@ export interface AutoRule {
   // have stood before the pop, in percent, and whether the POP candle must close over its upper line.
   max_band_width_pct?: number;
   need_close_over_band?: boolean;
+  max_spread_pct?: number;         // 2026-12-04: a POP across a wider bid/ask (% of their middle) is skipped; 0 = no such rule
   // The exit rule since 2026-11-28 (missing on a bridge from before it: the take-profit sells
   // everything and the stop stays where it was put): the part of the position the take-profit
   // sells (0.5 = half), the gain at which the stop goes to the entry (0 = never), and how far

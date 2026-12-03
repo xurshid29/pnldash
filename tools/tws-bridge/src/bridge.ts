@@ -52,6 +52,8 @@ const CONTRACT_CACHE_MS = 12 * 60 * 60 * 1000;
 const FOCUS_ANSWER_MS = 2000;
 /** Two changes the bridge sends to the same TWS order are kept at least this far apart. */
 export const CHANGE_SPACING_MS = 300;
+/** How long after TWS reports a take-profit larger than its part the resize goes out (see `resizeTakeProfitSoon`). */
+export const TP_RESIZE_DELAY_MS = 400;
 /**
  * A refusal from TWS against an order within this long of a change the bridge sent to it, and
  * before TWS has reported the order with the new price, is taken to be about that change.
@@ -207,8 +209,11 @@ export interface SellData {
  * back to then.
  */
 interface SentChange {
-  /** "stop": the exit watch moved the stop of an order the automation placed (or put a new one in its place). */
-  what: "chase" | "sell" | "stop";
+  /**
+   * "stop": the exit watch moved the stop of an order the automation placed (or put a new one in its place).
+   * "resize": a take-profit TWS reported larger than the part it was sent for went back with its own size.
+   */
+  what: "chase" | "sell" | "stop" | "resize";
   /** The order's quantity before the change, when the change carried another: put back if TWS refuses it. Null = it was not known. */
   backQty?: number | null;
   atMs: number;
@@ -462,6 +467,8 @@ export interface BridgeOptions {
   positionTimeoutMs?: number;
   /** How long a buy of the automation waits for TWS to report the settled cash (`auto.checkCash`). */
   cashTimeoutMs?: number;
+  /** How long after TWS reports a take-profit larger than its part the resize goes out (tests shorten it). */
+  tpResizeDelayMs?: number;
   /** How long a `/sell` waits for TWS to confirm a cancel it had to send first. */
   cancelWaitMs?: number;
   /** Once the buy's cancel is confirmed, how long a `/sell` gives TWS to say whether the exits went with it. */
@@ -676,6 +683,7 @@ export class Bridge {
   private readonly askTimeoutMs: number;
   private readonly positionTimeoutMs: number;
   private readonly cashTimeoutMs: number;
+  private readonly tpResizeDelayMs: number;
   /** The read of the settled cash in flight: a second buy meanwhile waits for the same answer. */
   private cashRead: Promise<SettledCash> | null = null;
   private readonly cancelWaitMs: number;
@@ -702,6 +710,12 @@ export class Bridge {
   private readonly sentChanges = new Map<number, SentChange>();
   /** Per TWS order id: its whole quantity as last sent or as TWS last reported it. A change never sends more. */
   private readonly orderQty = new Map<number, number>();
+  /** Per TWS order id: the quantity TWS last reported for it, as the log has it (a `tws_qty` line at the first report and at every change). */
+  private readonly reportedQty = new Map<number, number>();
+  /** Per bracket (its buy's id): how often its take-profit went back to its own size, while the buy waited and after it filled. */
+  private readonly tpResizes = new Map<number, { waiting: number; filled: number }>();
+  /** The short waits before such a resize goes out: ended with the bridge. */
+  private readonly resizeTimers = new Set<NodeJS.Timeout>();
   /** A `/chase` or `/sell` waiting for TWS's first word about the order it changed. */
   private readonly wordWaiters = new Map<number, () => void>();
   /** A `/sell` waiting for an order to reach a state (a cancel confirmed): asked again on every event. */
@@ -750,6 +764,7 @@ export class Bridge {
     this.askTimeoutMs = options.askTimeoutMs ?? 800;
     this.positionTimeoutMs = options.positionTimeoutMs ?? 1000;
     this.cashTimeoutMs = options.cashTimeoutMs ?? 2000;
+    this.tpResizeDelayMs = options.tpResizeDelayMs ?? TP_RESIZE_DELAY_MS;
     this.cancelWaitMs = options.cancelWaitMs ?? 1500;
     this.exitsSettleMs = options.exitsSettleMs ?? 250;
     this.exitGraceMs = options.exitGraceMs ?? 1000;
@@ -779,6 +794,8 @@ export class Bridge {
   close(): void {
     this.endGroupReport();
     this.closed = true;
+    for (const timer of this.resizeTimers) clearTimeout(timer);
+    this.resizeTimers.clear();
     this.endFlatWatches();
     this.stateChanged();
     for (const done of [...this.wordWaiters.values()]) done();
@@ -1024,6 +1041,87 @@ export class Bridge {
       if (err instanceof TwsRequestError) throw new BridgeError(502, "tws_error", `TWS gave no candles for ${symbol}: ${err.message} (code ${err.code})`);
       throw this.linkError(err, symbol);
     }
+  }
+
+  /**
+   * The take-profit of a buy of the automation is for a part of the shares (`auto.takeProfitPortion`:
+   * a quarter in the operator's file), and the stop of the rest trails once that part has sold. On
+   * 2026-12-03 TWS's order list showed such take-profits at the buy's whole size (sent for 67, listed
+   * 0/270): one that fills by itself at that size sells everything at the first target, which is the
+   * exit research/ema-vwap measured far behind. So when TWS reports a take-profit of the automation
+   * larger than the part it was sent for, the same order goes back with its own size: once while the
+   * buy waits and once after it has filled (TWS may set it again then), a moment after the report so
+   * that it does not land inside the bracket's own messages. What TWS makes of it is in the log:
+   * `tp_resized`, then a `tws_qty` line with the size TWS has, or `change_refused`.
+   */
+  private resizeTakeProfitSoon(orderId: number, legId: number): void {
+    if (this.closed || this.takeProfitToResize(orderId, legId) === null) return;
+    const timer = setTimeout(() => {
+      this.resizeTimers.delete(timer);
+      try {
+        this.resizeTakeProfit(orderId, legId);
+      } catch (err) {
+        this.journal.write("internal_error", { where: "the take-profit's resize", message: errorMessage(err) });
+      }
+    }, this.tpResizeDelayMs);
+    this.resizeTimers.add(timer);
+  }
+
+  /** The take-profit to put back to its own size, if this is one: `{ part, has, when }`; else null. */
+  private takeProfitToResize(orderId: number, legId: number): { record: OrderRecord; part: number; has: number; when: "waiting" | "filled" } | null {
+    const record = this.book.get(orderId);
+    if (record === undefined || record.source !== "auto") return null;
+    const { sent } = record;
+    const part = sent.take_profit_qty;
+    const has = this.orderQty.get(legId);
+    if (sent.order_ids.take_profit !== legId || part === null || sent.take_profit === null || has === undefined) return null;
+    if (!(part < sent.qty) || !(has > part)) return null;
+    const leg = record.legs.take_profit;
+    if (leg === null || isDone(leg.status) || leg.status === "PendingCancel" || leg.filled_qty > 0) return null;
+    // A sell working through the take-profit order has its own size on it.
+    if (record.exit !== null && !isDone(record.exit.status) && record.exit.via === "take_profit") return null;
+    // A buy that ended with nothing filled takes its exits with it.
+    if (isDone(record.status) && record.filled_qty === 0) return null;
+    const when = record.filled_qty > 0 ? "filled" : "waiting";
+    if ((this.tpResizes.get(orderId)?.[when] ?? 0) >= 1) return null;
+    return { record, part, has, when };
+  }
+
+  private resizeTakeProfit(orderId: number, legId: number): void {
+    if (this.closed || !this.link.isReady()) return;
+    const found = this.takeProfitToResize(orderId, legId);
+    if (found === null) return;
+    const { record, part, has, when } = found;
+    const { sent, ticker } = record;
+    const price = sent.take_profit;
+    if (price === null) return;
+    // Not while TWS still owes its word on another change to this order, nor right behind one.
+    const now = this.clock();
+    const last = this.lastSentMs.get(legId);
+    if (this.sentChanges.has(legId) || (last !== undefined && now - last >= 0 && now - last < CHANGE_SPACING_MS)) {
+      const timer = setTimeout(() => {
+        this.resizeTimers.delete(timer);
+        this.resizeTakeProfitSoon(orderId, legId);
+      }, CHANGE_SPACING_MS);
+      this.resizeTimers.add(timer);
+      return;
+    }
+    const tries = this.tpResizes.get(orderId) ?? { waiting: 0, filled: 0 };
+    tries[when] += 1;
+    this.tpResizes.set(orderId, tries);
+    this.journal.write("tp_resized", { order_id: orderId, ticker, leg_order_id: legId, from: has, to: part, when });
+    try {
+      this.link.modifyOrder(legId, this.contractOf(record), takeProfitOrder(part, price, sent.outside_rth, sent.order_ids.parent, true));
+    } catch (err) {
+      this.journal.write("tp_resize_failed", { order_id: orderId, ticker, leg_order_id: legId, message: errorMessage(err) });
+      return;
+    }
+    this.lastSentMs.set(legId, now);
+    this.orderQty.set(legId, part);
+    // Whatever size TWS reports next is written down, the same one as before too: it is its answer.
+    this.reportedQty.delete(legId);
+    this.sentChanges.set(legId, { what: "resize", atMs: now, expect: { lmtPrice: price, auxPrice: null }, fresh: false, back: {}, backQty: has, refused: null });
+    this.say(`auto order ${orderId} ${ticker}: TWS had its take-profit for ${has}; sent again for ${part}`);
   }
 
   /**
@@ -3466,10 +3564,22 @@ export class Bridge {
     if (event.action !== null && event.action !== (leg === "parent" ? "BUY" : "SELL")) return;
 
     const qty = positive(event.totalQuantity);
-    if (qty !== null) this.orderQty.set(event.orderId, qty);
+    const { sent } = record;
+    if (qty !== null) {
+      // What the bridge took the order's size to be, before TWS's word replaces it.
+      const believed = this.orderQty.get(event.orderId) ?? null;
+      this.orderQty.set(event.orderId, qty);
+      // TWS's own size of each order, in the log once and at every change (2026-12-04: TWS's order list
+      // showed a take-profit sent for a quarter of the shares at the buy's whole size, and nothing
+      // had written down what TWS itself reported).
+      if (this.reportedQty.get(event.orderId) !== qty) {
+        this.reportedQty.set(event.orderId, qty);
+        this.journal.write("tws_qty", { order_id: record.order_id, ticker: record.ticker, leg, leg_order_id: event.orderId, qty, was: believed });
+      }
+      if (leg === "take_profit") this.resizeTakeProfitSoon(record.order_id, event.orderId);
+    }
     const limit = positive(event.lmtPrice);
     const aux = positive(event.auxPrice);
-    const { sent } = record;
     const prices: PriceChange = {};
     if (leg === "parent") {
       if (limit !== null && differs(limit, sent.limit)) prices.limit = limit;
@@ -3551,6 +3661,9 @@ export class Bridge {
       `fill ${record.ticker} (${leg}): ${event.shares} @ ${formatPrice(event.price)}` +
         (leg === "parent" && record.slip_pct !== null ? `, slip ${record.slip_pct}% against the alert` : ""),
     );
+    // The buy has filled: a take-profit TWS holds larger than its part is live now, and gets its own size once more.
+    const takeProfitId = record.sent.order_ids.take_profit;
+    if (leg === "parent" && takeProfitId !== null) this.resizeTakeProfitSoon(record.order_id, takeProfitId);
     this.changed(record);
   }
 
@@ -3665,8 +3778,14 @@ export class Bridge {
     // A chase that reached TWS after the buy had filled is refused for that reason alone: worth
     // a note on the order, not an error on a buy that did what it was for.
     const filledFirst = leg === "parent" && (record.status === "Filled" || record.filled_qty >= record.sent.qty);
-    const text = filledFirst ? `the chase came after the buy had filled: ${message}` : `${change.what} refused by TWS: ${message}`;
-    if (filledFirst) record.note = text;
+    const resize = change.what === "resize";
+    const text = filledFirst
+      ? `the chase came after the buy had filled: ${message}`
+      : resize
+        ? `TWS did not take the take-profit's own size: ${message}`
+        : `${change.what} refused by TWS: ${message}`;
+    // A resize that TWS refuses leaves a working order as it was: a note, not an error on the order.
+    if (filledFirst || resize) record.note = text;
     else record.error = text;
     this.journal.write("change_refused", {
       order_id: id,
@@ -3675,7 +3794,7 @@ export class Bridge {
       leg_order_id: event.orderId,
       code: event.code,
       message,
-      ...(filledFirst ? { note: text } : { error: text }),
+      ...(filledFirst || resize ? { note: text } : { error: text }),
       prices: change.back,
       ...(change.backExit !== undefined ? { exit: change.backExit === null ? null : { ...change.backExit } } : {}),
     });

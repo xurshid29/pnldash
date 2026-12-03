@@ -152,6 +152,7 @@ function conditionsText(r: AutoStatus['rule']): string[] {
   if (typeof r.min_rvol1 === 'number' && r.min_rvol1 > 0) out.push(`RVol 1m ${r.min_rvol1.toLocaleString('en-US')}%+ for a list stock`);
   if (typeof r.max_band_width_pct === 'number' && r.max_band_width_pct > 0) out.push(`the band no wider than ${r.max_band_width_pct}% before the pop`);
   if (r.need_close_over_band === true) out.push('the POP candle closed over the band');
+  if (typeof r.max_spread_pct === 'number' && r.max_spread_pct > 0) out.push(`bid and ask no further apart than ${r.max_spread_pct}%`);
   return out;
 }
 

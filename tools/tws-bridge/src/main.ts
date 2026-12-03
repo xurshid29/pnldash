@@ -161,6 +161,7 @@ async function main(): Promise<void> {
       `${a.minRvol1 > 0 ? `, list stocks from RVol 1m ${a.minRvol1.toLocaleString("en-US")}%` : ""}` +
       `${a.maxBandWidthPct > 0 ? `, the band no wider than ${a.maxBandWidthPct}% before the pop` : ""}` +
       `${a.needCloseOverBand ? ", the POP candle closed over the band" : ""}` +
+      `${a.maxSpreadPct > 0 ? `, bid and ask no further apart than ${a.maxSpreadPct}%` : ""}` +
       `${a.cashUsd > 0 ? `, at most ${formatUsd(a.cashUsd)} spent a day (POPs and BKs together, by the fills)` : ""}` +
       `${a.checkCash ? ", the account's settled cash read from TWS before each buy" : ""}` +
       `${a.paperOnly ? ", paper accounts only" : ", LIVE ACCOUNTS ALLOWED (auto.paperOnly is off)"}` +

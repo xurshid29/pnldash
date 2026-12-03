@@ -26,6 +26,8 @@ export interface RigOptions {
   positionTimeoutMs?: number;
   /** How long a buy waits for the settled cash (`auto.checkCash`; default here: 40 ms). */
   cashTimeoutMs?: number;
+  /** How long after TWS reports a take-profit larger than its part the resize goes out (default here: 5 ms). */
+  tpResizeDelayMs?: number;
   /** How long a `/sell` waits for a cancel it sent to be confirmed (default here: 300 ms). */
   cancelWaitMs?: number;
   /** How long a `/sell` gives TWS to say what became of the exits (default here: 15 ms). */
@@ -91,6 +93,7 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     askTimeoutMs: 40,
     positionTimeoutMs: options.positionTimeoutMs ?? 40,
     cashTimeoutMs: options.cashTimeoutMs ?? 40,
+    tpResizeDelayMs: options.tpResizeDelayMs ?? 5,
     cancelWaitMs: options.cancelWaitMs ?? 300,
     exitsSettleMs: options.exitsSettleMs ?? 15,
     exitGraceMs: options.exitGraceMs ?? 60_000,

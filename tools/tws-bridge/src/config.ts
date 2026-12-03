@@ -235,6 +235,16 @@ export interface AutoConfig {
    */
   needCloseOverBand: boolean;
   /**
+   * The spread (the operator, 2026-12-04, after the first paper day of the live plan: MKZR's buy
+   * waited with the bid at 0.91 and the ask at 1.08). A POP whose stock's bid and ask stand further
+   * apart than this, in percent of their middle, is not bought (`wide_spread`). The quote is read
+   * from TWS when the alert comes, beside the other rules, so a buy waits for it a second at most;
+   * with no quote from TWS (not connected, no data, one side only) the rule lets the POP through.
+   * Measured on the logged quotes of three days (research/ema-vwap README): the six buys over 5%
+   * were four stops and two flat. 0 = no such rule (the default).
+   */
+  maxSpreadPct: number;
+  /**
    * For the log alone (the operator, 2026-11-30: "collect more data, the data which can help us
    * build proper conditions and pick high quality moves"): after each yellow POP is decided, the
    * stock's live bid and ask are read from TWS once and written as an `auto_quote` line with the
@@ -355,6 +365,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   minRvol1: 0,
   maxBandWidthPct: 0,
   needCloseOverBand: false,
+  maxSpreadPct: 0,
   logQuotes: false,
   saveCandles: false,
   backWatch: false,
@@ -786,6 +797,7 @@ export function validateConfig(raw: unknown): Config {
   const autoMinRvol1 = c.number(auto, "auto", "minRvol1", { min: 0, max: 100_000_000 }, D.minRvol1);
   const autoMaxBandWidthPct = c.number(auto, "auto", "maxBandWidthPct", { min: 0, max: 1000 }, D.maxBandWidthPct);
   const autoNeedCloseOverBand = "needCloseOverBand" in auto ? c.boolean(auto, "auto", "needCloseOverBand") : D.needCloseOverBand;
+  const autoMaxSpreadPct = c.number(auto, "auto", "maxSpreadPct", { min: 0, max: 100 }, D.maxSpreadPct);
   const autoLogQuotes = "logQuotes" in auto ? c.boolean(auto, "auto", "logQuotes") : D.logQuotes;
   const autoSaveCandles = "saveCandles" in auto ? c.boolean(auto, "auto", "saveCandles") : D.saveCandles;
   const autoBackWatch = "backWatch" in auto ? c.boolean(auto, "auto", "backWatch") : D.backWatch;
@@ -840,6 +852,7 @@ export function validateConfig(raw: unknown): Config {
       minRvol1: autoMinRvol1,
       maxBandWidthPct: autoMaxBandWidthPct,
       needCloseOverBand: autoNeedCloseOverBand,
+      maxSpreadPct: autoMaxSpreadPct,
       logQuotes: autoLogQuotes,
       saveCandles: autoSaveCandles,
       backWatch: autoBackWatch,

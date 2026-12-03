@@ -27,6 +27,13 @@ import type { Clock } from "./time.js";
 
 /** How long a quote for the log is waited for (`auto.logQuotes`): a live stock answers in well under a second. */
 const QUOTE_WAIT_MS = 3000;
+/**
+ * How long the spread rule (`auto.maxSpreadPct`) waits for a stock's bid and ask: the quote is taken
+ * at half of this when both sides have come by then, and the rule lets the POP through when they
+ * have not come by its end. Short, because a buy waits for it; the first quote TWS sends gave the
+ * same 5% verdict as the settled one in 361 of 366 logged readings.
+ */
+const SPREAD_WAIT_MS = 1500;
 /** The most decisions kept for `GET /auto`. */
 const MAX_DECISIONS = 100;
 /** One candle of the POP and its BACK when the alert does not say its candle (`candle_tf`): the 1-minute alert's. */
@@ -88,6 +95,8 @@ export interface AutoDecision {
   body_pct?: number | null;
   /** The POP candle's high (script v56's `high`; a BACK carries its POP's). */
   pop_high?: number | null;
+  /** With the spread rule on (`auto.maxSpreadPct`): the stock's spread when its POP came, % of the middle; null when TWS gave no quote. */
+  spread_pct?: number | null;
   /** Set on a decision of the BK channel (`auto.backWatch`); a POP's has none. */
   stage?: "back";
   /** A BK's own: how many candles after its POP it came, the level it touched, and its POP's alert as the helper heard it. */
@@ -166,6 +175,8 @@ export interface AutoStatus {
     max_band_width_pct: number;
     /** A POP whose candle did not close over the band's upper line is not bought. */
     need_close_over_band: boolean;
+    /** A POP whose stock's bid and ask stand further apart than this (% of their middle) is not bought; 0 = no such rule. */
+    max_spread_pct: number;
     paper_only: boolean;
     exit_watch: { tp_grace_ms: number; stop_grace_ms: number; resell_ms: number };
   };
@@ -301,6 +312,8 @@ export interface AutoOptions {
   say?: (message: string) => void;
   /** How long a quote for the log is waited for (tests shorten it). */
   quoteWaitMs?: number;
+  /** How long the spread rule waits for a quote (tests shorten it). */
+  spreadWaitMs?: number;
   /** Told of every yellow POP once it is decided and written down (the candle saver listens). What it throws is dropped. */
   onDecided?: (decision: AutoDecision) => void;
   /**
@@ -332,6 +345,13 @@ interface Day {
   trades: number;
   waiting: number;
   held: number;
+}
+
+/** The gap between a quote's bid and ask in percent of their middle; null when a side is missing or they are crossed. */
+export function spreadPctOf(quote: Pick<AutoQuote, "bid" | "ask"> | null): number | null {
+  if (quote === null) return null;
+  const { bid, ask } = quote;
+  return bid !== null && ask !== null && bid > 0 && ask >= bid ? Math.round(((ask - bid) / ((ask + bid) / 2)) * 10000) / 100 : null;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -497,6 +517,13 @@ export class AutoTrader {
   /** The quotes being read for the log: outside the queue, so no decision waits for one. */
   private readonly quotes = new Set<Promise<void>>();
   private readonly quoteWaitMs: number;
+  private readonly spreadWaitMs: number;
+  /**
+   * The spread rule's quotes, by alert id: each is asked for when its alert comes, before the alert's
+   * turn in the queue, so the POPs of one candle's close are read side by side and a buy waits for
+   * its own quote alone. Never rejects: a quote that could not be read is `{ quote: null }` with why.
+   */
+  private readonly spreadReads = new Map<string, Promise<{ quote: AutoQuote | null; error: unknown }>>();
   private readonly onDecided: (decision: AutoDecision) => void;
   private readonly onGrayPop: (ticker: string, alertAt: string) => void;
   private closed = false;
@@ -511,6 +538,7 @@ export class AutoTrader {
     this.clock = options.clock ?? systemClock;
     this.say = options.say ?? (() => undefined);
     this.quoteWaitMs = options.quoteWaitMs ?? QUOTE_WAIT_MS;
+    this.spreadWaitMs = options.spreadWaitMs ?? SPREAD_WAIT_MS;
     this.onDecided = options.onDecided ?? (() => undefined);
     this.onGrayPop = options.onGrayPop ?? (() => undefined);
     this.day = nyDate(this.clock());
@@ -609,6 +637,7 @@ export class AutoTrader {
         min_rvol1: auto.minRvol1,
         max_band_width_pct: auto.maxBandWidthPct,
         need_close_over_band: auto.needCloseOverBand,
+        max_spread_pct: auto.maxSpreadPct,
         paper_only: auto.paperOnly,
         exit_watch: { tp_grace_ms: auto.tpGraceMs, stop_grace_ms: auto.stopGraceMs, resell_ms: auto.resellMs },
       },
@@ -753,6 +782,10 @@ export class AutoTrader {
 
   /** One alert from the feed. Decided in its turn; nothing here throws. */
   onSetup(setup: FeedSetup): void {
+    // The spread rule's quote is asked for at once: it is there, or nearly, when the alert's turn comes.
+    if (!this.closed && this.mode !== "off" && this.auto.maxSpreadPct > 0 && setup.stage === "pop" && setup.setup["weak"] !== true && !this.seen.has(setup.id)) {
+      void this.spreadRead(setup);
+    }
     this.queue = this.queue
       .then(() => this.handle(setup))
       .catch((err: unknown) => {
@@ -790,6 +823,9 @@ export class AutoTrader {
 
     const mode = this.mode;
     const outcome = await this.decide(setup, now, mode);
+    // The quote asked for when the alert came (the spread rule's): the quote log takes it, below.
+    const early = this.spreadReads.get(setup.id);
+    this.spreadReads.delete(setup.id);
     const decision: AutoDecision = {
       at: new Date(this.clock()).toISOString(),
       alert_id: setup.id,
@@ -813,7 +849,7 @@ export class AutoTrader {
     if (this.decisions.length > MAX_DECISIONS) this.decisions.length = MAX_DECISIONS;
     this.journal.write("auto_decision", { ...decision });
     this.rememberPop(decision.ticker, decision.price, decision.alert_at);
-    if (this.auto.logQuotes) this.logQuote(decision);
+    if (this.auto.logQuotes) this.logQuote(decision, early);
     try {
       this.onDecided(decision);
     } catch (err) {
@@ -1127,20 +1163,39 @@ export class AutoTrader {
     };
   }
 
+  /** The quote the spread rule goes by for this alert: asked for once, whoever asks first. */
+  private spreadRead(setup: FeedSetup): Promise<{ quote: AutoQuote | null; error: unknown }> {
+    let read = this.spreadReads.get(setup.id);
+    if (read === undefined) {
+      read = this.bridge.autoQuote(setup.ticker.toUpperCase(), this.spreadWaitMs).then(
+        (quote) => ({ quote, error: null }),
+        (error: unknown) => ({ quote: null, error }),
+      );
+      this.spreadReads.set(setup.id, read);
+    }
+    return read;
+  }
+
   /**
    * The stock's bid and ask a moment after its POP was decided, as an `auto_quote` line: what the
    * spread was when a buy would have gone out. For the log alone (`auto.logQuotes`): it runs beside
    * the queue, so no decision and no order waits for it, nothing is decided by it, and whatever goes
    * wrong in it ends here. With TWS not connected there is nothing to read and no line.
    */
-  private logQuote(decision: AutoDecision): void {
+  private logQuote(decision: AutoDecision, early?: Promise<{ quote: AutoQuote | null; error: unknown }>): void {
     const base = { alert_id: decision.alert_id, ticker: decision.ticker, alert_at: decision.alert_at, price: decision.price };
-    const read = this.bridge
-      .autoQuote(decision.ticker, this.quoteWaitMs)
+    // The spread rule's own reading when there is one (taken as the alert came), else a reading now.
+    const source: Promise<AutoQuote> =
+      early === undefined
+        ? this.bridge.autoQuote(decision.ticker, this.quoteWaitMs)
+        : early.then(({ quote, error }) => {
+            if (quote === null) throw error;
+            return quote;
+          });
+    const read = source
       .then((quote) => {
         const { bid, ask } = quote;
-        // the gap between the two in percent of their middle; null when a side is missing or they are crossed
-        const spread = bid !== null && ask !== null && bid > 0 && ask >= bid ? Math.round(((ask - bid) / ((ask + bid) / 2)) * 10000) / 100 : null;
+        const spread = spreadPctOf(quote);
         this.journal.write("auto_quote", {
           ...base,
           bid,
@@ -1165,12 +1220,16 @@ export class AutoTrader {
     this.quotes.add(read);
   }
 
-  /** The rule, in order. Everything up to the last step asks nothing of TWS. */
+  /**
+   * The rule, in order. Everything up to the last steps asks nothing of TWS. `quote` is the spread
+   * rule's reading once it has been waited for (null = TWS gave none); left out on the first pass.
+   */
   private async decide(
     setup: FeedSetup,
     now: number,
     mode: AutoMode,
-  ): Promise<Pick<AutoDecision, "action" | "reason" | "text" | "order_id" | "plan">> {
+    quote?: AutoQuote | null,
+  ): Promise<Pick<AutoDecision, "action" | "reason" | "text" | "order_id" | "plan" | "spread_pct">> {
     const { auto } = this;
     const skip = (reason: string, words: string): Pick<AutoDecision, "action" | "reason" | "text" | "order_id" | "plan"> => ({
       action: "skipped",
@@ -1288,6 +1347,25 @@ export class AutoTrader {
       const level = Math.max(high, price) * (1 + auto.entryOverHighPct / 100);
       entryStopPct = (level / price - 1) * 100;
       highWords = ` (${auto.entryOverHighPct}% over its POP candle's high ${formatPrice(high)})`;
+    }
+
+    // The spread (`auto.maxSpreadPct`): the one step of the rule that waits, for the quote asked for
+    // when the alert came. After the wait the rule is gone through again from its top, with the
+    // clock and the counts as they then are: a buy that filled meanwhile counts.
+    if (auto.maxSpreadPct > 0) {
+      if (quote === undefined) {
+        const read = await this.spreadRead(setup);
+        if (this.closed || this.mode !== mode) return skip("switched", "the automation was switched while the quote was read");
+        // A decision that waited for the quote carries what it read.
+        return { ...(await this.decide(setup, this.clock(), mode, read.quote)), spread_pct: spreadPctOf(read.quote) };
+      }
+      const spread = spreadPctOf(quote);
+      if (quote !== null && spread !== null && spread > auto.maxSpreadPct + 1e-9) {
+        return skip(
+          "wide_spread",
+          `the spread is ${spread}% (bid ${formatPrice(quote.bid ?? 0)}, ask ${formatPrice(quote.ask ?? 0)}; the limit is ${auto.maxSpreadPct}%)`,
+        );
+      }
     }
 
     const buy: AutoBuy = {
@@ -1628,6 +1706,7 @@ export class AutoTrader {
     this.imagined = [];
     this.wouldPlaced = 0;
     this.carried = new Map();
+    this.spreadReads.clear();
     this.pops = new Map();
     this.backs = [];
   }

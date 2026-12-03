@@ -379,6 +379,8 @@ const AUTO_RULE: AutoConfig = {
   // …and so is the Bollinger filter of the same day.
   maxBandWidthPct: 0,
   needCloseOverBand: false,
+  // no spread rule until set (2026-12-04)
+  maxSpreadPct: 0,
   logQuotes: false,
   saveCandles: false,
   // The BK channel of 2026-12-01: off unless config.json switches it on; its rule's numbers are the operator's.
@@ -469,6 +471,7 @@ test("auto: each of its keys may be there without the others", () => {
     minRvol1: 12000,
     maxBandWidthPct: 9.6,
     needCloseOverBand: true,
+    maxSpreadPct: 5,
     logQuotes: true,
     saveCandles: true,
     backWatch: true,
