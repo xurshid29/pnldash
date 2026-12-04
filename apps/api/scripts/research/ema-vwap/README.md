@@ -2257,7 +2257,11 @@ over in the four days (19 a day).
 
 Most pauses under a line do not end in a break of it, so the buy inside the pause loses; the buy of the break itself is
 ahead a little, and more on the day's gainers, as the operator said. With every case counted (the look ahead in) the break
-reads +$632 on 62 trades. Small groups on four days; not built.
+reads +$632 on 62 trades. Small groups on four days; not built. Liquidity (the operator, on GDHG of the list: "it seems
+like its a lower volume stock"; its chart has minutes with no trade): by the dollars traded a minute in the ten candles up
+to the touch, the break's trades are 14 under $5K or with an empty minute (+$35), 9 at $5–20K (+$80), 17 at $20K and
+over with no empty minute (53% in profit, +$126; 13 of them on stocks up 30% and over, +$80). A floor there
+(`--min-usd 20000`) takes out the thin charts and leaves about four cases a day, the result a trade much the same.
 
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which

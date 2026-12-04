@@ -144,8 +144,11 @@ def detect2(one, basis, line, name, touch_tol, flat_tol=1.0, min_dip=1.5, max_di
             stop_at = (k if k is not None else brk)
             pause = [r['v'] for r in one[i + 1:stop_at + 1]] or [0.0]
             climb = [r['v'] for r in one[max(0, i - 4):i + 1]]
+            ten = one[max(0, i - 9):i + 1]
+            usd_min = statistics.fmean(r['v'] * r['c'] for r in ten)                        # dollars a minute in the climb's last ten candles
+            gaps = (one[i]['t'] - ten[0]['t']).total_seconds() / 60 - (len(ten) - 1)        # minutes with no trade among them
             out.append(dict(line=name, touch=i, back=i + 1, k=k if k is not None else brk, bounce=k, brk=brk, L=line[stop_at], L0=ln, basis=basis[stop_at],
-                            low=low, run=run, calm=calm, quiet=statistics.fmean(pause) < statistics.fmean(climb)))
+                            low=low, run=run, calm=calm, quiet=statistics.fmean(pause) < statistics.fmean(climb), usd_min=usd_min, gaps=gaps))
         i = end + 1
     return out
 
@@ -239,6 +242,13 @@ def report2(events, days, args):
     brk = trades('break', 'plan')
     print('\nbought on the break of the line; +20% / -10%: split')
     print(head)
+    for lab, lo, hi in (('under $5K a minute in the climb, or empty minutes', 0, 5e3), ('$5K-20K a minute', 5e3, 2e4), ('$20K-50K', 2e4, 5e4), ('$50K and more', 5e4, 1e18)):
+        print(row(lab, [t for t in brk if (lo <= t['usd_min'] < hi and t['gaps'] <= 0) or (lo == 0 and t['gaps'] > 0)]))
+    liquid = lambda t: t['usd_min'] >= 2e4 and t['gaps'] <= 0
+    print(row('$20K a minute and more, no empty minute', [t for t in brk if liquid(t)]))
+    print(row('…, the day\'s change 30% and more', [t for t in brk if liquid(t) and t['chg'] is not None and t['chg'] >= 30]))
+    print(row('…, the day\'s change under 30%', [t for t in brk if liquid(t) and t['chg'] is not None and t['chg'] < 30]))
+    print(row('…, 09:30-16:00', [t for t in brk if liquid(t) and minute_of(t['one'][t['touch']]['t']) >= 570]))
     print(row('grade A-, A or A+', [t for t in brk if t['grade'] in pl.A_GRADES]))
     print(row('the day\'s change 30% and more', [t for t in brk if t['chg'] is not None and t['chg'] >= 30]))
     print(row('the day\'s change under 30%', [t for t in brk if t['chg'] is not None and t['chg'] < 30]))
@@ -251,7 +261,7 @@ def report2(events, days, args):
     for t in base:
         one = t['one']
         chg = '   — ' if t['chg'] is None else f"{t['chg']:+5.0f}%"
-        print(f"    {t['day']:%m-%d} {t['tk']:<5} day {chg} {t['grade'] or ' — ':<3} {t['line']:<7} {t['L0']:.4g} touched {clk(one[t['touch']]['t'])}, "
+        print(f"    {t['day']:%m-%d} {t['tk']:<5} day {chg} {t['grade'] or ' — ':<3} ${t['usd_min'] / 1e3:5.0f}K/min{'*' if t['gaps'] > 0 else ' '} {t['line']:<7} {t['L0']:.4g} touched {clk(one[t['touch']]['t'])}, "
               f"bounce {clk(one[t['bounce']]['t']) if t['bounce'] is not None else '  —  '}, break {clk(one[t['brk']]['t']) if t['brk'] is not None else '  —  '} | "
               f"bought {t['E']:.4g} at {clk(one[t['j']]['t'])} | {t['how']:<16} {t['pct']:+6.1f}%")
 
@@ -264,6 +274,7 @@ def main():
     ap.add_argument('--basis', type=float, default=1.0)
     ap.add_argument('--min-price', type=float, default=0.5)
     ap.add_argument('--grades')
+    ap.add_argument('--min-usd', type=float, default=0.0, help='rule 2: at least this many dollars traded a minute in the ten candles up to the touch, none of them empty')
     ap.add_argument('--rule', type=int, default=1, choices=(1, 2), help='2 = the line established and flat over the price, a touch that does not close over it, a pause over the middle')
     ap.add_argument('--any-time', action='store_true', help="also the bounces before the stock's first real alert of the day (a look ahead: see the docstring)")
     args = ap.parse_args()
@@ -325,6 +336,8 @@ def main():
                                grade=None if got is None else got[1], on_list=None if got is None else got[2]))
 
     if args.rule == 2:
+        if args.min_usd > 0:
+            events = [e for e in events if e['usd_min'] >= args.min_usd and e['gaps'] <= 0]
         report2(events, days, args)
         return
 
