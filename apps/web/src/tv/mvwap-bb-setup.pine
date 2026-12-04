@@ -1,12 +1,13 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v56 (2026-12-03). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v57 (2026-12-04). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Five setups in one script (PULLBACK, the VWAP + BB cross, the EMA cross, TURN, POP with its BACK),
-// so the same two watchlist alerts carry them all (the VWAP + BB cross and the EMA cross only send
-// from the 30s alert, TURN and POP / BACK from the 1m one). Each has its own "… setup on" switch: off
-// = no markers and no alerts from it, and a VWAP line no setup uses isn't drawn.
+// Two setups run (v57): POP with its BACK (section 9) and TAP (section 10), both sent from one
+// watchlist alert on 3-minute candles. Four older ones are switched off and their settings are out
+// of the dialog since v57 (PULLBACK, the VWAP + BB cross, the EMA cross, TURN: sections 1, 2, 4 and 8;
+// the code is kept, their inputs are constants). Each running setup has its own "… setup on" switch:
+// off = no markers and no alerts from it, and a VWAP line no setup uses isn't drawn.
 // v27 removed the RECLAIM setup (FORMING / READY / GO, v1–v26) and the BB breakout
 // (TOUCH / BREAKOUT / TRIGGERED, v17–v26): the operator tested all four and kept these
 // two (10-28 ET). Both are in git history (v26, e38c06b) and docs/vwap-setup.md.
@@ -48,6 +49,20 @@
 // v56 puts the POP candle's high in the POP's and the BACK's message (`| high 11.87`, section 9, after
 // `body`; a BACK carries its POP's). A reading only, for the operator's program, which buys a POP on a
 // break of that high: no input, no plot, no rule here.
+// v57 adds TAP (section 10, at the end; the operator's pattern of 12-04): the price climbs to a VWAP
+// line that has stood over it, touches it without closing over it, falls back toward the Bollinger
+// middle and turns up; that turn is the alert. Judged on 1-minute candles read from inside the
+// chart's candles, so the 3-minute alert sends it within the 3-minute candle. An alert for the
+// operator's eyes: their program does not trade it. A stock that is not up enough on the day, or
+// trades too little, gets a gray mark and `| weak`.
+// v57 also switches off and hides PULLBACK, the VWAP + BB cross (with its RETEST), the EMA cross
+// (with the band's cross and the BOUNCE) and TURN, at the operator's word ("we should hide/disable
+// … TURN, EMA CROSS, PULLBACK from settings", then of the VWAP + BB cross "I think we can hide it as
+// well"): their 67 inputs are constants holding the defaults, their switches false. To bring one
+// back, turn its constants into inputs again (git: v56). v57 needs Reset settings once (inputs left
+// the middle), and three POP defaults became the operator's live settings so the reset lands on
+// them: the basis's timeframe 3, the BACK's % above the basis 0, the BACK within 10 candles.
+// (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
 //   PULLBACK  a close back within 5% above the line after a bar high ≥15% above it → be ready
@@ -91,9 +106,10 @@
 // VWAP lines (v28): from 30s bars by default, so the session line is the same on every
 // chart (TradingView's built-in VWAP is built from the chart's own bars and differs by
 // timeframe), or from the chart's bars ("VWAP lines from" in Inputs).
-// Run it as TradingView watchlist alerts — one on 1m and one on 30s (Premium allows 2):
+// Run it as one TradingView watchlist alert on 3-minute candles (v57; the 30s alert carried the
+// setups that are switched off and has nothing left to send):
 // Symbols = the runners list (dashboard → 📐 sidebar ⋯ → Copy list), session Extended,
-// condition = this script → "Any alert() function call", once per bar close,
+// condition = this script → "Any alert() function call" (the script sets each alert's own timing),
 // webhook = https://pnldash.uz/api/tv/webhook?key=<TV_WEBHOOK_SECRET>.
 // The alert message format below is parsed by apps/api/src/services/tv-setups.ts —
 // keep the two in step. The offline replica (apps/api/scripts/research/vwap-setup/)
@@ -111,46 +127,48 @@ indicator("mVWAP x BB basis setup", shorttitle = "mVWAP-BB", overlay = true)
 // BASIS's), so it needs the same Reset settings once. Four defaults became the operator's live
 // settings (VB candle 2m, VB band 30S, EMA candle 2m, the EMA cross's line "BB upper"), so the
 // reset lands on them.
+// v57 took 67 inputs out (the four setups that are switched off: they are constants below, each
+// with its old title in a comment), so it needs the same Reset settings once.
 // Gainer filter: computed per ticker from its own bars — no screener, no ranking.
 // A ticker that doesn't pass stays silent; -100 switches the filter off.
 minDayGain = input.float(10.0, "Up at least % (day high vs prior close; -100 = filter off)", group = "Gainer filter (this ticker's own move)")
 runnerDays = input.int(3,      "…today, or on any of the last N sessions (0 = today only)", minval = 0, maxval = 5, group = "Gainer filter (this ticker's own move)")
 useAhGain  = input.bool(true,  "After hours, also count the move since today's close", group = "Gainer filter (this ticker's own move)")
 alertWin   = input.session("0400-2000", "Alert window (New York time)", group = "Alerts")
-pbOn       = input.bool(true,   "Pullback setup on", group = "Pullback to VWAP (v10)")
-pbSession  = input.bool(true,   "Lines: session VWAP", inline = "pbl", group = "Pullback to VWAP (v10)")
-pbMonth    = input.bool(true,   "month VWAP", inline = "pbl", group = "Pullback to VWAP (v10)")
-pbYear     = input.bool(true,   "year VWAP (v14)", inline = "pbl", group = "Pullback to VWAP (v10)")
-pbArm      = input.float(15.0,  "Armed: a bar high at least % above the line (the big move)", group = "Pullback to VWAP (v10)")
-pbNear     = input.float(5.0,   "PULLBACK: a close back within % above the line", group = "Pullback to VWAP (v10)")
-pbLowMY    = input.bool(true,   "Month / year lines: a candle's low reaching the band counts, its close holding above the line (v24 trial)", group = "Pullback to VWAP (v10)")
-pbBreak    = input.float(0.0,   "BROKEN: a close at least % under the line (0 = any close under it)", group = "Pullback to VWAP (v10)")
-pbWin      = input.float(10.0,  "HELD: price runs % above the PULLBACK close", group = "Pullback to VWAP (v10)")
-pbMax      = input.int(0,       "Script cap: stop a line after N failed pullbacks a day (0 = none; the dashboard applies the cap since v16)", minval = 0, group = "Pullback to VWAP (v10)")
-pbCapMark  = input.int(2,       "Chart: pullbacks after N failed ones are drawn gray (the dashboard's cap)", minval = 1, group = "Pullback to VWAP (v10)")
-pbTimeout  = input.int(60,      "Stop watching a pullback after N bars", minval = 1, group = "Pullback to VWAP (v10)")
-vbOn       = input.bool(true,         "VWAP + BB cross setup on (v21)", group = "VWAP + BB cross (v21)")
-vbCandleTf = input.timeframe("2",     "VB: candle timeframe — the chart you trade (its candles and session VWAP)", group = "VWAP + BB cross (v21)")
-vbBbTf     = input.timeframe("30S",   "VB: BB timeframe (the band)", group = "VWAP + BB cross (v21)")
-vbLen      = input.int(20,            "VB: BB length", minval = 2, group = "VWAP + BB cross (v21)")
-vbMult     = input.float(2.0,         "VB: BB StdDev", minval = 0.1, group = "VWAP + BB cross (v21)")
-vbTol      = input.float(0.0,         "VB: the candle may open up to % above the lower line (price sitting on VWAP; 0 = under both)", minval = 0, group = "VWAP + BB cross (v21)")
-vbGainOn   = input.bool(true,         "VB: gainers only (the gainer filter at the top)", group = "VWAP + BB cross (v21)")
-vbSession  = input.bool(true,         "VB lines: session VWAP", inline = "vbl", group = "VWAP + BB cross (v21)")
-vbMonth    = input.bool(true,         "month VWAP (v22)", inline = "vbl", group = "VWAP + BB cross (v21)")
-vbYear     = input.bool(true,         "year VWAP (v22)", inline = "vbl", group = "VWAP + BB cross (v21)")
+pbOn       = false   // v57: a constant (was input.bool true: "Pullback setup on")
+pbSession  = true   // v57: a constant (was input.bool: "Lines: session VWAP")
+pbMonth    = true   // v57: a constant (was input.bool: "month VWAP")
+pbYear     = true   // v57: a constant (was input.bool: "year VWAP (v14)")
+pbArm      = 15.0   // v57: a constant (was input.float: "Armed: a bar high at least % above the line (the big move)")
+pbNear     = 5.0   // v57: a constant (was input.float: "PULLBACK: a close back within % above the line")
+pbLowMY    = true   // v57: a constant (was input.bool: "Month / year lines: a candle's low reaching the band counts, its close…")
+pbBreak    = 0.0   // v57: a constant (was input.float: "BROKEN: a close at least % under the line (0 = any close under it)")
+pbWin      = 10.0   // v57: a constant (was input.float: "HELD: price runs % above the PULLBACK close")
+pbMax      = 0   // v57: a constant (was input.int: "Script cap: stop a line after N failed pullbacks a day (0 = none; the …")
+pbCapMark  = 2   // v57: a constant (was input.int: "Chart: pullbacks after N failed ones are drawn gray (the dashboard's c…")
+pbTimeout  = 60   // v57: a constant (was input.int: "Stop watching a pullback after N bars")
+vbOn       = false   // v57: a constant (was input.bool true: "VWAP + BB cross setup on (v21)")
+vbCandleTf = "2"   // v57: a constant (was input.timeframe: "VB: candle timeframe — the chart you trade (its candles and session VW…")
+vbBbTf     = "30S"   // v57: a constant (was input.timeframe: "VB: BB timeframe (the band)")
+vbLen      = 20   // v57: a constant (was input.int: "VB: BB length")
+vbMult     = 2.0   // v57: a constant (was input.float: "VB: BB StdDev")
+vbTol      = 0.0   // v57: a constant (was input.float: "VB: the candle may open up to % above the lower line (price sitting on…")
+vbGainOn   = true   // v57: a constant (was input.bool: "VB: gainers only (the gainer filter at the top)")
+vbSession  = true   // v57: a constant (was input.bool: "VB lines: session VWAP")
+vbMonth    = true   // v57: a constant (was input.bool: "month VWAP (v22)")
+vbYear     = true   // v57: a constant (was input.bool: "year VWAP (v22)")
 // v28: these two kept the VB break's (v25–v27) places, so saved values stay put.
-vbRtOn     = input.bool(true,         "VB retest (v28): after the VB candle closes, price back at the line it crossed and a 30s candle closing green above it", group = "VWAP + BB cross (v21)")
-vbRtCancel = input.bool(true,         "VB retest: a candle closing back under the VWAP line the VB candle crossed cancels it", group = "VWAP + BB cross (v21)")
-vbTf       = input.timeframe("30S",   "VB: alerts from the alert on this chart timeframe (30S = soonest)", group = "VWAP + BB cross (v21)")
-vbShow     = input.bool(true,         "VB: draw the band and markers (on the candle timeframe's chart)", group = "VWAP + BB cross (v21)")
+vbRtOn     = true   // v57: a constant (was input.bool: "VB retest (v28): after the VB candle closes, price back at the line it…")
+vbRtCancel = true   // v57: a constant (was input.bool: "VB retest: a candle closing back under the VWAP line the VB candle cro…")
+vbTf       = "30S"   // v57: a constant (was input.timeframe: "VB: alerts from the alert on this chart timeframe (30S = soonest)")
+vbShow     = true   // v57: a constant (was input.bool: "VB: draw the band and markers (on the candle timeframe's chart)")
 // v28 inputs go last.
 vwSrc      = input.string("30s bars", "VWAP lines from (v28): 30s bars — the same line on every chart — or the chart's bars (TradingView's built-in)", options = ["30s bars", "Chart bars"], group = "Alerts")
-vbRtNear   = input.float(1.0,         "VB retest: price back within % above the line (0 = to the line or under it)", minval = 0, group = "VWAP + BB cross (v21)")
-vbRtWait   = input.int(6,             "VB retest: within N candles of the VB candle's close (0 = until cancelled)", minval = 0, group = "VWAP + BB cross (v21)")
+vbRtNear   = 1.0   // v57: a constant (was input.float: "VB retest: price back within % above the line (0 = to the line or unde…")
+vbRtWait   = 6   // v57: a constant (was input.int: "VB retest: within N candles of the VB candle's close (0 = until cancel…")
 // (v29's eighteen "VB lanes" inputs sat here until v39 removed the lanes.)
 // v30 inputs go last.
-vbRtWhen   = input.string("Candle close", "VB retest fires (v30): at the close of the candle that came back to the line, if it closes above it — or at the first green 30s close above it (v28)", options = ["Candle close", "30s bounce"], group = "VWAP + BB cross (v21)")
+vbRtWhen   = "Candle close"   // v57: a constant (was input.string: "VB retest fires (v30): at the close of the candle that came back to th…")
 rtAtClose  = vbRtWhen == "Candle close"
 // v31 inputs go last.
 mvSrc      = input.string("30s bars", "Month VWAP from (v31): 30s bars — this month's hourly bars + today's 30s bars, one line for every chart and setup — or the chart's bars (TradingView's anchored VWAP)", options = ["30s bars", "Chart bars"], group = "Alerts")
@@ -940,14 +958,14 @@ plotshape(vbMarkRL, "VB retest, late close (v31)", shape.labelup, location.below
 // Gainers only by default; `cross N` counts the day's crosses sent on the line, and the server
 // announces the first few on Momentum names (TV_SETUP.em_cap), like the VB.
 // v35 inputs go last.
-emOn      = input.bool(true,     "EMA cross setup on (v35): an EMA crosses above a VWAP line, judged at a candle's close", group = "EMA cross over VWAP (v35)")
-emTf      = input.timeframe("2", "EMA: candle timeframe (the EMA of its closes; judged at each close)", group = "EMA cross over VWAP (v35)")
-emLen     = input.int(9,         "EMA: length", minval = 1, group = "EMA cross over VWAP (v35)")
-emSession = input.bool(true,     "EMA lines: session VWAP", inline = "eml", group = "EMA cross over VWAP (v35)")
-emMonth   = input.bool(false,    "month VWAP", inline = "eml", group = "EMA cross over VWAP (v35)")
-emYear    = input.bool(false,    "year VWAP", inline = "eml", group = "EMA cross over VWAP (v35)")
-emGainOn  = input.bool(true,     "EMA: gainers only (the gainer filter at the top)", group = "EMA cross over VWAP (v35)")
-emShow    = input.bool(true,     "EMA: draw the EMA line and the markers", group = "EMA cross over VWAP (v35)")
+emOn      = false   // v57: a constant (was input.bool true: "EMA cross setup on (v35): an EMA crosses above a VWAP line, judged at …")
+emTf      = "2"   // v57: a constant (was input.timeframe: "EMA: candle timeframe (the EMA of its closes; judged at each close)")
+emLen     = 9   // v57: a constant (was input.int: "EMA: length")
+emSession = true   // v57: a constant (was input.bool: "EMA lines: session VWAP")
+emMonth   = false   // v57: a constant (was input.bool: "month VWAP")
+emYear    = false   // v57: a constant (was input.bool: "year VWAP")
+emGainOn  = true   // v57: a constant (was input.bool: "EMA: gainers only (the gainer filter at the top)")
+emShow    = true   // v57: a constant (was input.bool: "EMA: draw the EMA line and the markers")
 // v36 inputs go last: the filter (operator, 11-13, PARA: "is there anyway we can filter/optimize the
 // false ones?"). Measured on our data (research/ema-vwap, 08-14 → 11-13, 3,768 crosses): about half
 // close back under the VWAP within 5 candles, and three things mark the worse ones in both halves of
@@ -956,10 +974,10 @@ emShow    = input.bool(true,     "EMA: draw the EMA line and the markers", group
 // crosses this filter calls weak were false 57% of the time, the rest 41–44%; the plain cross loses
 // either way (a heads-up, not an edge), and the ADX and volume filters of the video did nothing.
 // A weak cross is drawn gray and its message says `| weak`: the server stores it and stays quiet.
-emFilterOn = input.bool(true,    "EMA filter on (v36): weak crosses are drawn gray and sent quietly", group = "EMA cross over VWAP (v35)")
-emMinUnder = input.int(5,        "EMA filter: the EMA was under the line for at least N candles before the cross", minval = 0, group = "EMA cross over VWAP (v35)")
-emMaxFlips = input.int(2,        "EMA filter: at most N EMA / line crossings in the 20 candles before", minval = 0, group = "EMA cross over VWAP (v35)")
-emFromHour = input.int(7,        "EMA filter: not before this hour, New York time (4 = from the pre-market open)", minval = 0, maxval = 23, group = "EMA cross over VWAP (v35)")
+emFilterOn = true   // v57: a constant (was input.bool: "EMA filter on (v36): weak crosses are drawn gray and sent quietly")
+emMinUnder = 5   // v57: a constant (was input.int: "EMA filter: the EMA was under the line for at least N candles before t…")
+emMaxFlips = 2   // v57: a constant (was input.int: "EMA filter: at most N EMA / line crossings in the 20 candles before")
+emFromHour = 7   // v57: a constant (was input.int: "EMA filter: not before this hour, New York time (4 = from the pre-mark…")
 // v37 inputs go last: the BOUNCE (operator, 11-13, PARA with v36's marks: "maybe, pullback or bounce
 // from ema and/or vwap can help?"). Measured first (research/ema-vwap/ema_pullback_study.py, the same
 // 3,768 crosses): waiting after a cross for a candle whose low comes down to the EMA or the VWAP and
@@ -969,11 +987,11 @@ emFromHour = input.int(7,        "EMA filter: not before this hour, New York tim
 // candles, and with a 5 or a 20 candle wait. The crosses that never give one are mostly the failures
 // (65–70% false), not runs that got away. Fewer false ones and under half the loss; still not an edge.
 // A bounce after a weak cross is weak too: gray, `| weak`, not announced.
-emBncOn   = input.bool(true,           "EMA bounce on (v37): after an EMA cross, a pullback to the EMA or the VWAP, then a green close above the EMA", group = "EMA cross over VWAP (v35)")
-emBncFrom = input.string("EMA or VWAP", "EMA bounce: the pullback comes down to", options = ["EMA or VWAP", "EMA", "VWAP"], group = "EMA cross over VWAP (v35)")
-emBncWait = input.int(10,              "EMA bounce: within N candles after the cross", minval = 1, group = "EMA cross over VWAP (v35)")
-emBncTolE = input.float(0.0,           "EMA bounce: a low within this % above the EMA counts as a touch", minval = 0, step = 0.1, group = "EMA cross over VWAP (v35)")
-emBncTolV = input.float(1.0,           "EMA bounce: a low within this % above the VWAP counts as a touch", minval = 0, step = 0.1, group = "EMA cross over VWAP (v35)")
+emBncOn   = true   // v57: a constant (was input.bool: "EMA bounce on (v37): after an EMA cross, a pullback to the EMA or the …")
+emBncFrom = "EMA or VWAP"   // v57: a constant (was input.string: "EMA bounce: the pullback comes down to")
+emBncWait = 10   // v57: a constant (was input.int: "EMA bounce: within N candles after the cross")
+emBncTolE = 0.0   // v57: a constant (was input.float: "EMA bounce: a low within this % above the EMA counts as a touch")
+emBncTolV = 1.0   // v57: a constant (was input.float: "EMA bounce: a low within this % above the VWAP counts as a touch")
 emBncE = emBncFrom != "VWAP"
 emBncV = emBncFrom != "EMA"
 // (v39's six MACD inputs, mcOn … mcShow, sat here until v44 removed the MACD cross after a DIP.)
@@ -982,7 +1000,7 @@ emBncV = emBncFrom != "EMA"
 // BB Upper row? We have a bb upper row already which we use for VWAP+BB Cross"; then: "or, could we
 // do both?"). With "Both" each line runs on its own: its own crosses, day's numbers and alerts.
 // v44: the default is "BB upper", the operator's live setting (it was "Both").
-emSrc   = input.string("BB upper", "EMA cross: the line that crosses the VWAP (v40) — the EMA, the upper Bollinger Band (the VB's band: its BB timeframe, length and StdDev), or both, each with its own alerts", options = ["EMA", "BB upper", "Both"], group = "EMA cross over VWAP (v35)")
+emSrc   = "BB upper"   // v57: a constant (was input.string: "EMA cross: the line that crosses the VWAP (v40) — the EMA, the upper B…")
 emUseE  = emSrc != "BB upper"   // the EMA's crosses (and its BOUNCE) are on
 emUseB  = emSrc != "EMA"        // the band's crosses are on
 // v41 input goes last (operator, 11-16, CLRO on a 1m chart: "bb upper row moves away from price if it
@@ -996,7 +1014,7 @@ emUseB  = emSrc != "EMA"        // the band's crosses are on
 // the data) while the other three quarters lost on average (−0.5% to −0.6%) — so it marks a different
 // event (a dip, not a push), not a worse one. The first push of a move from flat, the kind the
 // operator showed (RBNE, GP), happens before a name reaches our screen and isn't in that data.
-bbMidOn = input.bool(true, "BB cross (v41): a cross with the candle closing under the band's middle line (the band widened on a drop; the price didn't lift it) is drawn gray and sent quietly", group = "EMA cross over VWAP (v35)")
+bbMidOn = true   // v57: a constant (was input.bool: "BB cross (v41): a cross with the candle closing under the band's middl…")
 // (v42's three BASIS inputs, bsOn / bsTf / bsLen, sat here until v44 removed the BASIS cross.)
 
 // rsSym (the symbol with extended hours, for the request): the name comes from the RSI section, removed in v44.
@@ -1631,9 +1649,9 @@ plot(bbOk and emShow ? emBbMid : na, "BB middle (EMA cross, v41)", color.new(col
 // request. Its three inputs are the script's last and show in the "Pullback to VWAP" group; its
 // requests come after the hourly anchors (they need 20 bars, not a long history, see the note
 // at anchorsBefore()); its plot is the script's last.
-pbBsOn  = input.bool(true,       "Pullback basis line (v45): the basis (middle line) of a Bollinger Band of its own timeframe — a line to time an entry after a pullback, no alert", group = "Pullback to VWAP (v10)")
-pbBsTf  = input.timeframe("15S", "Pullback basis: its band's timeframe", group = "Pullback to VWAP (v10)")
-pbBsLen = input.int(20,          "Pullback basis: its band's length (the closes it averages)", minval = 1, group = "Pullback to VWAP (v10)")
+pbBsOn  = false   // v57: a constant (was input.bool true: "Pullback basis line (v45): the basis (middle line) of a Bollinger Band…")
+pbBsTf  = "15S"   // v57: a constant (was input.timeframe: "Pullback basis: its band's timeframe")
+pbBsLen = 20   // v57: a constant (was input.int: "Pullback basis: its band's length (the closes it averages)")
 pbBsSec   = timeframe.in_seconds(pbBsTf)
 pbBsLower = pbOn and pbBsOn and pbBsSec < chartSec
 pbBsUpper = pbOn and pbBsOn and pbBsSec > chartSec
@@ -1660,9 +1678,9 @@ plot(pbOn and pbBsOn ? pbBasis : na, "Pullback basis (v45)", color.white)
 // length the two lines sit on top of each other.
 // Its three inputs are the script's last and show in the "EMA cross over VWAP" group; its two
 // requests and its plot are the script's last.
-bbBsOn  = input.bool(true,       "Band cross basis line (v46): the basis (middle line) of a Bollinger Band of its own timeframe — a line to time an entry after a band cross, no alert", group = "EMA cross over VWAP (v35)")
-bbBsTf  = input.timeframe("15S", "Band cross basis: its band's timeframe", group = "EMA cross over VWAP (v35)")
-bbBsLen = input.int(20,          "Band cross basis: its band's length (the closes it averages)", minval = 1, group = "EMA cross over VWAP (v35)")
+bbBsOn  = false   // v57: a constant (was input.bool true: "Band cross basis line (v46): the basis (middle line) of a Bollinger Ba…")
+bbBsTf  = "15S"   // v57: a constant (was input.timeframe: "Band cross basis: its band's timeframe")
+bbBsLen = 20   // v57: a constant (was input.int: "Band cross basis: its band's length (the closes it averages)")
 bbBsUse   = emOn and bbBsOn
 bbBsSec   = timeframe.in_seconds(bbBsTf)
 bbBsLower = bbBsUse and bbBsSec < chartSec
@@ -1708,19 +1726,19 @@ plot(bbBsUse ? bbBasis : na, "Band cross basis (v46)", color.teal)
 // `fall` = how far the basis fell before its low, `turn N` = the day's TURNs on this ticker,
 // `since N` = candles after the break, `green` = the MACD above its signal at the bounce (1 / 0).
 // Its thirteen inputs are the script's last; its two plots are the script's last.
-tnOn      = input.bool(true,      "TURN setup on (v47): after its basis fell and turned up, price closes above the basis, comes back to it and bounces", group = "TURN: the bounce off a basis that turned up (v47)")
-tnTf      = input.timeframe("1",  "TURN: the basis's timeframe — its candles are the ones judged; the markers show on that chart, the alert comes from the alert on it", group = "TURN: the bounce off a basis that turned up (v47)")
-tnLen     = input.int(15,         "TURN: the basis's length (the closes it averages)", minval = 2, group = "TURN: the bounce off a basis that turned up (v47)")
-tnFallMin = input.float(10.0,     "TURN: the basis fell at least this % before its low (0 = no fall needed)", minval = 0, step = 0.5, group = "TURN: the bounce off a basis that turned up (v47)")
-tnLowBars = input.int(15,         "TURN: …and that low is within the last N candles", minval = 1, maxval = 30, group = "TURN: the bounce off a basis that turned up (v47)")
-tnTol     = input.float(1.0,      "TURN: a low within this % above the basis counts as the pullback reaching it", minval = 0, step = 0.1, group = "TURN: the bounce off a basis that turned up (v47)")
-tnWaitN   = input.int(10,         "TURN: the bounce comes within N candles after the close above the basis", minval = 1, group = "TURN: the bounce off a basis that turned up (v47)")
-tnMacdOn  = input.bool(true,      "TURN: the MACD must be green at the bounce (above its signal line)", group = "TURN: the bounce off a basis that turned up (v47)")
-tnFast    = input.int(12,         "TURN: the MACD's fast length", minval = 1, group = "TURN: the bounce off a basis that turned up (v47)")
-tnSlow    = input.int(26,         "TURN: the MACD's slow length", minval = 2, group = "TURN: the bounce off a basis that turned up (v47)")
-tnSig     = input.int(9,          "TURN: the MACD's signal length", minval = 1, group = "TURN: the bounce off a basis that turned up (v47)")
-tnGainOn  = input.bool(true,      "TURN: gainers only (the gainer filter at the top)", group = "TURN: the bounce off a basis that turned up (v47)")
-tnShow    = input.bool(true,      "TURN: draw its basis line and the markers", group = "TURN: the bounce off a basis that turned up (v47)")
+tnOn      = false   // v57: a constant (was input.bool true: "TURN setup on (v47): after its basis fell and turned up, price closes …")
+tnTf      = "1"   // v57: a constant (was input.timeframe: "TURN: the basis's timeframe — its candles are the ones judged; the mar…")
+tnLen     = 15   // v57: a constant (was input.int: "TURN: the basis's length (the closes it averages)")
+tnFallMin = 10.0   // v57: a constant (was input.float: "TURN: the basis fell at least this % before its low (0 = no fall neede…")
+tnLowBars = 15   // v57: a constant (was input.int: "TURN: …and that low is within the last N candles")
+tnTol     = 1.0   // v57: a constant (was input.float: "TURN: a low within this % above the basis counts as the pullback reach…")
+tnWaitN   = 10   // v57: a constant (was input.int: "TURN: the bounce comes within N candles after the close above the basi…")
+tnMacdOn  = true   // v57: a constant (was input.bool: "TURN: the MACD must be green at the bounce (above its signal line)")
+tnFast    = 12   // v57: a constant (was input.int: "TURN: the MACD's fast length")
+tnSlow    = 26   // v57: a constant (was input.int: "TURN: the MACD's slow length")
+tnSig     = 9   // v57: a constant (was input.int: "TURN: the MACD's signal length")
+tnGainOn  = true   // v57: a constant (was input.bool: "TURN: gainers only (the gainer filter at the top)")
+tnShow    = true   // v57: a constant (was input.bool: "TURN: draw its basis line and the markers")
 tnRun     = tnOn and timeframe.in_seconds(tnTf) == chartSec
 tnB       = ta.sma(close, tnLen)
 [tnMacdLine, tnSignalLine, tnHist] = ta.macd(close, tnFast, tnSlow, tnSig)
@@ -1866,11 +1884,11 @@ plotshape(tnShow and tnFire, "TURN (v47)", shape.labelup, location.belowbar, col
 // which is the case the operator means, so this is their filter to try; the rows will say.
 // Its two inputs are the script's last (shown in this group); its two plots are the script's last.
 ppOn     = input.bool(true,      "POP setup on (v48): a run pops well above its basis (POP, a heads-up), then comes back to the basis and bounces (BACK, the entry)", group = "POP and BACK: a pop off the basis and its first pullback (v48)")
-ppTf     = input.timeframe("1",  "POP: the basis's timeframe — its candles are the ones judged; the markers show on that chart, the alerts come from the alert on it", group = "POP and BACK: a pop off the basis and its first pullback (v48)")
+ppTf     = input.timeframe("3",  "POP: the basis's timeframe — its candles are the ones judged; the markers show on that chart, the alerts come from the alert on it", group = "POP and BACK: a pop off the basis and its first pullback (v48)")
 ppLen    = input.int(15,         "POP: the basis's length (the closes it averages)", minval = 2, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
 ppUp     = input.float(10.0,     "POP: a candle's high at least this % above the basis, in a run of closes above it", minval = 0.5, step = 0.5, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
-ppTol    = input.float(1.0,      "BACK: a low within this % above the basis counts as the pullback reaching it", minval = 0, step = 0.1, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
-ppWaitN  = input.int(20,         "BACK: the bounce comes within N candles after the POP candle (0 = until a close under the basis)", minval = 0, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
+ppTol    = input.float(0.0,      "BACK: a low within this % above the basis counts as the pullback reaching it", minval = 0, step = 0.1, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
+ppWaitN  = input.int(10,         "BACK: the bounce comes within N candles after the POP candle (0 = until a close under the basis)", minval = 0, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
 ppMacdOn = input.bool(true,      "BACK: the MACD must be green at the bounce (above its signal line)", group = "POP and BACK: a pop off the basis and its first pullback (v48)")
 ppFast   = input.int(12,         "BACK: the MACD's fast length", minval = 1, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
 ppSlow   = input.int(26,         "BACK: the MACD's slow length", minval = 2, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
@@ -2147,3 +2165,260 @@ plotshape(ppShow and ppBackFire and ppWeak, "BACK after a low-volume POP (v49)",
 // v50 plots go last: the stock's RVol 1m and 5m in percent, in the Data Window only (they are on another scale than the price, so they are not drawn).
 plot(ppOn ? ppRv1 : na, "RVol 1m, % (v50)", color.gray, display = display.data_window)
 plot(ppOn ? ppRv5 : na, "RVol 5m, % (v50)", color.gray, display = display.data_window)
+
+// ── 10) TAP (v57) ─────────────────────────────────────────────────────────────
+// The operator, 2026-12-04, on 1m charts of EVRL that morning and INV the day before: "the stock
+// moves up towards the vwap (any vwap), touches it and falls back to bollinger bands basis and
+// bounces"; then, on the first lists: "they usually go up towards the vwap, touch it (not cross) and
+// bounce", "this setup works well with top gainers", and of BYAH "I think the bounce was a candle
+// sooner". The rule that came out of those rounds (research/ema-vwap/vwap_reject_study.py, rule 2
+// with --turn 3), on the candles of TAP's own timeframe (1 minute), each VWAP line on its own:
+//   the line   has stood over the price: the last 30 candles of the day all closed under it, and it
+//              moved no more than 1% in them (a line the price climbs to, not one a spike drags along)
+//   the touch  a candle's high comes within 0.5% under the line (no more than 1% over it) and the
+//              candle closes under it; between 04:00 and 16:00 New York
+//   the pause  the candles after it, 8 at most: none closes over the line or under the Bollinger
+//              middle (the average of the last 20 closes), none trades through the line (0.2% over
+//              it; the first candle after the touch may), and the fall from the touch's high stays
+//              at 20% or less. Any of those ends the setup
+//   TAP        the first green candle of the pause, from the second one on, once the fall is at
+//              least 1.5% and a low of the pause has come within 3% of the middle → the alert
+// One alert a chart candle (the first), one TAP a touch. A new touch can come once the pause is over.
+// Measured before building (four days, 11-30 → 12-03, counted only after the stock's first POP alert
+// of the day; small numbers, a direction and no more): bought at the next candle's open with +10% /
+// −10%, 30 trades, 60% in profit, +$131 at $300 a trade, every day ahead; with a −5% stop it loses.
+// The profit sits in the strong stocks: up 20% or more on the day 11 trades, 9 in profit (+$156);
+// under 30% about even. Stocks trading under $20K a minute did worse. So two tests mark a TAP weak
+// (a gray "tap" mark, `| weak`, stored and never announced): the price under +20% against the prior
+// close, or under $20K a minute traded in the ten candles up to the touch (or a minute among them
+// with no trade). It is an alert for the operator's eyes: their program does not buy it.
+// How it runs on the 3-minute alert: the script asks for the 1-minute candles inside each chart
+// candle (one request, its last) and steps through the finished ones on every update, so a TAP is
+// sent within the 3-minute candle, as soon as its 1-minute candle is over (the first trade of the
+// next minute, or the chart candle's close). The chart must be a whole multiple of TAP's timeframe
+// (1m, 2m, 3m, 5m … for 1 minute); on a smaller chart TAP does not run.
+// TAP's lines are its own: today's part of each is built from TAP's candles (the session line: the
+// day's Σ (high + low + close) / 3 × volume ÷ Σ volume; the month and the year line: the same sums
+// added to the hourly sums of the days before, the ones the drawn lines use), read at each candle's
+// close. So every chart judges the same touches, whatever its timeframe; the lines drawn (from 30s
+// bars) sit within about 0.1% of them. The message carries TAP's own values.
+// The message (the price is the TAP candle's close; `line` the line or lines touched, named
+// together when two fire on one candle, the readings then the nearer one's; `mid` the Bollinger
+// middle and the price against it; `drop` the fall from the touch's high to the pause's low; `gain` the
+// price against the prior close; `usd` thousand dollars a minute in the ten candles up to the touch;
+// `candle` TAP's timeframe; `tap` the day's TAPs sent on the ticker, a weak one not counted;
+// `since` candles after the touch; no stop and no `vwap` piece):
+//   TAP EVRL 1.45 | sVWAP 1.5 (-3.3%) | mVWAP 1.26 (+15.1%) | yVWAP 1.6 (-9.4%) | line session | mid 1.43 (+1.4%) | drop 4.1% | gain +45.0% | usd 35.2K | candle 1 | tap 1 | since 3 | day high +52% | tf 3
+//   TAP GDHG 0.82 | sVWAP 0.85 (-3.5%) | mVWAP 0.86 (-4.7%) | line session+month | mid 0.81 (+1.2%) | drop 3.0% | gain +12.4% | usd 6.1K | candle 1 | tap 0 | since 2 | weak | day high +31% | tf 3
+// v57 inputs go last.
+tpOn      = input.bool(true,     "TAP setup on (v57): the price climbs to a VWAP line that has stood over it, touches it without closing over it, falls back toward the Bollinger middle and turns up (the alert)", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpTf      = input.timeframe("1", "TAP: its candles' timeframe, also the Bollinger middle's (the chart must be a whole multiple of it: a 3-minute chart reads the 1-minute candles inside its own)", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpSession = input.bool(true,     "TAP lines: session VWAP", inline = "tpl", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpMonth   = input.bool(true,     "month VWAP", inline = "tpl", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpYear    = input.bool(true,     "year VWAP", inline = "tpl", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpEst     = input.int(30,        "TAP: the line stood over the price for this many candles (each closed under it)", minval = 2, maxval = 240, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpFlat    = input.float(1.0,     "TAP: …and moved no more than this % in them", minval = 0, step = 0.1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpTouch   = input.float(0.5,     "TAP: the touch: a candle's high within this % under the line (and no more than 1% over it), the candle closing under the line", minval = 0, step = 0.1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpPause   = input.int(8,         "TAP: the turn up comes within this many candles after the touch", minval = 2, maxval = 60, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpNear    = input.float(3.0,     "TAP: the fall comes within this % above the Bollinger middle (the average of the last 20 closes)", minval = 0, step = 0.5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpDipMin  = input.float(1.5,     "TAP: the fall from the touch's high is at least this %", minval = 0, step = 0.5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpDipMax  = input.float(20.0,    "TAP: …and at most this % (a deeper fall ends the setup)", minval = 1, step = 1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpGainMin = input.float(20.0,    "TAP: a stock up less than this % on the day (the price against the prior close) is weak: a gray mark, sent quietly (0 = no test)", minval = 0, step = 5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpUsdMin  = input.float(20.0,    "TAP: …and so is one that traded under this many thousand dollars a minute in the ten candles up to the touch, or missed a minute among them (0 = no test)", minval = 0, step = 5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpGainOn  = input.bool(true,     "TAP: gainers only (the gainer filter at the top)", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpShow    = input.bool(true,     "TAP: draw the markers", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpSec = timeframe.in_seconds(tpTf)
+tpRun = tpOn and timeframe.isintraday and chartSec >= tpSec and chartSec % tpSec == 0
+[tpT, tpO, tpH, tpL, tpC, tpV] = request.security_lower_tf(syminfo.tickerid, tpRun ? tpTf : timeframe.period, [time, open, high, low, close, volume])
+// What is kept from candle to candle. All of it is `var`, so on a chart candle that is still open
+// every update starts from the state its last closed candle left and steps through the finished
+// candles inside it again: nothing is counted twice.
+var tpCl   = array.new<float>()        // the last 20 closes (the Bollinger middle)
+var tpUsdR = array.new<float>()        // the last 10 candles' dollars traded
+var tpTmR  = array.new<int>()          // …and their times
+var float tpDayPV = 0.0                // today's Σ (high + low + close) / 3 × volume of TAP's candles
+var float tpDayV  = 0.0                // today's Σ volume
+var tpHS   = array.new<float>()        // the session line at each of the last tpEst candles' close
+var tpHM   = array.new<float>()        // the month line's
+var tpHY   = array.new<float>()        // the year line's
+// one place per line: 0 = session, 1 = month, 2 = year
+var tpUnd  = array.new<int>(3, 0)      // candles in a row that closed under the line
+var tpPh   = array.new<int>(3, 0)      // 0 = waiting for a touch, 1 = in the pause after one
+var tpTop  = array.new<float>(3, na)   // the touch candle's high
+var tpLow  = array.new<float>(3, na)   // the lowest low from the touch candle on
+var tpCnt  = array.new<int>(3, 0)      // candles after the touch
+var tpNr   = array.new<bool>(3, false) // a low of the pause has come down near the middle
+var tpDone = array.new<bool>(3, false) // the touch has had its TAP
+var tpUsd  = array.new<float>(3, na)   // thousand dollars a minute in the ten candles up to the touch
+var tpThin = array.new<bool>(3, false) // …one of those ten minutes had no trade
+var int tpN = 0                        // the day's TAPs sent on this ticker (weak ones are not counted)
+// One candle of one line: `ln` = the line at this candle's close, `mid` = the Bollinger middle at
+// it. → [the TAP fires on this candle, the fall %, candles after the touch]
+tpStep(int k, array<float> hist, float ln, float o, float h, float l, float c, float mid, bool inHours, float usd, bool thin) =>
+    bool  fired = false
+    float dipAt = na
+    int   ageAt = na
+    int   nh    = array.size(hist)
+    float prev  = nh > 0 ? array.get(hist, nh - 1) : na   // the line as the candle before left it
+    if array.get(tpPh, k) == 0
+        if nh >= tpEst and array.get(tpUnd, k) >= tpEst and not na(prev) and inHours
+            float ref = array.get(hist, nh - tpEst)
+            if not na(ref) and h >= prev * (1 - tpTouch / 100) and h <= prev * 1.01 and c < prev and math.abs(prev / ref - 1) * 100 <= tpFlat
+                // the touch
+                array.set(tpPh, k, 1)
+                array.set(tpTop, k, h)
+                array.set(tpLow, k, l)
+                array.set(tpCnt, k, 0)
+                array.set(tpNr, k, false)
+                array.set(tpDone, k, false)
+                array.set(tpUsd, k, usd)
+                array.set(tpThin, k, thin)
+    else
+        int   cnt  = array.get(tpCnt, k) + 1
+        float lowK = math.min(array.get(tpLow, k), l)
+        float dip  = (array.get(tpTop, k) / lowK - 1) * 100
+        array.set(tpCnt, k, cnt)
+        array.set(tpLow, k, lowK)
+        bool over = na(prev) or na(ln) or na(mid)
+        if not over
+            // through the line (not on the first candle after the touch), a close over it, a close
+            // under the middle, or a fall too deep
+            over := (h >= prev * 1.002 and cnt >= 2) or c > ln or c < mid or dip > tpDipMax
+        if over
+            array.set(tpPh, k, 0)
+        else
+            if l <= mid * (1 + tpNear / 100)
+                array.set(tpNr, k, true)
+            if not array.get(tpDone, k) and cnt >= 2 and c > o and dip >= tpDipMin and array.get(tpNr, k)
+                // the turn up: the TAP
+                array.set(tpDone, k, true)
+                fired := true
+                dipAt := dip
+                ageAt := cnt
+            if cnt >= tpPause
+                array.set(tpPh, k, 0)
+    array.set(tpUnd, k, not na(ln) and c < ln ? array.get(tpUnd, k) + 1 : 0)
+    array.push(hist, ln)
+    if array.size(hist) > tpEst
+        array.shift(hist)
+    [fired, dipAt, ageAt]
+if newDay
+    // a line must stand over the day's own candles: the count and the pause start over
+    tpN     := 0
+    tpDayPV := 0.0
+    tpDayV  := 0.0
+    array.clear(tpHS)
+    array.clear(tpHM)
+    array.clear(tpHY)
+    array.fill(tpUnd, 0)
+    array.fill(tpPh, 0)
+bool   tpFire  = false
+bool   tpWeak  = false
+string tpLines = ""
+float  tpPx    = na      // the TAP candle's close
+float  tpMid   = na      // the Bollinger middle at it
+float  tpDip   = na      // the fall from the touch's high to the pause's low, %
+int    tpAge   = na      // candles after the touch
+float  tpUp    = na      // the price against the prior close, %
+float  tpUsdK  = na      // thousand dollars a minute up to the touch
+float  tpLnS   = na      // TAP's own lines at the TAP candle's close
+float  tpLnM   = na
+float  tpLnY   = na
+if tpRun
+    int tpSz = array.size(tpC)
+    if tpSz > 0
+        for i = 0 to tpSz - 1
+            // a candle that is still forming waits: the last one inside a chart candle that has not closed
+            if not (barstate.isconfirmed or i < tpSz - 1)
+                break
+            int   t = array.get(tpT, i)
+            float o = array.get(tpO, i)
+            float h = array.get(tpH, i)
+            float l = array.get(tpL, i)
+            float c = array.get(tpC, i)
+            float v = nz(array.get(tpV, i))
+            tpDayPV += (h + l + c) / 3 * v
+            tpDayV  += v
+            float lnS = tpDayV > 0 ? tpDayPV / tpDayV : na
+            float lnM = na(mPrevV) or mPrevV + tpDayV <= 0 ? na : (mPrevPV + tpDayPV) / (mPrevV + tpDayV)
+            float lnY = na(yPrevV) or yPrevV + tpDayV <= 0 ? na : (yPrevPV + tpDayPV) / (yPrevV + tpDayV)
+            array.push(tpCl, c)
+            if array.size(tpCl) > 20
+                array.shift(tpCl)
+            float mid = array.size(tpCl) == 20 ? array.avg(tpCl) : na
+            array.push(tpUsdR, c * v)
+            array.push(tpTmR, t)
+            if array.size(tpUsdR) > 10
+                array.shift(tpUsdR)
+                array.shift(tpTmR)
+            float usd  = array.size(tpUsdR) == 10 ? array.avg(tpUsdR) / 1000 : na
+            bool  thin = array.size(tpTmR) < 10 or t - array.get(tpTmR, 0) > 9 * tpSec * 1000
+            int   mins = hour(t, "America/New_York") * 60 + minute(t, "America/New_York")
+            bool  inHours = mins >= 240 and mins < 960
+            [fS, dS, aS] = tpStep(0, tpHS, tpSession ? lnS : na, o, h, l, c, mid, inHours, usd, thin)
+            [fM, dM, aM] = tpStep(1, tpHM, tpMonth ? lnM : na, o, h, l, c, mid, inHours, usd, thin)
+            [fY, dY, aY] = tpStep(2, tpHY, tpYear ? lnY : na, o, h, l, c, mid, inHours, usd, thin)
+            // one alert a chart candle, the first; lines that fire on one candle are named together
+            // and the readings are those of the line nearest the close
+            if (fS or fM or fY) and not tpFire and inWindow and (not tpGainOn or gainer)
+                int   kk   = na
+                float best = na
+                if fS
+                    kk   := 0
+                    best := math.abs(lnS - c)
+                if fM and (na(kk) or math.abs(lnM - c) < best)
+                    kk   := 1
+                    best := math.abs(lnM - c)
+                if fY and (na(kk) or math.abs(lnY - c) < best)
+                    kk   := 2
+                tpFire  := true
+                tpLines := fS ? "session" : ""
+                if fM
+                    tpLines := tpLines == "" ? "month" : tpLines + "+month"
+                if fY
+                    tpLines := tpLines == "" ? "year" : tpLines + "+year"
+                tpPx    := c
+                tpMid   := mid
+                tpDip   := kk == 0 ? dS : kk == 1 ? dM : dY
+                tpAge   := kk == 0 ? aS : kk == 1 ? aM : aY
+                tpUp    := prevDayClose > 0 ? (c / prevDayClose - 1) * 100 : na
+                tpUsdK  := array.get(tpUsd, kk)
+                tpLnS   := lnS
+                tpLnM   := lnM
+                tpLnY   := lnY
+                tpWeak  := (tpGainMin > 0 and not (tpUp >= tpGainMin)) or (tpUsdMin > 0 and (not (tpUsdK >= tpUsdMin) or array.get(tpThin, kk)))
+                if not tpWeak
+                    tpN += 1
+tpPct(float px, float ln) => (px >= ln ? "+" : "") + str.tostring((px / ln - 1) * 100, "#.0")
+tpMsg() =>
+    string msg = "TAP " + syminfo.ticker + " " + str.tostring(tpPx, format.mintick)
+    if not na(tpLnS)
+        msg += " | sVWAP " + str.tostring(tpLnS, format.mintick) + " (" + tpPct(tpPx, tpLnS) + "%)"
+    if not na(tpLnM)
+        msg += " | mVWAP " + str.tostring(tpLnM, format.mintick) + " (" + tpPct(tpPx, tpLnM) + "%)"
+    if not na(tpLnY)
+        msg += " | yVWAP " + str.tostring(tpLnY, format.mintick) + " (" + tpPct(tpPx, tpLnY) + "%)"
+    msg += " | line " + tpLines
+    if not na(tpMid)
+        msg += " | mid " + str.tostring(tpMid, format.mintick) + " (" + tpPct(tpPx, tpMid) + "%)"
+    msg += " | drop " + str.tostring(tpDip, "#.0") + "%"
+    if not na(tpUp)
+        msg += " | gain " + (tpUp >= 0 ? "+" : "") + str.tostring(tpUp, "#.0") + "%"
+    if not na(tpUsdK)
+        msg += " | usd " + str.tostring(tpUsdK, "#.0") + "K"
+    msg += " | candle " + tpTf + " | tap " + str.tostring(tpN) + " | since " + str.tostring(tpAge)
+    if tpWeak
+        msg += " | weak"
+    if not na(dayHighGain)
+        msg += " | day high " + (dayHighGain >= 0 ? "+" : "") + str.tostring(dayHighGain, "#") + "%"
+    if not na(ahGain)
+        msg += " | ah " + (ahGain >= 0 ? "+" : "") + str.tostring(ahGain, "#") + "%"
+    msg + " | tf " + timeframe.period
+if tpFire
+    alert(tpMsg(), alert.freq_once_per_bar)
+// v57 plots go last: the VWAP lines for TAP (the setups that drew them are switched off), then its marks.
+plot(tpOn and tpSession ? svwap : na, "sVWAP (TAP, v57)", color.purple)
+plot(tpOn and tpMonth ? mvwap : na, "mVWAP (TAP, v57)", color.yellow)
+plot(tpOn and tpYear ? yvwap : na, "yVWAP (TAP, v57)", color.blue)
+plotshape(tpShow and tpFire and not tpWeak, "TAP (v57)", shape.labelup, location.belowbar, color.lime, text = "TAP", textcolor = color.black, size = size.small)
+plotshape(tpShow and tpFire and tpWeak, "TAP, a weak stock (v57)", shape.labelup, location.belowbar, color.gray, text = "tap", textcolor = color.white, size = size.tiny)

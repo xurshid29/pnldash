@@ -2267,6 +2267,12 @@ seems like weaker stock"), the sooner bounce at +10% / −10%: the day's change 
 line touched with the price over its session VWAP, 8 trades, 1 in profit, −$110, where the session line's own touches are
 19 trades, 14 in profit, +$184. The day's gain is what marks the strong ones here. Six to eleven trades in four days.
 
+**Built as an alert, 12-04** (script v57's TAP, `docs/vwap-setup.md` §23): rule 2 with `--turn 3`, weak under +20% on the
+day or $20K a minute, sent from the 3-minute alert on 1-minute candles, for the operator's eyes (the helper does not trade
+it). The script's replica (`../vwap-setup/pinesim.py` `simulate_tap`) finds exactly this study's bounces on the same
+candles: 135 on 1,139 stock-days, line for line. Once real TAP rows have accumulated in `tier_events` (stage `tap`, weak
+ones too), grade them like the POPs, and rerun this study on more candle days before anything is automated.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

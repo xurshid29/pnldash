@@ -21,7 +21,7 @@ import { fetchHalts, type TradeHalt } from './halts.js';
 import { broadcast } from './sse.js';
 import { sendTelegram, telegramEnabled, escapeHtml, alertDisabled, type AlertComponent } from './telegram.js';
 import { telegramHiddenTickers } from './telegram-hidden.js';
-import { emaByBand, emaFields, formatTvSetupAlert, gradeAtLeast, lineTokens, pastCap, popBandFields, popFields, popFreeOfList, turnFields, TV_SETUP, TV_STAGE_LABEL, type TvSetupSignal, vbFields, VB_STAGES } from './tv-setups.js';
+import { emaByBand, emaFields, formatTvSetupAlert, gradeAtLeast, lineTokens, pastCap, popBandFields, popFields, popFreeOfList, tapFields, turnFields, TV_SETUP, TV_STAGE_LABEL, type TvSetupSignal, vbFields, VB_STAGES } from './tv-setups.js';
 import { scoreRunner, type RunnerScoreBreakdown } from './runner-score.js';
 import { EMA_CROSS } from './ema-cross.js';
 import type { TickEvent } from './tick-detect.js';
@@ -3947,7 +3947,7 @@ class PollerService {
   // Alerts / 📐 tabs and the row badge), an SSE 'alert' event so the toast
   // and sound land now instead of at the next cycle, and Telegram
   // (ALERTS_DISABLED tv_setup, or per stage tv_pullback / tv_broken / tv_held /
-  // tv_cross / tv_retest / tv_ema / tv_bounce / tv_band / tv_turn / tv_pop / tv_back, and tv_year for a message about the year line alone).
+  // tv_cross / tv_retest / tv_ema / tv_bounce / tv_band / tv_turn / tv_pop / tv_back / tv_tap, and tv_year for a message about the year line alone).
   // BROKEN and HELD — a pullback's outcome — are quiet by default; switched on
   // in the ⚙ menu they go out as silent messages.
   // mode 'log' = a copy from another timeframe within 5 min (or the ticker
@@ -3979,6 +3979,10 @@ class PollerService {
   // v50: a POP's and a BACK's row and alert also carry `tv_rv1` / `tv_rv5` (popFields), the stock's
   // RVol at the POP as the script read it; the log line names them. A reading only. The row's `rv1`
   // below is another number (the dashboard's RVol for the ticker now) and stays as it was.
+  // v57 TAP (tv_tap): why 'weak' = one of the script's strength tests failed; why 'capped' = past
+  // TV_SETUP.tp_cap on `tap N`. Never 'offlist': it is announced on or off our Momentum list, and on
+  // the phone an off-list one buzzes like an on-list one. Rows carry the line(s), the Bollinger
+  // middle, the fall, how far the stock is up on the day and its dollars a minute (tapFields).
   deliverTvSetup(sig: TvSetupSignal, mode: 'notify' | 'quiet' | 'log', why?: 'muted' | 'capped' | 'offlist' | 'weak', capExempt = false): OpportunityAlert {
     const nowSec = Math.floor(Date.now() / 1000);
     this.tvTickersToday.add(sig.ticker);
@@ -4011,6 +4015,7 @@ class PollerService {
         ...turnFields(sig),
         ...popFields(sig),
         ...popBandFields(sig),   // v51: the band's readings at the POP, for the bridge (the feed) and for grading
+        ...tapFields(sig),       // v57
         vwap_src: sig.vwap_src ?? null,
         on_screen: row != null, notified: mode === 'notify',
       },
@@ -4050,6 +4055,7 @@ class PollerService {
       ...turnFields(sig),
       ...popFields(sig),
       ...popBandFields(sig),
+      ...tapFields(sig),
       vwap_src: sig.vwap_src ?? null,
     });
     if (sig.stage === 'ema' || sig.stage === 'band') {
@@ -4106,6 +4112,18 @@ class PollerService {
           : why === 'capped' ? ` · quiet (past the cap: ${back ? 'back' : 'pop'} ${n} today)`
           : why === 'offlist' ? ` · quiet (off our Momentum list, ${sig.vol_x != null ? `volume under ${TV_SETUP.pp_free_vol}x` : 'no volume reading'})`
           : ' · quiet (stage switched off)') : ''));
+    } else if (sig.stage === 'tap') {
+      console.log(`[tv-setup] TAP ${sig.ticker} $${sig.price ?? '?'} · ${sig.line ?? '?'} line · ${sig.candle_tf ?? '?'} candle` +
+        ` · sVWAP ${sig.svwap ?? '?'} (${sig.spx_pct ?? '?'}%)` +
+        (sig.mvwap != null ? ` · mVWAP ${sig.mvwap} (${sig.px_pct ?? '?'}%)` : '') +
+        (sig.yvwap != null ? ` · yVWAP ${sig.yvwap} (${sig.ypx_pct ?? '?'}%)` : '') +
+        ` · BB middle ${sig.bb_mid ?? '?'} (${sig.bb_mid_pct ?? '?'}%) · fell ${sig.drop_pct ?? '?'}%` +
+        ` · up ${sig.gain_pct ?? '?'}% on the day · $${sig.usd_k ?? '?'}K a minute` +
+        ` · tap ${sig.tap_n ?? '?'} · ${sig.since_n ?? '?'} candles after the touch` +
+        ` · day ${sig.day_gain ?? '?'}% · tf ${sig.tf ?? '?'}` +
+        `${row ? ` · on screen, grade ${row.grade ?? '?'}` : ' · off screen'}` +
+        (mode === 'quiet' ? (why === 'weak' ? ' · quiet (the script calls the stock weak)'
+          : why === 'capped' ? ` · quiet (past the cap: tap ${sig.tap_n} today)` : ' · quiet (stage switched off)') : ''));
     } else if (VB_STAGES.has(sig.stage)) {
       console.log(`[tv-setup] ${TV_STAGE_LABEL[sig.stage]} ${sig.ticker} $${sig.price ?? '?'} · ${sig.line ?? 'session'} line · ${sig.candle_tf ?? '?'} candle / ${sig.bb_tf ?? '?'} BB` +
         ` · sVWAP ${sig.svwap ?? '?'} (${sig.spx_pct ?? '?'}%)` +
@@ -4145,7 +4163,8 @@ class PollerService {
         // A pullback's outcome (BROKEN / HELD) is never a buzzing push.
         const outcome = sig.stage === 'broken' || sig.stage === 'held';
         const text = formatTvSetupAlert(sig, tvSymbol(sig.ticker), row);
-        const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig));
+        // v57: a TAP that is announced passed the script's strength tests, so it buzzes off the list too.
+        const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap');
         // A ticker hidden on the dashboard today is skipped on the phone too (2026-10-07).
         void telegramHiddenTickers().then((hidden) => {
           if (hidden.has(sig.ticker)) {

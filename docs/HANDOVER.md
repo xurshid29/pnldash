@@ -10,9 +10,22 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v56 (2026-12-03).** The snapshot below describes
+**⚠ Newer than this snapshot — the script is at v57 (2026-12-04).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **12-04: script v57 — a new alert, TAP, and four setups switched off** (`docs/vwap-setup.md` §23; research
+  `vwap_reject_study.py`). The operator's pattern from 1m charts (EVRL, INV): the price climbs to a VWAP line that has
+  stood over it, touches it without closing over it, falls back toward the Bollinger middle and turns up. **TAP** (stage
+  `tap`) is that turn, judged on 1-minute candles the script reads from inside the 3-minute chart's candles and sent
+  inside the 3-minute candle; weak (gray, quiet) when the stock is under +20% on the day or trades under $20K a minute.
+  An alert for their eyes: the helper does not trade it, the server announces a strong one on or off the Momentum list
+  (own ⚙ switch, `tp_cap` 3). Measured about even as a mechanical entry and ahead on strong stocks, on 6–11 trades in 4
+  days: rerun the study as candle days accumulate before anything is automated. The same version turned PULLBACK, the
+  VWAP + BB cross, the EMA cross and TURN off and their 67 inputs into constants (38 inputs left); the server still reads
+  those stages. **Operator steps owed: paste v57, Reset settings once (POP group should read 3 / 0 / 10), recreate the
+  3-minute alert; the 30-second alert carries nothing now.** Until they do, the live alerts are v56's (PULLBACK still
+  arrives from both). Compile-checked on TradingView, and a run there marked TAP on the two AUID bars (12-03 13:03 and
+  13:09 New York, 3m) that the replica predicted. Owed: grade the stored TAP rows (weak ones too) after a week or two.
 - **12-04: after the first paper day of the live plan** (12-03 from 16:35 Tashkent: BKYI flat, PAVS / PARA / EHGO / GP stopped,
   −$119): the helper's spread rule (`auto.maxSpreadPct` 5, `wide_spread`) and TWS's order sizes in the log (`tws_qty`) with
   the take-profit put back to its part when TWS reports it larger (`tp_resized`; TWS's list showed 0/270 for one sent for

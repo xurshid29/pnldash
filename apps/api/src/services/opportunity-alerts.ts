@@ -101,6 +101,14 @@ export interface TvSetupInfo {
   at_close?: boolean;         // v55, a BACK sent at the touch candle's close, which closed above its basis
   body_pct?: number | null;   // v54, the POP candle's close against its open, % (a BACK carries its POP's; green above 0)
   pop_high?: number | null;   // v56, the POP candle's high (a BACK carries its POP's)
+  // TAP (script v57; tv-setups.ts tapFields): candle_tf = its candles' timeframe, since_n = candles
+  // after the touch, weak = one of the script's strength tests failed
+  bb_mid?: number | null;     // the Bollinger middle at the TAP candle (a band cross's: the band's middle, v41)
+  bb_mid_pct?: number | null; // the price against it, %
+  drop_pct?: number | null;    // the fall from the touch's high to the pause's low, %
+  gain_pct?: number | null;     // the price against the prior regular close, %
+  usd_k?: number | null;      // thousand dollars traded a minute in the ten candles up to the touch
+  tap_n?: number | null;      // the day's TAPs sent on the ticker, this one included (a weak one: the count so far)
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

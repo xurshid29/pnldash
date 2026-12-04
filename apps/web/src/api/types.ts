@@ -355,8 +355,12 @@ export type OpportunityKind = 'grade_aplus' | 'fast_move' | 'news' | 'tv_setup';
 // candles before it ÷ the average volume of the 20 candles before those three. A POP under the
 // script's minimum (10) is weak, and so is its BACK — stored, not announced, kept out of the 📐
 // sidebar list like a weak EMA cross. Every POP and BACK row carries the reading (vol_x).
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back';
-export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back'];
+// v57 (2026-12-04), TAP: on 1-minute candles the price climbs to a VWAP line that has stood over
+// it, touches it without closing over it, falls back toward the Bollinger middle and turns up (the
+// alert). An alert for the eyes: nothing trades it. A stock that is not up enough on the day or
+// trades too little is weak: stored, not announced, kept out of the 📐 sidebar list. Its own ⚙ switch.
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap';
+export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap'];
 // The ⚙ switch a stage answers to (server: tv-setups.ts stageSwitch).
 export function stageSwitch(stage: TvStage): TvStage {
   return stage === 'bounce' ? 'ema' : stage;
@@ -451,6 +455,13 @@ export interface TvSetupInfo {
   // middle, and where the POP candle closed against its upper line, in %. The TWS helper reads them.
   bb_w?: number | null;
   bb_over?: number | null;
+  // TAP (script v57): `line` = the VWAP line(s) touched, candle_tf = its candles' timeframe,
+  // bb_mid / bb_mid_pct = the Bollinger middle at the TAP candle and the price against it, since_n
+  // = candles after the touch, weak = one of the script's strength tests failed.
+  drop_pct?: number | null;    // the fall from the touch's high to the pause's low, %
+  gain_pct?: number | null;     // the price against the prior close, %
+  usd_k?: number | null;      // thousand dollars traded a minute in the ten candles up to the touch
+  tap_n?: number | null;      // the day's TAPs on the ticker, this one included (a weak one isn't counted)
   on_screen: boolean;
   notified: boolean;          // false = same stage already announced from another timeframe
 }

@@ -16,6 +16,7 @@ export const TV_STAGE_STYLE: Record<TvStage, { label: string; color: string; bg:
   turn: { label: 'TURN', color: '#ffffff', bg: '#c41d7f' },       // v47, fuchsia like its chart marker (the bounce off a basis that turned up)
   pop: { label: 'POP', color: '#1f1f1f', bg: '#d48806' },         // v48, gold (its chart marker is yellow): a run popped above its basis — a heads-up, no entry
   back: { label: 'BACK', color: '#ffffff', bg: '#722ed1' },       // v48, purple (its chart marker is an aqua "BK"; teal here is RETEST's): the bounce off the basis after a POP — the entry
+  tap: { label: 'TAP', color: '#1f1f1f', bg: '#52c41a' },         // v57, green like its chart marker: a touch of a VWAP line from below, then the turn up off the Bollinger middle
 };
 
 // The VWAP + BB cross's stages: CROSS (v21) and RETEST (v28).
@@ -38,7 +39,10 @@ export const POP_FREE_VOL = 10;
 // dimming, the toasts and the sounds: a POP or a BACK, not weak, with a reading of POP_FREE_VOL or
 // more (a BACK carries its POP's reading). A row with no reading does not pass. Whether such a row
 // was announced is its `notified`: the ⚙ stage switch and the day's cap can still keep it quiet.
+// v57: a TAP that is not weak passes too. The server announces it on any name: the script's
+// strength tests (up on the day, dollars a minute) are its filter, not the Momentum list.
 export function isFreePop(s: TvSetupInfo): boolean {
+  if (s.stage === 'tap') return s.weak !== true;
   return isPopBack(s.stage) && s.weak !== true && s.vol_x != null && s.vol_x >= POP_FREE_VOL;
 }
 
@@ -85,6 +89,8 @@ export function fmtTf(tf: string | null | undefined): string {
 export function crossTfText(s: TvSetupInfo): string | null {
   // v47 TURN: "1m·15" — the basis's timeframe and its length (a v48 POP / BACK the same)
   if (s.stage === 'turn' || isPopBack(s.stage)) return s.candle_tf ? `${fmtTf(s.candle_tf)}·${s.sma_len ?? '?'}` : null;
+  // v57 TAP: "1m" — the timeframe of the candles it is judged on
+  if (s.stage === 'tap') return s.candle_tf ? fmtTf(s.candle_tf) : null;
   // v40, the band as the line: "3m/45s" — the judged candle's timeframe over the band's, like a CROSS
   if (isBandCross(s)) return s.candle_tf ? `${fmtTf(s.candle_tf)}/${fmtTf(s.bb_tf ?? null) || '?'}` : null;
   // v35 EMA cross: "3m/9" — the EMA's timeframe over its length (its v37 BOUNCE the same)
@@ -122,10 +128,11 @@ function bandMidText(s: TvSetupInfo): string | null {
 // too briefly, or too much crossing before it), and (v37) the BOUNCE after one. v49: a POP whose
 // volume reading is under the script's minimum (the biggest of the POP candle and the two candles
 // before it traded under 10 times the average of the 20 candles before them), and the BACK after
-// one. Stored and listed in the history, not announced, and never a ticker's live row in the 📐
+// one. v57: a TAP on a stock the script calls weak (not up enough on the day, or too little
+// traded). Stored and listed in the history, not announced, and never a ticker's live row in the 📐
 // sidebar.
 export function isWeakSetup(s: TvSetupInfo): boolean {
-  return (isLineCross(s.stage) || s.stage === 'bounce' || isPopBack(s.stage)) && s.weak === true;   // …and a weak band cross
+  return (isLineCross(s.stage) || s.stage === 'bounce' || isPopBack(s.stage) || s.stage === 'tap') && s.weak === true;   // …and a weak band cross
 }
 
 // What tells one EMA cross (or bounce) from the next when merging copies: a weak one doesn't take
@@ -145,6 +152,11 @@ export function popEventKey(s: TvSetupInfo): string {
   return s.stage === 'back' ? `w/${n}/${s.since_n ?? ''}/${s.stop ?? ''}` : `w/${n}/${s.ran_pct ?? ''}/${s.vol_x ?? ''}`;
 }
 
+// The same for a TAP (v57): its day's number, or a weak one's own readings.
+export function tapEventKey(s: TvSetupInfo): string {
+  return s.weak ? `w/${s.tap_n ?? ''}/${s.drop_pct ?? ''}/${s.since_n ?? ''}/${s.gain_pct ?? ''}` : `${s.tap_n ?? ''}`;
+}
+
 // The number beside a stage tag: a pullback's touch, a CROSS's or an EMA cross's number today, a
 // RETEST's, a BOUNCE's, a TURN's, a POP's, a BACK's. A weak EMA cross or bounce has none (the
 // script doesn't count it), and (v49) neither has a weak POP or BACK.
@@ -154,13 +166,14 @@ export function tagNumber(s: TvSetupInfo): number | null {
   if (s.stage === 'turn') return s.turn_n ?? null;
   if (s.stage === 'pop') return s.weak ? null : s.pop_n ?? null;     // v48: the day's POPs on the ticker
   if (s.stage === 'back') return s.weak ? null : s.back_n ?? null;   // …and its BACKs, counted apart
+  if (s.stage === 'tap') return s.weak ? null : s.tap_n ?? null;     // v57: the day's TAPs on the ticker
   if (s.stage === 'cross') return s.cross_n ?? null;
   if (s.stage === 'retest') return s.retest_n ?? null;
   return s.touch ?? null;
 }
 
 // Trail arrows: → while a setup advances, · when a new one starts.
-export const TV_STAGE_RANK: Record<TvStage, number> = { pullback: 1, broken: 2, held: 2, cross: 1, retest: 2, ema: 1, bounce: 2, band: 1, turn: 1, pop: 1, back: 2 };   // a TURN is a setup of one stage; a BACK follows a POP like a RETEST its CROSS
+export const TV_STAGE_RANK: Record<TvStage, number> = { pullback: 1, broken: 2, held: 2, cross: 1, retest: 2, ema: 1, bounce: 2, band: 1, turn: 1, pop: 1, back: 2, tap: 1 };   // a TURN is a setup of one stage; a BACK follows a POP like a RETEST its CROSS
 
 export function fmtSignedPct(p: number | null | undefined): string {
   return p == null ? '—' : `${p > 0 ? '+' : ''}${p.toFixed(1)}%`;
@@ -215,6 +228,35 @@ export function popRanText(s: TvSetupInfo): string | null {
   if (s.tv_rv1 != null) parts.push(`RVol ${fmtBigPctShort(s.tv_rv1)}`);
   if (s.vol_x != null) parts.push(`vol ${s.vol_x >= 10 ? Math.round(s.vol_x) : s.vol_x.toFixed(1).replace(/\.0$/, '')}×`);
   return parts.length > 0 ? `pop · ${parts.join(' · ')}` : null;
+}
+
+// v57 TAP, the row's lead in the 📐 sidebar: "tap · fell 4.1% · up +45% · $35K/min" — the fall from
+// the touch's high, how far the stock is up on the day and the dollars it traded a minute before
+// the touch (the two readings the script's strength tests use). A TAP has no stop.
+export function tapLeadText(s: TvSetupInfo): string | null {
+  const parts: string[] = [];
+  if (s.drop_pct != null) parts.push(`fell ${s.drop_pct.toFixed(1)}%`);
+  if (s.gain_pct != null) parts.push(`up ${fmtSignedPct(Math.round(s.gain_pct)).replace('.0%', '%').replace('-', '−')}`);
+  if (s.usd_k != null) parts.push(`$${s.usd_k >= 10 ? Math.round(s.usd_k) : s.usd_k.toFixed(1)}K/min`);
+  return parts.length > 0 ? `tap · ${parts.join(' · ')}` : null;
+}
+
+// v57 TAP: "tap · fell 4.1% from the touch · −3.3% vs sVWAP · +1.4% vs the BB middle · up +45.0% on
+// the day · $35K a minute before the touch · 3 candles after the touch · on 1m candles" — the fall,
+// the line(s) it touched and the price against them, the Bollinger middle, the two strength
+// readings, how long after the touch. A weak one says why it is quiet.
+function tapText(s: TvSetupInfo): string {
+  const parts: Array<string | null> = [
+    s.drop_pct != null ? `tap · fell ${s.drop_pct.toFixed(1)}% from the touch` : 'tap',
+    ...lineTokens(s.stage, s.line).map((t) => lineDistanceText(s, t)),
+    s.bb_mid_pct != null ? `${fmtSignedPct(s.bb_mid_pct).replace('-', '−')} vs the BB middle` : null,
+    s.gain_pct != null ? `up ${fmtSignedPct(s.gain_pct).replace('-', '−')} on the day` : null,
+    s.usd_k != null ? `$${s.usd_k >= 10 ? Math.round(s.usd_k) : s.usd_k.toFixed(1)}K a minute before the touch` : null,
+    s.since_n != null ? `${s.since_n} candle${s.since_n === 1 ? '' : 's'} after the touch` : null,
+    s.candle_tf ? `on ${fmtTf(s.candle_tf)} candles` : null,
+    s.weak ? 'weak: not up enough on the day, or too little traded' : null,
+  ];
+  return parts.filter((p): p is string => p != null).join(' · ');
 }
 
 // v50: "RVol 1m 48,210% · 5m 11,975%" — the stock's relative volume at the POP as the TradingView
@@ -320,6 +362,7 @@ export function tvLevelsText(s: TvSetupInfo, price?: number | null): string {
   if (s.stage === 'turn') return turnText(s, price);
   if (s.stage === 'pop') return popText(s);
   if (s.stage === 'back') return backText(s, price);
+  if (s.stage === 'tap') return tapText(s);
   // v35 EMA cross: "+1.0% vs sVWAP · EMA 9 $8.03 · at the 3m close · 12 candles under · 1 flip" (v36: the filter's readings)
   if (isLineCross(s.stage)) {   // …and the band's cross, with its line in the EMA's place
     const parts = lineTokens(s.stage, s.line).map((t) => lineDistanceText(s, t));

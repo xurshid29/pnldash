@@ -7,7 +7,8 @@ the two against each other: the RSI cross with its DIP, LIFT and MACD (v32–v39
 the EMA / band / basis cross over VWAP with its BOUNCE (v35–v42) in simulate_ema(), TURN, the
 bounce off a basis that fell and turned up (v47), in simulate_turn() / turn_rule_direct(), and POP
 and BACK, a pop off the basis and its first pullback (v48; v49's volume test, v50's RVol), in
-simulate_pop() / pop_rule_direct().
+simulate_pop() / pop_rule_direct(), and TAP, a touch of a VWAP line from below and the turn up off the
+Bollinger middle (v57), in simulate_tap() / tap_rule_direct().
 
 Replays the 📐 VWAP-setup stage machine on Yahoo 1m/2m bars so a script change
 can be scored on past examples in seconds instead of by hand in bar replay.
@@ -4078,7 +4079,342 @@ def selftest_pop():
     return ok_hand and ok and ok_vol and ok_rv
 
 
+
+# ── TAP (script v57): a touch of a VWAP line from below, then the turn up off the Bollinger middle ──────────────────
+# The operator's pattern of 2026-12-04 (research/ema-vwap/vwap_reject_study.py, rule 2 with --turn 3, is where the
+# rule was found and measured). The script judges it on the candles of TAP's own timeframe (1 minute), read from
+# inside the chart's candles; `chart_n` here = how many of them one chart candle holds (3 on the operator's 3-minute
+# alert), which matters for one thing only: one alert a chart candle, the first.
+TAP_DEFAULTS = dict(est=30, flat=1.0, touch=0.5, pause=8, near=3.0, dip_min=1.5, dip_max=20.0, gain_min=20.0, usd_min=20.0,
+                    session=True, month=True, year=True)
+TAP_LINES = ('session', 'month', 'year')
+
+
+def tap_series(candles, prev_sums=None, sec=60):
+    """What the script works out for each of TAP's candles before the rule looks at it (dicts with 't', 'o', 'h', 'l',
+    'c', 'v'): its own three lines at the candle's close (today's Σ (h + l + c) / 3 × v ÷ Σ v for the session line; the
+    month and the year line add the sums of the days before, `prev_sums(day)` → (month PV, month V, year PV, year V) or
+    None = the script's mPrevPV … yPrevV), the Bollinger middle (the mean of the last 20 closes, across days), the
+    thousand dollars a minute over the last ten candles and whether a minute among them had no trade, whether the candle
+    is inside 04:00–16:00 New York, and whether it is the first of a new day.
+    → [{'ln': (session, month, year), 'mid', 'usd', 'thin', 'in_hours', 'new_day'}]"""
+    out, day_pv, day_v, prev_day = [], 0.0, 0.0, None
+    closes, usd_ring, time_ring = [], [], []
+    for b in candles:
+        day = b['t'].date()
+        new_day = prev_day is not None and day != prev_day
+        prev_day = day
+        if new_day:
+            day_pv, day_v = 0.0, 0.0
+        v = b.get('v') or 0.0
+        day_pv += (b['h'] + b['l'] + b['c']) / 3 * v
+        day_v += v
+        before = prev_sums(day) if prev_sums else None
+        ln_s = day_pv / day_v if day_v > 0 else None
+        ln_m = None if before is None or before[1] is None or before[1] + day_v <= 0 else (before[0] + day_pv) / (before[1] + day_v)
+        ln_y = None if before is None or before[3] is None or before[3] + day_v <= 0 else (before[2] + day_pv) / (before[3] + day_v)
+        closes.append(b['c'])
+        del closes[:-20]
+        mid = sum(closes) / 20 if len(closes) == 20 else None
+        usd_ring.append(b['c'] * v)
+        time_ring.append(b['t'])
+        del usd_ring[:-10], time_ring[:-10]
+        usd = sum(usd_ring) / 10 / 1000 if len(usd_ring) == 10 else None
+        thin = len(time_ring) < 10 or (b['t'] - time_ring[0]).total_seconds() > 9 * sec
+        minute = b['t'].hour * 60 + b['t'].minute
+        out.append({'ln': (ln_s, ln_m, ln_y), 'mid': mid, 'usd': usd, 'thin': thin, 'in_hours': 240 <= minute < 960, 'new_day': new_day})
+    return out
+
+
+def _tap_chart_key(t, chart_n, sec):
+    return (t.date(), (t.hour * 3600 + t.minute * 60 + t.second) // (chart_n * sec))
+
+
+def _tap_alert(b, s, fired, readings, state, p, prev_close_of, count):
+    """The message's fields for the lines that fired on candle `b` (the script's block under "one alert a chart
+    candle"): `fired` = the line indexes, `readings[k]` = (the fall %, candles after the touch), `state[k]` = (thousand
+    dollars a minute at the touch, a minute missing). → (the alert without `tap_n`, weak)"""
+    c = b['c']
+    kk = min(fired, key=lambda k: abs(s['ln'][k] - c))          # the nearest line; the first of equals
+    pc = prev_close_of(b['t'].date()) if prev_close_of else None
+    up = (c / pc - 1) * 100 if pc is not None and pc > 0 else None
+    usd, thin = state[kk]
+    weak = ((p['gain_min'] > 0 and not (up is not None and up >= p['gain_min']))
+            or (p['usd_min'] > 0 and (not (usd is not None and usd >= p['usd_min']) or thin)))
+    return ({'t': b['t'], 'close': c, 'lines': '+'.join(TAP_LINES[k] for k in fired), 'mid': s['mid'], 'drop_pct': readings[kk][0],
+             'since': readings[kk][1], 'gain_pct': up, 'usd_k': usd, 'weak': weak,
+             'svwap': s['ln'][0], 'mvwap': s['ln'][1], 'yvwap': s['ln'][2]}, weak)
+
+
+def simulate_tap(candles, p=None, chart_n=1, prev_sums=None, prev_close_of=None, gainer_of=None, in_window_of=None, sec=60):
+    """The script's TAP section (v57), statement for statement, on the candles of TAP's own timeframe (the script's
+    tpRun is taken as true). `prev_close_of(day)` → the prior regular close (the script's prevDayClose) or None;
+    gainer_of(candle) / in_window_of(candle) → bool stand for `(not tpGainOn or gainer)` and `inWindow`.
+    → the TAPs: [{'t' (the TAP candle), 'close', 'lines', 'mid', 'drop_pct', 'since', 'gain_pct', 'usd_k', 'tap_n',
+    'weak', 'svwap', 'mvwap', 'yvwap'}], the message's fields."""
+    p = dict(TAP_DEFAULTS, **(p or {}))
+    series = tap_series(candles, prev_sums, sec)
+    hist = [[], [], []]                                                     # tpHS / tpHM / tpHY
+    und, ph, top, low, cnt = [0] * 3, [0] * 3, [None] * 3, [None] * 3, [0] * 3   # tpUnd, tpPh, tpTop, tpLow, tpCnt
+    near, done, usd_at, thin_at = [False] * 3, [False] * 3, [None] * 3, [False] * 3   # tpNr, tpDone, tpUsd, tpThin
+    count, out, chart, fire = 0, [], None, False
+    use = (p['session'], p['month'], p['year'])
+
+    def step(k, ln, b, s):
+        """tpStep: one candle of one line → (fired, the fall %, candles after the touch)."""
+        fired, dip_at, age_at = False, None, None
+        prev = hist[k][-1] if hist[k] else None
+        o, h, l, c, mid = b['o'], b['h'], b['l'], b['c'], s['mid']
+        if ph[k] == 0:
+            if len(hist[k]) >= p['est'] and und[k] >= p['est'] and prev is not None and s['in_hours']:
+                ref = hist[k][len(hist[k]) - p['est']]
+                if (ref is not None and h >= prev * (1 - p['touch'] / 100) and h <= prev * 1.01 and c < prev
+                        and abs(prev / ref - 1) * 100 <= p['flat']):
+                    ph[k], top[k], low[k], cnt[k], near[k], done[k] = 1, h, l, 0, False, False
+                    usd_at[k], thin_at[k] = s['usd'], s['thin']
+        else:
+            cnt[k] += 1
+            low[k] = min(low[k], l)
+            dip = (top[k] / low[k] - 1) * 100
+            over = prev is None or ln is None or mid is None
+            if not over:
+                over = (h >= prev * 1.002 and cnt[k] >= 2) or c > ln or c < mid or dip > p['dip_max']
+            if over:
+                ph[k] = 0
+            else:
+                if l <= mid * (1 + p['near'] / 100):
+                    near[k] = True
+                if not done[k] and cnt[k] >= 2 and c > o and dip >= p['dip_min'] and near[k]:
+                    done[k] = True
+                    fired, dip_at, age_at = True, dip, cnt[k]
+                if cnt[k] >= p['pause']:
+                    ph[k] = 0
+        und[k] = und[k] + 1 if ln is not None and c < ln else 0
+        hist[k].append(ln)
+        del hist[k][:-p['est']]
+        return fired, dip_at, age_at
+
+    for b, s in zip(candles, series):
+        key = _tap_chart_key(b['t'], chart_n, sec)
+        if key != chart:                                                    # a new chart candle
+            chart, fire = key, False
+        if s['new_day']:
+            count = 0
+            for k in range(3):
+                hist[k].clear()
+                und[k], ph[k] = 0, 0
+        got = [step(k, s['ln'][k] if use[k] else None, b, s) for k in range(3)]
+        fired = [k for k in range(3) if got[k][0]]
+        gainer = True if gainer_of is None else bool(gainer_of(b))
+        in_window = True if in_window_of is None else bool(in_window_of(b))
+        if fired and not fire and in_window and gainer:
+            fire = True
+            alert, weak = _tap_alert(b, s, fired, {k: got[k][1:] for k in fired}, {k: (usd_at[k], thin_at[k]) for k in fired}, p, prev_close_of, count)
+            if not weak:
+                count += 1
+            out.append(dict(alert, tap_n=count))
+    return out
+
+
+def tap_rule_direct(candles, p=None, chart_n=1, prev_sums=None, prev_close_of=None, gainer_of=None, in_window_of=None, sec=60):
+    """TAP from its definition, not from the script's state: each day and each line is scanned for touches by index, the
+    way the study that found the rule does it (vwap_reject_study.detect2), and the lines' TAPs are then merged candle by
+    candle. Same output as simulate_tap."""
+    p = dict(TAP_DEFAULTS, **(p or {}))
+    series = tap_series(candles, prev_sums, sec)
+    n, est = len(candles), p['est']
+    starts = [i for i in range(n) if i == 0 or series[i]['new_day']] + [n]
+    events = {}                                                             # the TAP candle → {line index: (fall %, since, usd, thin)}
+    for k, on in enumerate((p['session'], p['month'], p['year'])):
+        if not on:
+            continue
+        L = [s['ln'][k] for s in series]
+        for first, after in zip(starts, starts[1:]):
+            i = first + est
+            while i < after:
+                ln, ref, b = L[i - 1], L[i - est], candles[i]
+                touch = (ln is not None and ref is not None and series[i]['in_hours']
+                         and ln * (1 - p['touch'] / 100) <= b['h'] <= ln * 1.01 and b['c'] < ln
+                         and abs(ln / ref - 1) * 100 <= p['flat']
+                         and all(L[m] is not None and candles[m]['c'] < L[m] for m in range(i - est, i)))
+                if not touch:
+                    i += 1
+                    continue
+                top, low, end, tapped = b['h'], b['l'], i, False
+                for j in range(i + 1, min(i + p['pause'], after - 1) + 1):
+                    end = j
+                    x, mid = candles[j], series[j]['mid']
+                    low = min(low, x['l'])
+                    dip = (top / low - 1) * 100
+                    if L[j - 1] is None or L[j] is None or mid is None:
+                        break
+                    if (x['h'] >= L[j - 1] * 1.002 and j >= i + 2) or x['c'] > L[j] or x['c'] < mid or dip > p['dip_max']:
+                        break
+                    came_near = any(candles[m]['l'] <= series[m]['mid'] * (1 + p['near'] / 100) for m in range(i + 1, j + 1))
+                    if not tapped and j >= i + 2 and x['c'] > x['o'] and dip >= p['dip_min'] and came_near:
+                        tapped = True
+                        events.setdefault(j, {})[k] = (dip, j - i, series[i]['usd'], series[i]['thin'])
+                i = end + 1
+    out, sent, count, day = [], set(), 0, None
+    for j in sorted(events):
+        b, s = candles[j], series[j]
+        if b['t'].date() != day:
+            day, count = b['t'].date(), 0
+        key = _tap_chart_key(b['t'], chart_n, sec)
+        if key in sent or not (in_window_of is None or in_window_of(b)) or not (gainer_of is None or gainer_of(b)):
+            continue
+        sent.add(key)
+        fired = sorted(events[j])
+        alert, weak = _tap_alert(b, s, fired, {k: events[j][k][:2] for k in fired}, {k: events[j][k][2:] for k in fired}, p, prev_close_of, count)
+        if not weak:
+            count += 1
+        out.append(dict(alert, tap_n=count))
+    return out
+
+
+def _tap_tape(seed, days, day_bars, grid=None, skip=0.0):
+    """A generated 1m tape for selftest_tap, with what TAP needs to happen often: each day opens with a spike on heavy
+    volume and a fall back under the session VWAP it lifted, then the price sits under its lines, climbs to one (the
+    session line, or a month / year line the day's volume cannot move), touches it or pokes through, falls back and turns
+    up or does not. `grid`: every price a multiple of it (exact ties). `skip`: the chance a minute has no candle.
+    → (candles, prev_sums(day), prev_close_of(day))"""
+    import datetime as dt, math, random
+    rnd = random.Random(seed)
+    t0 = dt.datetime(2026, 11, 30, 4, 0, tzinfo=ET)
+    snap = (lambda x: max(grid, round(x / grid) * grid)) if grid else (lambda x: x)
+    candles, sums, closes_before = [], {}, {}
+    for d in range(days):
+        day = (t0 + dt.timedelta(days=d)).date()
+        px = snap(rnd.uniform(1.5, 6.0))
+        closes_before[day] = px / (1 + rnd.uniform(0.02, 0.6))
+        m_line = px * rnd.uniform(1.03, 1.2)
+        y_line = m_line * rnd.uniform(0.998, 1.002) if rnd.random() < 0.3 else px * rnd.uniform(1.05, 1.4)
+        sums[day] = (m_line * 5e8, 5e8, y_line * 5e9, 5e9)
+        base_vol = rnd.choice([1500, 4000, 9000, 20000])
+        pv = v_sum = 0.0
+        phase, left, drift, vol, mult, target = 'spike', rnd.randrange(5, 15), 0.0, 0.01, 20.0, None
+        drift = math.log(1 + rnd.uniform(0.1, 0.4)) / left
+        for m in range(day_bars):
+            if left == 0:
+                svwap = pv / v_sum if v_sum > 0 else px
+                above = [x for x in (svwap, m_line, y_line) if px * 1.004 < x < px * 1.25]
+                nxt = {'spike': 'drop', 'drop': 'sit', 'climb': 'touch', 'touch': rnd.choice(['pull', 'pull', 'pull', 'break']),
+                       'pull': rnd.choice(['turn', 'turn', 'sink']), 'break': 'sit', 'sink': 'sit'}.get(phase)
+                if nxt is None:                                             # after 'sit' or 'turn'
+                    nxt = 'climb' if above and rnd.random() < 0.8 else rnd.choice(['sit', 'sink'])
+                phase, mult = nxt, 1.0
+                if phase == 'drop':
+                    left = rnd.randrange(5, 15)
+                    drift, vol, mult = math.log(1 - rnd.uniform(0.12, 0.3)) / left, 0.008, 6.0
+                elif phase == 'sit':
+                    left, drift, vol = rnd.randrange(8, 45), rnd.uniform(-0.0006, 0.0006), rnd.choice([0.002, 0.004])
+                elif phase == 'climb':
+                    target = rnd.choice(above)
+                    left = rnd.randrange(4, 16)
+                    drift, vol = math.log(target * 0.992 / px) / left, 0.003
+                elif phase == 'touch':
+                    left, drift, vol = 1, 0.0, 0.0
+                elif phase == 'pull':
+                    left = rnd.randrange(1, 5)
+                    drift, vol = math.log(1 - rnd.uniform(0.01, 0.06)) / left, 0.003
+                elif phase == 'turn':
+                    left, drift, vol = rnd.randrange(1, 5), rnd.uniform(0.002, 0.01), 0.003
+                elif phase == 'break':
+                    left, drift, vol, mult = rnd.randrange(2, 6), rnd.uniform(0.004, 0.012), 0.004, 3.0
+                else:                                                       # 'sink'
+                    left = rnd.randrange(3, 12)
+                    drift, vol = math.log(1 - rnd.uniform(0.03, 0.25)) / left, 0.006
+            left -= 1
+            o = snap(px * math.exp(rnd.gauss(0, vol * 0.3)))
+            c = snap(px * math.exp(drift + rnd.gauss(0, vol)))
+            h = max(o, c, snap(max(o, c) * (1 + abs(rnd.gauss(0, vol * 0.6)))))
+            low = min(o, c, snap(min(o, c) * (1 - abs(rnd.gauss(0, vol * 0.8)))))
+            if phase == 'touch':                                            # a high at the line, give or take, and a close under it
+                h = max(o, snap(target * (1 + rnd.uniform(-0.006, 0.004))))
+                c = snap(min(h, target) * (1 - rnd.uniform(0.001, 0.012)))
+                low = min(o, c, low)
+            volume = float(int(base_vol * mult * rnd.uniform(0.3, 1.8)))
+            px = c
+            if rnd.random() < skip and phase in ('sit', 'climb'):
+                continue                                                    # a minute with no trade: no candle
+            pv += (h + low + c) / 3 * volume
+            v_sum += volume
+            candles.append({'t': t0 + dt.timedelta(days=d, minutes=m), 'o': o, 'h': h, 'l': low, 'c': c, 'v': volume})
+    return candles, (lambda day: sums.get(day)), (lambda day: closes_before.get(day))
+
+
+def selftest_tap():
+    """TAP (v57): the script's state machine (simulate_tap) against the rule from its definition (tap_rule_direct), the
+    same TAPs field for field, on generated tapes (continuous prices and a 1/64 grid, with and without missing minutes,
+    several days so a new day cuts a pause), on 1-minute and 3-minute charts, under the defaults and with each dial
+    moved; then one hand-made tape read value by value."""
+    import datetime as dt
+    g = 1 / 64
+    tapes = ([('plain', _tap_tape(s, 3, 600)) for s in (1, 2, 3, 4, 5, 6)]
+             + [('grid', _tap_tape(s, 3, 600, g)) for s in (11, 12, 13, 14)]
+             + [('missing minutes', _tap_tape(s, 3, 600, None, 0.04)) for s in (21, 22, 23)]
+             + [('short days', _tap_tape(s, 12, 90)) for s in (31, 32)])
+    cases = [('the defaults', {}), ('est 15', dict(est=15)), ('est 45', dict(est=45)), ('flat 0.3', dict(flat=0.3)), ('touch 0.2', dict(touch=0.2)),
+             ('touch 1.0', dict(touch=1.0)), ('pause 4', dict(pause=4)), ('pause 15', dict(pause=15)), ('near 0.5', dict(near=0.5)),
+             ('near 10', dict(near=10.0)), ('dip 0 to 3', dict(dip_min=0.0, dip_max=3.0)), ('dip from 4', dict(dip_min=4.0)),
+             ('no strength tests', dict(gain_min=0.0, usd_min=0.0)), ('up 40 / $60K', dict(gain_min=40.0, usd_min=60.0)),
+             ('session only', dict(month=False, year=False)), ('month + year', dict(session=False))]
+    bad, total, weak_n, lines_seen, multi = [], 0, 0, set(), 0
+    for kind, (candles, sums, pcs) in tapes:
+        for name, q in cases:
+            for chart_n in (1, 3):
+                a = simulate_tap(candles, q, chart_n, sums, pcs)
+                b = tap_rule_direct(candles, q, chart_n, sums, pcs)
+                if a != b:
+                    bad.append((kind, name, chart_n, len(a), len(b)))
+                if not q and chart_n == 1:
+                    total += len(a)
+                    weak_n += sum(x['weak'] for x in a)
+                    lines_seen |= {x['lines'] for x in a}
+                    multi += sum('+' in x['lines'] for x in a)
+    # the gates: a candle the gainer filter or the alert window refuses sends nothing and takes no number
+    candles, sums, pcs = tapes[0][1]
+    odd = lambda b: b['t'].minute % 2 == 1
+    gated = (simulate_tap(candles, None, 3, sums, pcs, gainer_of=odd) == tap_rule_direct(candles, None, 3, sums, pcs, gainer_of=odd)
+             and simulate_tap(candles, None, 1, sums, pcs, in_window_of=odd) == tap_rule_direct(candles, None, 1, sums, pcs, in_window_of=odd)
+             and all(odd({'t': x['t']}) for x in simulate_tap(candles, None, 1, sums, pcs, in_window_of=odd)))
+    one_a_chart = all(len({_tap_chart_key(x['t'], 3, 60) for x in simulate_tap(c, None, 3, s, pc)}) == len(simulate_tap(c, None, 3, s, pc))
+                      for _, (c, s, pc) in tapes)
+
+    # A hand-made tape: 36 candles at 1.00 and four climbing to 1.04, under a month line at 1.05 (a month of volume at
+    # 1.05 before today); the touch (high 1.048, close 1.04); two red candles down to 1.015; then a green one, the TAP.
+    t0 = dt.datetime(2026, 12, 4, 5, 0, tzinfo=ET)
+    rows = ([(1.0, 1.001, 0.999, 1.0)] * 36 + [(1.0, 1.011, 1.0, 1.01), (1.01, 1.021, 1.01, 1.02), (1.02, 1.031, 1.02, 1.03), (1.03, 1.041, 1.03, 1.04)]
+            + [(1.04, 1.048, 1.035, 1.04), (1.04, 1.041, 1.025, 1.028), (1.028, 1.03, 1.015, 1.018), (1.018, 1.03, 1.016, 1.028)])
+    hand = [{'t': t0 + dt.timedelta(minutes=i), 'o': o, 'h': h, 'l': l, 'c': c, 'v': 30000.0} for i, (o, h, l, c) in enumerate(rows)]
+    month = lambda day: (1.05 * 1e9, 1e9, None, None)
+    got = simulate_tap(hand, dict(session=False), 3, month, lambda day: 0.8)
+    weak_usd = simulate_tap([dict(b, v=3000.0) for b in hand], dict(session=False), 3, month, lambda day: 0.8)
+    weak_up = simulate_tap(hand, dict(session=False), 3, month, lambda day: 0.95)
+    no_touch = simulate_tap([dict(b, h=1.07) if i == 40 else b for i, b in enumerate(hand)], dict(session=False), 3, month, lambda day: 0.8)   # the high more than 1% over the line
+    no_turn = simulate_tap([dict(b, c=1.017) if i == 43 else b for i, b in enumerate(hand)], dict(session=False), 3, month, lambda day: 0.8)   # the last candle red
+    x = got[0] if got else {}
+    want_mid = sum(r[3] for r in rows[24:44]) / 20
+    want_usd = sum(r[3] * 30000.0 for r in rows[31:41]) / 10 / 1000
+    hand_ok = (len(got) == 1 and x['t'] == hand[43]['t'] and x['lines'] == 'month' and x['close'] == 1.028 and x['since'] == 3
+               and abs(x['drop_pct'] - (1.048 / 1.015 - 1) * 100) < 1e-9 and abs(x['gain_pct'] - (1.028 / 0.8 - 1) * 100) < 1e-9
+               and abs(x['usd_k'] - want_usd) < 1e-9 and x['weak'] is False and x['tap_n'] == 1 and abs(x['mvwap'] - 1.05) < 1e-3
+               and x['yvwap'] is None and abs(x['mid'] - want_mid) < 1e-9
+               and len(weak_usd) == 1 and weak_usd[0]['weak'] is True and weak_usd[0]['tap_n'] == 0
+               and len(weak_up) == 1 and weak_up[0]['weak'] is True and weak_up[0]['tap_n'] == 0
+               and no_touch == [] and no_turn == []
+               and tap_rule_direct(hand, dict(session=False), 3, month, lambda day: 0.8) == got)
+    ok = not bad and total >= 30 and 0 < weak_n < total and multi >= 1 and len(lines_seen) >= 4 and gated and one_a_chart and hand_ok
+    print(f"TAP (v57): the script's state machine against the rule from its definition on {len(tapes)} generated tapes × {len(cases)} settings × "
+          f"1m and 3m charts: {'identical' if not bad else f'DIFFERENT in {len(bad)}: {bad[:3]}'}; under the defaults {total} TAPs "
+          f"({weak_n} weak, {multi} on two lines at once, lines seen: {', '.join(sorted(lines_seen))}); the gates {'hold' if gated else 'DIFFER'}; "
+          f"one alert a chart candle {'holds' if one_a_chart else 'FAILS'}; the hand-made tape reads "
+          f"{'as expected' if hand_ok else f'UNEXPECTED: {got} / {weak_usd} / {weak_up} / {no_touch} / {no_turn}'}",
+          '→', 'OK' if ok else 'UNEXPECTED')
+    return ok
+
+
 if __name__ == '__main__':
     raise SystemExit(0 if (selftest() & selftest_pullback() & selftest_breakout() & selftest_vb() & selftest_rsi() & selftest_ema()
                            & selftest_turn() & selftest_pop() & selftest_pop_band() & selftest_pop_touch() & selftest_pop_touch_close() & selftest_pop_high()
-                           & selftest_pop_body()) else 1)
+                           & selftest_pop_body() & selftest_tap()) else 1)

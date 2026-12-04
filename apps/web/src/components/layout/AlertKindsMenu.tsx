@@ -15,10 +15,10 @@ const KINDS: Array<{ kind: AlertKind; label: string; hint: string }> = [
 
 // The EMA switch also covers its v37 BOUNCE (the server lists no switch for 'bounce'). Since
 // 2026-11-16 the band's cross (BAND, v40) has its own; it rode the EMA's. TURN (v47) has its own,
-// and so do POP and BACK (v48), one each. The server's list sets the order: POP and BACK after TURN.
+// and so do POP and BACK (v48), one each, and TAP (v57). The server's list sets the order: POP and BACK after TURN, then TAP.
 const STAGE_LABEL: Record<TvStage, string> = {
   pullback: 'PULLBACK', broken: 'BROKEN', held: 'HELD', cross: 'CROSS', retest: 'RETEST',
-  ema: 'EMA + BOUNCE', bounce: 'BOUNCE', band: 'BAND (BB upper)', turn: 'TURN', pop: 'POP', back: 'BACK',
+  ema: 'EMA + BOUNCE', bounce: 'BOUNCE', band: 'BAND (BB upper)', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP',
 };
 
 // Click-to-open switches for which opportunity alerts make a sound and a
