@@ -1,0 +1,380 @@
+"""Cutting a POP trade before its stop: which sign that the stock is turning down is worth selling on?
+
+The operator, 2026-12-04, with PAVS and EHGO (bought, then straight down to the stop) and LICN (ran) of the day before on
+the 3-minute chart with MACD and RSI: "we need to cut the loss as earlier as possible if it's needed. Somehow, after we
+enter as usual, we need to identify the stock is going to move down, maybe checking the volume information, bb, or macd,
+or rsi, or atr, or whatever will help to identify it, even if the stoploss is sitting at the -10%".
+
+The POPs and the buy as the helper runs them (3-minute candles, pop 10%, the 12% rule, yellow, $0.50 and over, one range
+04:00-16:00 New York, a buy stop 1% over the POP candle's high for 15 minutes, one trade a stock a day) and the exit as
+set (all the shares at +20%, the stop at -10%). The same trades under each early exit, played on one-minute candles: in
+a candle the stop is asked first, then the target; then, at that candle's close, the early exit's sign: when it shows,
+the shares are sold at the next one-minute candle's open (1% slippage, as on a stop). The signs:
+
+  a tighter stop        -5%, -7%, or 1 / 1.5 / 2 ATR(14 of the 3m candles) under the buy when that is tighter than -10%;
+  time                  N minutes after the buy the last close is not over the buy: sold;
+  the breakout failed   a 1m (or 3m) close back under the POP candle's high, the level whose break was bought;
+  under the buy         the first 3m candle that closes under the buy's price;
+  basis / VWAP          a 3m close under the script's basis (SMA 15 of 3m closes) / under the session VWAP;
+  MACD (12 26 9, 3m)    the line closes under its signal; or the histogram falls two candles running;
+  RSI (14, 3m)          closes under 50; or closes under its own SMA 14;
+  Bollinger (20 2, 3m)  a close under the middle line; or back under the upper line after a close over it;
+  volume                a red 3m candle on at least the POP candle's volume; or on at least twice the average of the
+                        five candles before it.
+"…, in loss" = the sign counts only while the last close is under the buy's price.
+
+For each: the plan's result (5 a day by the fills) and every fill's; of the trades the stop took as set, how many the
+sign sold first and at what; of the trades that reached +20% as set, how many it sold before that. $300 a trade, net
+after research/ema-vwap/floor_study.py's commission estimate.
+
+`--own` keeps only the stock-days whose file is in that day's own folder (the stock had a real alert that day; a file
+also holds the trading day before, and those stock-days are of stocks picked by what they did the day after). `--pess`
+counts the low of the buy's own one-minute candle as after the buy; `--slip N` sets the slippage on a stop and an early
+exit; `--only a,b` prints the rules whose names start so.
+
+Usage: python3 -I -B pop_early_exit_study.py <the helper's candles folder> [--own] [--pess] [--slip 3] [--only stop,as]
+"""
+import argparse
+import glob
+import collections
+import datetime
+import os
+import statistics
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vwap-setup'))
+import live_start_study as ls  # noqa: E402
+import pop_break_study as pb  # noqa: E402
+import pop_tf_study as pt  # noqa: E402
+from bk_tf_study import load, aggregate, minute_of, TZ  # noqa: E402
+from pinesim import simulate_pop  # noqa: E402
+
+SLIP, TP, SL = 1.0, 20.0, 10.0
+PESS = False        # --pess: the buy's own one-minute candle's low counts as after the buy (the worst case for a tight stop)
+
+
+def ema(xs, n):
+    k, e, out = 2 / (n + 1), None, []
+    for x in xs:
+        e = x if e is None else e + k * (x - e)
+        out.append(e)
+    return out
+
+
+def rma(xs, n):
+    e, out = None, []
+    for x in xs:
+        e = x if e is None else e + (x - e) / n
+        out.append(e)
+    return out
+
+
+def sma(xs, n):
+    out, s = [], 0.0
+    for i, x in enumerate(xs):
+        s += x
+        if i >= n:
+            s -= xs[i - n]
+        out.append(s / n if i >= n - 1 else None)
+    return out
+
+
+def indicators(bars, day):
+    """Per 3-minute candle: MACD line / signal / histogram, RSI and its SMA, ATR, the basis, the band, the session VWAP."""
+    c = [b['c'] for b in bars]
+    macd = [a - b for a, b in zip(ema(c, 12), ema(c, 26))]
+    sig = ema(macd, 9)
+    up = [0.0] + [max(c[i] - c[i - 1], 0.0) for i in range(1, len(c))]
+    dn = [0.0] + [max(c[i - 1] - c[i], 0.0) for i in range(1, len(c))]
+    au, ad = rma(up, 14), rma(dn, 14)
+    rsi = [100.0 if d == 0 else 100 - 100 / (1 + u / d) for u, d in zip(au, ad)]
+    tr = [bars[0]['h'] - bars[0]['l']] + [max(bars[i]['h'] - bars[i]['l'], abs(bars[i]['h'] - c[i - 1]), abs(bars[i]['l'] - c[i - 1])) for i in range(1, len(bars))]
+    mid = sma(c, 20)
+    dev = [None if i < 19 else statistics.pstdev(c[i - 19:i + 1]) for i in range(len(c))]
+    vwap, pv, v = [], 0.0, 0.0
+    for b in bars:
+        if b['t'].date() != day:
+            vwap.append(None)
+            continue
+        pv += (b['h'] + b['l'] + b['c']) / 3 * b['v']
+        v += b['v']
+        vwap.append(pv / v if v > 0 else None)
+    return dict(macd=macd, sig=sig, hist=[m - s for m, s in zip(macd, sig)], rsi=rsi, rsi_ma=sma(rsi, 14), atr=rma(tr, 14), basis=sma(c, 15),
+                mid=mid, upper=[None if m is None or d is None else m + 2 * d for m, d in zip(mid, dev)], vwap=vwap)
+
+
+def pops(data):
+    """The yellow POPs the rule takes (pop_break_exit_study.pops) with their 3-minute candles and the indicators on them."""
+    out = []
+    for (tk, day), rows in data.items():
+        bars = aggregate(rows, 3)
+        index = {b['t']: i for i, b in enumerate(bars)}
+        one = [r for r in rows if r['t'].date() == day]
+        ind = None
+        for a in simulate_pop(bars, p=dict(len=15, up=10.0, tol=0.0, wait=20), back_at='touch', band=True, body=True):
+            if a['kind'] != 'pop' or a['weak'] or a['t'].date() != day:
+                continue
+            sent = a['t'] + datetime.timedelta(minutes=3)
+            if a['ran_pct'] is None or a['ran_pct'] < 12 - 1e-9 or a['close'] < pt.MIN_PRICE:
+                continue
+            rng = next((r for r in pt.RANGES if r[0] <= minute_of(sent) < r[1]), None)
+            k0 = next((k for k, r in enumerate(one) if r['t'] >= sent), None)
+            if rng is None or k0 is None:
+                continue
+            if ind is None:
+                ind = indicators(bars, day)
+            i = index[a['t']]
+            out.append(dict(tk=tk, day=day, sent=sent, rng=rng, one=one, k0=k0, close=a['close'], high=bars[i]['h'], bars=bars, index=index, pi=i, ind=ind, minutes=3))
+    return out
+
+
+def bucket(t):
+    m = t.hour * 60 + t.minute
+    return t.replace(hour=m // 3 * 3 // 60, minute=m // 3 * 3 % 60)
+
+
+def play(c, rule):
+    """The trade under one early exit → (pct, how). `rule(c)` → (first stop or None, sign(k) or None) for this trade."""
+    one, j, E = c['one'], c['j'], c['E']
+    first, sign = rule(c) if rule else (None, None)
+    stop = max(E * (1 - SL / 100), first) if first else E * (1 - SL / 100)
+    target = E * (1 + TP / 100)
+    start = j
+    if one[j]['o'] < E * 0.99999:           # bought on the way up: the candle's high came after, its low maybe before
+        start = j + 1
+        if PESS and one[j]['l'] <= stop:
+            return (stop * (1 - SLIP / 100) / E - 1) * 100, 'stop'
+        if one[j]['h'] >= target:
+            return TP, 'take-profit'
+        if one[j]['c'] <= stop:
+            return (stop * (1 - SLIP / 100) / E - 1) * 100, 'stop'
+        if sign and sign(j) and j + 1 < len(one):
+            return (one[j + 1]['o'] * (1 - SLIP / 100) / E - 1) * 100, 'early'
+    for k in range(start, len(one)):
+        o = one[k]['o']
+        if one[k]['l'] <= stop:
+            return (min(stop, o) * (1 - SLIP / 100) / E - 1) * 100, 'stop'
+        if one[k]['h'] >= target:
+            return (max(target, o) / E - 1) * 100, 'take-profit'
+        if sign and sign(k) and k + 1 < len(one):
+            return (one[k + 1]['o'] * (1 - SLIP / 100) / E - 1) * 100, 'early'
+    return (one[-1]['c'] / E - 1) * 100, 'open at the end'
+
+
+# ---- the signs. Each is `rule(c)` → (first stop | None, sign(k) | None); `sign(k)` is asked at the close of 1m candle k.
+
+def tight(pct):
+    return lambda c: (c['E'] * (1 - pct / 100), None)
+
+
+def atr_stop(mult):
+    def rule(c):
+        b = c['index'].get(bucket(c['one'][c['j']]['t']))
+        atr = c['ind']['atr'][b - 1] if b else None       # the last closed 3m candle before the buy's
+        return (c['E'] - mult * atr, None) if atr else (None, None)
+    return rule
+
+
+def time_stop(minutes, need=0.0):
+    def rule(c):
+        t0, state = c['one'][c['j']]['t'], {'done': False}
+
+        def sign(k):
+            if state['done'] or (c['one'][k]['t'] - t0).total_seconds() < (minutes - 1) * 60:
+                return False
+            state['done'] = True
+            return c['one'][k]['c'] <= c['E'] * (1 + need / 100)
+        return None, sign
+    return rule
+
+
+def on_1m(test, in_loss=False):
+    def rule(c):
+        def sign(k):
+            return test(c, k) and (not in_loss or c['one'][k]['c'] < c['E'])
+        return None, sign
+    return rule
+
+
+def on_3m(test, in_loss=False):
+    """`test(c, b)` on the 3m candle b that candle k closes (the next 1m candle starts another 3m one)."""
+    def rule(c):
+        state = {}
+
+        def sign(k):
+            one = c['one']
+            if k + 1 >= len(one) or bucket(one[k + 1]['t']) == bucket(one[k]['t']):
+                return False
+            b = c['index'].get(bucket(one[k]['t']))
+            if b is None or b < 2:
+                return False
+            return test(c, b, state) and (not in_loss or one[k]['c'] < c['E'])
+        return None, sign
+    return rule
+
+
+I = lambda c, name, b: c['ind'][name][b]
+
+
+def macd_cross(c, b, s):
+    return I(c, 'hist', b) < 0
+
+
+def macd_falling(c, b, s):
+    h = c['ind']['hist']
+    return h[b] < h[b - 1] < h[b - 2]
+
+
+def rsi_under(level):
+    return lambda c, b, s: I(c, 'rsi', b) < level
+
+
+def rsi_under_ma(c, b, s):
+    ma = I(c, 'rsi_ma', b)
+    return ma is not None and I(c, 'rsi', b) < ma
+
+
+def under(name):
+    return lambda c, b, s: I(c, name, b) is not None and c['bars'][b]['c'] < I(c, name, b)
+
+
+def back_in_band(c, b, s):
+    up = I(c, 'upper', b)
+    if up is None:
+        return False
+    if c['bars'][b]['c'] > up:
+        s['was_over'] = True
+        return False
+    return bool(s.get('was_over'))
+
+
+def red_volume_pop(c, b, s):
+    bar = c['bars'][b]
+    return bar['c'] < bar['o'] and bar['v'] >= c['bars'][c['pi']]['v']
+
+
+def red_volume_avg(c, b, s):
+    bar = c['bars'][b]
+    before = [x['v'] for x in c['bars'][max(0, b - 5):b]]
+    return bar['c'] < bar['o'] and bool(before) and bar['v'] >= 2 * statistics.fmean(before)
+
+
+RULES = (
+    ('as set: stop -10%, nothing else', None),
+    ('stop -7%', tight(7)),
+    ('stop -5%', tight(5)),
+    ('stop 2 ATR under the buy', atr_stop(2)),
+    ('stop 1.5 ATR under the buy', atr_stop(1.5)),
+    ('stop 1 ATR under the buy', atr_stop(1)),
+    ('6 min after the buy, not over it', time_stop(6)),
+    ('9 min after the buy, not over it', time_stop(9)),
+    ('15 min after the buy, not over it', time_stop(15)),
+    ('30 min after the buy, not over it', time_stop(30)),
+    ('15 min after the buy, not 5% over it', time_stop(15, 5)),
+    ('a 1m close back under the POP high', on_1m(lambda c, k: c['one'][k]['c'] < c['high'])),
+    ('a 3m close back under the POP high', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['high'])),
+    ('a 3m close under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'])),
+    ('a 3m close 3% under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'] * 0.97)),
+    ('a 3m close 5% under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'] * 0.95)),
+    ('a 3m close under the basis', on_3m(under('basis'))),
+    ('a 3m close under the session VWAP', on_3m(under('vwap'))),
+    ('MACD line under its signal', on_3m(macd_cross)),
+    ('MACD line under its signal, in loss', on_3m(macd_cross, True)),
+    ('MACD histogram falls two candles', on_3m(macd_falling)),
+    ('MACD histogram falls two candles, in loss', on_3m(macd_falling, True)),
+    ('RSI under 50', on_3m(rsi_under(50))),
+    ('RSI under 50, in loss', on_3m(rsi_under(50), True)),
+    ('RSI under 60, in loss', on_3m(rsi_under(60), True)),
+    ('RSI under its SMA 14', on_3m(rsi_under_ma)),
+    ('RSI under its SMA 14, in loss', on_3m(rsi_under_ma, True)),
+    ('a close under the band\'s middle', on_3m(under('mid'))),
+    ('back under the band\'s upper line', on_3m(back_in_band)),
+    ('back under the upper line, in loss', on_3m(back_in_band, True)),
+    ('a red 3m candle on the POP candle\'s volume', on_3m(red_volume_pop)),
+    ('a red 3m candle on 2x the last five\'s volume', on_3m(red_volume_avg)),
+    ('a red 3m candle on 2x volume, in loss', on_3m(red_volume_avg, True)),
+)
+
+
+def main():
+    global SLIP, PESS
+    ap = argparse.ArgumentParser()
+    ap.add_argument('candles')
+    ap.add_argument('--own', action='store_true')
+    ap.add_argument('--pess', action='store_true')
+    ap.add_argument('--slip', type=float, default=1.0)
+    ap.add_argument('--only', default='')
+    args = ap.parse_args()
+    SLIP, PESS = args.slip, args.pess
+    data = load(args.candles)
+    if args.own:
+        own = {(os.path.basename(f)[:-5], datetime.date.fromisoformat(os.path.basename(os.path.dirname(f)))) for f in glob.glob(os.path.join(args.candles, '*', '*.json'))}
+        data = {k: v for k, v in data.items() if k in own}
+    rules = [r for r in RULES if not args.only or any(r[0].startswith(x) for x in args.only.split(','))]
+    pt.RANGES = ls.ONE
+    cands = pops(data)
+    days = sorted({c['day'] for c in cands})
+    filled = []
+    for c in cands:
+        f = pb.stop_buy(c, c['high'] * 1.01, 15)
+        if f is not None:
+            filled.append(dict(c, j=f[0], E=f[1]))
+    filled.sort(key=lambda c: (c['one'][c['j']]['t'], c['sent']))
+
+    def chosen(per_day):
+        taken, n, out = set(), collections.Counter(), []
+        for c in filled:
+            key = (c['tk'], c['day'])
+            if key in taken or (per_day and n[c['day']] >= per_day):
+                continue
+            taken.add(key)
+            n[c['day']] += 1
+            out.append(c)
+        return out
+
+    net_of = lambda c, pct, how: 3 * pct - ls.fees(dict(E=c['E'], pct=pct, how=how, quarter=False), 300, ls.fixed)
+    print(f"{len(data)} stock-days{' (their own day\'s files only)' if args.own else ''}, {days[0]} → {days[-1]}; {len(cands)} yellow POPs the rule takes, "
+          f"{len(filled)} buys that would fill; $300 a trade, all at +{TP:g}%, stop -{SL:g}%; slippage {SLIP:g}%"
+          f"{'; the low of the buy\'s own minute counts' if PESS else ''}; net after commissions")
+    for per_day, lab in ((5, 'THE PLAN: 5 A DAY'), (None, 'EVERY FILL (one trade a stock a day)')):
+        trs = chosen(per_day)
+        base = [play(c, None) for c in trs]
+        stopped = [i for i, (_, how) in enumerate(base) if how == 'stop']
+        won = [i for i, (_, how) in enumerate(base) if how == 'take-profit']
+        print(f"\n{lab}: {len(trs)} trades; as set {len(won)} reach +{TP:g}%, {len(stopped)} are stopped, {len(trs) - len(won) - len(stopped)} still open at the day's end")
+        print(f"  {'':<46}{'win':>5} {'net':>7} {'no best 2':>9} {'days +':>6}   {'losers sold first':>22}   {'winners sold first':>22}   "
+              + ' / '.join(f'{d:%m-%d}' for d in days))
+        for name, rule in rules:
+            got = [play(c, rule) for c in trs]
+            net = [net_of(c, pct, how) for c, (pct, how) in zip(trs, got)]
+            per = [sum(n for n, c in zip(net, trs) if c['day'] == d) for d in days]
+            cut = [got[i][0] for i in stopped if got[i][1] != 'stop' or got[i][0] > base[i][0] + 0.01]
+            hurt = [got[i][0] for i in won if got[i][1] != 'take-profit']
+            cut_s = f"{len(cut):>2} of {len(stopped):<2} at {statistics.fmean(cut):+5.1f}%" if cut else f" 0 of {len(stopped):<2}          "
+            hurt_s = f"{len(hurt):>2} of {len(won):<2} at {statistics.fmean(hurt):+5.1f}%" if hurt else f" 0 of {len(won):<2}          "
+            print(f"  {name:<46}{100 * sum(n > 0 for n in net) / len(net):>4.0f}% {sum(net):>+6.0f}$ {sum(sorted(net, reverse=True)[2:]):>+8.0f}$ "
+                  f"{sum(x > 0 for x in per):>3}/{len(days)}   {cut_s:>22}   {hurt_s:>22}   " + ' / '.join(f'{x:+.0f}' for x in per))
+
+    # how fast the stopped trades fell
+    trs = chosen(None)
+    mins, lows = [], []
+    for c in trs:
+        pct, how = play(c, None)
+        if how != 'stop':
+            continue
+        one, j, E = c['one'], c['j'], c['E']
+        k = next((k for k in range(j, len(one)) if one[k]['l'] <= E * 0.9 and (k > j or one[k]['c'] <= E * 0.9)), None)
+        if k is not None:
+            mins.append((one[k]['t'] - one[j]['t']).total_seconds() / 60)
+            lows.append(max((r['h'] for r in one[j:k + 1]), default=E) / E * 100 - 100)
+    if mins:
+        mins.sort()
+        print(f"\n  the {len(mins)} trades the stop took (every fill): minutes from the buy to the stop: median {statistics.median(mins):.0f}, "
+              f"a quarter within {mins[len(mins) // 4]:.0f}, three quarters within {mins[3 * len(mins) // 4]:.0f}; "
+              f"within 3 min {sum(m <= 3 for m in mins)}, 3-10 min {sum(3 < m <= 10 for m in mins)}, 10-30 min {sum(10 < m <= 30 for m in mins)}, later {sum(m > 30 for m in mins)}; "
+              f"their best gain before the stop: median {statistics.median(lows):+.1f}%, {sum(x >= 5 for x in lows)} were up 5% or more first")
+
+
+if __name__ == '__main__':
+    main()

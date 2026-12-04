@@ -2178,6 +2178,39 @@ day): the script's `vol` under 10x (the gray ones) 17 trades −$113, 10x and ov
 4 +$138, under 19 +$22; shares so far 10x an average day and over 10 +$133, under 3x 17 −$114; the average day's dollars
 sort nothing. The two rules there already (yellow, the list's RVol 1m) are the volume's use. Not built.
 
+**Cutting a POP trade before its stop** (`pop_early_exit_study.py`; 12-04, with PAVS and EHGO of the day before, bought and
+straight down to the stop: "we need to cut the loss as earlier as possible ... maybe checking the volume information, bb,
+or macd, or rsi, or atr, or whatever will help to identify it, even if the stoploss is sitting at the -10%"). The plan's
+trades as set that day (1% over the POP candle's high, all at +20%, the stop −10%), each replayed with one early exit:
+a sign asked at each 1m or 3m close, sold at the next minute's open. From here on the sample is `--own`: only the
+stock-days whose file is in that day's own folder (the stock had a real alert that day). A file also holds the trading day
+before, and those stock-days (all of 11-27, and more of every day as the next day's files come) are of stocks picked by
+what they did the day after; with them left out the plan as set is +$263 on four days (11-30 → 12-03; 3 in profit, +$147
+without the two best), where the five days with them gave +$360 to +$454 as the files came in. On that sample the exit
+before (a quarter at +10%, the stop to the entry, the trail) is +$398 and −$6 without its two best: the +20% exit is the
+steadier one and gives up more of the total than first measured.
+
+| the plan, 5 a day (20 trades: 10 reach +20%, 8 stopped) | net | every fill (79 trades) |
+|---|---|---|
+| as set: the stop −10% | +$263 | −$156 |
+| the stop −7% / −5% | +$287 / +$344 | −$54 / −$19 |
+| the stop 2 / 1.5 / 1 ATR(14, 3m) under the buy | +$359 / +$390 / +$349 | −$0 / +$33 / −$102 |
+| 9 minutes after the buy, not over it | +$336 | −$161 |
+| a 1m close back under the POP's high | +$167 | −$366 |
+| a 3m close under the basis / the session VWAP | +$126 / — | −$537 / — |
+| MACD line under its signal / histogram falling twice | +$132 / +$220 | −$571 / −$378 |
+| RSI under 50 | +$181 | −$372 |
+| a red 3m candle on twice the volume, in loss | +$271 | −$320 |
+
+No sign of the chart's indicators is worth selling on: each sells some losers a few percent sooner (−5% in place of −11%)
+and some winners before their +20%, and one winner sold is four such losers saved. The stopped trades fall too fast for a
+3-minute reading: of 42, a quarter are at the stop within 2 minutes of the buy and half within 9 (their best gain first:
++3.5% at the median). The one family ahead in both sets is a tighter first stop, and it holds with the stop filling 3%
+under its price (+$220 as set, +$287 at −5%, +$333 at 1.5 ATR); but it turns round when the low of the buy's own minute
+is counted as after the buy (`--pess`: as set +$78, −7% +$35, −5% −$123, 1.5 ATR +$26). One-minute candles cannot say which
+it is: the question is what the price does in the seconds after the buy. Not built; it needs finer candles of the bought
+stocks, or the paper account's own fills.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
