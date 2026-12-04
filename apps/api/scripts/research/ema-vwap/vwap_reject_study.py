@@ -257,6 +257,26 @@ def report2(events, days, args):
         print(f"    BOUNCE {t['day']:%m-%d} {t['tk']:<5} day {chg} ${t['usd_min'] / 1e3:5.0f}K/min{'*' if t['gaps'] > 0 else ' '} {t['line']:<7} {t['L0']:.4g} touched {clk0(one[t['touch']]['t'])}, "
               f"bounce {clk0(one[t['bounce']]['t'])}, break {clk0(one[t['brk']]['t']) if t['brk'] is not None else '  —  '} | bought {t['E']:.4g} at {clk0(one[t['j']]['t'])} | "
               f"{t['how']:<15} {t['pct']:+6.1f}% | at +20/-10: {'' if other is None else other['how'] + ' ' + format(other['pct'], '+.1f') + '%'}")
+    # a strong stock (the operator, on VIVK 12-02 of the list: "also seems like weaker stock"; it was 8% up on the day, under
+    # its falling session VWAP): the day's change, the dollars a minute, and whether the price is over its session VWAP
+    # when it touches a month or year line
+    def over_session(e):
+        s_line = e['lines'][e['touch']][0]
+        return e['line'] in ('month', 'year') and s_line is not None and e['one'][e['touch']]['c'] > s_line
+    busy20 = lambda e: e['usd_min'] >= 2e4 and e['gaps'] <= 0
+    for tp, sl in ((10, 10), (10, 5)):
+        print(f'\nthe bounce, +{tp}% / -{sl}%: the strong stocks')
+        print(head)
+        for lab, want in (('all', lambda e: True), ('the session line (the price under its day\'s VWAP)', lambda e: e['line'] == 'session'),
+                          ('a month or year line', lambda e: e['line'] != 'session'), ('a month or year line, the price over the session VWAP', over_session),
+                          ('the day\'s change 30% and more', gainer), ('the day\'s change under 30%', lambda e: e['chg'] is not None and e['chg'] < 30),
+                          ('the day\'s change 20% and more', lambda e: e['chg'] is not None and e['chg'] >= 20),
+                          ('$20K a minute and more', busy20), ('under $20K a minute, or empty minutes', lambda e: not busy20(e)),
+                          ('day +20% and $20K a minute', lambda e: busy20(e) and e['chg'] is not None and e['chg'] >= 20),
+                          ('day +30% and $20K a minute', lambda e: busy20(e) and gainer(e)),
+                          ('over the session VWAP and $20K a minute', lambda e: busy20(e) and over_session(e)),
+                          ('day +20%, or over the session VWAP; and $20K a minute', lambda e: busy20(e) and (over_session(e) or (e['chg'] is not None and e['chg'] >= 20)))):
+            print(row(lab, trades('bounce', (tp, sl), want)))
     base = trades('first', 'plan')
     print('\nthe bounce, else the break; +20% / -10%: split')
     print(head)

@@ -2260,6 +2260,12 @@ candle before's high asked. BYAH's is then 15:54 (bought 2.01; it ran to 2.19 at
 with such a bounce; bought at the next open: +10% / −5% 31 trades, 45% in profit, −$27; +10% / −10% 30 trades, 60%, +$131
 (each of the four days in profit); +5% / −5% 62%, +$25; +7% / −5% 56%, +$38; +20% / −10% −$53; on stocks up 30% and
 over +10% / −5% is 6 trades, 5 in profit, +$95. The sooner buy is the better one, and about even to a little ahead.
+The strong stocks (the operator, on VIVK 12-02 of the list, 8% up on the day and under its falling session VWAP: "also
+seems like weaker stock"), the sooner bounce at +10% / −10%: the day's change 30% and over 6 trades, all 6 in profit,
++$142 (20% and over: 11 trades, 9 in profit, +$156); under 30%: 24 trades, half in profit, −$12. $20K and more a minute
+11 trades +$92, under it 20 trades +$67 (at +10% / −5%: +$54 against −$101). A guess that did not hold: a month or year
+line touched with the price over its session VWAP, 8 trades, 1 in profit, −$110, where the session line's own touches are
+19 trades, 14 in profit, +$184. The day's gain is what marks the strong ones here. Six to eleven trades in four days.
 
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
