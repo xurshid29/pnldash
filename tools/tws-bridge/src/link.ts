@@ -480,7 +480,7 @@ export class TwsLink {
    * after hours too), oldest first. A read of TWS's price history: no market-data line is held and
    * nothing is charged. Rejects on a TWS error (no data, pacing, no permission) or after `timeoutMs`.
    */
-  candles(contract: Contract, endMs: number, duration: string, timeoutMs: number): Promise<Candle[]> {
+  candles(contract: Contract, endMs: number, duration: string, timeoutMs: number, barSize: BarSizeSetting = BarSizeSetting.MINUTES_ONE): Promise<Candle[]> {
     const api = this.requireApi();
     const reqId = this.takeRequestId();
     // "yyyymmdd-hh:mm:ss" is read by TWS as UTC: no time zone of the login to guess at.
@@ -498,7 +498,7 @@ export class TwsLink {
         reject(new TwsTimeoutError(`TWS did not answer the candle request within ${timeoutMs} ms`));
       }, timeoutMs);
       this.pending.set(reqId, { kind: "candles", items: [], resolve, reject, timer });
-      api.reqHistoricalData(reqId, contract, end, duration, BarSizeSetting.MINUTES_ONE, WhatToShow.TRADES, 0, 2, false);
+      api.reqHistoricalData(reqId, contract, end, duration, barSize, WhatToShow.TRADES, 0, 2, false);
     });
   }
 

@@ -258,6 +258,13 @@ export interface AutoConfig {
    */
   saveCandles: boolean;
   /**
+   * For the data (2026-12-04, src/fine-candles.ts): TWS's 5-second candles of the hour around every
+   * yellow POP the automation bought or would have bought, from five minutes before its alert to 55
+   * after, in `logs/candles-5s/`. What a tighter first stop would have done in the seconds after a
+   * buy is the question they are kept for. A read; off by default.
+   */
+  saveFineCandles: boolean;
+  /**
    * The BK channel (the operator, 2026-12-01: "BK should not replace POPs, it should work in
    * parallel, as a second profit channel. For now, we will watch them, and collect data"). With
    * this on, every BACK alert after a yellow POP is judged by the BK's own rule beside the POPs
@@ -368,6 +375,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   maxSpreadPct: 0,
   logQuotes: false,
   saveCandles: false,
+  saveFineCandles: false,
   backWatch: false,
   backMaxCandles: 10,
   backMaxBandWidthPct: 9.6,
@@ -800,6 +808,7 @@ export function validateConfig(raw: unknown): Config {
   const autoMaxSpreadPct = c.number(auto, "auto", "maxSpreadPct", { min: 0, max: 100 }, D.maxSpreadPct);
   const autoLogQuotes = "logQuotes" in auto ? c.boolean(auto, "auto", "logQuotes") : D.logQuotes;
   const autoSaveCandles = "saveCandles" in auto ? c.boolean(auto, "auto", "saveCandles") : D.saveCandles;
+  const autoSaveFineCandles = "saveFineCandles" in auto ? c.boolean(auto, "auto", "saveFineCandles") : D.saveFineCandles;
   const autoBackWatch = "backWatch" in auto ? c.boolean(auto, "auto", "backWatch") : D.backWatch;
   const autoBackMaxCandles = c.number(auto, "auto", "backMaxCandles", { integer: true, min: 1, max: 100 }, D.backMaxCandles);
   const autoBackMaxBandWidthPct = c.number(auto, "auto", "backMaxBandWidthPct", { min: 0, max: 1000 }, D.backMaxBandWidthPct);
@@ -855,6 +864,7 @@ export function validateConfig(raw: unknown): Config {
       maxSpreadPct: autoMaxSpreadPct,
       logQuotes: autoLogQuotes,
       saveCandles: autoSaveCandles,
+      saveFineCandles: autoSaveFineCandles,
       backWatch: autoBackWatch,
       backMaxCandles: autoBackMaxCandles,
       backMaxBandWidthPct: autoBackMaxBandWidthPct,

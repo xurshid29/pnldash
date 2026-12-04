@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AutoTrader } from "./auto.js";
 import { CandleSaver } from "./candles.js";
+import { FineCandleSaver } from "./fine-candles.js";
 import { Bridge } from "./bridge.js";
 import { ConfigError, loadOrCreateConfig, minutesOfDay, persistHalted, windowTrades } from "./config.js";
 import type { Config } from "./config.js";
@@ -88,6 +89,8 @@ async function main(): Promise<void> {
   const watch = new ExitWatch({ auto: config.auto, bridge, link, journal, say });
   // For the data alone: TWS's own candles of every stock that had a yellow POP (auto.saveCandles).
   const candles = config.auto.saveCandles ? new CandleSaver({ bridge, journal, dir: path.join(logsDir, "candles") }) : null;
+  // …and its 5-second candles of the hour around each POP it buys or would buy (auto.saveFineCandles).
+  const fineCandles = config.auto.saveFineCandles ? new FineCandleSaver({ bridge, journal, dir: path.join(logsDir, "candles-5s") }) : null;
   const auto = new AutoTrader({
     config,
     bridge,
@@ -96,7 +99,10 @@ async function main(): Promise<void> {
     saveState: (next) => saveState(stateFile, next),
     feed: (onSetup) => new AlertFeed({ onSetup }),
     say,
-    onDecided: (decision) => candles?.note(decision.ticker, decision.alert_at),
+    onDecided: (decision) => {
+      candles?.note(decision.ticker, decision.alert_at);
+      if (decision.action === "placed" || decision.action === "would_place") fineCandles?.note(decision.ticker, decision.alert_at);
+    },
     // 2026-12-02: a gray POP's stock too (on the 3-minute alert most POPs are gray)
     onGrayPop: (ticker, alertAt) => candles?.note(ticker, alertAt),
   });
@@ -182,7 +188,7 @@ async function main(): Promise<void> {
             (a.backPerTicker > 1 ? `, up to ${a.backPerTicker} a stock, one after the other` : "")
           : ""
       }` +
-      `${a.logQuotes || a.saveCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock (gray POPs too) and BK stock" : ""].filter(Boolean).join(", ")}` : ""}` +
+      `${a.logQuotes || a.saveCandles || a.saveFineCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock (gray POPs too) and BK stock" : "", a.saveFineCandles ? "5-second candles of the hour around each POP it buys or would buy" : ""].filter(Boolean).join(", ")}` : ""}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );
   journal.write("start", {
@@ -201,6 +207,7 @@ async function main(): Promise<void> {
 
   link.start();
   candles?.start();
+  fineCandles?.start();
 
   let stopping = false;
   const shutdown = (signal: string): void => {
@@ -210,6 +217,7 @@ async function main(): Promise<void> {
     journal.write("stop", { signal });
     auto.close();
     candles?.stop();
+    fineCandles?.stop();
     watch.close();
     bridge.close();
     link.stop();

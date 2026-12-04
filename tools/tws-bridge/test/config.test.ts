@@ -383,6 +383,7 @@ const AUTO_RULE: AutoConfig = {
   maxSpreadPct: 0,
   logQuotes: false,
   saveCandles: false,
+  saveFineCandles: false,
   // The BK channel of 2026-12-01: off unless config.json switches it on; its rule's numbers are the operator's.
   backWatch: false,
   backMaxCandles: 10,
@@ -474,6 +475,7 @@ test("auto: each of its keys may be there without the others", () => {
     maxSpreadPct: 5,
     logQuotes: true,
     saveCandles: true,
+    saveFineCandles: true,
     backWatch: true,
     backMaxCandles: 6,
     backMaxBandWidthPct: 0,

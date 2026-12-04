@@ -1,4 +1,4 @@
-import { SecType } from "@stoqey/ib";
+import { BarSizeSetting, SecType } from "@stoqey/ib";
 import type { Contract, ContractDetails, Order } from "@stoqey/ib";
 import { isDone, OrderBook } from "./book.js";
 import type { BookLeg, ExitState, OrderRecord, OrderSource, PriceChange } from "./book.js";
@@ -367,6 +367,8 @@ const QUOTE_SETTLE_MS = 1500;
 const CANDLES_TIMEOUT_MS = 30_000;
 /** What a candle file holds, in TWS's words: the day of the POP and the trading day before it. */
 export const CANDLES_SPAN = "2 D";
+/** What the fine candle saver asks for in one request: an hour of 5-second candles (the most TWS gives of them at once). */
+export const FINE_CANDLES_SPAN = "3600 S";
 
 export interface AutoBlocker {
   code: "disabled" | "halted" | "tws_down" | "tws_offline" | "not_paper";
@@ -1154,6 +1156,23 @@ export class Bridge {
     }
     this.journal.write("tws_cash", { usd: found.usd, error: found.error });
     return found;
+  }
+
+  /**
+   * A stock's 5-second candles (trades, every session) of the hour up to `endMs`, oldest first, for
+   * the fine candle saver (`auto.saveFineCandles`). A read of TWS's price history, as `autoCandles`.
+   */
+  async autoFineCandles(ticker: string, endMs: number): Promise<Candle[]> {
+    if (!this.link.isReady()) throw new BridgeError(503, "tws_down", `TWS is not connected: no candles for ${ticker}`);
+    const symbol = ticker.toUpperCase();
+    const contract = this.ibContract(await this.resolveContract(symbol));
+    try {
+      const bars = await this.link.candles(contract, endMs, FINE_CANDLES_SPAN, CANDLES_TIMEOUT_MS, BarSizeSetting.SECONDS_FIVE);
+      return bars.filter((bar) => bar.t * 1000 < endMs);
+    } catch (err) {
+      if (err instanceof TwsRequestError) throw new BridgeError(502, "tws_error", `TWS gave no 5-second candles for ${symbol}: ${err.message} (code ${err.code})`);
+      throw this.linkError(err, symbol);
+    }
   }
 
   /** Why the automation could place nothing right now, or null: the switches, the connection, the account. */
