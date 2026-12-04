@@ -9,7 +9,7 @@ here; `docs/HANDOVER.md` carries the live status.
 | | |
 |---|---|
 | Shipped | 2026-10-03, commit `d50ebbe` (verified on prod the same day) |
-| Detector | `apps/web/src/tv/mvwap-bb-setup.pine` — Pine v6, **script version v57** (history in §12; since v57 it runs POP / BACK (§22) and TAP (§23) from one 3-minute alert, and the four older setups are switched off, §23.5). **Since v27 (2026-10-28) it carries two setups, the ones the operator kept after trying all four: the PULLBACK setup (§13) and the VWAP + BB cross (§16)**, the cross with its retest (§16.9, v28; the break it replaced is §16.8). Since v28 its VWAP lines come from 30s bars by default (§16.9). v29's three extra VB timeframes ("lanes", §16.10) were removed in v39. Later setups: the EMA cross over VWAP with its filter, its BOUNCE and the band as the line that crosses (§18), (v47) TURN, the bounce off a basis line that fell and turned up (§21), and (v48) POP with its BACK, a pop off the basis as a heads-up and its first pullback's bounce as the entry (§22). The RSI cross with its DIP and the MACD cross after a DIP (§17) and the BASIS cross (§18.6) were removed in v44 (§20); v38's LIFT above a DIP (§17.3) was removed in v39. Each has an on/off switch for the chart and the alerts. v27 removed the reclaim setup (§1–§11, FORMING / READY / GO, v1–v26) and the BB breakout (§14, v17–v26); their sections stay as the record, their code is in git at v26 (`e38c06b`), and their rows stay in `tier_events` |
+| Detector | `apps/web/src/tv/mvwap-bb-setup.pine` — Pine v6, **script version v58** (history in §12; since v57 it runs POP / BACK (§22) and TAP (§23) from one 3-minute alert, and the four older setups are switched off, §23.5; v58: off the Style tab too, §23.6). **Since v27 (2026-10-28) it carries two setups, the ones the operator kept after trying all four: the PULLBACK setup (§13) and the VWAP + BB cross (§16)**, the cross with its retest (§16.9, v28; the break it replaced is §16.8). Since v28 its VWAP lines come from 30s bars by default (§16.9). v29's three extra VB timeframes ("lanes", §16.10) were removed in v39. Later setups: the EMA cross over VWAP with its filter, its BOUNCE and the band as the line that crosses (§18), (v47) TURN, the bounce off a basis line that fell and turned up (§21), and (v48) POP with its BACK, a pop off the basis as a heads-up and its first pullback's bounce as the entry (§22). The RSI cross with its DIP and the MACD cross after a DIP (§17) and the BASIS cross (§18.6) were removed in v44 (§20); v38's LIFT above a DIP (§17.3) was removed in v39. Each has an on/off switch for the chart and the alerts. v27 removed the reclaim setup (§1–§11, FORMING / READY / GO, v1–v26) and the BB breakout (§14, v17–v26); their sections stay as the record, their code is in git at v26 (`e38c06b`), and their rows stay in `tier_events` |
 | Runs as | **since v57 (2026-12-04) one watchlist alert on 3-minute candles** (it carries POP / BACK and TAP; the 30s alert has nothing left to send). Before: two TradingView **watchlist alerts**: 1m and **30s** since 2026-10-05 ~11:40 ET (1m and 2m before). The operator watches 30s charts and missed a 30s-only GO (SDEV 10:59 ET). Premium = 2 watchlist alerts |
 | Offline replay | `apps/api/scripts/research/vwap-setup/` — scores a script version on the examples in seconds |
 | Delivered by | `POST /api/tv/webhook?key=<TV_WEBHOOK_SECRET>` → 📐 setups sidebar (left rail), toast + sound, Telegram, `tier_events` |
@@ -1152,6 +1152,7 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-11-26 | v49 | `9b13706` | Operator, with v48 on the chart and two POPs of RAYA (04:27 New York off a flat base with almost no volume: "suitable"; 11:10 at the end of a slow climb: "not"): "the rvol for that moment should be very high … the stocks which are almost without volume, suddenly started popping up. I think we should focus on only such moves". **The POP's volume test** (§22.8): the reading is the largest volume among the POP candle and the two candles before it ÷ the average of the 20 candles before those three; with the switch on a POP under the minimum (10) is weak (gray "pop", `| weak`, no `pop N`; stored, not announced) and so is its BACK ("bk"); both messages carry `| vol 34.5x` after `ran`. Two inputs (last; 87), two plots (last; 40), no new `alert()`, no request. Server: weak `pop` / `back` quiet and never capped, `vol_x` and `weak` on the rows; dashboard: no row, toast or sound for a weak one, the reading in the rows and a History column; `pinesim.simulate_pop` reads volume. Measured first (`pop_back_study.py` tables 3–6): among names already on the Momentum screen the reading does not sort the POPs; our bars have no pop out of a stock that was not yet moving, so the rows will say. **Paste, Save, recreate both alerts; no Reset settings.** |
 | 2026-11-28 | v50 | `15ccdcb` | Operator, after the POPs' win rates were measured by the stock's RVol at their request (the highest RVol about 32–34% take-profits first against 20% for the lowest; yellow POPs on RVol 1m ≥ ~12,000% positive in both halves): "yes, add rvol to the POP alert", then "just add it, not a setting". **The stock's RVol in the POP's and the BACK's message** (§22.10): `| rvol1 48210 | rvol5 11975` after `vol`, in percent, computed in the script as `rvol.pine` does (the last minute's / 5 minutes' volume against the average regular-hours day of the chart's last 20 sessions). A reading only: no input (87), no rule, no request; two hidden plots (last; 42). Server fields `tv_rv1` / `tv_rv5`; the dashboard shows them. **Paste, Save, recreate both alerts; no Reset settings.** |
 | 2026-12-04 | v57 | — | (v51–v56 are §22.12–§22.16.) Operator, on 1m charts of EVRL and INV: "the stock moves up towards the vwap (any vwap), touches it and falls back to bollinger bands basis and bounces"; after four rounds of lists: "can we add this new setup to our pine script? … just alert not an automation". **A new setup, TAP** (§23): on 1-minute candles read from inside the chart's, a VWAP line that stood over the price for 30 closes, a touch that closes under it, a pause over the Bollinger middle, the first green candle once the fall is 1.5% and a low is within 3% of the middle; sent from the 3-minute alert inside its candle; weak (quiet) under +20% on the day or $20K a minute; stage `tap`, its own ⚙ switch, announced off the Momentum list too; not traded by the helper. **Four setups switched off and out of the dialog** (§23.5: PULLBACK, the VWAP + BB cross, the EMA cross, TURN; 67 inputs → constants). Needs Reset settings once; three POP defaults became the operator's (3 / 0 / 10). |
+| 2026-12-04 | v58 | — | Operator, with v57 pasted: "we should also remove or hide settings from Style tab?"; on EVRL: "I didn't see the TAP mark"; on POLA: "here, I think not very correct, maybe". **The switched-off setups' 35 plots are commented out** (§23.6), so the Style tab lists the twelve that run. **Two TAP defaults moved:** the line may have moved 2% in the 30 candles (1%: EVRL's year line was falling 1.7% and got no mark), and the fall must come within 2% of the Bollinger middle (3%: POLA was marked two minutes after the touch, before the fall was over). Measured on the same four days: the first hardly acts, the second is a little better at 2%. Needs Reset settings once more and the alert recreated. |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -3901,10 +3902,10 @@ On the candles of TAP's own timeframe (1 minute by default, `tpTf`), each VWAP l
 
 | Step | Condition |
 |---|---|
-| **The line** | has stood over the price: the last 30 candles of the day (`tpEst`) all closed under it, and it moved no more than 1% in them (`tpFlat`). A line the price climbs to, not one a spike drags along |
+| **The line** | has stood over the price: the last 30 candles of the day (`tpEst`) all closed under it, and it moved no more than 2% in them (`tpFlat`; 1% in v57, §23.6) |
 | **The touch** | a candle's high comes within 0.5% under the line (`tpTouch`; no more than 1% over it) and the candle closes under it. Between 04:00 and 16:00 New York |
 | **The pause** | the candles after it, 8 at most (`tpPause`). It ends, with no alert, at a close over the line or under the Bollinger middle (the mean of the last 20 closes), at a candle that trades through the line (0.2% over it; the first candle after the touch may), or when the fall from the touch's high passes 20% (`tpDipMax`) |
-| **TAP** | the first green candle of the pause, from the second one on, once the fall from the touch's high is at least 1.5% (`tpDipMin`; the touch candle's own low counts) and a low of the pause has come within 3% of the middle (`tpNear`) → the alert |
+| **TAP** | the first green candle of the pause, from the second one on, once the fall from the touch's high is at least 1.5% (`tpDipMin`; the touch candle's own low counts) and a low of the pause has come within 2% of the middle (`tpNear`; 3% in v57, §23.6) → the alert |
 
 One TAP a touch; a new touch can come once the pause is over. One alert a chart candle (the first). The gainer filter and
 the alert window apply as to the other setups.
@@ -4012,3 +4013,50 @@ lines, which the switched-off setups drew, are drawn by TAP's switches now (thre
 **Operator steps:** paste v57 → Settings → Defaults → Reset settings → check the POP group (3 / 0 / 10) → recreate the
 3-minute watchlist alert (condition "Any alert() function call") → the 30-second alert has nothing left to send (it
 carried PULLBACK) and can be deleted.
+
+### 23.6 v58, the same day: the Style tab, and two limits moved after the first live hour
+
+The operator, with v57 pasted: "I think we should also remove or hide settings from Style tab?", then, on EVRL's chart of
+that morning: "I didn't see the TAP mark", and on POLA's: "here, I think not very correct, maybe".
+
+**The Style tab.** TradingView lists every `plot` / `plotshape` there, drawn or not. The 35 plots of the setups that are
+switched off are commented out, each where it stood (`// v58 (off): plot(…)`): the three VWAP lines the PULLBACK and the
+VB drew, the PULLBACK's four marks, the VB's band and five marks, the EMA cross's eighteen, the two basis lines, the
+TURN's two. Twelve are left: the POP's seven (its basis, the POP's and the BACK's marks, the two gray ones, the RVol 1m
+and 5m lines) and TAP's five (its three VWAP lines, its mark, the gray one). A plot's style is kept by position, so the
+paste needs Reset settings once more.
+
+**The line may have moved 2% (`tpFlat`, 1% in v57).** EVRL 12-04, the operator's own example: the year line was still
+being pulled down by the morning's volume when the price reached it, about 1.7% in the half hour before the touch, so
+v57 counted no touch and drew nothing. The operator set 2% on the chart and the mark appeared on the 15:12 candle (their
+clock; the 1-minute TAP candle is 05:12 New York at 1.43, three minutes before their own buy at 1.45). On the four
+measured days the limit hardly acts: 1% → 30 trades, +$131; 2% → 31, +$95; 3% → 32, +$123; none at all → 33, +$89
+(+10% / −10%, $300 a trade).
+
+**The fall must come within 2% of the middle (`tpNear`, 3% in v57).** POLA 12-04: the touch of the month line was
+07:14–07:15 New York (high 0.344), and v57 marked 07:16, the first small green candle, at 0.334 and still 2.8% over the
+middle; the price fell for five more minutes to 0.3175 and turned at the middle around 07:23. At 2% the mark is 07:19 at
+0.325, and EVRL's stays where it was (its low was 1.6% over the middle; at 1.5% it would move to 05:15). Measured with
+the 2% line limit, same four days, +10% / −10%:
+
+| A low within … of the middle | Trades | In profit | Net | Days ahead |
+|---|---|---|---|---|
+| 3% (v57) | 31 | 58% | +$95 | 3 of 4 |
+| **2% (v58)** | 28 | 64% | +$195 | 4 of 4 |
+| 1.5% | 27 | 63% | +$167 | 4 of 4 |
+| 1% | 25 | 60% | +$134 | 4 of 4 |
+| 0.5% | 21 | 57% | +$108 | 2 of 4 |
+
+A wider touch (`tpTouch` 1% for 0.5%) was measured too and left alone: half as many cases again and the profit gone
+(50 trades, +$5), though the strong stocks' part held. These are two numbers moved on two charts and four days: a
+direction, to be graded on the stored TAP rows.
+
+**What was checked.** v58 compiled on TradingView with the plots commented out (the same two cosmetic warnings); the two
+default numbers were changed after that compile. The replica on that morning's 1-minute prices (Yahoo's, with the touched
+line held at the level read off the operator's chart) puts EVRL's TAP at 05:12 under both versions and POLA's at 07:16
+under v57 and 07:19 under v58, which is what the operator's chart showed for v57. TradingView's own tools cannot run a
+pre-market case (regular session only).
+
+**Operator steps:** paste v58 → Reset settings → check the POP group (3 / 0 / 10) and TAP's two numbers (2 and 2) →
+**recreate the 3-minute alert** (an alert keeps the settings it was created with, so the one made under v57 still runs 1%
+and 3%).

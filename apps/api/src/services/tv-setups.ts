@@ -180,10 +180,10 @@ export const POP_STAGES: ReadonlySet<TvStage> = new Set<TvStage>(['pop', 'back']
 // up towards the vwap, touch it (not cross) and bounce" and "this setup works well with top
 // gainers"): one stage, `tap`. On 1-minute candles, read by the script from inside the chart's
 // candles: a VWAP line (session / month / year, each on its own) that has stood over the price for
-// 30 closes and moved no more than 1% in them; a candle's high within 0.5% of it that closes under
+// 30 closes and moved no more than 2% in them (1% in v57); a candle's high within 0.5% of it that closes under
 // it; a pause of at most 8 candles that never closes over the line or under the Bollinger middle
 // (the mean of the last 20 closes); the TAP is the first green candle of the pause once the fall
-// from the touch's high is 1.5% or more and a low has come within 3% of the middle. The script
+// from the touch's high is 1.5% or more and a low has come within 2% of the middle (3% in v57). The script
 // sends it from the 3-minute alert, inside the chart's candle (`tf 3`, `candle 1`), and names the
 // line or lines like a PULLBACK (`line session+month`).
 // It is an alert for the operator's eyes: nothing trades it. The script's two strength tests call

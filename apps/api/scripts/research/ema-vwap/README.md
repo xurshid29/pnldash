@@ -2273,6 +2273,13 @@ it). The script's replica (`../vwap-setup/pinesim.py` `simulate_tap`) finds exac
 candles: 135 on 1,139 stock-days, line for line. Once real TAP rows have accumulated in `tier_events` (stage `tap`, weak
 ones too), grade them like the POPs, and rerun this study on more candle days before anything is automated.
 
+**Two limits moved after the first live hour (script v58, 12-04):** the operator's own EVRL chart had no mark (its year
+line was falling 1.7% in the half hour before the touch, over the 1% limit) and POLA's mark came two minutes after the
+touch, 2.8% over the middle, before the fall was over. Run with `detect2(flat_tol=…)` and `--turn`: the line's limit hardly
+acts (1% → 30 trades, +$131; 2% → 31, +$95; 3% → 32, +$123; none → 33, +$89, all at +10% / −10%); with the line at 2%,
+a low within 3% of the middle → 31 trades, 58%, +$95; 2% → 28, 64%, +$195, four days of four; 1.5% → 27, +$167; 1% → 25,
++$134; 0.5% → 21, +$108. A touch within 1% (for 0.5%) → 50 trades, +$5. The script's defaults are now 2% and 2%.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

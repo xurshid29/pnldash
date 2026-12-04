@@ -2537,7 +2537,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // before it "Three setups … the EMA cross)"; v49 is the same day's second version, v48 until then; v50 (2026-11-28),
     // 'Script version: v49 (2026-11-26)' until then)
     // v53 (2026-12-01): 'Script version: v52 (2026-11-30)' until then; v54 (the same day): 'Script version: v53 (2026-12-01)' until then
-    'Script version: v57 (2026-12-04)', 'Two setups run (v57): POP with its BACK (section 9) and TAP (section 10)', '"RETEST "', '" | stop "', '" | retest "',
+    'Script version: v58 (2026-12-04)', 'Two setups run (v57): POP with its BACK (section 9) and TAP (section 10)', '"RETEST "', '" | stop "', '" | retest "',
     // v49's paragraph in the header: the POP's volume test, the weak POP and BACK, the reading in every POP / BACK message
     '// v49 gives the POP a volume test (section 9): a POP is weak (gray, `| weak`, not announced) when',
     '// the biggest of its candle and the two before it traded under 10 times the average of the 20',
@@ -2666,8 +2666,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
   // v55: the version is v55 (2026-12-02), and v55's paragraph comes between v54's and the walkthrough.
   // v56: the version is v56 (2026-12-03), and v56's paragraph comes between v55's and the walkthrough.
   // v57: the version is v57 (2026-12-04), and v57's two paragraphs (TAP; the four setups switched off) come between v56's and the walkthrough.
-  check('v49 … v57: the header says v57 (2026-12-04), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v57\'s, right before the walkthrough of the setups',
-    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v57 (2026-12-04). ')
+  // v58: the version is v58 (2026-12-04), and v58's paragraph (the Style tab) comes between v57's two and the walkthrough.
+  check('v49 … v58: the header says v58 (2026-12-04), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v58\'s, right before the walkthrough of the setups',
+    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v58 (2026-12-04). ')
       && (pine.match(/Script version: v\d+/g) ?? []).length === 1 && !pine.includes('Script version: v49') && !pine.includes('Script version: v48')
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') > 0
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') < pine.indexOf('// v49 gives the POP a volume test (section 9)')
@@ -2703,6 +2704,15 @@ console.log('Contract — the Pine script still emits what the parser reads');
         + '// trades too little, gets a gray mark and `| weak`.\n'
         + '// v57 also switches off and hides PULLBACK, the VWAP + BB cross (with its RETEST), the EMA cross\n')
       && pine.includes('// them: the basis\'s timeframe 3, the BACK\'s % above the basis 0, the BACK within 10 candles.\n'
+        + '// v58 takes the switched-off setups out of the Style tab too (the operator, with v57 pasted: "we should\n'
+        + '// also remove or hide settings from Style tab?"): their 35 plots (lines, marks) are commented out, each\n'
+        + '// where it stood, marked `// v58 (off):`. The Style tab lists the twelve that are left: the POP\'s seven\n'
+        + '// and TAP\'s five. Nothing else changes: the inputs, the alerts and their messages are v57\'s, so the alert\n'
+        + '// need not be recreated. TradingView keeps a plot\'s style by position, so after the paste: Settings →\n'
+        + '// Defaults → Reset settings once more.\n'
+        + '// v58 also lets TAP\'s line have moved 2% in the 30 candles before the touch (1% in v57): the operator\'s\n')
+      && pine.includes('// And the fall must come within 2% of the Bollinger middle (3% in v57): on POLA the same morning v57\n')
+      && pine.includes('// A changed setting reaches the alert only when the alert is recreated.\n'
         + '// (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)\n// 1) PULLBACK (v10): '));
   // v40: the EMA's own crosses, bounce and marks read the EMA whichever line is chosen (only emOk switches them)
   check('v40: the EMA\'s block still reads the EMA, and its marks carry no band switch', !pine.includes('emSig') && !pine.includes('emUseBb')
@@ -2820,7 +2830,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
     check('v45: …read at the chart bar\'s close (the last bar of its timeframe inside), kept where it was on a chart bar with none, and drawn while the Pullback setup and its own switch are on',
       code.includes('pbBsLower = pbOn and pbBsOn and pbBsSec < chartSec') && code.includes('pbBsUpper = pbOn and pbBsOn and pbBsSec > chartSec')
         && code.includes('\nvar float pbBasis = na\nif pbBsUpper\n    pbBasis := pbBsHtf\nelse if array.size(pbBsIn) > 0\n    pbBasis := array.get(pbBsIn, array.size(pbBsIn) - 1)\n')
-        && code.includes('plot(pbOn and pbBsOn ? pbBasis : na, "Pullback basis (v45)", color.white)'));
+        && pine.includes('\n// v58 (off): plot(pbOn and pbBsOn ? pbBasis : na, "Pullback basis (v45)", color.white)\n'));   // v58: off the Style tab
     check('v45: …and it is a line only: no alert() and no message names it',
       lines.filter((l) => /pbBasis|pbBs[A-Z]/.test(l)).every((l) => !/alert\(|str\.tostring|msg/.test(l)));
     // v46 (operator, 11-24: "add own BollingerBands basis row to the BB setups, as we did for Pullback"; then, with the
@@ -2835,7 +2845,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
         && code.includes('\nvar float bbBasis = na\nif bbBsUpper\n    bbBasis := bbBsHtf\nelse if array.size(bbBsIn) > 0\n    bbBasis := array.get(bbBsIn, array.size(bbBsIn) - 1)\n'));
     check('v46: …drawn while the EMA cross setup and its own switch are on',
       code.includes('bbBsUse   = emOn and bbBsOn') && code.includes('bbBsLower = bbBsUse and bbBsSec < chartSec')
-        && code.includes('bbBsUpper = bbBsUse and bbBsSec > chartSec') && code.includes('plot(bbBsUse ? bbBasis : na, "Band cross basis (v46)", color.teal)'));
+        && code.includes('bbBsUpper = bbBsUse and bbBsSec > chartSec') && pine.includes('\n// v58 (off): plot(bbBsUse ? bbBasis : na, "Band cross basis (v46)", color.teal)\n'));   // v58: off the Style tab
     check('v46: …and it is a line only: no alert() and no message names it, and the v41 middle-line test still reads the band\'s own middle',
       lines.filter((l) => /bbBasis|bbBs[A-Z]/.test(l)).every((l) => !/alert\(|str\.tostring|msg|bbSample/.test(l))
         && code.includes('emBbMid'));
@@ -2872,9 +2882,10 @@ console.log('Contract — the Pine script still emits what the parser reads');
     const popAt = code.indexOf('\nppOn     = input.bool(');
     const tapAt = code.indexOf('\ntpOn      = input.bool(');   // v57: TAP's section follows the POP's
     const turn = code.slice(code.indexOf('\ntnOn      = false'), popAt);
-    check('v47: the TURN section comes after the band cross\'s basis line and (v48) right before the POP section; it ends with its mark', code.indexOf('\ntnOn      = false') > code.indexOf('"Band cross basis (v46)"')
-      && code.indexOf('"Band cross basis (v46)"') > 0 && popAt > code.indexOf('\ntnOn      = false')
-      && turn.trimEnd().endsWith('text = "TN", textcolor = color.white, size = size.small)'));
+    // v58: its two plots are commented out, so its code ends with its alert (until v58: with its mark, 'text = "TN", …')
+    check('v47 / v58: the TURN section comes after the band cross\'s basis line and (v48) right before the POP section; it ends with its alert (v58: its two plots are off)', pine.indexOf('\ntnOn      = false') > pine.indexOf('"Band cross basis (v46)"')
+      && pine.indexOf('"Band cross basis (v46)"') > 0 && popAt > code.indexOf('\ntnOn      = false') && code.indexOf('\ntnOn      = false') > 0
+      && turn.trimEnd().endsWith('\nif tnFire\n    alert(tnMsg(), alert.freq_once_per_bar_close)'));
     const body = turn.slice(turn.indexOf('tnMsg() =>'), turn.indexOf('\nif tnFire'));
     const order = ['"TURN "', '" | stop "', '" | sVWAP "', '" | mVWAP "', '" | yVWAP "', '" | sma "', '" | fall "', '" | candle "', '" | turn "', '" | since "',
       '" | green "', '" | day high "', '" | ah "', '" | vwap "', '" | tf "'];
@@ -2901,9 +2912,10 @@ console.log('Contract — the Pine script still emits what the parser reads');
     check('v47: the day\'s number and an open wait are reset at the day\'s start', turn.includes('\nif newDay\n    tnCount   := 0\n    tnWaiting := false\n'));
     check('v47: TURN makes no request (it reads the chart\'s own candles)', !turn.includes('request.') && turn.length > 0
       && code.split('\n').filter((l) => /\btn[A-Z]\w*/.test(l)).every((l) => !l.includes('request.')));
-    check('v47: its two plots — the basis line while the setup runs on this chart, and the mark at the bounce',
-      turn.includes('\nplot(tnRun and tnShow ? tnB : na, "TURN basis (v47)", color.fuchsia)\n')
-        && turn.includes('\nplotshape(tnShow and tnFire, "TURN (v47)", shape.labelup, location.belowbar, color.fuchsia, text = "TN"'));
+    check('v47 / v58: its two plots — the basis line and the mark at the bounce — are commented out since v58 (off the Style tab), each where it stood',
+      pine.includes('\n// v58 (off): plot(tnRun and tnShow ? tnB : na, "TURN basis (v47)", color.fuchsia)\n'
+        + '// v58 (off): plotshape(tnShow and tnFire, "TURN (v47)", shape.labelup, location.belowbar, color.fuchsia, text = "TN"')
+        && !/^(?:plot|plotshape)\(/m.test(turn));
     // The examples in the script's comments ("Message (the contract with parseTvMessage)") are read by the parser itself.
     const examples = pine.split('\n').map((l) => /^\/\/\s+((?:PULLBACK|BROKEN|HELD|CROSS|RETEST|EMA|BOUNCE|TURN|POP|BACK) [A-Z]+ [0-9.]+ \|.*)$/.exec(l)?.[1].trim())
       .filter((x): x is string => x != null);
@@ -3005,7 +3017,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // (Until v50 it ended with v49's last plot: '"BACK after a low-volume POP (v49)", shape.labelup, location.belowbar,
     // color.gray, text = "bk", textcolor = color.white, size = size.tiny)'.)
     check('v48 / v49 / v50 / v57: the POP section comes after the TURN\'s mark and (v57) right before TAP\'s section; it ends with (v50) the RVol 5m plot (v49: the weak BACK\'s gray mark; v48: the BACK\'s)',
-      popAt > code.indexOf('"TURN (v47)"') && code.indexOf('"TURN (v47)"') > 0 && tapAt > popAt
+      popAt > code.indexOf('alert(tnMsg(), alert.freq_once_per_bar_close)') && code.indexOf('alert(tnMsg(), alert.freq_once_per_bar_close)') > 0 && tapAt > popAt   // v58: the TURN's mark is off, its alert is its last line
         && pop.trimEnd().endsWith('\nplot(ppOn ? ppRv5 : na, "RVol 5m, % (v50)", color.gray, display = display.data_window)'));
     check('v48: the run starts over at a close back above the basis and ends, with any wait for a BACK, at a close under it',
       pop.includes('\n    if ppIn and close < ppB\n        ppIn      := false\n        ppWaiting := false\n'
@@ -3358,15 +3370,25 @@ console.log('Contract — the Pine script still emits what the parser reads');
     && !/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/m.test(pine.slice(at('"TAP, a weak stock (v57)"'))));
   {
     const titles = pine.split('\n').filter((l) => /^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/.test(l)).map((l) => /"([^"]*)"/.exec(l)?.[1] ?? '?');
-    // (Until v50: 40 plots, `titles.slice(-16)` ending with v49's two, and those two the last.)
-    check('v44 / v45 / v46 / v47 / v48 / v49 / v50: 42 plots, the last seventeen the band\'s six (its line, its four marks, its middle line), the pullback basis line, the band cross basis line, the TURN\'s two (its basis, its mark), the POP\'s three (its basis, the POP\'s mark, the BACK\'s mark), (v49) the two gray marks of a weak POP and of the BACK after it and (v50) the RVol 1m and 5m lines, right after the bounce\'s last mark',
-      titles.length === 47 && JSON.stringify(titles.slice(-23)) === JSON.stringify(['EMA bounce, filtered, late close (v37)', 'BB upper (EMA cross, v40)',
-        'BB upper cross over VWAP (v40)', 'BB upper cross, late close (v40)', 'BB upper cross, filtered (v40)', 'BB upper cross, filtered, late close (v40)',
-        'BB middle (EMA cross, v41)', 'Pullback basis (v45)', 'Band cross basis (v46)', 'TURN basis (v47)', 'TURN (v47)',
-        'POP basis (v48)', 'POP (v48)', 'BACK (v48)', 'POP, low volume (v49)', 'BACK after a low-volume POP (v49)', 'RVol 1m, % (v50)', 'RVol 5m, % (v50)',
-        'sVWAP (TAP, v57)', 'mVWAP (TAP, v57)', 'yVWAP (TAP, v57)', 'TAP (v57)', 'TAP, a weak stock (v57)'])   // v57: TAP's five, last (until v57: 42 plots, ending with the RVol's two)
-        && JSON.stringify(titles.slice(-2)) === '["TAP (v57)","TAP, a weak stock (v57)"]' && new Set(titles).size === titles.length,
-      `${titles.length}: ${titles.slice(-23).join(' ¦ ')}`);
+    // (Until v50: 40 plots, `titles.slice(-16)` ending with v49's two, and those two the last. v57: 47, TAP's five last.)
+    // v58 (2026-12-04; the operator, with v57 pasted: "we should also remove or hide settings from Style tab?"): the 35 plots
+    // of the setups that are switched off are commented out, each where it stood (`// v58 (off): plot(…)`), so the Style tab
+    // lists the twelve that run. Until v58 this check pinned 47 titles, from 'mVWAP' to TAP's five.
+    check('v58: 12 plots, the Style tab\'s list — the POP\'s seven (its basis, the POP\'s and the BACK\'s marks, the two gray ones, the RVol 1m and 5m lines), then TAP\'s five (its three VWAP lines, its mark, the gray one)',
+      JSON.stringify(titles) === JSON.stringify(['POP basis (v48)', 'POP (v48)', 'BACK (v48)', 'POP, low volume (v49)', 'BACK after a low-volume POP (v49)', 'RVol 1m, % (v50)', 'RVol 5m, % (v50)',
+        'sVWAP (TAP, v57)', 'mVWAP (TAP, v57)', 'yVWAP (TAP, v57)', 'TAP (v57)', 'TAP, a weak stock (v57)']) && new Set(titles).size === titles.length,
+      `${titles.length}: ${titles.join(' ¦ ')}`);
+    const off = pine.split('\n').filter((l) => l.startsWith('// v58 (off): ')).map((l) => l.slice('// v58 (off): '.length));
+    check('v58: …and 35 commented out, whole statements, in their old order: the three VWAP lines, the PULLBACK\'s four marks, the VB\'s band and five marks, the EMA cross\'s eighteen (its line, marks, VWAP lines, the bounce\'s and the band\'s), the two basis lines, the TURN\'s two; none of them a POP\'s or a TAP\'s',
+      JSON.stringify(off.map((l) => /, "([^"]+)"/.exec(l)?.[1] ?? '?')) === JSON.stringify(['mVWAP', 'sVWAP', 'yVWAP', 'Pullback', 'Pullback (past the cap)', 'Broken', 'Held',
+        'BB upper (VWAP + BB cross)', 'VWAP + BB cross (session)', 'VWAP + BB cross (month, v22)', 'VWAP + BB cross (year, v22)', 'VB retest (v28)', 'VB retest, late close (v31)',
+        'EMA (EMA cross, v35)', 'EMA cross (v35)', 'EMA cross, late close (v35)', 'sVWAP (EMA cross, v35)', 'mVWAP (EMA cross, v35)', 'yVWAP (EMA cross, v35)',
+        'EMA cross, filtered (v36)', 'EMA cross, filtered, late close (v36)', 'EMA bounce (v37)', 'EMA bounce, late close (v37)', 'EMA bounce, filtered (v37)',
+        'EMA bounce, filtered, late close (v37)', 'BB upper (EMA cross, v40)', 'BB upper cross over VWAP (v40)', 'BB upper cross, late close (v40)',
+        'BB upper cross, filtered (v40)', 'BB upper cross, filtered, late close (v40)', 'BB middle (EMA cross, v41)', 'Pullback basis (v45)', 'Band cross basis (v46)',
+        'TURN basis (v47)', 'TURN (v47)'])
+        && off.every((l) => /^(?:plot|plotshape)\(.*\)$/.test(l) && !/\bpp[A-Z]|\btp[A-Z]/.test(l)),
+      `${off.length}: ${off.map((l) => /, "([^"]+)"/.exec(l)?.[1] ?? '?').join(' ¦ ')}`);
   }
   check('v36 / v37: the gray "filtered" marks, then the four bounce marks, in order',
     at('"yVWAP (EMA cross, v35)"') > 0 && at('"yVWAP (EMA cross, v35)"') < at('"EMA cross, filtered (v36)"')
@@ -3543,11 +3565,13 @@ console.log('TAP: a touch of a VWAP line from below, then the turn up off the Bo
       && tap.split('\n').filter((l) => /^tp\w+\s*=\s*input\./.test(l)).every((l) => l.includes('group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")'))
       && (code.match(/group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle \(v57\)"/g) ?? []).length === 16
       && !/\btp[A-Z]\w*/.test(code.slice(0, code.indexOf('\ntpOn      = input.bool('))) && !/\bpp[A-Z]\w*/.test(tap) && !/\btn[A-Z]\w*/.test(tap));
-  check('v57: its defaults are the rule that was measured — on, 1-minute candles, all three lines, a line 30 candles over the price and within 1%, a touch within 0.5%, 8 candles, 3% of the middle, a fall of 1.5% to 20%, weak under +20% on the day or $20K a minute, gainers only',
+  // v58: the line may have moved 2% (until v58: `tpFlat    = input.float(1.0,`, the study's number; the operator's own EVRL
+  // example needed 1.7%, and on the measured days 1%, 2% and 3% differ by a trade or two)
+  check('v57 / v58: its defaults are the rule that was measured — on, 1-minute candles, all three lines, a line 30 candles over the price and within 2% (v58), a touch within 0.5%, 8 candles, 2% of the middle (v58; 3% in v57), a fall of 1.5% to 20%, weak under +20% on the day or $20K a minute, gainers only',
     tap.startsWith('\ntpOn      = input.bool(true,') && tap.includes('\ntpTf      = input.timeframe("1",') && tap.includes('\ntpSession = input.bool(true,')
       && tap.includes('\ntpMonth   = input.bool(true,') && tap.includes('\ntpYear    = input.bool(true,') && tap.includes('\ntpEst     = input.int(30,')
-      && tap.includes('\ntpFlat    = input.float(1.0,') && tap.includes('\ntpTouch   = input.float(0.5,') && tap.includes('\ntpPause   = input.int(8,')
-      && tap.includes('\ntpNear    = input.float(3.0,') && tap.includes('\ntpDipMin  = input.float(1.5,') && tap.includes('\ntpDipMax  = input.float(20.0,')
+      && tap.includes('\ntpFlat    = input.float(2.0,') && tap.includes('\ntpTouch   = input.float(0.5,') && tap.includes('\ntpPause   = input.int(8,')
+      && tap.includes('\ntpNear    = input.float(2.0,') && tap.includes('\ntpDipMin  = input.float(1.5,') && tap.includes('\ntpDipMax  = input.float(20.0,')
       && tap.includes('\ntpGainMin = input.float(20.0,') && tap.includes('\ntpUsdMin  = input.float(20.0,') && tap.includes('\ntpGainOn  = input.bool(true,')
       && tap.includes('\ntpShow    = input.bool(true,'));
   check('v57: it runs on a chart that is a whole multiple of its timeframe, reads its candles from inside the chart\'s, and steps only through the finished ones',

@@ -10,7 +10,7 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v57 (2026-12-04).** The snapshot below describes
+**⚠ Newer than this snapshot — the script is at v58 (2026-12-04).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
 - **12-04: script v57 — a new alert, TAP, and four setups switched off** (`docs/vwap-setup.md` §23; research
@@ -26,6 +26,10 @@ on the paper account through the TWS bridge. What matters now, newest first:
   3-minute alert; the 30-second alert carries nothing now.** Until they do, the live alerts are v56's (PULLBACK still
   arrives from both). Compile-checked on TradingView, and a run there marked TAP on the two AUID bars (12-03 13:03 and
   13:09 New York, 3m) that the replica predicted. Owed: grade the stored TAP rows (weak ones too) after a week or two.
+  **v58, the same evening** (§23.6): the switched-off setups' 35 plots are commented out (the Style tab lists twelve), and
+  two TAP defaults moved on the operator's first two charts: the line may have moved 2% (EVRL had no mark at 1%), the
+  fall must come within 2% of the Bollinger middle (POLA was marked too soon at 3%). Operator steps owed for v58: paste,
+  Reset settings, check POP 3 / 0 / 10 and TAP 2 / 2, recreate the 3-minute alert (it keeps v57's settings until then).
 - **12-04: after the first paper day of the live plan** (12-03 from 16:35 Tashkent: BKYI flat, PAVS / PARA / EHGO / GP stopped,
   −$119): the helper's spread rule (`auto.maxSpreadPct` 5, `wide_spread`) and TWS's order sizes in the log (`tws_qty`) with
   the take-profit put back to its part when TWS reports it larger (`tp_resized`; TWS's list showed 0/270 for one sent for

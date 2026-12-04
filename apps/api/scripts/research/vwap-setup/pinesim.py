@@ -4085,7 +4085,9 @@ def selftest_pop():
 # rule was found and measured). The script judges it on the candles of TAP's own timeframe (1 minute), read from
 # inside the chart's candles; `chart_n` here = how many of them one chart candle holds (3 on the operator's 3-minute
 # alert), which matters for one thing only: one alert a chart candle, the first.
-TAP_DEFAULTS = dict(est=30, flat=1.0, touch=0.5, pause=8, near=3.0, dip_min=1.5, dip_max=20.0, gain_min=20.0, usd_min=20.0,
+# `flat` and `near` are the script's defaults since v58 (2% and 2%); the study's rule as first measured, and the
+# cross-check against it, use flat=1.0 and near=3.0 (`--turn 3`).
+TAP_DEFAULTS = dict(est=30, flat=2.0, touch=0.5, pause=8, near=2.0, dip_min=1.5, dip_max=20.0, gain_min=20.0, usd_min=20.0,
                     session=True, month=True, year=True)
 TAP_LINES = ('session', 'month', 'year')
 
@@ -4404,7 +4406,7 @@ def selftest_tap():
                and len(weak_up) == 1 and weak_up[0]['weak'] is True and weak_up[0]['tap_n'] == 0
                and no_touch == [] and no_turn == []
                and tap_rule_direct(hand, dict(session=False), 3, month, lambda day: 0.8) == got)
-    ok = not bad and total >= 30 and 0 < weak_n < total and multi >= 1 and len(lines_seen) >= 4 and gated and one_a_chart and hand_ok
+    ok = not bad and total >= 20 and 0 < weak_n < total and multi >= 1 and len(lines_seen) >= 4 and gated and one_a_chart and hand_ok
     print(f"TAP (v57): the script's state machine against the rule from its definition on {len(tapes)} generated tapes × {len(cases)} settings × "
           f"1m and 3m charts: {'identical' if not bad else f'DIFFERENT in {len(bad)}: {bad[:3]}'}; under the defaults {total} TAPs "
           f"({weak_n} weak, {multi} on two lines at once, lines seen: {', '.join(sorted(lines_seen))}); the gates {'hold' if gated else 'DIFFER'}; "

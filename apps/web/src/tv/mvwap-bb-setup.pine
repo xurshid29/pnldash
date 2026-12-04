@@ -1,5 +1,5 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v57 (2026-12-04). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v58 (2026-12-04). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
@@ -62,6 +62,22 @@
 // back, turn its constants into inputs again (git: v56). v57 needs Reset settings once (inputs left
 // the middle), and three POP defaults became the operator's live settings so the reset lands on
 // them: the basis's timeframe 3, the BACK's % above the basis 0, the BACK within 10 candles.
+// v58 takes the switched-off setups out of the Style tab too (the operator, with v57 pasted: "we should
+// also remove or hide settings from Style tab?"): their 35 plots (lines, marks) are commented out, each
+// where it stood, marked `// v58 (off):`. The Style tab lists the twelve that are left: the POP's seven
+// and TAP's five. Nothing else changes: the inputs, the alerts and their messages are v57's, so the alert
+// need not be recreated. TradingView keeps a plot's style by position, so after the paste: Settings →
+// Defaults → Reset settings once more.
+// v58 also lets TAP's line have moved 2% in the 30 candles before the touch (1% in v57): the operator's
+// own example, EVRL that morning, was a year line the day's volume was still pulling down (about 1.7% in
+// the half hour), and v57 drew no mark there; at 2% it marks the 15:12 candle (their clock), a few
+// minutes before their own buy. On the four measured days 1%, 2% and 3% differ by one or two trades.
+// And the fall must come within 2% of the Bollinger middle (3% in v57): on POLA the same morning v57
+// marked the first small green candle two minutes after the touch, 3% over the middle, and the price
+// fell for five more minutes before it turned ("here, I think not very correct"); at 2% the mark is
+// three minutes later and lower, at the middle, and EVRL's stays where it was. On the measured days 2%
+// did a little better than 3% (28 trades, 64% in profit, every day ahead, against 31 and 58%).
+// A changed setting reaches the alert only when the alert is recreated.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -287,9 +303,9 @@ volAvg20 = ta.sma(volume, 20)[1]
 volX     = volAvg20 > 0 ? volume / volAvg20 : na
 runUp10  = (close / close[10] - 1) * 100
 // v21: a line is drawn while a setup that uses it is on.
-plot((pbOn and pbMonth) or (vbOn and vbMonth) ? mvwap : na, "mVWAP", color.yellow)
-plot((pbOn and pbSession) or (vbOn and vbSession) ? svwap : na, "sVWAP", color.purple)
-plot((pbOn and pbYear) or (vbOn and vbYear) ? yvwap : na, "yVWAP", color.blue)
+// v58 (off): plot((pbOn and pbMonth) or (vbOn and vbMonth) ? mvwap : na, "mVWAP", color.yellow)
+// v58 (off): plot((pbOn and pbSession) or (vbOn and vbSession) ? svwap : na, "sVWAP", color.purple)
+// v58 (off): plot((pbOn and pbYear) or (vbOn and vbYear) ? yvwap : na, "yVWAP", color.blue)
 
 // Top gainer: today's high vs the prior regular-session close (like Finviz
 // Change), or the same in any of the last `runnerDays` sessions — a second- or
@@ -495,11 +511,11 @@ if pbN3 != ""
 // v16: a pullback past the dashboard's cap (pbCapMark failures on every line it names)
 // is drawn gray — it only pings for a B+-or-better ticker on our Momentum list.
 bool pbCapped = pbN1 != "" and pbF1 >= pbCapMark
-plotshape(pbN1 != "" and not pbCapped, "Pullback", shape.diamond, location.belowbar, color.aqua, size = size.tiny)
-plotshape(pbCapped, "Pullback (past the cap)", shape.diamond, location.belowbar, color.gray, size = size.tiny)
+// v58 (off): plotshape(pbN1 != "" and not pbCapped, "Pullback", shape.diamond, location.belowbar, color.aqua, size = size.tiny)
+// v58 (off): plotshape(pbCapped, "Pullback (past the cap)", shape.diamond, location.belowbar, color.gray, size = size.tiny)
 // v28: BROKEN and HELD are hidden by default (the operator hides them); Style can show them.
-plotshape(evS == 2 or evM == 2 or evY == 2, "Broken", shape.xcross, location.abovebar, color.red, size = size.tiny, display = display.none)
-plotshape(evS == 3 or evM == 3 or evY == 3, "Held", shape.flag, location.abovebar, color.lime, size = size.tiny, display = display.none)
+// v58 (off): plotshape(evS == 2 or evM == 2 or evY == 2, "Broken", shape.xcross, location.abovebar, color.red, size = size.tiny, display = display.none)
+// v58 (off): plotshape(evS == 3 or evM == 3 or evY == 3, "Held", shape.flag, location.abovebar, color.lime, size = size.tiny, display = display.none)
 
 // ── 2) VWAP + BB CROSS (v21; v22 adds the month and year lines) ───────────────
 // The operator's fourth setup (2026-10-20; AIXI, WORX and NWGL on 5m charts): "the
@@ -928,17 +944,17 @@ vbRtMsg(bool lRS, bool lRM, bool lRY, float lStop, float lVw, float lMw, float l
 
 if vbSend and vbRt
     alert(vbRtMsg(vbRtS, vbRtM, vbRtY, vbRtStop, vbVw, vbMw, vbYw, vbRtN, vbDayG, vbAhG, vbCandleTf, vbBbTf, vbRtPx), alert.freq_once_per_bar_close)
-plot(vbShow and (vbLower or (vbOk and vbChartSec == vbBaseSec)) ? vbUp : na, "BB upper (VWAP + BB cross)", color.new(color.orange, 20))
+// v58 (off): plot(vbShow and (vbLower or (vbOk and vbChartSec == vbBaseSec)) ? vbUp : na, "BB upper (VWAP + BB cross)", color.new(color.orange, 20))
 // v22: the marker says which line crossed (the year's, then the month's, first): teal
 // for the session line, yellow "VB M" for the month line, blue "VB Y" for the year line.
-plotshape(vbMarkS and not vbMarkM and not vbMarkY, "VWAP + BB cross (session)", shape.labelup, location.belowbar, color.teal, text = "VB", textcolor = color.white, size = size.small)
-plotshape(vbMarkM and not vbMarkY, "VWAP + BB cross (month, v22)", shape.labelup, location.belowbar, color.yellow, text = "VB M", textcolor = color.black, size = size.small)
-plotshape(vbMarkY, "VWAP + BB cross (year, v22)", shape.labelup, location.belowbar, color.blue, text = "VB Y", textcolor = color.white, size = size.small)
-plotshape(vbMarkR, "VB retest (v28)", shape.labelup, location.belowbar, color.lime, text = "RT", textcolor = color.black, size = size.small)
+// v58 (off): plotshape(vbMarkS and not vbMarkM and not vbMarkY, "VWAP + BB cross (session)", shape.labelup, location.belowbar, color.teal, text = "VB", textcolor = color.white, size = size.small)
+// v58 (off): plotshape(vbMarkM and not vbMarkY, "VWAP + BB cross (month, v22)", shape.labelup, location.belowbar, color.yellow, text = "VB M", textcolor = color.black, size = size.small)
+// v58 (off): plotshape(vbMarkY, "VWAP + BB cross (year, v22)", shape.labelup, location.belowbar, color.blue, text = "VB Y", textcolor = color.white, size = size.small)
+// v58 (off): plotshape(vbMarkR, "VB retest (v28)", shape.labelup, location.belowbar, color.lime, text = "RT", textcolor = color.black, size = size.small)
 // v31: a RETEST judged on the next bar (its candle's closing 30s bar had no trades) is drawn on that
 // candle, one bar back — ROMA 1h 10-28 drew one on the candle after. Its own plot (last in the list);
 // give it the same style as "VB retest (v28)" in Style if you restyled that one.
-plotshape(vbMarkRL, "VB retest, late close (v31)", shape.labelup, location.belowbar, color.lime, text = "RT", textcolor = color.black, size = size.small, offset = -1)
+// v58 (off): plotshape(vbMarkRL, "VB retest, late close (v31)", shape.labelup, location.belowbar, color.lime, text = "RT", textcolor = color.black, size = size.small, offset = -1)
 
 // (v32–v34's RSI cross and DIP, section 3, sat here until v44 removed them.)
 // (v32's seven RSI inputs and v34's three DIP inputs, rsOn … rsDipMax, sat here until v44 removed them.)
@@ -1606,32 +1622,32 @@ if (bbCS or bbCM or bbCY) and timeframe.period == vbTf
     alert(emMsg(bbCS, bbCM, bbCY, bbCN, close, emBb, svwap, mvwap, yvwap, false, bbCU, bbCF, bbCW, true, emBbMid), alert.freq_once_per_bar_close)
 // (v42's two BASIS alerts sat here until v44 removed the BASIS cross.)
 // v35 plots go last: the EMA line, the markers, and a VWAP line this setup uses that no other draws.
-plot(emOk and emShow ? emLive : na, "EMA (EMA cross, v35)", color.aqua)
-plotshape(emShow and (emCS or emCM or emCY) and not emCW, "EMA cross (v35)", shape.labelup, location.belowbar, color.orange, text = "EMA", textcolor = color.black, size = size.small)
-plotshape(emShow and (emLS or emLM or emLY) and not emLW, "EMA cross, late close (v35)", shape.labelup, location.belowbar, color.orange, text = "EMA", textcolor = color.black, size = size.small, offset = -1)
-plot(emOn and emSession and not ((pbOn and pbSession) or (vbOn and vbSession)) ? svwap : na, "sVWAP (EMA cross, v35)", color.purple)
-plot(emOn and emMonth and not ((pbOn and pbMonth) or (vbOn and vbMonth)) ? mvwap : na, "mVWAP (EMA cross, v35)", color.yellow)
-plot(emOn and emYear and not ((pbOn and pbYear) or (vbOn and vbYear)) ? yvwap : na, "yVWAP (EMA cross, v35)", color.blue)
+// v58 (off): plot(emOk and emShow ? emLive : na, "EMA (EMA cross, v35)", color.aqua)
+// v58 (off): plotshape(emShow and (emCS or emCM or emCY) and not emCW, "EMA cross (v35)", shape.labelup, location.belowbar, color.orange, text = "EMA", textcolor = color.black, size = size.small)
+// v58 (off): plotshape(emShow and (emLS or emLM or emLY) and not emLW, "EMA cross, late close (v35)", shape.labelup, location.belowbar, color.orange, text = "EMA", textcolor = color.black, size = size.small, offset = -1)
+// v58 (off): plot(emOn and emSession and not ((pbOn and pbSession) or (vbOn and vbSession)) ? svwap : na, "sVWAP (EMA cross, v35)", color.purple)
+// v58 (off): plot(emOn and emMonth and not ((pbOn and pbMonth) or (vbOn and vbMonth)) ? mvwap : na, "mVWAP (EMA cross, v35)", color.yellow)
+// v58 (off): plot(emOn and emYear and not ((pbOn and pbYear) or (vbOn and vbYear)) ? yvwap : na, "yVWAP (EMA cross, v35)", color.blue)
 // v36 plots go last: the crosses the filter calls weak, in gray (sent with `| weak`, stored, not announced).
-plotshape(emShow and (emCS or emCM or emCY) and emCW, "EMA cross, filtered (v36)", shape.labelup, location.belowbar, color.gray, text = "ema", textcolor = color.white, size = size.tiny)
-plotshape(emShow and (emLS or emLM or emLY) and emLW, "EMA cross, filtered, late close (v36)", shape.labelup, location.belowbar, color.gray, text = "ema", textcolor = color.white, size = size.tiny, offset = -1)
+// v58 (off): plotshape(emShow and (emCS or emCM or emCY) and emCW, "EMA cross, filtered (v36)", shape.labelup, location.belowbar, color.gray, text = "ema", textcolor = color.white, size = size.tiny)
+// v58 (off): plotshape(emShow and (emLS or emLM or emLY) and emLW, "EMA cross, filtered, late close (v36)", shape.labelup, location.belowbar, color.gray, text = "ema", textcolor = color.white, size = size.tiny, offset = -1)
 // v37 plots go last: the bounce after a cross (green), and the ones after a weak cross (gray).
-plotshape(emShow and (emBCS or emBCM or emBCY) and not emBCW, "EMA bounce (v37)", shape.labelup, location.belowbar, color.lime, text = "BNC", textcolor = color.black, size = size.small)
-plotshape(emShow and (emBLS or emBLM or emBLY) and not emBLW, "EMA bounce, late close (v37)", shape.labelup, location.belowbar, color.lime, text = "BNC", textcolor = color.black, size = size.small, offset = -1)
-plotshape(emShow and (emBCS or emBCM or emBCY) and emBCW, "EMA bounce, filtered (v37)", shape.labelup, location.belowbar, color.gray, text = "bnc", textcolor = color.white, size = size.tiny)
-plotshape(emShow and (emBLS or emBLM or emBLY) and emBLW, "EMA bounce, filtered, late close (v37)", shape.labelup, location.belowbar, color.gray, text = "bnc", textcolor = color.white, size = size.tiny, offset = -1)
+// v58 (off): plotshape(emShow and (emBCS or emBCM or emBCY) and not emBCW, "EMA bounce (v37)", shape.labelup, location.belowbar, color.lime, text = "BNC", textcolor = color.black, size = size.small)
+// v58 (off): plotshape(emShow and (emBLS or emBLM or emBLY) and not emBLW, "EMA bounce, late close (v37)", shape.labelup, location.belowbar, color.lime, text = "BNC", textcolor = color.black, size = size.small, offset = -1)
+// v58 (off): plotshape(emShow and (emBCS or emBCM or emBCY) and emBCW, "EMA bounce, filtered (v37)", shape.labelup, location.belowbar, color.gray, text = "bnc", textcolor = color.white, size = size.tiny)
+// v58 (off): plotshape(emShow and (emBLS or emBLM or emBLY) and emBLW, "EMA bounce, filtered, late close (v37)", shape.labelup, location.belowbar, color.gray, text = "bnc", textcolor = color.white, size = size.tiny, offset = -1)
 
 // (v39's MACD cross after a DIP, section 5, sat here until v44 removed it.)
 // v40 plots go last: the band where its crosses run and the VB isn't already drawing it on this
 // chart, and the band's crosses (maroon "BB"; gray "bb" for the ones the filter calls weak).
-plot(bbOk and emShow and not (vbShow and (vbLower or (vbOk and vbChartSec == vbBaseSec))) ? emBb : na, "BB upper (EMA cross, v40)", color.new(color.orange, 20))
-plotshape(emShow and (bbCS or bbCM or bbCY) and not bbCW, "BB upper cross over VWAP (v40)", shape.labelup, location.belowbar, color.maroon, text = "BB", textcolor = color.white, size = size.small)
-plotshape(emShow and (bbLS or bbLM or bbLY) and not bbLW, "BB upper cross, late close (v40)", shape.labelup, location.belowbar, color.maroon, text = "BB", textcolor = color.white, size = size.small, offset = -1)
-plotshape(emShow and (bbCS or bbCM or bbCY) and bbCW, "BB upper cross, filtered (v40)", shape.labelup, location.belowbar, color.gray, text = "bb", textcolor = color.white, size = size.tiny)
-plotshape(emShow and (bbLS or bbLM or bbLY) and bbLW, "BB upper cross, filtered, late close (v40)", shape.labelup, location.belowbar, color.gray, text = "bb", textcolor = color.white, size = size.tiny, offset = -1)
+// v58 (off): plot(bbOk and emShow and not (vbShow and (vbLower or (vbOk and vbChartSec == vbBaseSec))) ? emBb : na, "BB upper (EMA cross, v40)", color.new(color.orange, 20))
+// v58 (off): plotshape(emShow and (bbCS or bbCM or bbCY) and not bbCW, "BB upper cross over VWAP (v40)", shape.labelup, location.belowbar, color.maroon, text = "BB", textcolor = color.white, size = size.small)
+// v58 (off): plotshape(emShow and (bbLS or bbLM or bbLY) and not bbLW, "BB upper cross, late close (v40)", shape.labelup, location.belowbar, color.maroon, text = "BB", textcolor = color.white, size = size.small, offset = -1)
+// v58 (off): plotshape(emShow and (bbCS or bbCM or bbCY) and bbCW, "BB upper cross, filtered (v40)", shape.labelup, location.belowbar, color.gray, text = "bb", textcolor = color.white, size = size.tiny)
+// v58 (off): plotshape(emShow and (bbLS or bbLM or bbLY) and bbLW, "BB upper cross, filtered, late close (v40)", shape.labelup, location.belowbar, color.gray, text = "bb", textcolor = color.white, size = size.tiny, offset = -1)
 // v41 plot goes last: the band's middle line, hidden until switched on in Style (a cross whose candle
 // closed under it is the gray kind).
-plot(bbOk and emShow ? emBbMid : na, "BB middle (EMA cross, v41)", color.new(color.orange, 60), display = display.none)
+// v58 (off): plot(bbOk and emShow ? emBbMid : na, "BB middle (EMA cross, v41)", color.new(color.orange, 60), display = display.none)
 // (v42's five BASIS plots sat here until v44 removed the BASIS cross.)
 
 // ── 6) THE PULLBACK'S BASIS LINE (v45) ────────────────────────────────────────
@@ -1662,7 +1678,7 @@ if pbBsUpper
     pbBasis := pbBsHtf
 else if array.size(pbBsIn) > 0
     pbBasis := array.get(pbBsIn, array.size(pbBsIn) - 1)
-plot(pbOn and pbBsOn ? pbBasis : na, "Pullback basis (v45)", color.white)
+// v58 (off): plot(pbOn and pbBsOn ? pbBasis : na, "Pullback basis (v45)", color.white)
 
 // ── 7) THE BAND CROSS'S BASIS LINE (v46) ──────────────────────────────────────
 // Operator, 11-24: "add own BollingerBands basis row to the BB setups, as we did for Pullback";
@@ -1692,7 +1708,7 @@ if bbBsUpper
     bbBasis := bbBsHtf
 else if array.size(bbBsIn) > 0
     bbBasis := array.get(bbBsIn, array.size(bbBsIn) - 1)
-plot(bbBsUse ? bbBasis : na, "Band cross basis (v46)", color.teal)
+// v58 (off): plot(bbBsUse ? bbBasis : na, "Band cross basis (v46)", color.teal)
 
 // ── 8) TURN: THE BOUNCE OFF A BASIS THAT HAS TURNED UP (v47) ──────────────────
 // Operator, 11-25, with section 7's line at 1 minute / 15 closes and a MACD 12 26 9 under a 1m
@@ -1805,8 +1821,8 @@ tnMsg() =>
     msg + " | vwap " + (use30 ? "30s" : "chart") + " | tf " + timeframe.period
 if tnFire
     alert(tnMsg(), alert.freq_once_per_bar_close)
-plot(tnRun and tnShow ? tnB : na, "TURN basis (v47)", color.fuchsia)
-plotshape(tnShow and tnFire, "TURN (v47)", shape.labelup, location.belowbar, color.fuchsia, text = "TN", textcolor = color.white, size = size.small)
+// v58 (off): plot(tnRun and tnShow ? tnB : na, "TURN basis (v47)", color.fuchsia)
+// v58 (off): plotshape(tnShow and tnFire, "TURN (v47)", shape.labelup, location.belowbar, color.fuchsia, text = "TN", textcolor = color.white, size = size.small)
 
 // ── 9) POP AND BACK: A POP OFF THE BASIS AND ITS FIRST PULLBACK (v48) ─────────
 // Operator, 11-26, with a basis line at 1 minute / 15 closes on 1m charts of SVRE, ZNB, APUS and
@@ -2174,7 +2190,7 @@ plot(ppOn ? ppRv5 : na, "RVol 5m, % (v50)", color.gray, display = display.data_w
 // sooner". The rule that came out of those rounds (research/ema-vwap/vwap_reject_study.py, rule 2
 // with --turn 3), on the candles of TAP's own timeframe (1 minute), each VWAP line on its own:
 //   the line   has stood over the price: the last 30 candles of the day all closed under it, and it
-//              moved no more than 1% in them (a line the price climbs to, not one a spike drags along)
+//              moved no more than 2% in them (1% in v57; see v58 in the header)
 //   the touch  a candle's high comes within 0.5% under the line (no more than 1% over it) and the
 //              candle closes under it; between 04:00 and 16:00 New York
 //   the pause  the candles after it, 8 at most: none closes over the line or under the Bollinger
@@ -2182,7 +2198,7 @@ plot(ppOn ? ppRv5 : na, "RVol 5m, % (v50)", color.gray, display = display.data_w
 //              it; the first candle after the touch may), and the fall from the touch's high stays
 //              at 20% or less. Any of those ends the setup
 //   TAP        the first green candle of the pause, from the second one on, once the fall is at
-//              least 1.5% and a low of the pause has come within 3% of the middle → the alert
+//              least 1.5% and a low of the pause has come within 2% of the middle (3% in v57) → the alert
 // One alert a chart candle (the first), one TAP a touch. A new touch can come once the pause is over.
 // Measured before building (four days, 11-30 → 12-03, counted only after the stock's first POP alert
 // of the day; small numbers, a direction and no more): bought at the next candle's open with +10% /
@@ -2217,10 +2233,10 @@ tpSession = input.bool(true,     "TAP lines: session VWAP", inline = "tpl", grou
 tpMonth   = input.bool(true,     "month VWAP", inline = "tpl", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
 tpYear    = input.bool(true,     "year VWAP", inline = "tpl", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
 tpEst     = input.int(30,        "TAP: the line stood over the price for this many candles (each closed under it)", minval = 2, maxval = 240, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpFlat    = input.float(1.0,     "TAP: …and moved no more than this % in them", minval = 0, step = 0.1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpFlat    = input.float(2.0,     "TAP: …and moved no more than this % in them", minval = 0, step = 0.1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
 tpTouch   = input.float(0.5,     "TAP: the touch: a candle's high within this % under the line (and no more than 1% over it), the candle closing under the line", minval = 0, step = 0.1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
 tpPause   = input.int(8,         "TAP: the turn up comes within this many candles after the touch", minval = 2, maxval = 60, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpNear    = input.float(3.0,     "TAP: the fall comes within this % above the Bollinger middle (the average of the last 20 closes)", minval = 0, step = 0.5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+tpNear    = input.float(2.0,     "TAP: the fall comes within this % above the Bollinger middle (the average of the last 20 closes)", minval = 0, step = 0.5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
 tpDipMin  = input.float(1.5,     "TAP: the fall from the touch's high is at least this %", minval = 0, step = 0.5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
 tpDipMax  = input.float(20.0,    "TAP: …and at most this % (a deeper fall ends the setup)", minval = 1, step = 1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
 tpGainMin = input.float(20.0,    "TAP: a stock up less than this % on the day (the price against the prior close) is weak: a gray mark, sent quietly (0 = no test)", minval = 0, step = 5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
