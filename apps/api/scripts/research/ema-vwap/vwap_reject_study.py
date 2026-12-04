@@ -102,7 +102,7 @@ def detect(one, basis, line, name, touch_tol, basis_tol):
 EST, PB = 30, 8          # rule 2: the line over the price for this many candles; the pullback's longest
 
 
-def detect2(one, basis, line, name, touch_tol, flat_tol=1.0, min_dip=1.5, max_dip=20.0):
+def detect2(one, basis, line, name, touch_tol, flat_tol=1.0, min_dip=1.5, max_dip=20.0, turn=None):
     """Rule 2 (the operator, 2026-12-04, after the first rule's QTEX and LGHL "look a bit different ... they usually go up
     towards the vwap, touches them (not cross) and bounces"): the line has stood over the price for EST candles and has
     not moved more than flat_tol % in them (a line the price climbs to, not one a spike has just dragged along); a
@@ -135,7 +135,12 @@ def detect2(one, basis, line, name, touch_tol, flat_tol=1.0, min_dip=1.5, max_di
                 break
             if one[j]['c'] > line[j] or one[j]['c'] < basis[j] or (top / low - 1) * 100 > max_dip:
                 break
-            if k is None and j >= i + 2 and one[j]['c'] > one[j]['o'] and one[j]['c'] > one[j - 1]['h'] and (top / low - 1) * 100 >= min_dip:
+            near = turn is not None and any(basis[m] is not None and one[m]['l'] <= basis[m] * (1 + turn / 100) for m in range(i + 1, j + 1))
+            green = one[j]['c'] > one[j]['o']
+            # the bounce: a green candle that closes over the candle before's high; or with `turn` (the operator, on BYAH
+            # 12-02: "I think bounce was at 15:53-54?", a candle sooner) the first green candle once a low of the pause
+            # has come within turn % of the middle
+            if k is None and j >= i + 2 and green and (top / low - 1) * 100 >= min_dip and (near if turn is not None else one[j]['c'] > one[j - 1]['h']):
                 k = j
         if k is not None or (brk is not None and (top / low - 1) * 100 >= min_dip):
             before = one[max(0, i - 20):i + 1]
@@ -303,6 +308,7 @@ def main():
     ap.add_argument('--basis', type=float, default=1.0)
     ap.add_argument('--min-price', type=float, default=0.5)
     ap.add_argument('--grades')
+    ap.add_argument('--turn', type=float, help="rule 2: the bounce is the first green candle once the pause's low has come within this % of the middle")
     ap.add_argument('--min-usd', type=float, default=0.0, help='rule 2: at least this many dollars traded a minute in the ten candles up to the touch, none of them empty')
     ap.add_argument('--rule', type=int, default=1, choices=(1, 2), help='2 = the line established and flat over the price, a touch that does not close over it, a pause over the middle')
     ap.add_argument('--any-time', action='store_true', help="also the bounces before the stock's first real alert of the day (a look ahead: see the docstring)")
@@ -345,7 +351,7 @@ def main():
         found = []
         for idx, name in enumerate(('session', 'month', 'year')):
             if args.rule == 2:
-                found += detect2(one, basis, [p[idx] for p in per], name, args.touch)
+                found += detect2(one, basis, [p[idx] for p in per], name, args.touch, turn=args.turn)
             else:
                 found += detect(one, basis, [p[idx] for p in per], name, args.touch, args.basis)
         # one alert a bounce candle: where two lines give the same candle, the nearer one

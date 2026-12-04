@@ -2254,6 +2254,13 @@ ten candles up to the touch the break's trades are 13 under $5K or with an empty
 $20–50K −$96, 11 at $50K and over +$144). A 5% stop is inside these stocks' ordinary swings. Groups of 11 to 17 trades on
 four days: a direction, not a rule. Not built.
 
+The bounce a candle sooner (`--turn 3`; the operator, on BYAH 12-02 of the list, bounce 15:55 by the rule: "I think bounce
+was at 15:53-54?"): the first green candle once a low of the pause has come within 3% of the middle, with no close over the
+candle before's high asked. BYAH's is then 15:54 (bought 2.01; it ran to 2.19 at 16:00 and fell back to 1.89). 37 cases
+with such a bounce; bought at the next open: +10% / −5% 31 trades, 45% in profit, −$27; +10% / −10% 30 trades, 60%, +$131
+(each of the four days in profit); +5% / −5% 62%, +$25; +7% / −5% 56%, +$38; +20% / −10% −$53; on stocks up 30% and
+over +10% / −5% is 6 trades, 5 in profit, +$95. The sooner buy is the better one, and about even to a little ahead.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
