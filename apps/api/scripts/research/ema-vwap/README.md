@@ -2238,6 +2238,27 @@ or year line with a run of 10% and over in regular hours: 15 trades, 60%, +$247.
 seven to ten rides the band as the examples did; the rule with tolerances of 0.5% / 1% does not find INV's own bounce
 (its pullback stopped 4% over the middle; with 1% / 4% there are 961 bounces and the same picture). Not built.
 
+Rule 2 (`--rule 2`; the operator, on the first rule's QTEX and LGHL: "looks a bit different ... they usually go up towards
+the vwap, touches them (not cross) and bounces"): the line has stood over the price for 30 candles and has not moved 1%
+in them (a line the price climbs to, not one a spike has just dragged along); a high within 0.5% of it on a candle that
+closes under it; then a pause of up to 8 candles that never closes over the line nor under the middle, 1.5–20% deep. It
+finds EVRL 12-04 on Yahoo's candles with the alert's year line (touch 15:08, the bounce candle 15:13, through the line
+15:16 Tashkent). Counted after the stock's first POP alert (a yellow one before 12-02, any since): 75 cases at $0.50 and
+over in the four days (19 a day).
+
+| rule 2, +20% / −10% | trades | in profit | net |
+|---|---|---|---|
+| bought at the bounce candle inside the pause (the next open) | 29 | 31% | −$260 |
+| bought on the break of the line (a buy stop 0.2% over it) | 40 | 45% | +$241 (3 of 4 days) |
+| …, the day's change 30% and over at the touch | 17 | 59% | +$220 |
+| …, the day's change under 30% | 23 | 35% | +$21 |
+| …, 09:30–16:00 New York | 31 | 48% | +$308 (4 of 4) |
+| the bounce where there is one, else the break | 61 | 38% | −$53 |
+
+Most pauses under a line do not end in a break of it, so the buy inside the pause loses; the buy of the break itself is
+ahead a little, and more on the day's gainers, as the operator said. With every case counted (the look ahead in) the break
+reads +$632 on 62 trades. Small groups on four days; not built.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

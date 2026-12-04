@@ -99,6 +99,57 @@ def detect(one, basis, line, name, touch_tol, basis_tol):
     return out
 
 
+EST, PB = 30, 8          # rule 2: the line over the price for this many candles; the pullback's longest
+
+
+def detect2(one, basis, line, name, touch_tol, flat_tol=1.0, min_dip=1.5, max_dip=20.0):
+    """Rule 2 (the operator, 2026-12-04, after the first rule's QTEX and LGHL "look a bit different ... they usually go up
+    towards the vwap, touches them (not cross) and bounces"): the line has stood over the price for EST candles and has
+    not moved more than flat_tol % in them (a line the price climbs to, not one a spike has just dragged along); a
+    candle's high comes within touch_tol % of it and the candle closes under it; then a pause of 2 to PB candles that
+    never closes over the line nor under the middle, its low min_dip to max_dip % under the touch's high; the bounce =
+    the first green candle of the pause that closes over the candle before's high (bought at the next open), or else the
+    candle that breaks the line (bought at the line).
+    → [{touch, k (the bounce candle) or None, brk (the candle that breaks the line) or None, L0, low, run, calm, quiet}]"""
+    out, i, n = [], EST, len(one)
+    while i < n:
+        ln = line[i - 1]
+        ok = (ln is not None and line[i - EST] is not None and 240 <= minute_of(one[i]['t']) < 960
+              and one[i]['h'] >= ln * (1 - touch_tol / 100) and one[i]['c'] < ln and one[i]['h'] <= ln * 1.01
+              and abs(ln / line[i - EST] - 1) * 100 <= flat_tol
+              and all(line[m] is not None and one[m]['c'] < line[m] for m in range(i - EST, i)))
+        if not ok:
+            i += 1
+            continue
+        top = one[i]['h']
+        k = brk = None
+        low = one[i]['l']
+        end = i
+        for j in range(i + 1, min(i + 1 + PB, n - 1)):
+            end = j
+            if line[j] is None or basis[j] is None:
+                break
+            low = min(low, one[j]['l'])
+            if one[j]['h'] >= line[j - 1] * 1.002 and j >= i + 2:         # through the line
+                brk = j
+                break
+            if one[j]['c'] > line[j] or one[j]['c'] < basis[j] or (top / low - 1) * 100 > max_dip:
+                break
+            if k is None and j >= i + 2 and one[j]['c'] > one[j]['o'] and one[j]['c'] > one[j - 1]['h'] and (top / low - 1) * 100 >= min_dip:
+                k = j
+        if k is not None or (brk is not None and (top / low - 1) * 100 >= min_dip):
+            before = one[max(0, i - 20):i + 1]
+            run = (top / min(r['l'] for r in before) - 1) * 100
+            calm = max((r['h'] / r['l'] - 1) * 100 for r in before if r['l'] > 0)          # the widest candle of the climb
+            stop_at = (k if k is not None else brk)
+            pause = [r['v'] for r in one[i + 1:stop_at + 1]] or [0.0]
+            climb = [r['v'] for r in one[max(0, i - 4):i + 1]]
+            out.append(dict(line=name, touch=i, back=i + 1, k=k if k is not None else brk, bounce=k, brk=brk, L=line[stop_at], L0=ln, basis=basis[stop_at],
+                            low=low, run=run, calm=calm, quiet=statistics.fmean(pause) < statistics.fmean(climb)))
+        i = end + 1
+    return out
+
+
 def play(one, j, E, stop, target=None, ride=None):
     """Bought at E at the open of candle j → (pct, how, exit index). `ride`: the middle line per candle, sold at the first close under it."""
     for k in range(j, len(one)):
@@ -112,6 +163,99 @@ def play(one, j, E, stop, target=None, ride=None):
     return (one[-1]['c'] / E - 1) * 100, 'open at the end', len(one) - 1
 
 
+def report2(events, days, args):
+    """Rule 2's bounces and breaks: bought three ways, and listed."""
+    idx_of = {'session': 0, 'month': 1, 'year': 2}
+
+    def buy(e, how):
+        one = e['one']
+        if how in ('bounce', 'first') and e['bounce'] is not None and e['bounce'] + 1 < len(one):
+            return e['bounce'] + 1, one[e['bounce'] + 1]['o']
+        if how in ('break', 'first') and e['brk'] is not None:
+            level = e['lines'][e['brk'] - 1][idx_of[e['line']]] * 1.002
+            px = max(level, one[e['brk']]['o'])
+            return (e['brk'], px) if px <= level * 1.01 else None
+        return None
+
+    def trades(how, exit_, want=lambda e: True):
+        out, busy = [], {}
+        for e in sorted(events, key=lambda e: (e['day'], e['one'][e['touch']]['t'])):
+            one = e['one']
+            key = (e['tk'], e['day'])
+            b = buy(e, how)
+            if b is None or not want(e) or one[e['touch']]['c'] < args.min_price or (key in busy and b[0] <= busy[key]):
+                continue
+            j, E = b
+            low_stop = max(e['low'] * 0.99, E * 0.9)
+            if exit_ == 'plan':
+                pct, hw, done = play(one, j, E, E * 0.9, E * 1.2)
+            elif exit_ == 'low20':
+                pct, hw, done = play(one, j, E, low_stop, E * 1.2)
+            else:
+                pct, hw, done = play(one, j, E, low_stop, None, e['basis_s'])
+            busy[key] = done
+            out.append(dict(e, j=j, E=E, pct=pct, how=hw, quarter=False))
+        return out
+
+    head = f"  {'':<56}{'trades':>6} {'win':>5} {'avg':>7} {'median':>7} {'net':>7} {'no best 2':>9} {'days +':>6}   " + ' / '.join(f'{d:%m-%d}' for d in days)
+
+    def row(label, trs):
+        if not trs:
+            return f'  {label:<56}{0:>6}'
+        net = [3 * t['pct'] - ls.fees(t, 300, ls.fixed) for t in trs]
+        per = [sum(x for x, t in zip(net, trs) if t['day'] == d) for d in days]
+        return (f"  {label:<56}{len(trs):>6} {100 * sum(x > 0 for x in net) / len(net):>4.0f}% {statistics.fmean(t['pct'] for t in trs):>+6.1f}% "
+                f"{statistics.median(t['pct'] for t in trs):>+6.1f}% {sum(net):>+6.0f}$ {sum(sorted(net, reverse=True)[2:]):>+8.0f}$ {sum(x > 0 for x in per):>3}/{len(days)}   "
+                + ' / '.join(f'{x:+.0f}' for x in per))
+
+    priced = [e for e in events if e['one'][e['touch']]['c'] >= args.min_price]
+    per_day = collections.Counter(e['day'] for e in priced)
+    print(f"rule 2 (the line over the price for {EST} candles and flat, a touch within {args.touch:g}% that closes under it, a pause over the middle): "
+          f"{len(events)} cases, {len(priced)} at ${args.min_price:g} and over ({', '.join(f'{d:%m-%d} {per_day[d]}' for d in days)}); with a bounce candle "
+          f"{sum(e['bounce'] is not None for e in priced)}, with a break of the line {sum(e['brk'] is not None for e in priced)}; by line: "
+          + ', '.join(f"{n} {sum(e['line'] == n for e in priced)}" for n in ('session', 'month', 'year'))
+          + ('' if args.any_time else "; only after the stock's first yellow POP of the day"))
+    print('$300 a trade, net after commissions; one trade a stock at a time')
+    print(head)
+    for how, lab in (('bounce', 'bought at the bounce candle\'s close (next open)'), ('break', 'bought on the break of the line'), ('first', 'the bounce, else the break')):
+        for ex, name in (('plan', '+20% / -10%'), ('low20', 'stop under the pause\'s low, +20%'), ('ride', 'stop under the low, out under the middle')):
+            print(row(f'{lab}: {name}', trades(how, ex)))
+    base = trades('first', 'plan')
+    print('\nthe bounce, else the break; +20% / -10%: split')
+    print(head)
+    for n in ('session', 'month', 'year'):
+        print(row(f'the {n} line', [t for t in base if t['line'] == n]))
+    for lab, lo, hi in (('04:00-07:00 New York', 240, 420), ('07:00-09:30', 420, 570), ('09:30-16:00', 570, 960)):
+        print(row(lab, [t for t in base if lo <= minute_of(t['one'][t['touch']]['t']) < hi]))
+    print(row('a calm climb (no candle over 5% wide in 20 min)', [t for t in base if t['calm'] <= 5]))
+    print(row('a climb with a wide candle (over 5%)', [t for t in base if t['calm'] > 5]))
+    print(row('the pause on less volume than the climb', [t for t in base if t['quiet']]))
+    print(row('the pause on as much volume or more', [t for t in base if not t['quiet']]))
+    for lab, lo, hi in (('the run into the line under 5%', 0, 5), ('5-10%', 5, 10), ('10-20%', 10, 20), ('20% and more', 20, 1e9)):
+        print(row(lab, [t for t in base if lo <= t['run'] < hi]))
+    print(row('grade A-, A or A+', [t for t in base if t['grade'] in pl.A_GRADES]))
+    print(row('the day\'s change 30% and more', [t for t in base if t['chg'] is not None and t['chg'] >= 30]))
+    print(row('the day\'s change under 30%', [t for t in base if t['chg'] is not None and t['chg'] < 30]))
+    brk = trades('break', 'plan')
+    print('\nbought on the break of the line; +20% / -10%: split')
+    print(head)
+    print(row('grade A-, A or A+', [t for t in brk if t['grade'] in pl.A_GRADES]))
+    print(row('the day\'s change 30% and more', [t for t in brk if t['chg'] is not None and t['chg'] >= 30]))
+    print(row('the day\'s change under 30%', [t for t in brk if t['chg'] is not None and t['chg'] < 30]))
+    for lab, lo, hi in (('04:00-09:30 New York', 240, 570), ('09:30-16:00', 570, 960)):
+        print(row(lab, [t for t in brk if lo <= minute_of(t['one'][t['touch']]['t']) < hi]))
+    for n in ('session', 'month', 'year'):
+        print(row(f'the {n} line', [t for t in brk if t['line'] == n]))
+    clk = lambda x: x.astimezone(TZ).strftime('%H:%M')
+    print('\n  one by one (times Asia/Tashkent; the date is New York\'s): the line, the touch, the bounce candle, the break, the buy, the result')
+    for t in base:
+        one = t['one']
+        chg = '   — ' if t['chg'] is None else f"{t['chg']:+5.0f}%"
+        print(f"    {t['day']:%m-%d} {t['tk']:<5} day {chg} {t['grade'] or ' — ':<3} {t['line']:<7} {t['L0']:.4g} touched {clk(one[t['touch']]['t'])}, "
+              f"bounce {clk(one[t['bounce']]['t']) if t['bounce'] is not None else '  —  '}, break {clk(one[t['brk']]['t']) if t['brk'] is not None else '  —  '} | "
+              f"bought {t['E']:.4g} at {clk(one[t['j']]['t'])} | {t['how']:<16} {t['pct']:+6.1f}%")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('candles')
@@ -120,6 +264,7 @@ def main():
     ap.add_argument('--basis', type=float, default=1.0)
     ap.add_argument('--min-price', type=float, default=0.5)
     ap.add_argument('--grades')
+    ap.add_argument('--rule', type=int, default=1, choices=(1, 2), help='2 = the line established and flat over the price, a touch that does not close over it, a pause over the middle')
     ap.add_argument('--any-time', action='store_true', help="also the bounces before the stock's first real alert of the day (a look ahead: see the docstring)")
     args = ap.parse_args()
     grades = pl.real_readings(args.grades) if args.grades else {}
@@ -129,9 +274,10 @@ def main():
     if args.grades:
         import csv
         for r in csv.DictReader(open(args.grades)):
-            if r['stage'] == 'pop' and r['weak'] != 'true':
-                ts = int(r['ts'])
-                key = (r['ticker'], datetime.datetime.fromtimestamp(ts, pl.ET).date())
+            ts = int(r['ts'])
+            key = (r['ticker'], datetime.datetime.fromtimestamp(ts, pl.ET).date())
+            # since 2026-12-02 a gray POP's stock has its candles saved too
+            if r['stage'] == 'pop' and (r['weak'] != 'true' or key[1] >= datetime.date(2026, 12, 2)):
                 first_yellow[key] = min(ts, first_yellow.get(key, ts))
     regular = bk.regular_closes(args.candles)
     data = load(args.candles)
@@ -156,7 +302,10 @@ def main():
         per = [lines_.at(r['t'] + ONE_MIN) for r in one]
         found = []
         for idx, name in enumerate(('session', 'month', 'year')):
-            found += detect(one, basis, [p[idx] for p in per], name, args.touch, args.basis)
+            if args.rule == 2:
+                found += detect2(one, basis, [p[idx] for p in per], name, args.touch)
+            else:
+                found += detect(one, basis, [p[idx] for p in per], name, args.touch, args.basis)
         # one alert a bounce candle: where two lines give the same candle, the nearer one
         by_k = {}
         for e in found:
@@ -174,6 +323,10 @@ def main():
                     got = r
             events.append(dict(e, tk=tk, day=day, one=one, basis_s=basis, lines=per, chg=None if pc is None else (one[e['k']]['c'] / pc - 1) * 100,
                                grade=None if got is None else got[1], on_list=None if got is None else got[2]))
+
+    if args.rule == 2:
+        report2(events, days, args)
+        return
 
     def trades(entry, exit_, want=lambda e: True):
         out, busy = [], {}
