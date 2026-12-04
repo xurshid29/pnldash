@@ -242,6 +242,16 @@ def report2(events, days, args):
                       ('09:30-16:00 New York', lambda e: minute_of(e['one'][e['touch']]['t']) >= 570)):
         for tp, sl in ((10, 5), (20, 10)):
             print(row(f'the bounce, {lab}: +{tp}% / -{sl}%', trades('bounce', (tp, sl), want)))
+    clk0 = lambda x: x.astimezone(TZ).strftime('%H:%M')
+    a, b = trades('bounce', (10, 5)), {(t['tk'], t['day'], t['touch']): t for t in trades('bounce', (20, 10))}
+    print('\n  the bounce buys one by one (times Asia/Tashkent; the date is New York\'s): +10% / -5%, and +20% / -10%')
+    for t in a:
+        one = t['one']
+        other = b.get((t['tk'], t['day'], t['touch']))
+        chg = '   — ' if t['chg'] is None else f"{t['chg']:+5.0f}%"
+        print(f"    BOUNCE {t['day']:%m-%d} {t['tk']:<5} day {chg} ${t['usd_min'] / 1e3:5.0f}K/min{'*' if t['gaps'] > 0 else ' '} {t['line']:<7} {t['L0']:.4g} touched {clk0(one[t['touch']]['t'])}, "
+              f"bounce {clk0(one[t['bounce']]['t'])}, break {clk0(one[t['brk']]['t']) if t['brk'] is not None else '  —  '} | bought {t['E']:.4g} at {clk0(one[t['j']]['t'])} | "
+              f"{t['how']:<15} {t['pct']:+6.1f}% | at +20/-10: {'' if other is None else other['how'] + ' ' + format(other['pct'], '+.1f') + '%'}")
     base = trades('first', 'plan')
     print('\nthe bounce, else the break; +20% / -10%: split')
     print(head)
@@ -322,7 +332,9 @@ def main():
         first = next((i for i, r in enumerate(rows) if r['t'].date() == day), None)
         if first is None:
             continue
-        one, basis = rows[first:], mid_all[first:]
+        # the day's own candles only: a file can hold the day after too (it is that day's "day before")
+        last = max(i for i, r in enumerate(rows) if r['t'].date() == day)
+        one, basis = rows[first:last + 1], mid_all[first:last + 1]
         if tk not in dailies:
             dailies[tk] = bv.daily(tk)
         lines_ = bv.Lines(tk, day, rows, dailies[tk])

@@ -2215,58 +2215,44 @@ stocks, or the paper account's own fills.
 bought by hand at 1.45 and up to 2.18, and INV of the day before on the 1m chart: "the stock move up towards to vwap (any
 vwap), touches it and falls back to bollingerbands basis and bounces and rallies up by the bb upper row ... I see this
 pattern too often ... How could we catch them?", then "this setup works well with top gainers"). On the 1m TWS candles
-(own-day stock-days, 11-30 → 12-03): a high within 0.5% of a line after five closes under it; within ten candles a low
-within 1% of the middle (SMA 20) with no close 1% over the line or 2% under the middle; then the first green close over
-the middle = the bounce, bought at the next open. The candle files are of stocks that had a POP that day, so a bounce
-before the stock was in the helper's hands is a buy of a stock known to pop later: with every bounce counted the pattern
-"made" +$2,802 in the four days; counted only after the stock's first yellow POP of the day:
+(own-day stock-days, 11-30 → 12-03), the session VWAP from them and the month's and year's as `bk_vwap_study.py` builds
+them. Two things about the sample: the candle files are of stocks that had a POP that day, so a case before the stock was
+in the helper's hands is a buy of a stock known to pop later (with every case counted the first rule "made" some +$2,800
+in the four days): only the cases after the stock's first POP alert count (a yellow one before 12-02, any since); and a
+file can hold the day after too, so each stock-day is cut to its own candles (the first runs, and the numbers first given
+to the operator, counted some cases twice under two dates).
 
-| 340 bounces at $0.50 and over (85 a day, on 103 stock-days) | trades | in profit | net |
+Rule 1, loose: a high within 0.5% of a line after five closes under it; within ten candles a low within 1% of the middle
+(SMA 20) with no close 1% over the line or 2% under the middle; the first green close over the middle = the bounce, bought
+at the next open. 378 bounces at $0.50 and over (95 a day). All at +20%, stop −10%: 169 trades, 42% in profit, +$17; the
+stop under the pullback's low or riding the band (out at a close under the middle) lose over $1,000 each; the break of the
+line itself −$304. The control, the same stocks bought at a random minute within half an hour of each bounce: +2.11% a
+trade before commissions against the pattern's +0.70%. Not better on the top gainers (grade A−/A/A+: 52 trades, −$212).
+The operator, on its QTEX and LGHL: "looks a bit different ... they usually go up towards the vwap, touches them (not
+cross) and bounces" (those were whipsaws round a line a spike had just dragged along).
+
+Rule 2 (`--rule 2`): the line has stood over the price for 30 candles and has not moved 1% in them; a high within 0.5% of
+it on a candle that closes under it; then a pause of up to 8 candles that never closes over the line nor under the middle,
+1.5–20% deep; the bounce = the first green candle of the pause that closes over the candle before's high. It finds EVRL
+12-04 on Yahoo's candles with the alert's year line (touch 15:08, the bounce candle 15:13, through the line 15:16
+Tashkent). 63 cases at $0.50 and over in the four days (16 a day), 25 with a bounce candle, 42 with a break of the line.
+
+| rule 2 | trades | in profit | net |
 |---|---|---|---|
-| bought at the bounce, all at +20%, stop −10% | 138 | 42% | +$14 |
-| …, stop 1% under the pullback's low, +20% / +10% | 214 / 222 | 15% / 24% | −$1,453 / −$1,073 |
-| …, stop under the low, sold at a close under the middle (riding the band) | 279 | 10% | −$1,996 |
-| bought on the break of the line itself (a buy stop, 10 min), +20% / −10% | 99 | 42% | −$18 |
+| bought at the bounce candle inside the pause, +20% / −10% | 22 | 32% | −$142 |
+| …, +10% / −5% ("if +10%/-5% ?", "at the bounce") | 23 | 30% | −$162 |
+| …, +5% / −5%, +7% / −5%, +10% / −10% | 23 | 57%, 48%, 48% | −$21, −$27, −$50 |
+| bought on the break of the line (a buy stop 0.2% over it), +20% / −10% | 38 | 39% | +$89 (2 of 4 days) |
+| …, +10% / −5% | 41 | 24% | −$362 |
+| the break, the day's change 30% and over, +20% / −10% | 17 | 59% | +$177 |
+| the break, $50K and more traded a minute in the climb, +20% / −10% | 11 | 64% | +$144 |
 
-The control: the same stocks bought at a random minute within half an hour of each bounce, the same exit, +2.08% a
-trade before commissions against the pattern's +0.70% (09:30–16:00 +3.80% against +2.48%; before 09:30 −0.57% against
-−2.20%): the bounce is no better a moment than any other near it. Not better on the top gainers: grade A−/A/A+ at the
-bounce 47 trades −$39, the day's change 100% and over 15 trades −$198 (under 20%: 81, +$144). What splits it a little:
-the hour (09:30–16:00 85 trades +$426; 04:00–07:00 23, −$335), the line (year 9 trades +$154; session 99, −$56), and the
-run into the line in the 20 minutes before the touch (10–20%: 31 trades, 52% in profit, +$286; under 5%: 42, −$270); month
-or year line with a run of 10% and over in regular hours: 15 trades, 60%, +$247. Small groups on four days. One bounce in
-seven to ten rides the band as the examples did; the rule with tolerances of 0.5% / 1% does not find INV's own bounce
-(its pullback stopped 4% over the middle; with 1% / 4% there are 961 bounces and the same picture). Not built.
-
-Rule 2 (`--rule 2`; the operator, on the first rule's QTEX and LGHL: "looks a bit different ... they usually go up towards
-the vwap, touches them (not cross) and bounces"): the line has stood over the price for 30 candles and has not moved 1%
-in them (a line the price climbs to, not one a spike has just dragged along); a high within 0.5% of it on a candle that
-closes under it; then a pause of up to 8 candles that never closes over the line nor under the middle, 1.5–20% deep. It
-finds EVRL 12-04 on Yahoo's candles with the alert's year line (touch 15:08, the bounce candle 15:13, through the line
-15:16 Tashkent). Counted after the stock's first POP alert (a yellow one before 12-02, any since): 75 cases at $0.50 and
-over in the four days (19 a day).
-
-| rule 2, +20% / −10% | trades | in profit | net |
-|---|---|---|---|
-| bought at the bounce candle inside the pause (the next open) | 29 | 31% | −$260 |
-| bought on the break of the line (a buy stop 0.2% over it) | 40 | 45% | +$241 (3 of 4 days) |
-| …, the day's change 30% and over at the touch | 17 | 59% | +$220 |
-| …, the day's change under 30% | 23 | 35% | +$21 |
-| …, 09:30–16:00 New York | 31 | 48% | +$308 (4 of 4) |
-| the bounce where there is one, else the break | 61 | 38% | −$53 |
-
-Most pauses under a line do not end in a break of it, so the buy inside the pause loses; the buy of the break itself is
-ahead a little, and more on the day's gainers, as the operator said. With every case counted (the look ahead in) the break
-reads +$632 on 62 trades. Small groups on four days; not built. Liquidity (the operator, on GDHG of the list: "it seems
-like its a lower volume stock"; its chart has minutes with no trade): by the dollars traded a minute in the ten candles up
-to the touch, the break's trades are 14 under $5K or with an empty minute (+$35), 9 at $5–20K (+$80), 17 at $20K and
-over with no empty minute (53% in profit, +$126; 13 of them on stocks up 30% and over, +$80). A floor there
-(`--min-usd 20000`) takes out the thin charts and leaves about four cases a day, the result a trade much the same.
-Other targets and stops (the operator: "if +10%/-5% ?", "at the bounce"): bought at the bounce candle inside the pause,
-+10% / −5% is 30 trades, 27% in profit, −$274 (no day of the four in profit); +10% / −10% −$108, +5% / −5% −$115,
-+7% / −5% −$148, +15% / −5% −$328, +20% / −10% −$260: no pair makes the bounce pay, on the busy stocks or the day's
-gainers either (8 and 10 trades, about −$30 each at +10% / −5%). Bought on the break of the line, +10% / −5% is −$247
-against +$241 at +20% / −10% and +$125 at +10% / −10%: a 5% stop is inside these stocks' ordinary swings.
+Most pauses under a line do not end in a break of it, so the buy inside the pause loses with every target and stop; the
+buy of the break itself is about even, and ahead on the day's gainers and on the busy stocks (the operator's "works well
+with top gainers", and on GDHG of the list "it seems like its a lower volume stock": by the dollars traded a minute in the
+ten candles up to the touch the break's trades are 13 under $5K or with an empty minute +$29, 9 at $5–20K +$13, 5 at
+$20–50K −$96, 11 at $50K and over +$144). A 5% stop is inside these stocks' ordinary swings. Groups of 11 to 17 trades on
+four days: a direction, not a rule. Not built.
 
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
