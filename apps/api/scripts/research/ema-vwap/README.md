@@ -2211,6 +2211,33 @@ is counted as after the buy (`--pess`: as set +$78, −7% +$35, −5% −$123, 1
 it is: the question is what the price does in the seconds after the buy. Not built; it needs finer candles of the bought
 stocks, or the paper account's own fills.
 
+**Up to a VWAP line, back to the Bollinger middle, and through** (`vwap_reject_study.py`; 12-04, EVRL of that morning,
+bought by hand at 1.45 and up to 2.18, and INV of the day before on the 1m chart: "the stock move up towards to vwap (any
+vwap), touches it and falls back to bollingerbands basis and bounces and rallies up by the bb upper row ... I see this
+pattern too often ... How could we catch them?", then "this setup works well with top gainers"). On the 1m TWS candles
+(own-day stock-days, 11-30 → 12-03): a high within 0.5% of a line after five closes under it; within ten candles a low
+within 1% of the middle (SMA 20) with no close 1% over the line or 2% under the middle; then the first green close over
+the middle = the bounce, bought at the next open. The candle files are of stocks that had a POP that day, so a bounce
+before the stock was in the helper's hands is a buy of a stock known to pop later: with every bounce counted the pattern
+"made" +$2,802 in the four days; counted only after the stock's first yellow POP of the day:
+
+| 340 bounces at $0.50 and over (85 a day, on 103 stock-days) | trades | in profit | net |
+|---|---|---|---|
+| bought at the bounce, all at +20%, stop −10% | 138 | 42% | +$14 |
+| …, stop 1% under the pullback's low, +20% / +10% | 214 / 222 | 15% / 24% | −$1,453 / −$1,073 |
+| …, stop under the low, sold at a close under the middle (riding the band) | 279 | 10% | −$1,996 |
+| bought on the break of the line itself (a buy stop, 10 min), +20% / −10% | 99 | 42% | −$18 |
+
+The control: the same stocks bought at a random minute within half an hour of each bounce, the same exit, +2.08% a
+trade before commissions against the pattern's +0.70% (09:30–16:00 +3.80% against +2.48%; before 09:30 −0.57% against
+−2.20%): the bounce is no better a moment than any other near it. Not better on the top gainers: grade A−/A/A+ at the
+bounce 47 trades −$39, the day's change 100% and over 15 trades −$198 (under 20%: 81, +$144). What splits it a little:
+the hour (09:30–16:00 85 trades +$426; 04:00–07:00 23, −$335), the line (year 9 trades +$154; session 99, −$56), and the
+run into the line in the 20 minutes before the touch (10–20%: 31 trades, 52% in profit, +$286; under 5%: 42, −$270); month
+or year line with a run of 10% and over in regular hours: 15 trades, 60%, +$247. Small groups on four days. One bounce in
+seven to ten rides the band as the examples did; the rule with tolerances of 0.5% / 1% does not find INV's own bounce
+(its pullback stopped 4% over the middle; with 1% / 4% there are 961 bounces and the same picture). Not built.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
