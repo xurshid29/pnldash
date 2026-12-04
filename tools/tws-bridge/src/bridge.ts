@@ -702,6 +702,10 @@ export class Bridge {
    * here by its buy's id, a refused `/sell` order by its own.
    */
   private readonly cleanedUp = new Set<number>();
+  /** Buy orders whose stop the bridge itself cancelled so that a sell could go alone (`stopMayBeLive`). */
+  private readonly stopOutForSell = new Set<number>();
+  /** Buy orders whose sells have filled for more than they bought, by how much when last said (`noteOversold`). */
+  private readonly oversoldSaid = new Map<number, number>();
   private queue: Promise<unknown> = Promise.resolve();
   /** `/chase` and `/sell` run one at a time, in their own line: a sell never waits behind a buy being prepared. */
   private managing: Promise<unknown> = Promise.resolve();
@@ -2650,6 +2654,16 @@ export class Bridge {
       // The bid and the position took a moment: a fill or a cancel may have come in it.
       this.assertSellable(record);
       if (this.sellStep(record, scope) !== step) continue;
+      // One sell order at a time. A stop that may be working as a sell order now is taken out, and
+      // confirmed out, before the other order is moved under the market; then the order is looked
+      // at afresh (the stop may have sold more, or everything, in the meantime).
+      if (this.stopMayBeLive(record, bid, scope, auto !== null)) {
+        // With nothing to sell the sell is refused here, and the stop stays where it is.
+        this.sellTarget(record, position);
+        this.stopOutForSell.add(record.order_id);
+        await this.cancelExit(record, "stop");
+        continue;
+      }
       return this.sendSell(record, step, contract, bid, position, auto !== null);
     }
     throw new BridgeError(
@@ -2679,6 +2693,57 @@ export class Bridge {
     }
     if (record.status === "Filled") return;
     await this.waitUntil(() => this.liveExits(record) === 0, this.exitsSettleMs);
+  }
+
+  /**
+   * The bracket's stop may be a live sell order now, beside which no second sell may go out:
+   *
+   * - it has sold part: it triggered for certain, and the rest of it is working;
+   * - for a sell of everything, TWS reports it "Submitted": a stop that waits is "PreSubmitted"
+   *   (held by IB until a trade at its price), and it turns "Submitted" when it has triggered;
+   * - for the exit watch's sell of everything, the bid stands at or under its price: that sell
+   *   goes out unattended exactly because the price is at the stop, and a trade there triggers
+   *   the stop in TWS the next moment.
+   *
+   * TWS takes one leg's fills off the other only after they have happened. On 2026-12-04 a stop
+   * that had sold 300 of 502 VRAX and the take-profit moved down for the other 202 both filled in
+   * the same second: 540 sold for 502 bought, and the paper account was left 38 short.
+   * A stop that still waits untriggered is no such order, and stays where it is: a click's Sell
+   * above it, and the chase of a passed-over take-profit (`scope` "target"), leave it standing.
+   */
+  private stopMayBeLive(record: OrderRecord, bid: number, scope: SellScope, byWatch: boolean): boolean {
+    const leg = record.legs.stop;
+    if (leg === null || isDone(leg.status)) return false;
+    if (leg.filled_qty > 0) return true;
+    if (scope !== "all") return false;
+    if (leg.status === "Submitted") return true;
+    const stop = record.sent.stop;
+    return byWatch && stop !== null && bid <= stop + PRICE_EPS;
+  }
+
+  /**
+   * The bridge took this order's stop out so that a sell could go alone (`sellNow`). Nobody
+   * cancelled it by hand, and the order has no stop any more: the exit watch's sell goes on
+   * until nothing is held.
+   */
+  stopOutForASell(record: OrderRecord): boolean {
+    return this.stopOutForSell.has(record.order_id);
+  }
+
+  /**
+   * The order's sells have filled for more than it bought: the account is short by that much
+   * (or another order's shares were sold). It is said and logged, once for each amount; nothing
+   * is bought back by the bridge.
+   */
+  private noteOversold(record: OrderRecord): void {
+    const over = this.book.oversoldBy(record.order_id);
+    if (over <= 0 || this.oversoldSaid.get(record.order_id) === over) return;
+    this.oversoldSaid.set(record.order_id, over);
+    this.journal.write("oversold", { order_id: record.order_id, ticker: record.ticker, bought: record.filled_qty, sold: record.filled_qty + over, short: over });
+    console.error(
+      `tws-bridge: OVERSOLD ${record.ticker}: order ${record.order_id} bought ${record.filled_qty} and its sells filled ${record.filled_qty + over}: ` +
+        `${over} too many. Look at the account's position in TWS: it may be short ${over} ${record.ticker}`,
+    );
   }
 
   private liveExits(record: OrderRecord): number {
@@ -2794,6 +2859,28 @@ export class Bridge {
   }
 
   /**
+   * For how many shares a sell of this order may be: the smaller of what the order still holds by
+   * the book and what the account holds (less what another order's unfinished sell has already
+   * spoken for). Nothing to sell is refused here.
+   */
+  private sellTarget(record: OrderRecord, position: number): number {
+    const id = record.order_id;
+    const claimed = this.book.claimedBySells(record.conid, id);
+    const target = Math.min(record.held_qty, position - claimed);
+    if (target <= 0) {
+      throw new BridgeError(
+        409,
+        "nothing_to_sell",
+        `nothing was sold: by the bridge's book order ${id} still holds ${record.held_qty} ${record.ticker}, ` +
+          `but the account's position in TWS is ${position}` +
+          (claimed > 0 ? `, and ${claimed} of it is being sold for another order` : "") +
+          ". The bridge does not sell what the account does not hold",
+      );
+    }
+    return target;
+  }
+
+  /**
    * Sends the one message of a sell. There is no `await` in here: the quantity is worked out from
    * the book and the position as they are now, and goes out at once.
    *
@@ -2815,18 +2902,7 @@ export class Bridge {
     const limit = sellLimit(cfg, bid);
     const from = `the bid ${formatPrice(bid)} − ${formatPct(cfg.sellOffsetPct)}`;
 
-    const claimed = this.book.claimedBySells(record.conid, id);
-    const target = Math.min(record.held_qty, position - claimed);
-    if (target <= 0) {
-      throw new BridgeError(
-        409,
-        "nothing_to_sell",
-        `nothing was sold: by the bridge's book order ${id} still holds ${record.held_qty} ${ticker}, ` +
-          `but the account's position in TWS is ${position}` +
-          (claimed > 0 ? `, and ${claimed} of it is being sold for another order` : "") +
-          ". The bridge does not sell what the account does not hold",
-      );
-    }
+    const target = this.sellTarget(record, position);
 
     const now = this.clock();
     const previousExit = record.exit;
@@ -3680,6 +3756,7 @@ export class Bridge {
       `fill ${record.ticker} (${leg}): ${event.shares} @ ${formatPrice(event.price)}` +
         (leg === "parent" && record.slip_pct !== null ? `, slip ${record.slip_pct}% against the alert` : ""),
     );
+    if (leg !== "parent") this.noteOversold(record);
     // The buy has filled: a take-profit TWS holds larger than its part is live now, and gets its own size once more.
     const takeProfitId = record.sent.order_ids.take_profit;
     if (leg === "parent" && takeProfitId !== null) this.resizeTakeProfitSoon(record.order_id, takeProfitId);

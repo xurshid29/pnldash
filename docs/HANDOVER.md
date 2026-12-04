@@ -13,6 +13,15 @@ Memory files under `…/memory/` also carry the durable facts.
 **⚠ Newer than this snapshot — the script is at v58 (2026-12-04).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **12-04 evening: the helper oversold, and the fix** (bridge README "One sell order at a time", "Sold more than bought"). Second
+  paper day of the live plan: five trades, +$46 in TWS (RETO +63, IZM +59 at the +20% target; HIHO −35, VRAX −33, EZGO −8 at
+  the stop). VRAX's stop sold 300 of 502, the exit watch then moved the take-profit down for the other 202 while the stop was
+  still working, both filled: **the paper account was left short 38 VRAX** (the operator closes it by hand; check it is gone
+  before the next session). Fixed the same evening: a stop that may be live is cancelled and confirmed cancelled before any
+  sell goes under the market, and an `oversold` log line says so if sells ever exceed what was bought. **Before going live:
+  see one real stop that does not fill at once go through checklist item 42 on paper** (cancel, Cancelled, then the sell; position
+  0). Also that day: the Mac's internet dropped 19:25–19:57 and 19:58–20:08 Tashkent (the US open), four POPs reached the
+  helper late and were skipped; IB refused FOFO (not eligible); EZGO filled 13% under its trigger after a spike failed.
 - **12-04: script v57 — a new alert, TAP, and four setups switched off** (`docs/vwap-setup.md` §23; research
   `vwap_reject_study.py`). The operator's pattern from 1m charts (EVRL, INV): the price climbs to a VWAP line that has
   stood over it, touches it without closing over it, falls back toward the Bollinger middle and turns up. **TAP** (stage

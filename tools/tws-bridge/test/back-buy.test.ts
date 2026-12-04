@@ -283,6 +283,8 @@ test("back buys: the POP's exit watch tends a BK's position: its stop traded at 
   a.clock.now += SEC;
   await until(() => a.world.streams().some((stream) => stream.conId === ABCD_CONID), "the watch's quote stream");
   // A trade at the stop's 2.28 with the bid under it: the stop is due; a second later (stopGraceMs) the watch sells.
+  // It takes the stop out first (one sell order at a time), and TWS confirms the cancel.
+  a.world.onCancel = (tws, id) => queueMicrotask(() => tws.emit("orderStatus", id, "Cancelled", 0, 0, 0));
   a.world.bids.set("ABCD", 2.27);
   a.world.tick(ABCD_CONID, "bid", 2.27);
   a.world.tick(ABCD_CONID, "last", 2.28);
@@ -294,6 +296,7 @@ test("back buys: the POP's exit watch tends a BK's position: its stop traded at 
   // The take-profit leg, alive and for all 165, is the one moved down to the bid less 2%.
   const moved = a.world.current.modified();
   assert.deepEqual(moved.map((m) => [m.id, m.order.totalQuantity, m.order.lmtPrice]), [[1004, 165, 2.22]]);
+  assert.deepEqual(a.world.current.callsOf("cancelOrder").map((call) => call.args), [[1005]]); // its stop, before the sell
   await sleep(20);
 });
 

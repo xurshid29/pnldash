@@ -594,6 +594,7 @@ test("sell: a take-profit TWS has for less than is held is not moved: it is canc
   tws.reports(1001, { totalQuantity: 80 });
   fill(tws, 1002, "x1", 30, 2.38, 30); // the stop sold 30: 70 held
   s.world.positions.set(111, 70);
+  s.world.onCancel = (ib2, id) => queueMicrotask(() => ib2.emit("orderStatus", id, "Cancelled", 30, 0, 2.38)); // the rest of the stop is taken out first
   assert.equal((await s.bridge.sell({ order_id: 1000 })).via, "take_profit");
   assert.deepEqual(changes(tws), [[1001, 70, 2.35, undefined]]);
 });
@@ -631,8 +632,48 @@ test("sell: a stop that sold part of the position: the rest is sold, and no more
   ib.emit("orderStatus", 1002, "Submitted", 40, 60, 2.38);
   r.world.positions.set(111, 60);
   assert.equal(r.bridge.orders()[0]?.held_qty, 60);
+  r.world.onCancel = (tws, id) => queueMicrotask(() => tws.emit("orderStatus", id, "Cancelled", 40, 0, 2.38));
 
   assert.deepEqual(await r.bridge.sell({ order_id: 1000 }), { order_id: 1000, qty: 60, limit: 2.35, status: "Submitted", via: "take_profit" });
+  assert.deepEqual(changes(ib), [[1001, 60, 2.35, undefined]]);
+  // One sell order at a time (2026-12-04): the rest of that stop is a working sell order, so it
+  // is taken out, and confirmed out, before the take-profit is moved under the market.
+  assert.deepEqual(ib.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
+  const sent = ib.calls.map((call) => `${call.name}:${String(call.args[0])}`);
+  assert.ok(sent.indexOf("cancelOrder:1002") < sent.indexOf("modifyOrder:1001"), sent.join(" "));
+  assert.deepEqual([r.bridge.orders()[0]?.legs.stop?.status, r.bridge.orders()[0]?.legs.stop?.filled_qty], ["Cancelled", 40]);
+});
+
+test("sell: a stop that has triggered (TWS reports it Submitted) with nothing sold yet is taken out before a Sell of everything; one that still waits is left standing", async (t) => {
+  const r = await rig(t, { world: BID });
+  const ib = await filled(r);
+  ib.emit("orderStatus", 1002, "Submitted", 0, 100, 0);
+  r.world.onCancel = (tws, id) => queueMicrotask(() => tws.emit("orderStatus", id, "Cancelled", 0, 0, 0));
+  assert.deepEqual(await r.bridge.sell({ order_id: 1000 }), { order_id: 1000, qty: 100, limit: 2.35, status: "Submitted", via: "take_profit" });
+  assert.deepEqual(ib.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
+  assert.deepEqual(changes(ib), [[1001, 100, 2.35, undefined]]);
+
+  // The stop still waits (PreSubmitted): a click's Sell moves the take-profit and leaves it where it is.
+  const w = await rig(t, { world: BID });
+  const waiting = await filled(w);
+  assert.equal(w.bridge.orders()[0]?.legs.stop?.status, "PreSubmitted");
+  await w.bridge.sell({ order_id: 1000 });
+  assert.deepEqual(waiting.callsOf("cancelOrder"), []);
+  assert.deepEqual(changes(waiting), [[1001, 100, 2.35, undefined]]);
+});
+
+test("sell: TWS does not confirm the stop's cancel in time: nothing is sold beside it, and the next click goes on", async (t) => {
+  const r = await rig(t, { world: BID });
+  const ib = await filled(r);
+  fill(ib, 1002, "x1", 40, 2.38, 40);
+  r.world.positions.set(111, 60);
+  await refuses(r.bridge.sell({ order_id: 1000 }), 504, "cancel_pending", /the stop of order 1000 has to be cancelled before a sell order goes in/);
+  assert.deepEqual(ib.modified(), []);
+  assert.deepEqual(ib.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
+  // TWS says it now: the next click sells what is held, and asks for no second cancel.
+  ib.emit("orderStatus", 1002, "Cancelled", 40, 0, 2.38);
+  assert.equal((await r.bridge.sell({ order_id: 1000 })).qty, 60);
+  assert.deepEqual(ib.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
   assert.deepEqual(changes(ib), [[1001, 60, 2.35, undefined]]);
 });
 
@@ -653,8 +694,11 @@ test("sell: a fill arriving between the snapshot and the change is counted befor
   const part = await rig(t, { world: BID });
   const b = await filled(part);
   part.world.onMktData = (tws) => fill(tws, 1002, "x1", 30, 2.38, 30);
+  // (The rest of that stop is a working sell order: it is taken out before the take-profit is moved.)
+  part.world.onCancel = (tws, id) => queueMicrotask(() => tws.emit("orderStatus", id, "Cancelled", 30, 0, 2.38));
   assert.equal((await part.bridge.sell({ order_id: 1000 })).qty, 70);
   assert.deepEqual(changes(b), [[1001, 70, 2.35, undefined]]);
+  assert.deepEqual(b.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
 
   // The take-profit is cancelled in TWS in that moment: there is no leg to move any more. The
   // stop is still there, so it is cancelled first and then the sell order goes in.

@@ -60,7 +60,23 @@ async function watched(t: TestContext, options: RigOptions = {}): Promise<WatchR
   });
   const watch = new ExitWatch({ auto: r.config.auto, bridge: r.bridge, link: r.link, journal: r.journal, clock: () => r.clock.now, idleLookMs: 5 });
   t.after(() => watch.close());
+  // TWS confirms a cancel, as it does: the watch's stop sell takes the stop out first (one sell
+  // order at a time), and goes on when TWS has said the stop is gone. A test that wants TWS to
+  // answer a cancel otherwise sets `world.onCancel` itself.
+  if (r.world.onCancel === null) confirmsCancelsAsFilled(r);
   return { ...r, watch };
+}
+
+/** TWS confirms every cancel at once, with what that order had filled by then. */
+function confirmsCancelsAsFilled(r: Rig): void {
+  r.world.onCancel = (ib, id) =>
+    queueMicrotask(() => {
+      const leg = r.bridge
+        .orders()
+        .flatMap((order) => [order.legs.take_profit, order.legs.stop])
+        .find((one) => one?.order_id === id);
+      ib.emit("orderStatus", id, "Cancelled", leg?.filled_qty ?? 0, 0, leg?.avg_fill_price ?? 0);
+    });
 }
 
 let alerts = 0;
@@ -366,6 +382,13 @@ test("watch: the stop traded at: nothing in its grace, then a sell with the bid 
   // The take-profit leg is alive: it is the one moved, down to the bid − 2%, under cost.
   assert.deepEqual(ib.modified(), [{ id: 1001, contract: ABCD, order: movedTakeProfit(150, 2.25) }]);
   assert.equal(r.journal.ofType("auto_sell")[0]?.["why"], "stop_due");
+  // One sell order at a time: the stop, which a trade at its price triggers in TWS, was taken
+  // out and confirmed out before the take-profit was moved under the market.
+  assert.deepEqual(ib.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
+  assert.deepEqual(r.journal.ofType("cancel"), [{ type: "cancel", order_id: 1000, ticker: "ABCD", leg: "stop", leg_order_id: 1002, for: "sell" }]);
+  const sent = ib.calls.map((call) => `${call.name}:${String(call.args[0])}`);
+  assert.ok(sent.indexOf("cancelOrder:1002") >= 0 && sent.indexOf("cancelOrder:1002") < sent.indexOf("modifyOrder:1001"), sent.join(" "));
+  assert.equal(r.bridge.orders()[0]?.legs.stop?.status, "Cancelled");
 
   // The stop sells it all within its grace: nothing is sent.
   const s = await watched(t);
@@ -379,6 +402,111 @@ test("watch: the stop traded at: nothing in its grace, then a sell with the bid 
   s.clock.now += 1000;
   await settle();
   assert.deepEqual([s.world.allModified(), s.watch.watching()], [[], []]);
+});
+
+// 2026-12-04, VRAX on the paper account: the stop triggered and sold 300 of 502; a second later the
+// watch moved the take-profit down for the other 202 while the stop was still working for them;
+// both filled, 540 sold for 502 bought, and the account was left 38 short (TWS takes one leg's
+// fills off the other only after they have happened). One sell order at a time since then.
+test("watch: a stop that sold part and is still working is taken out, and confirmed out, before the rest is sold; what it sells meanwhile is not sold twice", async (t) => {
+  const r = await watched(t);
+  await holding(r);
+  const ib = r.world.current;
+  // TWS confirms the cancel only when the test says so.
+  let confirm: (() => void) | null = null;
+  r.world.onCancel = (tws, id) => {
+    confirm = () => tws.emit("orderStatus", id, "Cancelled", r.bridge.orders()[0]?.legs.stop?.filled_qty ?? 0, 0, 2.33);
+  };
+  // The stop triggers (TWS reports it Submitted) and sells 90 of the 150.
+  ib.emit("orderStatus", 1002, "Submitted", 0, 150, 0);
+  r.world.positions.set(111, 60);
+  fill(ib, 1002, "s1", 90, 2.33, 90);
+  ib.emit("orderStatus", 1002, "Submitted", 90, 60, 2.33);
+  quote(r, "bid", 2.3);
+  assert.equal(r.bridge.orders()[0]?.watch?.state, "stop_due");
+  r.clock.now += STOP_GRACE;
+  await until(() => ib.callsOf("cancelOrder").length === 1, "the stop's cancel");
+  assert.deepEqual(ib.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
+  await settle();
+  // Nothing is moved under the market while the stop may still sell.
+  assert.deepEqual(ib.modified(), []);
+  // It sells 20 more before its cancel takes hold.
+  r.world.positions.set(111, 40);
+  fill(ib, 1002, "s2", 20, 2.33, 110);
+  assert.ok(confirm !== null);
+  (confirm as () => void)();
+  await until(() => ib.modified().length === 1, "the sell");
+  // Only what is left goes through the take-profit: 150 − 110.
+  assert.deepEqual(changes(ib), [[1001, 40, 2.25, undefined]]);
+  const order = r.bridge.orders()[0];
+  assert.deepEqual([order?.held_qty, order?.legs.stop?.status, order?.legs.stop?.filled_qty], [40, "Cancelled", 110]);
+  // The take-profit sells them: flat, nothing sold twice, nothing said about an oversell.
+  r.world.positions.set(111, 0);
+  fill(ib, 1001, "s3", 40, 2.28, 40);
+  ib.emit("orderStatus", 1001, "Filled", 40, 0, 2.28);
+  await until(() => !r.watch.watching().includes(1000), "flat");
+  assert.equal(r.bridge.orders()[0]?.held_qty, 0);
+  assert.deepEqual(r.journal.ofType("oversold"), []);
+});
+
+test("watch: the stop sells everything while its cancel is on the way: nothing else is sent", async (t) => {
+  const r = await watched(t);
+  await holding(r);
+  const ib = r.world.current;
+  r.world.onCancel = (tws) =>
+    queueMicrotask(() => {
+      r.world.positions.set(111, 0);
+      fill(tws, 1002, "s1", 150, 2.3, 150);
+      tws.emit("orderStatus", 1002, "Filled", 150, 0, 2.3);
+      tws.emit("orderStatus", 1001, "Cancelled", 0, 150, 0);
+    });
+  quote(r, "bid", 2.3);
+  quote(r, "last", 2.36);
+  r.clock.now += STOP_GRACE;
+  await until(() => !r.watch.watching().includes(1000), "flat");
+  await settle();
+  assert.deepEqual(ib.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
+  assert.deepEqual(ib.modified(), []);
+  assert.deepEqual(ib.placed().map((p) => p.id), [1000, 1001, 1002]);
+  assert.equal(r.bridge.orders()[0]?.held_qty, 0);
+});
+
+test("watch: the stop taken out for a sell that then cannot be sent: the sell goes on, whatever the bid does (there is no stop to go back to)", async (t) => {
+  const r = await watched(t);
+  await holding(r);
+  const ib = r.world.current;
+  quote(r, "bid", 2.3);
+  quote(r, "last", 2.36);
+  r.world.failModifyAt = 1; // the first change to an order cannot be sent
+  r.clock.now += STOP_GRACE;
+  await until(() => r.journal.ofType("auto_sell_failed").length === 1, "the failed sell");
+  assert.deepEqual(ib.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
+  assert.equal(r.bridge.orders()[0]?.legs.stop?.status, "Cancelled");
+  // The bid comes back above where the stop stood: with a stop standing this would clear the watch.
+  quote(r, "bid", 2.5);
+  r.clock.now += RESELL;
+  await until(() => ib.modified().length === 2, "the sell, sent again");
+  assert.deepEqual(changes(ib).at(-1), [1001, 150, 2.45, undefined]);
+  assert.equal(r.bridge.orders()[0]?.watch?.state, "stop_due");
+  assert.equal(r.journal.ofType("auto_watch").filter((line) => line["what"] === "cleared").length, 0);
+});
+
+test("the bridge says so when an order's sells fill for more than it bought (the account may be short), once for each amount", async (t) => {
+  const r = await watched(t);
+  await holding(r);
+  const ib = r.world.current;
+  // Both exits fill at once, as on 2026-12-04: the stop for 100, the take-profit for 70 of the 150.
+  fill(ib, 1002, "s1", 100, 2.33, 100);
+  fill(ib, 1001, "s2", 50, 2.33, 50);
+  assert.deepEqual(r.journal.ofType("oversold"), []);
+  fill(ib, 1001, "s3", 20, 2.33, 70);
+  assert.deepEqual(r.journal.ofType("oversold"), [{ type: "oversold", order_id: 1000, ticker: "ABCD", bought: 150, sold: 170, short: 20 }]);
+  // The same amount again is not said twice; a larger one is.
+  ib.emit("orderStatus", 1001, "Submitted", 70, 80, 2.33);
+  assert.equal(r.journal.ofType("oversold").length, 1);
+  fill(ib, 1001, "s4", 5, 2.33, 75);
+  assert.deepEqual(r.journal.ofType("oversold").map((line) => line["short"]), [20, 25]);
+  assert.equal(r.bridge.orders()[0]?.held_qty, 0);
 });
 
 test("watch: the stop with the bid back above it at the end of its grace: cleared, and only a bid at or under it starts it again", async (t) => {
@@ -599,13 +727,15 @@ test("watch: a position that shows up between refusals is sold, and the count st
   r.world.positions.set(111, 150);
   r.clock.now += 10_000;
   await until(() => ib.modified().length === 1, "the sell");
+  // (That sell read the position twice: before the stop was taken out, and afresh after it.)
+  assert.equal(tries(), 4);
   // Gone again: two more refusals over 20 s are not three in a row.
   r.world.positions.set(111, 0);
   quote(r, "bid", 2.2);
   r.clock.now += 10_000;
-  await until(() => tries() === 4, "refusal 3");
+  await until(() => tries() === 5, "refusal 3");
   r.clock.now += 10_000;
-  await until(() => tries() === 5, "refusal 4");
+  await until(() => tries() === 6, "refusal 4");
   await settle();
   assert.deepEqual(r.watch.watching(), [1000]);
 });
@@ -744,7 +874,8 @@ test("watch: a buy that filled while TWS was away (fills reported, no status aft
   r.clock.now += STOP_GRACE;
   await until(() => r.world.allModified().length === 1, "the sell");
   assert.deepEqual(changes(r.world.current), [[1001, 150, 2.25, undefined]]);
-  assert.deepEqual(r.world.current.callsOf("cancelOrder"), []); // the buy is over: nothing to cancel first
+  // The buy is over: nothing of it to cancel first. The stop is taken out before the sell (one sell order at a time).
+  assert.deepEqual(r.world.current.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
 });
 
 test("watch: it sells while orders are halted and outside the automation's hour", async (t) => {
@@ -781,6 +912,7 @@ test("watch: close() leaves no timer and no stream; not_auto ends the watch on t
     },
     stopQtyOf: () => null,
     stopCleanedUp: () => false,
+    stopOutForASell: () => false,
   };
   const quotes: QuoteSource = {
     isReady: () => true,

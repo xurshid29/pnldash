@@ -593,6 +593,16 @@ export class OrderBook {
     if (typeof note === "string") record.note = note;
   }
 
+  /** By how many shares the order's sells (its take-profit, its stop, its sell orders) have filled over what it bought; 0 when not. */
+  oversoldBy(orderId: number): number {
+    const tracked = this.byParent.get(orderId);
+    if (tracked === undefined) return 0;
+    const { record, parent } = tracked;
+    let sold = (record.legs.take_profit?.filled_qty ?? 0) + (record.legs.stop?.filled_qty ?? 0);
+    for (const exit of tracked.exits.values()) sold += exit.filled_qty;
+    return Math.max(0, sold - parent.filled_qty);
+  }
+
   private refreshOf(ref: LegRef): void {
     const tracked = this.byParent.get(ref.record.order_id);
     if (tracked !== undefined) this.refresh(tracked);

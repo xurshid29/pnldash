@@ -107,6 +107,8 @@ export interface WatchHost {
   stopQtyOf(record: OrderRecord): number | null;
   /** The bridge itself asked TWS to cancel the order's current stop (one TWS answered with an error). */
   stopCleanedUp(record: OrderRecord): boolean;
+  /** The bridge took the order's stop out so that a sell could go alone: the order has no stop, and the sell goes on. */
+  stopOutForASell(record: OrderRecord): boolean;
 }
 
 /** The quote streams of the connection to TWS (`TwsLink`). */
@@ -469,7 +471,10 @@ export class ExitWatch {
     // The stream's last word on the bid: current while the stream is open, forgotten when it ends.
     const bid = watch.bid;
     if (due.state === "stop_due") {
-      if (watch.sells > 0 || this.stopSoldPart(watch)) return "sell";
+      // The stop was taken out for this sell (one sell order at a time): there is no stop to go
+      // back to, so the sell goes on as if one were out, whatever the bid does and whether or not
+      // the first message got through.
+      if (watch.sells > 0 || this.stopSoldPart(watch) || this.bridge.stopOutForASell(record)) return "sell";
       const leg = record.legs.stop;
       const working = record.sent.stop !== null && leg !== null && !isDone(leg.status);
       // The stop was cancelled (by hand, or with a Sell of the operator's) while the watch waited,

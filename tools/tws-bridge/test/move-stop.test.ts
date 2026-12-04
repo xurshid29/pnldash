@@ -447,12 +447,15 @@ test("the take-profit's own size goes with it when it is sent again: the watch's
   const b = await again((w) => {
     w.positions.set(111, 75);
     w.bids.set("ABCD", 2.9);
+    // The stop sold part, so what is left of it is a working sell order: it is taken out before the Sell.
+    w.onCancel = (tws, id) => queueMicrotask(() => tws.emit("orderStatus", id, "Cancelled", 75, 0, 2.35));
   });
   // After a restart the sizes TWS was sent are not in memory: the book's take_profit_qty is what goes.
   assert.deepEqual([b.bridge.orders()[0]?.sent.take_profit_qty, b.bridge.orders()[0]?.held_qty], [75, 75]);
   b.clock.now += 400;
   assert.equal((await b.bridge.sell({ order_id: 1000 })).via, "take_profit");
   assert.deepEqual(changes(b.world.current), [[1001, 75, 2.84, undefined]]);
+  assert.deepEqual(b.world.current.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
 });
 
 // ------------------------------------------------------------ a Sell of all
