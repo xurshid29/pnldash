@@ -194,6 +194,8 @@ def report2(events, days, args):
                 pct, hw, done = play(one, j, E, E * 0.9, E * 1.2)
             elif exit_ == 'low20':
                 pct, hw, done = play(one, j, E, low_stop, E * 1.2)
+            elif isinstance(exit_, tuple):            # (target %, stop %)
+                pct, hw, done = play(one, j, E, E * (1 - exit_[1] / 100), E * (1 + exit_[0] / 100))
             else:
                 pct, hw, done = play(one, j, E, low_stop, None, e['basis_s'])
             busy[key] = done
@@ -223,6 +225,23 @@ def report2(events, days, args):
     for how, lab in (('bounce', 'bought at the bounce candle\'s close (next open)'), ('break', 'bought on the break of the line'), ('first', 'the bounce, else the break')):
         for ex, name in (('plan', '+20% / -10%'), ('low20', 'stop under the pause\'s low, +20%'), ('ride', 'stop under the low, out under the middle')):
             print(row(f'{lab}: {name}', trades(how, ex)))
+    # the operator, 2026-12-04: "if +10%/-5% ?"
+    liquid50 = lambda e: e['usd_min'] >= 5e4 and e['gaps'] <= 0
+    gainer = lambda e: e['chg'] is not None and e['chg'] >= 30
+    print('\nother targets and stops (target / stop)')
+    print(head)
+    for tp, sl in ((20, 10), (10, 5), (10, 10), (15, 5), (15, 7), (20, 5), (7, 5), (5, 5)):
+        print(row(f'the break: +{tp}% / -{sl}%', trades('break', (tp, sl))))
+    for tp, sl in ((20, 10), (10, 5), (15, 5), (20, 5)):
+        print(row(f'the break, $50K a minute and more: +{tp}% / -{sl}%', trades('break', (tp, sl), liquid50)))
+    for tp, sl in ((20, 10), (10, 5), (15, 5), (20, 5)):
+        print(row(f'the break, day +30% and more: +{tp}% / -{sl}%', trades('break', (tp, sl), gainer)))
+    for tp, sl in ((20, 10), (10, 5), (10, 10), (7, 5), (5, 5), (15, 5), (10, 3)):
+        print(row(f'the bounce inside the pause: +{tp}% / -{sl}%', trades('bounce', (tp, sl))))
+    for lab, want in (('$50K a minute and more', liquid50), ('day +30% and more', gainer), ('$50K a minute and day +30%', lambda e: liquid50(e) and gainer(e)),
+                      ('09:30-16:00 New York', lambda e: minute_of(e['one'][e['touch']]['t']) >= 570)):
+        for tp, sl in ((10, 5), (20, 10)):
+            print(row(f'the bounce, {lab}: +{tp}% / -{sl}%', trades('bounce', (tp, sl), want)))
     base = trades('first', 'plan')
     print('\nthe bounce, else the break; +20% / -10%: split')
     print(head)

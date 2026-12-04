@@ -2262,6 +2262,11 @@ like its a lower volume stock"; its chart has minutes with no trade): by the dol
 to the touch, the break's trades are 14 under $5K or with an empty minute (+$35), 9 at $5–20K (+$80), 17 at $20K and
 over with no empty minute (53% in profit, +$126; 13 of them on stocks up 30% and over, +$80). A floor there
 (`--min-usd 20000`) takes out the thin charts and leaves about four cases a day, the result a trade much the same.
+Other targets and stops (the operator: "if +10%/-5% ?", "at the bounce"): bought at the bounce candle inside the pause,
++10% / −5% is 30 trades, 27% in profit, −$274 (no day of the four in profit); +10% / −10% −$108, +5% / −5% −$115,
++7% / −5% −$148, +15% / −5% −$328, +20% / −10% −$260: no pair makes the bounce pay, on the busy stocks or the day's
+gainers either (8 and 10 trades, about −$30 each at +10% / −5%). Bought on the break of the line, +10% / −5% is −$247
+against +$241 at +20% / −10% and +$125 at +10% / −10%: a 5% stop is inside these stocks' ordinary swings.
 
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
