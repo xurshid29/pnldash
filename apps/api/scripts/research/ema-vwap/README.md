@@ -2280,6 +2280,35 @@ acts (1% → 30 trades, +$131; 2% → 31, +$95; 3% → 32, +$123; none → 33, +
 a low within 3% of the middle → 31 trades, 58%, +$95; 2% → 28, 64%, +$195, four days of four; 1.5% → 27, +$167; 1% → 25,
 +$134; 0.5% → 21, +$108. A touch within 1% (for 0.5%) → 50 trades, +$5. The script's defaults are now 2% and 2%.
 
+**The Percentage Volume Oscillator on the POP trades** (`pop_pvo_study.py`; 12-05, the operator with TradingView's PVO
+(12 26 9) under VRAX's 3-minute chart of the day before: "What is this indicator, and can it help us improve our exit rules
+(maybe enter rules as well)?"). The PVO is the MACD's arithmetic on volume: 100 × (EMA 12 − EMA 26 of volume) ÷ EMA 26, a
+signal (EMA 9 of it) and their difference. It says how much is trading against the stock's own recent past, nothing about
+direction. On `pop_early_exit_study.py`'s trades (the plan as the helper runs it, all at +20%, stop −10%), five days of the
+helper's candles (11-30 → 12-04), their own day's files only, the PVO on 3-minute candles:
+
+| As an exit (asked at a 3m close, sold at the next 1m open) | The plan, 25 trades | Every fill, 91 trades |
+|---|---|---|
+| as set, nothing else | **+$268** (4 days of 5) | **−$149** |
+| the PVO line under its signal | +$202 | −$325 |
+| …only while in loss | +$214 | −$503 |
+| the PVO histogram falls two candles | +$127 | −$100 |
+| the PVO under zero | +$155 | −$356 |
+| a red candle with the PVO over its signal | +$184 | −$407 |
+| a red candle with the PVO rising, in loss | +$274 | −$339 |
+
+No sign beats the plain stop on both rows; each sells winners about as often as losers (the histogram's fall sold 30 of
+the 49 stopped trades sooner, and 13 of the 28 that reached +20% as well). With the low of the buy's own minute counted
+(`--pess`) the plan as set makes +$83 and every PVO exit less. The same answer as for the MACD, the RSI, the band and plain
+volume before it.
+
+As a condition of the buy it cannot sort the POPs, because a yellow POP is a volume surge by definition: at the POP candle
+the PVO is high on every one (median +86), its histogram is never under zero and it was rising on 81 of 91, so "PVO over its
+signal" or "rising" keeps every trade. By its size the fills do not line up (under 70: −$2.9 a trade; 70 to 90: +$10.4; 90
+to 100: −$13.8; 100 and over: −$5.0), nor by the candle before the POP (quiet or already busy), and the plan with only the
+upper half makes −$54, with the lower half +$146, against +$268 for every POP. Not built. The script already carries the
+same information in a sharper form (`vol`, the POP's own surge reading, and the stock's RVol).
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
