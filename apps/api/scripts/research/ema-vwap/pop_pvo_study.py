@@ -28,6 +28,14 @@ as on the operator's chart, and a sign is asked at a 3-minute candle's close and
    is sent): the PVO itself, the PVO of the candle before (was the stock quiet before it popped?), the histogram, and
    whether the PVO was still rising; then the plan (5 a day) with the best-looking of them as a rule.
 
+3. The PVO on one-minute candles as an exit (the operator, the same day, with the PVO's timeframe set to 1 minute under the
+   3-minute chart: "what if we set PVO's timeframe to 1min, and exit when it's histogram becomes red?"). Red = the
+   histogram under zero, the PVO line under its signal. Asked at every one-minute close after the buy:
+     the 1m histogram red                     sold at the first close that shows it (it can be red already at the buy)
+     the 1m histogram turns red               only after a close since the buy has shown it green
+     red two candles running
+   each also "in loss" only.
+
 `--own` keeps only the stock-days whose file is in that day's own folder (see pop_early_exit_study.py); `--pess` counts
 the low of the buy's own one-minute candle as after the buy; `--slip N` the slippage on a stop and an early exit.
 
@@ -63,13 +71,23 @@ def pvo_of(bars, fast=12, slow=26, sig=9):
     return pvo, signal, [None if p is None or q is None else p - q for p, q in zip(pvo, signal)]
 
 
-def with_pvo(cands):
-    seen = {}
+def with_pvo(cands, data=None):
+    """Each candidate gets the PVO of its 3-minute candles and, with `data`, the histogram of the PVO on the file's
+    one-minute candles (both days, as TradingView's runs on), lined up with the day's own candles (`one`)."""
+    seen, fine = {}, {}
     for c in cands:
         key = id(c['bars'])
         if key not in seen:
             seen[key] = pvo_of(c['bars'])
         c['pvo'], c['pvo_sig'], c['pvo_hist'] = seen[key]
+        if data is not None:
+            k = (c['tk'], c['day'])
+            if k not in fine:
+                rows = data[k]
+                hist = pvo_of(rows)[2]
+                at = {r['t']: h for r, h in zip(rows, hist)}
+                fine[k] = [at.get(r['t']) for r in c['one']]
+            c['pvo1_hist'] = fine[k]
     return cands
 
 
@@ -97,6 +115,43 @@ def red_on_rising(c, b, s):
     bar, p = c['bars'][b], c['pvo']
     return bar['c'] < bar['o'] and p[b] is not None and p[b - 1] is not None and p[b] > p[b - 1]
 
+
+def red_1m(c, k):
+    h = c['pvo1_hist'][k]
+    return h is not None and h < 0
+
+
+def red_twice_1m(c, k):
+    h = c['pvo1_hist']
+    return k >= 1 and h[k] is not None and h[k - 1] is not None and h[k] < 0 and h[k - 1] < 0
+
+
+def turns_red_1m(in_loss=False):
+    """The 1m histogram under zero after a close since the buy has shown it at or over zero."""
+    def rule(c):
+        state = {'green': False}
+
+        def sign(k):
+            h = c['pvo1_hist'][k]
+            if h is None:
+                return False
+            if h >= 0:
+                state['green'] = True
+                return False
+            return state['green'] and (not in_loss or c['one'][k]['c'] < c['E'])
+        return None, sign
+    return rule
+
+
+RULES_1M = (
+    ('as set: stop -10%, nothing else', None),
+    ('the 1m PVO histogram red', ee.on_1m(red_1m)),
+    ('the 1m PVO histogram red, in loss', ee.on_1m(red_1m, True)),
+    ('the 1m PVO histogram turns red (green first)', turns_red_1m()),
+    ('the 1m PVO histogram turns red, in loss', turns_red_1m(True)),
+    ('the 1m PVO histogram red two candles running', ee.on_1m(red_twice_1m)),
+    ('the 1m histogram red two candles, in loss', ee.on_1m(red_twice_1m, True)),
+)
 
 RULES = (
     ('as set: stop -10%, nothing else', None),
@@ -126,7 +181,7 @@ def main():
         own = {(os.path.basename(f)[:-5], datetime.date.fromisoformat(os.path.basename(os.path.dirname(f)))) for f in glob.glob(os.path.join(args.candles, '*', '*.json'))}
         data = {k: v for k, v in data.items() if k in own}
     pt.RANGES = ls.ONE
-    cands = with_pvo(ee.pops(data))
+    cands = with_pvo(ee.pops(data), data)
     days = sorted({c['day'] for c in cands})
     filled = []
     for c in cands:
@@ -151,8 +206,9 @@ def main():
           f"{len(filled)} buys that would fill; $300 a trade, all at +{ee.TP:g}%, stop -{ee.SL:g}%; slippage {ee.SLIP:g}%"
           f"{'; the low of the buy\'s own minute counts' if ee.PESS else ''}; net after commissions; the PVO (12 26 9) on 3-minute candles")
 
-    print('\n1. THE PVO AS AN EXIT')
-    for per_day, lab in ((5, 'the plan: 5 a day'), (None, 'every fill (one trade a stock a day)')):
+    def exits(title, rules):
+      print(f'\n{title}')
+      for per_day, lab in ((5, 'the plan: 5 a day'), (None, 'every fill (one trade a stock a day)')):
         trs = chosen(per_day)
         base = [ee.play(c, None) for c in trs]
         stopped = [i for i, (_, how) in enumerate(base) if how == 'stop']
@@ -160,7 +216,7 @@ def main():
         print(f"\n  {lab}: {len(trs)} trades; as set {len(won)} reach +{ee.TP:g}%, {len(stopped)} are stopped, {len(trs) - len(won) - len(stopped)} still open at the day's end")
         print(f"  {'':<48}{'win':>5} {'net':>7} {'no best 2':>9} {'days +':>6}   {'losers sold first':>22}   {'winners sold first':>22}   "
               + ' / '.join(f'{d:%m-%d}' for d in days))
-        for name, rule in RULES:
+        for name, rule in rules:
             got = [ee.play(c, rule) for c in trs]
             net = [net_of(c, pct, how) for c, (pct, how) in zip(trs, got)]
             per = [sum(n for n, c in zip(net, trs) if c['day'] == d) for d in days]
@@ -170,6 +226,8 @@ def main():
             hurt_s = f"{len(hurt):>2} of {len(won):<2} at {statistics.fmean(hurt):+5.1f}%" if hurt else f" 0 of {len(won):<2}          "
             print(f"  {name:<48}{100 * sum(n > 0 for n in net) / len(net):>4.0f}% {sum(net):>+6.0f}$ {sum(sorted(net, reverse=True)[2:]):>+8.0f}$ "
                   f"{sum(x > 0 for x in per):>3}/{len(days)}   {cut_s:>22}   {hurt_s:>22}   " + ' / '.join(f'{x:+.0f}' for x in per))
+
+    exits('1. THE PVO AS AN EXIT (on 3-minute candles)', RULES)
 
     print('\n2. THE PVO AT THE POP, AS A CONDITION OF THE BUY (every fill, the exit as set)')
     trs = chosen(None)
@@ -222,6 +280,12 @@ def main():
         per = [sum(n for n, c in zip(nn, part) if c['day'] == d) for d in days]
         print(f"    {name:<46}{len(part):>6} {100 * sum(n > 0 for n in nn) / len(nn):>4.0f}% {sum(nn):>+6.0f}$ {sum(sorted(nn, reverse=True)[2:]):>+8.0f}$ "
               f"{sum(x > 0 for x in per):>3}/{len(days)}   " + ' / '.join(f'{x:+.0f}' for x in per))
+
+    exits('3. THE PVO ON ONE-MINUTE CANDLES AS AN EXIT ("exit when its histogram becomes red")', RULES_1M)
+    at_buy = [c['pvo1_hist'][c['j']] for c in chosen(None)]
+    known = [h for h in at_buy if h is not None]
+    print(f"\n  the 1m histogram at the close of the buy's own minute (every fill): red on {sum(h < 0 for h in known)} of {len(known)}"
+          f" (the buy comes up to 15 minutes after the POP candle, and on one-minute candles the surge is over by then)")
 
 
 if __name__ == '__main__':

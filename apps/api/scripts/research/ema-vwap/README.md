@@ -2309,6 +2309,23 @@ to 100: −$13.8; 100 and over: −$5.0), nor by the candle before the POP (quie
 upper half makes −$54, with the lower half +$146, against +$268 for every POP. Not built. The script already carries the
 same information in a sharper form (`vol`, the POP's own surge reading, and the stock's RVol).
 
+The operator's next question, with the PVO's timeframe set to 1 minute under the 3-minute chart: "what if we set PVO's
+timeframe to 1min, and exit when it's histogram becomes red?" (section 3 of the same script; red = the histogram under
+zero, asked at every one-minute close after the buy):
+
+| Exit on the 1-minute PVO | The plan, 25 trades | Every fill, 91 trades |
+|---|---|---|
+| as set, nothing else | **+$268** | **−$149** |
+| the histogram red | +$192 | −$284 |
+| the histogram turns red (green first since the buy) | +$195 | −$283 |
+| …turns red, only while in loss | +$239 | −$375 |
+| red two candles running | +$189 | −$250 |
+
+Worse on both rows. On one-minute candles the histogram goes red a couple of minutes after any surge, whichever way the
+price goes next: "red" sold 29 of the 49 stopped trades sooner (at −2.7% for −10.9%) and 15 of the 28 that reached +20% as
+well (at +1.6% for +20%), and the second costs more than the first saves. On 13 of the 91 fills it was red already at the
+buy. Not built.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
