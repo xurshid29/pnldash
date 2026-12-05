@@ -2326,6 +2326,28 @@ price goes next: "red" sold 29 of the 49 stopped trades sooner (at −2.7% for �
 well (at +1.6% for +20%), and the second costs more than the first saves. On 13 of the 91 fills it was red already at the
 buy. Not built.
 
+**The BK channel's "would buy" lines graded, beside the POPs of the same days** (`bk_grade_study.py <the helper's logs>
+<its candles> [--list]`; 12-05, the operator: "are we logging the bk alerts?", then "yes, grade them and let's compare it
+with POP trades"). Real alerts as the helper judged them (its `auto_back` lines with `would_place`, and the POP alerts it
+let through its rules), replayed on its saved one-minute candles: a BK bought with the order of its line (a limit 0.5% over
+the BACK's close, in the minute after the alert), a POP as it is bought now (a stop 1% over the POP candle's high, 15
+minutes, one trade a stock a day); $300 a trade, net after commissions. The 3-minute alert's three days, 12-02 → 12-04:
+
+| | Alerts | Bought | +20% / −10% (as set) | +10% / −10% | +7% / −5% |
+|---|---|---|---|---|---|
+| BK: every "would buy" line | 21 | 19 | 32%, **−$176** (−17 / −29 / −131) | 47%, −$116 | 53%, +$14 |
+| BK: the first 5 that fill a day | 21 | 15 | 33%, −$155 | 47%, −$103 | 53%, +$14 |
+| POP: every alert let through | 79 | 21 | 33%, −$64 | 43%, −$52 | 14%, −$327 |
+| POP: the first 5 that fill a day (the plan) | 79 | 14 | 50%, **+$143** (+19 / +75 / +49) | 57%, +$92 | 21%, −$184 |
+
+With the POP's exit the BK loses on each of the three days: a third of them reach +20% and the stop takes most of the
+rest (five of the twelve stopped ones were up 7% first). With its own earlier exit (+7% / −5%) it wins a little more than
+half and nets nothing after commissions. The POP is the other way round: it needs the large target (at +7% / −5% it loses
+on every day) and its first fills of a day are the ones that pay. So nothing here says to switch the BK's buying on. Small
+numbers (19 and 14 trades), and ten POP alerts of the days had no candle file yet (the helper was stopped on 12-04 before
+it had read them; RETO and VRAX, two of that day's real trades, among them). The one-minute alert's BKs of 12-01 (8 lines:
++$110 at +20% / −10%) are another alert and are printed apart.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
