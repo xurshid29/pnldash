@@ -2419,6 +2419,29 @@ bought at the top of an earlier push, and at +20% it is mostly near its end: 54 
 trades carry the POP's row, so it is a direction; and the helper has no candles or band of its own today (it would need
 TWS's 3-minute candles kept up to date for each position). Not built.
 
+**A wider first stop, and a nearer stop for a kept trade** (`pop_stop_width_study.py . <candles> [--pess]`; 12-05, the
+operator: "what if we move stp loss to 15%, not 10%?"; both readings measured, same trades and days):
+
+| The POP's first stop (all sold at +20%) | The plan, 25 trades | …the buy minute's low counted | Every fill, 91 trades |
+|---|---|---|---|
+| −10% (as set) | +$268, 52% in profit, 11 stopped | +$83 | −$149 |
+| −12% | +$209 | +$111 | −$9 |
+| **−15%** | +$285, 60%, 9 stopped | **+$285** | **+$172** |
+| −20% | +$228 | +$228 | −$20 |
+
+| A trade kept past +20% over the band | The plan | Every fill |
+|---|---|---|
+| first stop −10%, its stop then at +10% | +$596 | +$116 |
+| first stop −10%, its stop then at +15% | +$437 | +$75 |
+| first stop −15%, its stop then at +10% | +$613 (the same with the buy minute's low counted) | +$352 |
+
+The stop of a kept trade at +15% is worse than at +10%: seven of the twelve kept trades then end under +20% (five at
++10%), because a push dips before it goes on. The first stop at −15% is the other way: about the same on the plan's 25
+trades, clearly better on every fill, and it does not depend on which came first in the buy's own minute (the −10% stop
+loses $185 of its $268 to that assumption; the −15% none). Two stops fewer in 25 trades, each costing half as much again
+(about $48 for $33 on $300), and the worst day −$142 for −$83. Earlier the tighter stops were the ones that flipped under
+that assumption (pop_early_exit_study.py); this is the same finding from the other side. Five days, 25 trades. Not changed.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
