@@ -1,10 +1,10 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v58 (2026-12-04). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v59 (2026-12-06). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Two setups run (v57): POP with its BACK (section 9) and TAP (section 10), both sent from one
-// watchlist alert on 3-minute candles. Four older ones are switched off and their settings are out
+// Three setups run: POP with its BACK (section 9), TAP (section 10, v57) and BRK (section 11, v59), all sent
+// from one watchlist alert on 3-minute candles. Four older ones are switched off and their settings are out
 // of the dialog since v57 (PULLBACK, the VWAP + BB cross, the EMA cross, TURN: sections 1, 2, 4 and 8;
 // the code is kept, their inputs are constants). Each running setup has its own "… setup on" switch:
 // off = no markers and no alerts from it, and a VWAP line no setup uses isn't drawn.
@@ -78,6 +78,14 @@
 // three minutes later and lower, at the middle, and EVRL's stays where it was. On the measured days 2%
 // did a little better than 3% (28 trades, 64% in profit, every day ahead, against 31 and 58%).
 // A changed setting reaches the alert only when the alert is recreated.
+// v59 adds BRK (section 11, at the end; the operator's pattern of 12-05, on 3-minute charts of TWG): the
+// price pushes through the Bollinger upper band, pulls back to the band's basis (or to the session VWAP
+// when that line lies between the two), then trades over the push's high; that trade is the alert, sent
+// inside the candle. Its own band (20, 2, the basis an EMA of the closes), on the chart's own candles.
+// An alert for the operator's eyes: their program does not trade it. A break whose first push was small
+// or on thin volume, or on a stock that is not up enough on the day, gets a gray mark and `| weak` (the
+// operator, 12-06, on SXTP: "their first move by bb upper row is too weak"). Fourteen new inputs and
+// three new plots, all last: no Reset settings; the alert is recreated so that it runs v59.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -2438,3 +2446,176 @@ plot(tpOn and tpMonth ? mvwap : na, "mVWAP (TAP, v57)", color.yellow)
 plot(tpOn and tpYear ? yvwap : na, "yVWAP (TAP, v57)", color.blue)
 plotshape(tpShow and tpFire and not tpWeak, "TAP (v57)", shape.labelup, location.belowbar, color.lime, text = "TAP", textcolor = color.black, size = size.small)
 plotshape(tpShow and tpFire and tpWeak, "TAP, a weak stock (v57)", shape.labelup, location.belowbar, color.gray, text = "tap", textcolor = color.white, size = size.tiny)
+
+// ── 11) BRK (v59) ─────────────────────────────────────────────────────────────
+// The operator, 2026-12-05, with four 3-minute charts of TWG (a white line at the first push's high,
+// the break of it marked) and three that failed: "first, price rallies through bb upper row then pulls
+// back to its basis (or sometimes to vwap, if its between upper and basis rows) then rises up and
+// breaks that upper row level, with higher volume than previous candles … This setup works well with
+// session's top movers"; and on 12-06, of SXTP: "such setups shouldn't be counted as breakout, their
+// first move by bb upper row is too weak. Proper moves is twg example, upper row candles also with
+// higher volume". The rule (research/ema-vwap/band_break_study.py, with --loose 5), on the chart's own
+// candles, with the band of the operator's chart (20, 2, the basis an EMA of the closes):
+//   the push      a candle closes over the upper band; while new highs come the push's high rises
+//                 with each (the candles from that first one to the one of the high are the push)
+//   the pullback  a later candle's low comes down to the basis (within 1% over it), or to the session
+//                 VWAP when that line lies between the basis and the upper band, or the price has
+//                 fallen 5% from the push's high short of both; the push's high is the level from here
+//   BRK           the price trades over the level → the alert, at that moment (one a candle). The
+//                 setup is off when a candle closes more than 3% under the basis first, or 60 candles
+//                 after the pullback began. A breaking candle that closes over the band is the next push
+// Between 04:00 and 16:00 New York. One alert a chart candle, one BRK a pullback.
+// Measured before building (five days, 11-30 → 12-04, counted only after the stock's first POP alert
+// of the day; a buy stop at the level with +20% / −10%, $300 a trade): 247 trades, 50% in profit,
+// +$1,467, against −$1.83 a trade for a random minute in the same stocks; but 684 breaks in the five
+// days, far too many to look at. The operator's two conditions cut them: a first push of 10% or more on
+// 5 times the volume of the 20 candles before it leaves 173, and a stock up 20% or more on the day 101
+// of those (80 trades, +$531). On these days the strong pushes did NOT do better than the weak ones (a
+// push under 5%: 72 trades, +$742), so the test is the operator's definition of the pattern, not a
+// measured edge; a pullback of 10 candles or more is what did best (26 of the 80 trades, 58% in profit,
+// +$460, every day ahead), and that test is an input here, off by default. One week: small numbers.
+// So four tests mark a BRK weak (a gray "brk" mark, `| weak`, stored and never announced): the push
+// under 10% (the close before its first candle → its high), its biggest candle under 5 times the
+// average of the 20 candles before it, the stock under +20% on the day (the level against the prior
+// close), and, when set, a pullback shorter than so many candles.
+// The message (the price is the one that broke the level; `top` the level, the push's high; `push`
+// the push's size and `pvol` its biggest candle against the 20 before it; `pull` how far the level
+// stands over the pullback's low; `bars` the candles since the pullback began; `off` what the pullback
+// came down to: basis, vwap, or part for a 5% fall short of both; `gain` the level against the prior
+// close; `candle` BRK's timeframe; `brk` the day's BRKs sent on the ticker, a weak one not counted;
+// no stop):
+//   BRK TWG 1.93 | sVWAP 1.71 (+12.9%) | mVWAP 1.5 (+28.7%) | yVWAP 2.4 (-19.6%) | top 1.9 | push 20.3% | pvol 11.5x | pull 14.2% | bars 31 | off basis | gain +127.0% | candle 3 | brk 1 | day high +131% | vwap 30s | tf 3
+//   BRK SXTP 3.47 | sVWAP 3.44 (+0.9%) | top 3.46 | push 1.2% | pvol 2.1x | pull 0.9% | bars 4 | off vwap | gain +3.0% | candle 3 | brk 0 | weak | day high +12% | vwap 30s | tf 3
+// v59 inputs go last.
+brOn      = input.bool(true,     "BRK setup on (v59): the price pushes through the Bollinger upper band, pulls back to the band's basis, then trades over the push's high (the alert)", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brTf      = input.timeframe("3", "BRK: its candles' timeframe — the chart's own candles are judged; the markers show on that chart, the alerts come from the alert on it", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brLen     = input.int(20,        "BRK: the Bollinger band's length (its basis is the EMA of the closes)", minval = 2, maxval = 200, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brMult    = input.float(2.0,     "BRK: …and its StdDev", minval = 0.1, step = 0.1, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brTol     = input.float(1.0,     "BRK: the pullback: a candle's low within this % over the basis (or over the session VWAP, when that line lies between the basis and the upper band)", minval = 0, step = 0.5, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brLoose   = input.float(5.0,     "BRK: …or a fall of this % from the push's high, short of both (0 = the basis or the VWAP only)", minval = 0, step = 1, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brFail    = input.float(3.0,     "BRK: the setup is off when a candle closes more than this % under the basis", minval = 0, step = 0.5, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brWait    = input.int(60,        "BRK: …or this many candles after the pullback began", minval = 1, maxval = 500, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brPushMin = input.float(10.0,    "BRK: a first push smaller than this % (the close before its first candle → its high) is weak: a gray mark, sent quietly (0 = no test)", minval = 0, step = 1, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brPushVol = input.float(5.0,     "BRK: …and so is one whose biggest candle traded under this many times the average of the 20 candles before the push (0 = no test)", minval = 0, step = 0.5, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brGainMin = input.float(20.0,    "BRK: …and a stock up less than this % on the day (the push's high against the prior close) (0 = no test)", minval = 0, step = 5, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brBaseMin = input.int(0,         "BRK: …and a pullback shorter than this many candles (0 = no test; 10 is what did best when measured)", minval = 0, maxval = 500, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brGainOn  = input.bool(true,     "BRK: gainers only (the gainer filter at the top)", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brShow    = input.bool(true,     "BRK: draw the markers, and the push's high while a pullback waits for its break", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+brRun   = brOn and timeframe.in_seconds(brTf) == chartSec
+brBasis = ta.ema(close, brLen)
+brUpper = brBasis + brMult * ta.stdev(close, brLen)
+brPrevC = close[1]
+// What is kept from candle to candle. All of it is `var`: on a candle that is still open every update
+// starts from the state the last closed candle left, so the break is asked against the level as that
+// candle left it, and nothing is counted twice.
+var int    brPh    = 0     // 0 = waiting for a push, 1 = the push runs, 2 = the pullback is in: waiting for the break
+var float  brLevel = na    // the push's high
+var float  brFrom  = na    // the close before the push's first candle
+var float  brQuiet = na    // the average volume of the 20 candles before it
+var float  brVMax  = na    // the biggest volume from that first candle to the candle of the push's high
+var float  brVRun  = na    // …and to the last candle (it becomes brVMax when a new high comes)
+var int    brTouch = na    // the candle that began the pullback
+var float  brLow   = na    // the pullback's lowest low
+var string brTo    = ""    // what it came down to: "basis", "vwap", or "part" (a fall short of both)
+var int    brN     = 0     // the day's BRKs sent on this ticker (weak ones are not counted)
+bool   brFire = false
+bool   brWeak = false
+float  brPx   = na         // the price that broke the level
+float  brLv   = na         // the level
+float  brPush = na         // the push's size, %
+float  brPVol = na         // its biggest candle against the 20 candles before it
+float  brPull = na         // the level over the pullback's low, %
+int    brBars = na         // candles since the pullback began
+string brOff  = ""
+float  brUp   = na         // the level against the prior close, %
+if newDay
+    // a push and its pullback are one day's: the count and the wait start over
+    brN  := 0
+    brPh := 0
+if brRun and not na(brBasis) and not na(brUpper)
+    if brPh == 2
+        if high > brLevel
+            // the break
+            int  brMins = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
+            if brMins >= 240 and brMins < 960 and inWindow and (not brGainOn or gainer)
+                brFire := true
+                brPx   := close
+                brLv   := brLevel
+                brPush := brFrom > 0 ? (brLevel / brFrom - 1) * 100 : na
+                brPVol := brQuiet > 0 ? brVMax / brQuiet : na
+                brPull := brLow > 0 ? (brLevel / brLow - 1) * 100 : na
+                brBars := bar_index - brTouch
+                brOff  := brTo
+                brUp   := prevDayClose > 0 ? (brLevel / prevDayClose - 1) * 100 : na
+                brWeak := (brPushMin > 0 and not (brPush >= brPushMin)) or (brPushVol > 0 and not (brPVol >= brPushVol)) or (brGainMin > 0 and not (brUp >= brGainMin)) or (brBaseMin > 0 and brBars < brBaseMin)
+                if not brWeak
+                    brN += 1
+            // the break uses the pullback up; a breaking candle that closes over the band is the next push
+            if close > brUpper
+                brPh    := 1
+                brLevel := high
+                brFrom  := brPrevC
+                brQuiet := volAvg20
+                brVMax  := volume
+                brVRun  := volume
+            else
+                brPh := 0
+        else
+            brLow := math.min(brLow, low)
+            if close < brBasis * (1 - brFail / 100) or bar_index - brTouch >= brWait
+                brPh := 0
+    else if brPh == 1
+        brVRun := math.max(brVRun, volume)
+        if high > brLevel
+            brLevel := high
+            brVMax  := brVRun
+        else
+            bool  brViaV = not na(svwap) and svwap > brBasis and svwap < brUpper
+            float brRef  = brViaV ? svwap : brBasis
+            bool  brNear = low <= brRef * (1 + brTol / 100)
+            if brNear or (brLoose > 0 and low <= brLevel * (1 - brLoose / 100))
+                // the pullback
+                brPh    := 2
+                brTouch := bar_index
+                brLow   := low
+                brTo    := brNear ? (brViaV ? "vwap" : "basis") : "part"
+    else if close > brUpper
+        // the push
+        brPh    := 1
+        brLevel := high
+        brFrom  := brPrevC
+        brQuiet := volAvg20
+        brVMax  := volume
+        brVRun  := volume
+brMsg() =>
+    string msg = "BRK " + syminfo.ticker + " " + str.tostring(brPx, format.mintick)
+    if not na(svwap)
+        msg += " | sVWAP " + str.tostring(svwap, format.mintick) + " (" + pctVs(svwap) + "%)"
+    if not na(mvwap)
+        msg += " | mVWAP " + str.tostring(mvwap, format.mintick) + " (" + pctVs(mvwap) + "%)"
+    if not na(yvwap)
+        msg += " | yVWAP " + str.tostring(yvwap, format.mintick) + " (" + pctVs(yvwap) + "%)"
+    msg += " | top " + str.tostring(brLv, format.mintick)
+    if not na(brPush)
+        msg += " | push " + str.tostring(brPush, "#.0") + "%"
+    if not na(brPVol)
+        msg += " | pvol " + str.tostring(brPVol, "#.#") + "x"
+    if not na(brPull)
+        msg += " | pull " + str.tostring(brPull, "#.0") + "%"
+    msg += " | bars " + str.tostring(brBars) + " | off " + brOff
+    if not na(brUp)
+        msg += " | gain " + (brUp >= 0 ? "+" : "") + str.tostring(brUp, "#.0") + "%"
+    msg += " | candle " + brTf + " | brk " + str.tostring(brN)
+    if brWeak
+        msg += " | weak"
+    if not na(dayHighGain)
+        msg += " | day high " + (dayHighGain >= 0 ? "+" : "") + str.tostring(dayHighGain, "#") + "%"
+    if not na(ahGain)
+        msg += " | ah " + (ahGain >= 0 ? "+" : "") + str.tostring(ahGain, "#") + "%"
+    msg + " | vwap " + (use30 ? "30s" : "chart") + " | tf " + timeframe.period
+if brFire
+    alert(brMsg(), alert.freq_once_per_bar)
+// v59 plots go last: the push's high while its pullback waits for the break (the operator's white line), then BRK's marks.
+plot(brRun and brShow and brPh == 2 ? brLevel : na, "BRK: the push's high (v59)", color.white, style = plot.style_linebr)
+plotshape(brShow and brFire and not brWeak, "BRK (v59)", shape.labelup, location.belowbar, color.fuchsia, text = "BRK", textcolor = color.white, size = size.small)
+plotshape(brShow and brFire and brWeak, "BRK, a weak push or stock (v59)", shape.labelup, location.belowbar, color.gray, text = "brk", textcolor = color.white, size = size.tiny)

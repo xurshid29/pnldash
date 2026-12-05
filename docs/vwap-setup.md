@@ -1153,6 +1153,7 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-11-28 | v50 | `15ccdcb` | Operator, after the POPs' win rates were measured by the stock's RVol at their request (the highest RVol about 32–34% take-profits first against 20% for the lowest; yellow POPs on RVol 1m ≥ ~12,000% positive in both halves): "yes, add rvol to the POP alert", then "just add it, not a setting". **The stock's RVol in the POP's and the BACK's message** (§22.10): `| rvol1 48210 | rvol5 11975` after `vol`, in percent, computed in the script as `rvol.pine` does (the last minute's / 5 minutes' volume against the average regular-hours day of the chart's last 20 sessions). A reading only: no input (87), no rule, no request; two hidden plots (last; 42). Server fields `tv_rv1` / `tv_rv5`; the dashboard shows them. **Paste, Save, recreate both alerts; no Reset settings.** |
 | 2026-12-04 | v57 | — | (v51–v56 are §22.12–§22.16.) Operator, on 1m charts of EVRL and INV: "the stock moves up towards the vwap (any vwap), touches it and falls back to bollinger bands basis and bounces"; after four rounds of lists: "can we add this new setup to our pine script? … just alert not an automation". **A new setup, TAP** (§23): on 1-minute candles read from inside the chart's, a VWAP line that stood over the price for 30 closes, a touch that closes under it, a pause over the Bollinger middle, the first green candle once the fall is 1.5% and a low is within 3% of the middle; sent from the 3-minute alert inside its candle; weak (quiet) under +20% on the day or $20K a minute; stage `tap`, its own ⚙ switch, announced off the Momentum list too; not traded by the helper. **Four setups switched off and out of the dialog** (§23.5: PULLBACK, the VWAP + BB cross, the EMA cross, TURN; 67 inputs → constants). Needs Reset settings once; three POP defaults became the operator's (3 / 0 / 10). |
 | 2026-12-04 | v58 | — | Operator, with v57 pasted: "we should also remove or hide settings from Style tab?"; on EVRL: "I didn't see the TAP mark"; on POLA: "here, I think not very correct, maybe". **The switched-off setups' 35 plots are commented out** (§23.6), so the Style tab lists the twelve that run. **Two TAP defaults moved:** the line may have moved 2% in the 30 candles (1%: EVRL's year line was falling 1.7% and got no mark), and the fall must come within 2% of the Bollinger middle (3%: POLA was marked two minutes after the touch, before the fall was over). Measured on the same four days: the first hardly acts, the second is a little better at 2%. Needs Reset settings once more and the alert recreated. |
+| 2026-12-06 | v59 | — | Operator, 12-05, on 3-minute charts of TWG: "price rallies through bb upper row then pulls back to its basis (or sometimes to vwap …) then rises up and breaks that upper row level … works well with session's top movers"; 12-06, of SXTP: "their first move by bb upper row is too weak". **A third running setup, BRK (§24)**, shown as BREAKOUT: a close over the Bollinger upper band (20, 2, EMA basis, the chart's 3-minute candles), a pullback to the basis (or the session VWAP between the two, or 5% off the push's high), then a trade over the push's high = the alert, inside the candle. Weak (gray, quiet) when the first push is under 10%, its biggest candle under 5x the 20 before, or the stock under +20% on the day. Stage `brk`, its own ⚙ switch, cap 3 a day, announced on or off the Momentum list; nothing trades it. Measured first (`band_break_study.py`): the break beat a random minute; the push test does not sort the breaks, it cuts 137 a day to about 20. 14 inputs and 3 plots, all last: **no Reset settings**; the alert is recreated. |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -4060,3 +4061,109 @@ pre-market case (regular session only).
 **Operator steps:** paste v58 → Reset settings → check the POP group (3 / 0 / 10) and TAP's two numbers (2 and 2) →
 **recreate the 3-minute alert** (an alert keeps the settings it was created with, so the one made under v57 still runs 1%
 and 3%).
+
+## 24. BRK: through the Bollinger upper band, back to its basis, then over the push's high (script v59, 2026-12-06)
+
+The operator, 2026-12-05, with four 3-minute charts of TWG (a white line at the first push's high, the break of it
+marked) and three that failed: "first, price rallies through bb upper row then pulls back to its basis (or sometimes to
+vwap, if its between upper and basis rows) then rises up and breaks that upper row level, with higher volume than previous
+candles … This setup works well with session's top movers." After the measurement: "new breakout alert if possible". And
+on 12-06, with a chart of SXTP whose push was one small candle over a flat band: "such setups shouldn't be counted as
+breakout, their first move by bb upper row is too weak. Proper moves is twg example, upper row candles also with higher
+volume."
+
+It is the script's third running setup (section 11, the last), sent from the same 3-minute alert as POP / BACK and TAP,
+stage `brk`, shown on the dashboard and the phone as **BREAKOUT**. An alert for the operator's eyes: the helper does not
+trade it.
+
+### 24.1 The rule
+
+On the chart's own candles (`brTf`, 3 minutes: the setup runs on the chart whose timeframe that is), with a Bollinger
+band of its own, the operator's chart band: 20 candles, 2 deviations, **the basis an EMA of the closes**.
+
+| Step | What |
+|---|---|
+| the push | a candle **closes over the upper band**. While new highs come, the push's high rises with each; the candles from that first one to the candle of the high are the push |
+| the pullback | a later candle that makes no new high comes down **to the basis** (its low within 1% over it, `brTol`), or to the **session VWAP** when that line lies between the basis and the upper band, or has fallen **5% from the push's high** short of both (`brLoose`; two of the operator's four TWG examples turn before the basis). From here the push's high is the level |
+| **BRK** | the price **trades over the level** → the alert, at that moment (one a candle, `alert.freq_once_per_bar`). A breaking candle that closes over the band is the next push |
+| off | a candle closes more than 3% under the basis (`brFail`), or 60 candles pass after the pullback began (`brWait`), or the day ends |
+
+Between 04:00 and 16:00 New York, inside the alert window, gainers only (the filter at the top; `brGainOn`).
+
+**Weak** (a gray "brk" mark, `| weak`, stored, never announced, no number), any of:
+
+- the first push is under **10%** (`brPushMin`): the close before its first candle → its high;
+- its biggest candle traded under **5 times** the average of the 20 candles before the push (`brPushVol`);
+- the stock is under **+20% on the day** (`brGainMin`): the level against the prior regular close ("top movers");
+- when set, the pullback lasted fewer than `brBaseMin` candles (0 = off, the default).
+
+The first two are the operator's SXTP point. Each has `0 = no test`.
+
+### 24.2 What was measured before building
+
+`apps/api/scripts/research/ema-vwap/band_break_study.py` (the research README has the tables), five days of the helper's
+saved candles (11-30 → 12-04), counted only after a stock's first POP alert of the day, a buy stop at the level, $300 a
+trade:
+
+- **The break is worth something:** +20% / −10% → 247 trades, 50% in profit, +$1,467 (+$5.94 a trade), against −$1.83 a
+  trade for a random minute in any popped stock and −$0.57 for a random minute in the same stocks after the buy.
+- **There are far too many to look at:** 684 breaks in five days, 137 a day.
+- **The strong push does not sort them.** A push of 10%+ on 5x+ volume: 124 trades, +$567; the rest: 152 trades, +$883.
+  The weakest pushes (under 5%) did as well as the strongest. So the test is the operator's definition of the pattern;
+  what it does is cut the count: 173 breaks (35 a day), and with the stock up 20%+ on the day 101 (20 a day; 80 trades,
+  +$531).
+- **The long pullbacks are the good ones:** 10 candles or more → 91 trades, 55% in profit, +$1,060, every day ahead;
+  with the two tests above → 35 breaks (7 a day), 26 trades, 58%, +$460, every day ahead. That is `brBaseMin`, off by
+  default so that the marks match what the operator described; **10 is the number to try**.
+- The first five buys of a day lose (−$219): it is not a setup for the helper's plan as it stands.
+
+One week, one market. The stored rows (weak ones too) are how it gets graded.
+
+### 24.3 How it runs
+
+No request of its own: the band is `ta.ema(close, 20)` + 2 × `ta.stdev(close, 20)` on the chart's candles, the VWAP is
+the script's session line, the volume average the script's `volAvg20`. The state is `var` (the phase, the level, the
+push's readings, the pullback's low and start), so on a candle that is still open every update starts from what the
+last closed candle left: the break is asked against the level as that candle left it, the alert goes out at the first
+trade over it, and nothing is counted twice. While a pullback waits for its break the level is drawn as a white line
+(`"BRK: the push's high (v59)"`), the operator's own line on their charts.
+
+The message:
+
+```
+BRK TWG 1.93 | sVWAP 1.71 (+12.9%) | mVWAP 1.5 (+28.7%) | yVWAP 2.4 (-19.6%) | top 1.9 | push 20.3% | pvol 11.5x | pull 14.2% | bars 31 | off basis | gain +127.0% | candle 3 | brk 1 | day high +131% | vwap 30s | tf 3
+BRK SXTP 3.47 | sVWAP 3.44 (+0.9%) | top 3.46 | push 1.2% | pvol 2.1x | pull 0.9% | bars 4 | off vwap | gain +3.0% | candle 3 | brk 0 | weak | day high +12% | vwap 30s | tf 3
+```
+
+| Piece | Field | What |
+|---|---|---|
+| the price | `price` | the price that broke the level |
+| `top` | `brk_top` | the level: the push's high |
+| `push` | `push_pct` | the push's size, % |
+| `pvol` | `push_vol_x` | its biggest candle against the 20 candles before it |
+| `pull` | `pull_pct` | how far the level stands over the pullback's low, % |
+| `bars` | `base_n` | candles from the one that began the pullback to the break |
+| `off` | `pull_to` | what the pullback came down to: `basis`, `vwap`, or `part` (a 5% fall short of both) |
+| `gain` | `gain_pct` | the level against the prior close, % (TAP's field) |
+| `candle` | `candle_tf` | BRK's timeframe |
+| `brk` | `brk_n` | the day's BRKs sent on the ticker; a weak one is not counted (`brk 0` = none so far) |
+
+No stop. (`top` and `off` because `level`, `break`, `base` and `from` are pieces of removed or other setups that the
+checks still guard; the head is `BRK` because `BREAK` was the VB's until v28 and still gets a 400.)
+
+### 24.4 The server and the dashboard
+
+Stage `brk` (`TvStage`, `WEAK_STAGES`, `TV_STAGE_ORDER` after `tap`), label BREAKOUT, icon 🚀, Telegram slug `tv_brk`.
+The gate treats it as it treats a TAP: one that is not weak is announced behind its own ⚙ switch (on by default; a list
+saved before v59 gives it its default) and `TV_SETUP.br_cap` (3 a day per ticker), **on or off the Momentum list**, and
+an off-list one buzzes on the phone. Rows carry `brkFields`; `storedSetupFields` gives a reloaded page the same. The
+dashboard: a magenta BREAKOUT tag, a row in the 📐 sidebar ("over 1.90 · push +20% on 12× · 31 candles back · up
++127%"), the ⚙ switch, the history table's filter, a toast and the bright sound. Replicated in `pinesim.simulate_brk`
+(`brk_rule_direct`, `selftest_brk`), which finds 1,301 of the study's 1,307 breaks on the saved candles.
+
+### 24.5 Operator steps
+
+Paste v59 → **no Reset settings** (the new inputs and plots are the last ones) → look at the group "BRK: through the
+Bollinger upper band, back to its basis, then over the push's high (v59)" → **recreate the 3-minute alert** (the one
+made under v58 runs v58 and sends no BRK). To see only long-base breaks announced, set "a pullback shorter than this
+many candles" to 10 before creating the alert.

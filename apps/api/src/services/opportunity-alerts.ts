@@ -109,6 +109,15 @@ export interface TvSetupInfo {
   gain_pct?: number | null;     // the price against the prior regular close, %
   usd_k?: number | null;      // thousand dollars traded a minute in the ten candles up to the touch
   tap_n?: number | null;      // the day's TAPs sent on the ticker, this one included (a weak one: the count so far)
+  // BRK (script v59; tv-setups.ts brkFields): candle_tf = its candles' timeframe, gain_pct = the level
+  // against the prior close, weak = one of the script's tests failed
+  brk_top?: number | null;     // the level broken: the push's high
+  push_pct?: number | null;    // the push's size, %
+  push_vol_x?: number | null;  // its biggest candle against the 20 candles before it
+  pull_pct?: number | null;    // the level over the pullback's low, %
+  base_n?: number | null;      // candles from the start of the pullback to the break
+  pull_to?: 'basis' | 'vwap' | 'part' | null;   // what the pullback came down to
+  brk_n?: number | null;       // the day's BRKs sent on the ticker, this one included (a weak one: the count so far)
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

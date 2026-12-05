@@ -10,9 +10,27 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v58 (2026-12-04).** The snapshot below describes
+**⚠ Newer than this snapshot — the script is at v59 (2026-12-06).** The snapshot below describes
 v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
 on the paper account through the TWS bridge. What matters now, newest first:
+- **12-06: the helper keeps a POP's trade past +20% while it runs over the Bollinger band** (bridge README "Kept past the
+  take-profit"; research `pop_run_exit_study.py`; the operator's "lets build it with +10%"). `auto.runOverBand` (on in
+  their file, with `runStopPct` 10): the exit watch reads TWS's 3-minute candles after each candle, moves the take-profit
+  out of the way (+100%) while its price stands over the band's upper line and the bid is at +10% or better, raises the
+  stop to +10% when +20% trades, and sells at the first 3-minute close under the upper line (`band_exit`). An independent
+  review before the merge found a sell that could go out beside the live raised stop, and four ways the take-profit could
+  be left at the far price (lost quotes, a part fill, a closed Terminal window, a kept trade with no stop at its level
+  yet): all fixed. **Not proven on a real TWS yet.** Owed on paper: does TWS take the far take-profit (`target_moved`
+  with no `change_refused`); do the `auto_band` lines agree with the chart's band; README checklist item 43. On five
+  replica days the rule made +$596 against +$268; small numbers.
+- **12-06: script v59 — a third alert, BRK, shown as BREAKOUT** (`docs/vwap-setup.md` §24; research
+  `band_break_study.py`): through the Bollinger upper band (20, 2, EMA basis, 3-minute candles), back to its basis,
+  then a trade over the push's high. Weak (gray, quiet) when the first push is under 10%, on under 5x volume, or the
+  stock under +20% on the day (the operator, on SXTP: "their first move by bb upper row is too weak"). An alert for
+  the eyes: the helper does not trade it. Measured: the break beat a random minute, but 137 a day; the push test does
+  not sort them, it cuts them to about 20; long pullbacks (10+ candles, `brBaseMin`, off by default) did best.
+  **Operator steps:** paste v59 (no Reset settings), recreate the 3-minute alert. Owed: grade the stored rows (weak
+  ones too) after a week or two; rerun the study as candle days accumulate.
 - **12-04 evening: the helper oversold, and the fix** (bridge README "One sell order at a time", "Sold more than bought"). Second
   paper day of the live plan: five trades, +$46 in TWS (RETO +63, IZM +59 at the +20% target; HIHO −35, VRAX −33, EZGO −8 at
   the stop). VRAX's stop sold 300 of 502, the exit watch then moved the take-profit down for the other 202 while the stop was

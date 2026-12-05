@@ -359,8 +359,12 @@ export type OpportunityKind = 'grade_aplus' | 'fast_move' | 'news' | 'tv_setup';
 // it, touches it without closing over it, falls back toward the Bollinger middle and turns up (the
 // alert). An alert for the eyes: nothing trades it. A stock that is not up enough on the day or
 // trades too little is weak: stored, not announced, kept out of the 📐 sidebar list. Its own ⚙ switch.
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap';
-export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap'];
+// v59 (2026-12-06), BRK (shown as BREAKOUT): on 3-minute candles the price pushes through the Bollinger
+// upper band, pulls back to the band's basis (or the session VWAP between the two), then trades over the
+// push's high (the alert). An alert for the eyes too. A break whose first push was small or on thin
+// volume, or on a stock not up enough on the day, is weak like a weak TAP. Its own ⚙ switch.
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk';
+export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk'];
 // The ⚙ switch a stage answers to (server: tv-setups.ts stageSwitch).
 export function stageSwitch(stage: TvStage): TvStage {
   return stage === 'bounce' ? 'ema' : stage;
@@ -462,6 +466,15 @@ export interface TvSetupInfo {
   gain_pct?: number | null;     // the price against the prior close, %
   usd_k?: number | null;      // thousand dollars traded a minute in the ten candles up to the touch
   tap_n?: number | null;      // the day's TAPs on the ticker, this one included (a weak one isn't counted)
+  // BRK (script v59): candle_tf = its candles' timeframe, gain_pct = the level against the prior close,
+  // weak = one of the script's tests failed.
+  brk_top?: number | null;     // the level broken: the first push's high
+  push_pct?: number | null;    // the push's size: the close before its first candle → its high, %
+  push_vol_x?: number | null;  // its biggest candle against the average of the 20 candles before it
+  pull_pct?: number | null;    // how far the level stands over the pullback's low, %
+  base_n?: number | null;      // candles from the start of the pullback to the break
+  pull_to?: 'basis' | 'vwap' | 'part' | null;   // what the pullback came down to (part = a fall short of both)
+  brk_n?: number | null;       // the day's BRKs on the ticker, this one included (a weak one isn't counted)
   on_screen: boolean;
   notified: boolean;          // false = same stage already announced from another timeframe
 }

@@ -4416,7 +4416,251 @@ def selftest_tap():
     return ok
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# BRK (script v59, section 11): through the Bollinger upper band, back to its basis, then over the push's high.
+# docs/vwap-setup.md §24; measured in research/ema-vwap/band_break_study.py (--loose 5).
+
+BRK_DEFAULTS = dict(len=20, mult=2.0, tol=1.0, loose=5.0, fail=3.0, wait=60, push_min=10.0, push_vol=5.0, gain_min=20.0, base_min=0)
+
+
+def brk_band(closes, n, mult):
+    """ta.ema(close, n) and that + mult × ta.stdev(close, n), per bar → (basis, upper); None while TradingView has none
+    (its EMA starts as the SMA of the first n closes; its stdev is the n closes' around their own mean, ÷ n)."""
+    basis, upper, e, k = [], [], None, 2 / (n + 1)
+    for i, c in enumerate(closes):
+        if i == n - 1:
+            e = sum(closes[:n]) / n
+        elif i >= n:
+            e = e + k * (c - e)
+        if e is None:
+            basis.append(None)
+            upper.append(None)
+            continue
+        w = closes[i - n + 1:i + 1]
+        m = sum(w) / n
+        basis.append(e)
+        upper.append(e + mult * (sum((x - m) ** 2 for x in w) / n) ** 0.5)
+    return basis, upper
+
+
+def _brk_hours(t):
+    m = t.hour * 60 + t.minute
+    return 240 <= m < 960
+
+
+def _brk_alert(b, level, frm, quiet, vmax, low, bars_n, to, p, prev_close, count):
+    """The readings and the verdict of one break → (the alert's fields, the day's count after it)."""
+    push = (level / frm - 1) * 100 if frm is not None and frm > 0 else None
+    pvol = vmax / quiet if quiet is not None and quiet > 0 else None
+    pull = (level / low - 1) * 100 if low > 0 else None
+    gain = (level / prev_close - 1) * 100 if prev_close is not None and prev_close > 0 else None
+    weak = ((p['push_min'] > 0 and not (push is not None and push >= p['push_min']))
+            or (p['push_vol'] > 0 and not (pvol is not None and pvol >= p['push_vol']))
+            or (p['gain_min'] > 0 and not (gain is not None and gain >= p['gain_min']))
+            or (p['base_min'] > 0 and bars_n < p['base_min']))
+    if not weak:
+        count += 1
+    return ({'t': b['t'], 'close': b['c'], 'top': level, 'push_pct': push, 'pvol': pvol, 'pull_pct': pull, 'bars': bars_n, 'off': to,
+             'gain_pct': gain, 'brk_n': count, 'weak': weak}, count)
+
+
+def simulate_brk(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=None):
+    """The script's BRK section (v59), statement for statement, on the bars of its own timeframe (dicts with 't', 'o',
+    'h', 'l', 'c', 'v', and 'vw' = the session VWAP after the bar: with_session_vwap; the script's brRun is taken as
+    true). prev_close_of(day) → the prior regular close (the script's prevDayClose); gainer_of(bar) / in_window_of(bar)
+    → bool stand for `(not brGainOn or gainer)` and `inWindow` (default: always true). On a finished candle the script's
+    price is its close, so 'close' here is the breaking candle's close.
+    → the BRKs: [{'t', 'close', 'top', 'push_pct', 'pvol', 'pull_pct', 'bars', 'off', 'gain_pct', 'brk_n', 'weak'}]."""
+    p = dict(BRK_DEFAULTS, **(p or {}))
+    closes = [b['c'] for b in bars]
+    basis, upper = brk_band(closes, p['len'], p['mult'])
+    ph, level, frm, quiet, vmax, vrun, touch, low, to, count = 0, None, None, None, None, None, None, None, '', 0   # the script's `var`s
+    out, prev_day = [], None
+    for i, b in enumerate(bars):
+        new_day = prev_day is not None and b['t'].date() != prev_day        # newDay
+        prev_day = b['t'].date()
+        vol_avg20 = sum(x['v'] for x in bars[i - 20:i]) / 20 if i >= 20 else None   # volAvg20 = ta.sma(volume, 20)[1]
+        prev_c = closes[i - 1] if i >= 1 else None                          # brPrevC
+        if new_day:
+            count = 0
+            ph = 0
+        mid, up = basis[i], upper[i]
+        if mid is None or up is None:
+            continue
+        h, l, c, v = b['h'], b['l'], b['c'], b['v']
+        if ph == 2:
+            if h > level:
+                gainer = True if gainer_of is None else bool(gainer_of(b))
+                in_window = True if in_window_of is None else bool(in_window_of(b))
+                if _brk_hours(b['t']) and in_window and gainer:
+                    alert, count = _brk_alert(b, level, frm, quiet, vmax, low, i - touch, to, p,
+                                              None if prev_close_of is None else prev_close_of(b['t'].date()), count)
+                    out.append(alert)
+                if c > up:
+                    ph, level, frm, quiet, vmax, vrun = 1, h, prev_c, vol_avg20, v, v
+                else:
+                    ph = 0
+            else:
+                low = min(low, l)
+                if c < mid * (1 - p['fail'] / 100) or i - touch >= p['wait']:
+                    ph = 0
+        elif ph == 1:
+            vrun = max(vrun, v)
+            if h > level:
+                level, vmax = h, vrun
+            else:
+                vw = b.get('vw')
+                via_v = vw is not None and mid < vw < up
+                ref = vw if via_v else mid
+                near = l <= ref * (1 + p['tol'] / 100)
+                if near or (p['loose'] > 0 and l <= level * (1 - p['loose'] / 100)):
+                    ph, touch, low, to = 2, i, l, (('vwap' if via_v else 'basis') if near else 'part')
+        elif c > up:
+            ph, level, frm, quiet, vmax, vrun = 1, h, prev_c, vol_avg20, v, v
+    return out
+
+
+def brk_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=None):
+    """The same BRKs from the rule's definition, a day at a time, with no state carried along: find the first candle
+    that closes over the band, walk to the push's high, find the pullback, then the break or the end of the wait; the
+    readings are then taken off the candles (the push = the slice from its first candle to the candle of its high)."""
+    p = dict(BRK_DEFAULTS, **(p or {}))
+    closes = [b['c'] for b in bars]
+    basis, upper = brk_band(closes, p['len'], p['mult'])
+    ok = lambda i: basis[i] is not None and upper[i] is not None
+    days = {}
+    for i, b in enumerate(bars):
+        days.setdefault(b['t'].date(), []).append(i)
+    out = []
+    for day in sorted(days):
+        idx, count = [i for i in days[day] if ok(i)], 0
+        k = 0                                                       # the place in idx to look for a push from
+        while k < len(idx):
+            first = idx[k]
+            if not bars[first]['c'] > upper[first]:
+                k += 1
+                continue
+            # the push: its high rises with every new high until a candle that makes none comes down far enough
+            top, level, touch, to = first, bars[first]['h'], None, ''
+            j = k + 1
+            while j < len(idx):
+                i, b = idx[j], bars[idx[j]]
+                if b['h'] > level:
+                    top, level = i, b['h']
+                else:
+                    vw = b.get('vw')
+                    via_v = vw is not None and basis[i] < vw < upper[i]
+                    ref = vw if via_v else basis[i]
+                    near = b['l'] <= ref * (1 + p['tol'] / 100)
+                    if near or (p['loose'] > 0 and b['l'] <= level * (1 - p['loose'] / 100)):
+                        touch, to = i, (('vwap' if via_v else 'basis') if near else 'part')
+                        break
+                j += 1
+            if touch is None:
+                break                                               # the day ended inside the push
+            # the pullback: the break, a close too far under the basis, or the wait's end
+            broke, m = None, j + 1
+            while m < len(idx):
+                i, b = idx[m], bars[idx[m]]
+                if b['h'] > level:
+                    broke = i
+                    break
+                if b['c'] < basis[i] * (1 - p['fail'] / 100) or i - touch >= p['wait']:
+                    break
+                m += 1
+            if broke is None:
+                k = m + 1                                           # the candle that ended the wait starts nothing
+                continue
+            b = bars[broke]
+            gainer = True if gainer_of is None else bool(gainer_of(b))
+            in_window = True if in_window_of is None else bool(in_window_of(b))
+            if _brk_hours(b['t']) and in_window and gainer:
+                pushed = bars[first:top + 1]
+                quiet = sum(x['v'] for x in bars[first - 20:first]) / 20 if first >= 20 else None
+                low = min(x['l'] for x in bars[touch:broke])
+                alert, count = _brk_alert(b, level, closes[first - 1] if first >= 1 else None, quiet, max(x['v'] for x in pushed), low,
+                                          broke - touch, to, p, None if prev_close_of is None else prev_close_of(day), count)
+                out.append(alert)
+            k = m if b['c'] > upper[broke] else m + 1               # a breaking candle that closes over the band is the next push
+    return out
+
+
+def selftest_brk():
+    """BRK (v59): the script's state machine (simulate_brk) against the rule from its definition (brk_rule_direct), the
+    same BRKs field for field, on generated tapes (pops, pullbacks and second legs on 3-minute candles, with volume in
+    bursts and stretches with none; continuous prices and a 1/64 grid; many short days), under the script's defaults
+    and with each dial moved; the four weak tests one at a time; and a hand-made tape with one break whose numbers are
+    known."""
+    import datetime as dt
+    def three(tape):                                                # 1m → 3m candles, a day at a time
+        out = []
+        for b in tape:
+            m = b['t'].hour * 60 + b['t'].minute
+            t = b['t'].replace(minute=0, second=0, microsecond=0, hour=0) + dt.timedelta(minutes=m // 3 * 3)
+            if out and out[-1]['t'] == t:
+                o = out[-1]
+                o['h'], o['l'], o['c'], o['v'] = max(o['h'], b['h']), min(o['l'], b['l']), b['c'], o['v'] + b['v']
+            else:
+                out.append(dict(b, t=t))
+        return with_session_vwap(out)
+    g = 1 / 64
+    tapes = ([three(_pop_tape(s, 2, 900)) for s in (1, 2, 3, 4, 5, 6)] + [three(_pop_tape(s, 2, 900, g)) for s in (11, 12, 13, 14)]
+             + [three(_pop_tape(21, 40, 90, gap=False)), three(_pop_tape(22, 40, 90, g, gap=False))]
+             + [three(_pop_tape(40 + s, 1, 240 + 9 * s)) for s in range(8)])
+    pc = lambda day: 2.0
+    cases = [('the defaults', {}), ('no weak test', dict(push_min=0, push_vol=0, gain_min=0)), ('the basis only', dict(loose=0)),
+             ('a 2% fall counts', dict(loose=2.0)), ('tol 0', dict(tol=0.0)), ('tol 3', dict(tol=3.0)), ('off 1% under the basis', dict(fail=1.0)),
+             ('wait 5', dict(wait=5)), ('wait 1', dict(wait=1)), ('len 10', dict(len=10)), ('len 30 + 1.5 deviations', dict(len=30, mult=1.5)),
+             ('a long pullback only', dict(base_min=10)), ('push 3% on 2x', dict(push_min=3.0, push_vol=2.0)),
+             ('len 5 + mult 1 + wait 200 + loose 1', dict(len=5, mult=1.0, wait=200, loose=1.0, push_min=0, push_vol=0, gain_min=0))]
+    bad, got = [], {}
+    for label, q in cases:
+        got[label] = []
+        for n, bars in enumerate(tapes):
+            a = simulate_brk(bars, q, pc)
+            if a != brk_rule_direct(bars, q, pc):
+                bad.append((label, n))
+            got[label].append(a)
+    flat = lambda label: [x for one in got[label] for x in one]
+    base, free = flat('the defaults'), flat('no weak test')
+    offs = {x['off'] for x in free}
+    counted = all(x['brk_n'] == sum(1 for y in one[:k + 1] if not y['weak'] and y['t'].date() == x['t'].date())
+                  for one in got['the defaults'] for k, x in enumerate(one))
+    # the gates: outside the window nothing is sent, and the pattern is used up all the same
+    gate_bars = tapes[0]
+    shut = simulate_brk(gate_bars, dict(push_min=0, push_vol=0, gain_min=0), pc, in_window_of=lambda b: b['t'].hour >= 12)
+    gated = shut == brk_rule_direct(gate_bars, dict(push_min=0, push_vol=0, gain_min=0), pc, in_window_of=lambda b: b['t'].hour >= 12) and all(x['t'].hour >= 12 for x in shut)
+    # a hand-made tape: 30 flat candles at 2.00 (1000 shares), a push to 2.50 on 20000, three candles back to the
+    # basis, then a candle over 2.50. The prior close 1.60: the level is +56% on the day.
+    t0 = dt.datetime(2026, 12, 4, 9, 30, tzinfo=ET)
+    def bar(n, o, h, l, c, v):
+        return {'t': t0 + dt.timedelta(minutes=3 * n), 'o': o, 'h': h, 'l': l, 'c': c, 'v': v}
+    hand = [bar(n, 2.0, 2.0, 2.0, 2.0, 1000) for n in range(30)]
+    hand += [bar(30, 2.0, 2.5, 2.0, 2.4, 20000), bar(31, 2.4, 2.45, 2.2, 2.25, 3000), bar(32, 2.25, 2.3, 2.1, 2.15, 2000),
+             bar(33, 2.15, 2.2, 2.03, 2.1, 1500), bar(34, 2.1, 2.3, 2.08, 2.28, 2500), bar(35, 2.28, 2.6, 2.26, 2.55, 30000)]
+    hand = with_session_vwap(hand)
+    one = simulate_brk(hand, None, lambda day: 1.6)
+    hand_ok = (len(one) == 1 and one[0]['t'] == hand[35]['t'] and one[0]['top'] == 2.5 and one[0]['close'] == 2.55 and abs(one[0]['push_pct'] - 25.0) < 1e-9
+               and abs(one[0]['pvol'] - 20.0) < 1e-9 and one[0]['off'] in ('basis', 'vwap', 'part') and one[0]['brk_n'] == 1 and one[0]['weak'] is False
+               and abs(one[0]['gain_pct'] - 56.25) < 1e-9 and one == brk_rule_direct(hand, None, lambda day: 1.6)
+               and simulate_brk(hand, None, lambda day: 2.4)[0]['weak'] is True              # +4% on the day
+               and simulate_brk(hand, dict(push_min=30.0), lambda day: 1.6)[0]['weak'] is True
+               and simulate_brk(hand, dict(push_vol=25.0), lambda day: 1.6)[0]['weak'] is True
+               and simulate_brk(hand, dict(base_min=10), lambda day: 1.6)[0]['weak'] is True
+               and simulate_brk(hand, dict(base_min=10), lambda day: 1.6)[0]['brk_n'] == 0
+               and simulate_brk(hand[:35], None, lambda day: 1.6) == [])
+    weak_n = sum(x['weak'] for x in base)
+    ok = (not bad and len(free) >= 60 and len(base) == len(free) and 0 < weak_n < len(base) and offs == {'basis', 'vwap', 'part'}
+          and counted and gated and hand_ok)
+    print(f"BRK (v59): the script's state machine against the rule from its definition on {len(tapes)} generated tapes × {len(cases)} settings: "
+          f"{'identical' if not bad else f'DIFFERENT in {len(bad)}: {bad[:3]}'}; under the defaults {len(base)} BRKs ({weak_n} weak; the pullbacks came down to: "
+          f"{', '.join(sorted(offs))}); the day's count {'holds' if counted else 'FAILS'}; the gates {'hold' if gated else 'DIFFER'}; "
+          f"the hand-made tape reads {'as expected' if hand_ok else f'UNEXPECTED: {one}'}",
+          '→', 'OK' if ok else 'UNEXPECTED')
+    return ok
+
+
 if __name__ == '__main__':
     raise SystemExit(0 if (selftest() & selftest_pullback() & selftest_breakout() & selftest_vb() & selftest_rsi() & selftest_ema()
                            & selftest_turn() & selftest_pop() & selftest_pop_band() & selftest_pop_touch() & selftest_pop_touch_close() & selftest_pop_high()
-                           & selftest_pop_body() & selftest_tap()) else 1)
+                           & selftest_pop_body() & selftest_tap() & selftest_brk()) else 1)

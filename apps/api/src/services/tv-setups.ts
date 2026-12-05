@@ -46,7 +46,7 @@
 
 import { escapeHtml } from './telegram.js';
 
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap';
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk';
 // The PULLBACK setup's stages (script v10).
 export const PULLBACK_STAGES: ReadonlySet<TvStage> = new Set<TvStage>(['pullback', 'broken', 'held']);
 // The VWAP + BB cross (script v21): one stage, CROSS, on the candle timeframe's
@@ -194,9 +194,26 @@ export const POP_STAGES: ReadonlySet<TvStage> = new Set<TvStage>(['pop', 'back']
 // its top-gainer filter, so the ⚙ rule "Momentum list only" does not apply to it.
 // Measured before building (research/ema-vwap/vwap_reject_study.py, four days): about even as a
 // mechanical entry, ahead on the day's strong stocks; small numbers.
+// v59 BRK (operator, 2026-12-05, on 3-minute charts of TWG: "price rallies through bb upper row then
+// pulls back to its basis (or sometimes to vwap, if its between upper and basis rows) then rises up and
+// breaks that upper row level … This setup works well with session's top movers"; 12-06, of SXTP: "their
+// first move by bb upper row is too weak"): one stage, `brk`. On the chart's own candles, with the
+// script's own band (20, 2, the basis an EMA of the closes): a candle closes over the upper band (the
+// push; its high rises with every new high), a later candle comes down to the basis (or the session
+// VWAP between the two, or falls 5% from the push's high), and then the price trades over the push's
+// high: that trade is the BRK, sent inside the 3-minute candle (`tf 3`, `candle 3`).
+// It is an alert for the operator's eyes: nothing trades it. The script's tests call a BRK weak
+// (`| weak`: a first push under 10%, its biggest candle under 5 times the 20 candles before it, the
+// stock under +20% on the day, or, when set, a short pullback): a weak one is stored and never
+// announced, and takes no number (`brk N` is then the count so far). One that is not weak is announced
+// behind its own ⚙ switch (on by default) and TV_SETUP.br_cap, on or off our Momentum list, like a TAP.
+// Measured before building (research/ema-vwap/band_break_study.py, five days): the break beat a random
+// minute in the same stocks; the strong-push test did not sort the breaks (it is the operator's
+// definition, and it cuts 684 breaks to about 100); small numbers.
 // The stages whose message may carry `| weak`: the EMA family (v36 the filter, v37 the BOUNCE after
-// a weak cross, v41 a band cross under the band's middle), (v49) the POP and the BACK, and (v57) the TAP.
-export const WEAK_STAGES: ReadonlySet<TvStage> = new Set<TvStage>([...EMA_STAGES, ...POP_STAGES, 'tap']);
+// a weak cross, v41 a band cross under the band's middle), (v49) the POP and the BACK, (v57) the TAP
+// and (v59) the BRK.
+export const WEAK_STAGES: ReadonlySet<TvStage> = new Set<TvStage>([...EMA_STAGES, ...POP_STAGES, 'tap', 'brk']);
 // The script called this one weak: it is stored and shown, never announced. A `weak` on any other
 // stage (a TURN, a CROSS, a PULLBACK: none has a weak notion) means nothing.
 export function isWeak(sig: { stage: TvStage; weak?: boolean }): boolean {
@@ -318,7 +335,17 @@ export interface TvSetupSignal {
   gain_pct?: number | null;     // the price against the prior regular close, % (the script's strength test reads it)
   usd_k?: number | null;      // thousand dollars traded a minute in the ten candles up to the touch
   tap_n?: number | null;      // the day's TAPs sent on this ticker, this one included (a weak one isn't counted: the count so far)
+  // BRK (script v59): candle_tf = its candles' timeframe ("3"), gain_pct = the level against the prior
+  // regular close (the TAP's field, the same reading of the day), weak = one of the script's tests failed.
+  brk_top?: number | null;     // the level broken: the push's high (`| top`)
+  push_pct?: number | null;    // the push's size: the close before its first candle → its high, % (`| push`)
+  push_vol_x?: number | null;  // its biggest candle against the average of the 20 candles before it (`| pvol`)
+  pull_pct?: number | null;    // how far the level stands over the pullback's low, % (`| pull`)
+  base_n?: number | null;      // candles from the one that began the pullback to the break (`| bars`)
+  pull_to?: TvPullTo | null;   // what the pullback came down to (`| off`): the basis, the session VWAP, or `part` = a fall short of both
+  brk_n?: number | null;       // the day's BRKs sent on this ticker, this one included (a weak one isn't counted: the count so far)
 }
+export type TvPullTo = 'basis' | 'vwap' | 'part';
 export type TvBounceFrom = 'ema' | 'vwap' | 'ema+vwap';
 
 export const TV_SETUP = {
@@ -400,6 +427,8 @@ export const TV_SETUP = {
   // shown, not announced. Untested, like the other caps. A weak one is quiet before the cap is
   // looked at and is never past it (the script gives it no number).
   tp_cap: 3,
+  // v59 BRK: the same for a BRK's `brk N`. Untested.
+  br_cap: 3,
   // Priority (operator, 2026-10-04): a setup on a ticker that is on our Momentum
   // list right now is the one to act on — ⭐ and a normal (buzzing) Telegram push.
   // Off-list setups still go out, but as silent messages.
@@ -410,7 +439,7 @@ export const TV_SETUP = {
 // "EMA" (emaLineStage sorts it out); a JSON body may name `band` itself.
 const STAGES: Record<string, TvStage> = {
   pullback: 'pullback', broken: 'broken', held: 'held', cross: 'cross', retest: 'retest', ema: 'ema',
-  bounce: 'bounce', band: 'band', turn: 'turn', pop: 'pop', back: 'back', tap: 'tap',
+  bounce: 'bounce', band: 'band', turn: 'turn', pop: 'pop', back: 'back', tap: 'tap', brk: 'brk',
 };
 
 // v16: a PULLBACK past the day's cap on every line it names. Older scripts
@@ -429,6 +458,7 @@ export function pastCap(sig: TvSetupSignal): boolean {
   if (sig.stage === 'pop') return sig.weak !== true && sig.pop_n != null && sig.pop_n > TV_SETUP.pp_cap;
   if (sig.stage === 'back') return sig.weak !== true && sig.back_n != null && sig.back_n > TV_SETUP.pp_cap;
   if (sig.stage === 'tap') return sig.weak !== true && sig.tap_n != null && sig.tap_n > TV_SETUP.tp_cap;   // v57
+  if (sig.stage === 'brk') return sig.weak !== true && sig.brk_n != null && sig.brk_n > TV_SETUP.br_cap;   // v59
   if (sig.stage === 'cross') return sig.cross_n != null && sig.cross_n > TV_SETUP.vb_cap;
   if (sig.stage === 'retest') return sig.retest_n != null && sig.retest_n > TV_SETUP.vb_cap;
   return sig.stage === 'pullback' && sig.fails != null && sig.fails >= TV_SETUP.pb_cap;
@@ -578,6 +608,19 @@ export function tapFields(sig: TvSetupSignal): {
   };
 }
 
+// The v59 BRK's fields for the alert's setup info and its tier_events row; none on other stages.
+export function brkFields(sig: TvSetupSignal): {
+  candle_tf?: string | null; brk_top?: number | null; push_pct?: number | null; push_vol_x?: number | null; pull_pct?: number | null;
+  base_n?: number | null; pull_to?: TvPullTo | null; gain_pct?: number | null; brk_n?: number | null; weak?: boolean;
+} {
+  if (sig.stage !== 'brk') return {};
+  return {
+    candle_tf: sig.candle_tf ?? null, brk_top: sig.brk_top ?? null, push_pct: sig.push_pct ?? null, push_vol_x: sig.push_vol_x ?? null,
+    pull_pct: sig.pull_pct ?? null, base_n: sig.base_n ?? null, pull_to: sig.pull_to ?? null, gain_pct: sig.gain_pct ?? null,
+    brk_n: sig.brk_n ?? null, weak: sig.weak === true,
+  };
+}
+
 // A stored tv_setup row's stage-specific fields (what vbFields / emaFields / turnFields / popFields
 // put in its meta) → the same fields for the alert's setup info, each kept only when the row has it. GET
 // /api/screener/alerts builds a reloaded page's rows from this. Until 2026-11-16 that endpoint
@@ -589,8 +632,9 @@ const STORED_NUM_FIELDS = ['upper', 'upper_pct', 'candle_open', 'cross_n', 'stop
   'sma_len', 'sma', 'sma_pct', 'fall_pct', 'turn_n',   // these five: the TURN's (v47); the POP and the BACK share the three `sma` ones
   'ran_pct', 'pop_n', 'back_n',                        // the POP's and the BACK's (v48)
   'tv_rv1', 'tv_rv5',                                  // theirs too (v50): the stock's RVol at the POP, % (never a row's `rv1`, the dashboard's)
-  'drop_pct', 'gain_pct', 'usd_k', 'tap_n'] as const;     // the TAP's (v57; it shares `bb_mid`, `bb_mid_pct` and `since_n`)
-const STORED_STR_FIELDS = ['candle_tf', 'bb_tf', 'bounce_from'] as const;
+  'drop_pct', 'gain_pct', 'usd_k', 'tap_n',               // the TAP's (v57; it shares `bb_mid`, `bb_mid_pct` and `since_n`)
+  'brk_top', 'push_pct', 'push_vol_x', 'pull_pct', 'base_n', 'brk_n'] as const;   // the BRK's (v59; it shares `gain_pct`)
+const STORED_STR_FIELDS = ['candle_tf', 'bb_tf', 'bounce_from', 'pull_to'] as const;
 // `weak`: the EMA family's, and since v49 a POP's and a BACK's (popFields). Their `vol_x` is not
 // here: GET /api/screener/alerts reads it for every stage, as it does a PULLBACK's and a CROSS's.
 const STORED_BOOL_FIELDS = ['late', 'weak'] as const;
@@ -630,7 +674,7 @@ export function gradeAtLeast(grade: string | null | undefined, min: string): boo
 
 // Every stage, in the order the ⚙ menu lists them, and the stages announced
 // until the operator changes the switches.
-export const TV_STAGE_ORDER: readonly TvStage[] = ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'broken', 'held'];
+export const TV_STAGE_ORDER: readonly TvStage[] = ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'broken', 'held'];
 export const DEFAULT_ANNOUNCED: readonly TvStage[] = TV_STAGE_ORDER.filter((s) => !TV_SETUP.quiet_stages.includes(s));
 
 // A stored or posted stage list → known stages in menu order; null if it isn't a list.
@@ -649,7 +693,7 @@ export function parseStageList(v: unknown): TvStage[] | null {
 // on 2026-11-22.) TURN (v47) is a new setup that rode no switch: a list saved before it gives it
 // its default, on. The same for POP and BACK (v48): two new switches, each on for a list saved
 // before v48 (BACK does not follow POP's switch: either can be on without the other). TAP (v57) the
-// same: a new setup, on for a list saved before it.
+// same: a new setup, on for a list saved before it. And BRK (v59).
 const SPLIT_FROM: Partial<Record<TvStage, TvStage>> = { band: 'ema' };
 // The menu's stages while the switches were stored as a plain array (before 2026-11-13), without
 // the RSI cross it also had then (removed 2026-11-22).
@@ -787,8 +831,22 @@ function fromJson(o: Record<string, unknown>): TvMessageAsSent | null {
     gain_pct: toNum(o.gain_pct ?? o.gain),
     usd_k: toNum(o.usd_k ?? o.usd),
     tap_n: toNum(o.tap_n ?? o.tap),
+    // v59 BRK: the signal's names, or the message's short ones
+    brk_top: toNum(o.brk_top ?? o.top),
+    push_pct: toNum(o.push_pct ?? o.push),
+    push_vol_x: toNum(o.push_vol_x ?? o.pvol),
+    pull_pct: toNum(o.pull_pct ?? o.pull),
+    base_n: toNum(o.base_n ?? o.bars),
+    pull_to: toPullTo(o.pull_to ?? o.off),
+    brk_n: toNum(o.brk_n ?? o.brk),
     basis: toNum(o.basis),
   };
+}
+
+// A BRK's `| off …`: what its pullback came down to; anything else → null.
+function toPullTo(v: unknown): TvPullTo | null {
+  const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return s === 'basis' || s === 'vwap' || s === 'part' ? s : null;
 }
 
 // A JSON body's yes / no reading: true / false, or the message's 1 / 0; anything else → null.
@@ -870,7 +928,7 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     }
   }
   // The head word is the message's first word, whole: "PULLBACK …" is not a BACK, "POPULAR …" not a POP.
-  const head = /^(PULLBACK|BROKEN|HELD|CROSS|RETEST|EMA|BOUNCE|TURN|POP|BACK|TAP)\s+([A-Za-z0-9_.:-]+)(?:\s+\$?(\d*\.?\d+))?/i.exec(text);
+  const head = /^(PULLBACK|BROKEN|HELD|CROSS|RETEST|EMA|BOUNCE|TURN|POP|BACK|TAP|BRK)\s+([A-Za-z0-9_.:-]+)(?:\s+\$?(\d*\.?\d+))?/i.exec(text);
   if (!head) return null;
   const ticker = normTicker(head[2]);
   if (!ticker) return null;
@@ -951,6 +1009,16 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
   const gainAt = /\|\s*gain\s+([-+]?\d*\.?\d+)\s*%\s*(?=\||$)/i.exec(text);
   const usdAt = /\|\s*usd\s+(\d*\.?\d+)\s*K\s*(?=\||$)/i.exec(text);
   const tapN = /\|\s*tap\s+(\d+)\s*(?=\||$)/i.exec(text);
+  // v59 BRK: "| top 1.9", "| push 20.3%", "| pvol 11.5x", "| pull 14.2%", "| bars 31", "| off basis", "| brk 1" —
+  // each after a "|", by its whole name and a space (`pvol` is not the POP's `vol`, `pull` not a PULLBACK,
+  // `brk` never read off the head word), up to the next "|" or the end.
+  const brkTop = /\|\s*top\s+\$?(\d*\.?\d+)\s*(?=\||$)/i.exec(text);
+  const pushAt = /\|\s*push\s+([-+]?\d*\.?\d+)\s*%\s*(?=\||$)/i.exec(text);
+  const pvolAt = /\|\s*pvol\s+(\d*\.?\d+)\s*x\s*(?=\||$)/i.exec(text);
+  const pullAt = /\|\s*pull\s+([-+]?\d*\.?\d+)\s*%\s*(?=\||$)/i.exec(text);
+  const barsAt = /\|\s*bars\s+(\d+)\s*(?=\||$)/i.exec(text);
+  const offAt = /\|\s*off\s+(basis|vwap|part)\s*(?=\||$)/i.exec(text);
+  const brkN = /\|\s*brk\s+(\d+)\s*(?=\||$)/i.exec(text);
   return {
     stage: STAGES[head[1].toLowerCase()],
     ticker,
@@ -1011,6 +1079,13 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     gain_pct: toNum(gainAt?.[1]),
     usd_k: toNum(usdAt?.[1]),
     tap_n: toNum(tapN?.[1]),
+    brk_top: toNum(brkTop?.[1]),
+    push_pct: toNum(pushAt?.[1]),
+    push_vol_x: toNum(pvolAt?.[1]),
+    pull_pct: toNum(pullAt?.[1]),
+    base_n: toNum(barsAt?.[1]),
+    pull_to: toPullTo(offAt?.[1]),
+    brk_n: toNum(brkN?.[1]),
     basis: toNum(bsLine?.[1]),
   };
 }
@@ -1087,7 +1162,8 @@ export class TvSetupGate {
     // re-delivery: a weak POP can't drop the strong POP of a later run. (A TURN's key is as it was.)
     const weakPop = POP_STAGES.has(sig.stage) && sig.weak === true;
     // v57: a TAP's key carries its candles' timeframe and, like a POP's, `|weak` for a weak one.
-    const tap = sig.stage === 'tap';
+    // v59: a BRK's key is a TAP's (its candles' timeframe, `|weak` for a weak one).
+    const tap = sig.stage === 'tap' || sig.stage === 'brk';
     const weakTap = tap && sig.weak === true;
     // v40: a band cross and an EMA cross of one candle are two events (`|bb`).
     const exact = `${sig.ticker}|${sig.stage}|${sig.tf ?? ''}|${sig.line ?? ''}${vb || ema || basis || tap ? `|${sig.candle_tf ?? ''}` : ''}${weakPop || weakTap ? '|weak' : ''}`;   // the stage tells an EMA and a band cross of one candle apart
@@ -1121,6 +1197,8 @@ export class TvSetupGate {
     // v57 TAP: one a chart candle from the 3-minute alert alone, so a later one is a new event.
     // Limited by its own ⚙ switch, the script's `| weak` and the day's cap on `tap N`. The Momentum
     // list plays no part: the script's strength tests (up on the day, dollars a minute) are its filter.
+    // v59 BRK: the same, on its own switch and the day's cap on `brk N` (its tests: the first push's
+    // size and volume, and up on the day).
     if (tap) {
       const quiet = !this.announced.has(sig.stage) || weakTap || pastCap(sig);
       return quiet ? 'quiet' : 'notify';
@@ -1177,7 +1255,7 @@ export class TvSetupGate {
 
 export const TV_STAGE_LABEL: Record<TvStage, string> = {
   pullback: 'PULLBACK', broken: 'BROKEN', held: 'HELD', cross: 'CROSS', retest: 'RETEST', ema: 'EMA',
-  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP',
+  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT',
 };
 // The band's (v40) label, as the checks have named it.
 export const EMA_BAND_LABEL = TV_STAGE_LABEL.band;
@@ -1187,6 +1265,7 @@ const STAGE_ICON: Record<TvStage, string> = {
   turn: '⤴️',
   pop: '💥', back: '🎯',   // v48: the heads-up and its entry
   tap: '👆',               // v57: the touch of a VWAP line from below, then the turn up
+  brk: '🚀',               // v59: over the first push's high after a pullback to the band's basis
 };
 const STAGE_HINT: Record<TvStage, string> = {
   pullback: 'back near VWAP after the run — be ready',
@@ -1201,6 +1280,7 @@ const STAGE_HINT: Record<TvStage, string> = {
   pop: 'a pop: the run\'s high got well above its basis — a heads-up, no entry (the entry is the BACK)',
   back: 'the first pullback after the pop: price came back to its basis and bounced — the entry',
   tap: 'climbed to a VWAP line, touched it without closing over it, fell back toward the Bollinger middle and turned up',
+  brk: 'pushed through the Bollinger upper band, pulled back to its basis and broke the push\'s high',
 };
 // A TradingView interval, short: "5" → "5m", "60" → "1h", "30S" → "30s".
 export function fmtTf(tf: string | null | undefined): string {
@@ -1245,6 +1325,7 @@ export function formatTvSetupAlert(
   if (sig.stage === 'pop') return formatPop(sig, tvSym, row);
   if (sig.stage === 'back') return formatBack(sig, tvSym, row);
   if (sig.stage === 'tap') return formatTap(sig, tvSym, row);
+  if (sig.stage === 'brk') return formatBrk(sig, tvSym, row);
   // PULLBACK / BROKEN / HELD. PULLBACK and BROKEN name the line: "back near the
   // session VWAP after the run — be ready".
   const tokens = lineTokens(sig.stage, sig.line);
@@ -1622,6 +1703,48 @@ function formatTap(
   const lvl: string[] = [...tokens, ...LINE_ORDER.filter((t) => !tokens.includes(t))]
     .map((t) => lvlOf[t]).filter((x): x is string => x != null);
   if (sig.bb_mid != null) lvl.push(`BB middle ${fmtPx(sig.bb_mid)} (${fmtSigned(sig.bb_mid_pct ?? null)})`);
+  if (lvl.length > 0) lines.push(lvl.join(' · '));
+  lines.push(momentumLine(row));
+  const ctx = contextParts(sig);
+  if (ctx.length > 0) lines.push(ctx.join(' · '));
+  lines.push(linksLine(sig, tvSym));
+  return lines.join('\n');
+}
+
+// v59 BRK: "pushed through the Bollinger upper band (+20.3% on 11.5x volume), pulled back to its basis for 31
+// candles and broke the push's high 1.90 (3m candles)", then the day's number, how far the level stands over
+// the pullback's low and how far the stock is up on the day, then the VWAP lines. No stop: the alert is for the
+// operator's eyes. A weak one is never announced; if one is formatted, the line says it is not counted.
+function formatBrk(
+  sig: TvSetupSignal,
+  tvSym: string,
+  row: { change_pct: number | null; grade: string | null; float_m: number | null } | null,
+): string {
+  const tf = fmtTf(sig.candle_tf);
+  const weak = isWeak(sig);
+  const push = [sig.push_pct != null ? fmtSigned(sig.push_pct) : null, sig.push_vol_x != null ? `on ${sig.push_vol_x.toFixed(1)}x volume` : null]
+    .filter((x): x is string => x != null).join(' ');
+  const to = sig.pull_to === 'vwap' ? 'to the session VWAP' : sig.pull_to === 'part' ? 'part of the way to its basis' : 'to its basis';
+  const held = sig.base_n != null ? ` for ${sig.base_n} candle${sig.base_n === 1 ? '' : 's'}` : '';
+  const lines = [
+    `${row ? '⭐ ' : ''}📐 ${STAGE_ICON.brk} <b>${TV_STAGE_LABEL.brk}</b>  <b>${escapeHtml(sig.ticker)}</b>  ${fmtPx(sig.price)}`.trimEnd(),
+    `<i>pushed through the Bollinger upper band${push ? ` (${push})` : ''}, pulled back ${to}${held} and broke the push's high` +
+      `${sig.brk_top != null ? ` ${fmtPx(sig.brk_top)}` : ''} (${tf} candles)</i>`,
+  ];
+  const what: string[] = [];
+  if (sig.brk_n != null) {
+    what.push(weak ? `not counted (${sig.brk_n} BREAKOUT${sig.brk_n === 1 ? '' : 's'} today so far)`
+      : `breakout ${sig.brk_n} today${sig.brk_n === 1 ? ' (first)' : ''}${pastCap(sig) ? ' — past the cap' : ''}`);
+  }
+  if (sig.pull_pct != null) what.push(`${sig.pull_pct.toFixed(1)}% over the pullback's low`);
+  if (sig.gain_pct != null) what.push(`up ${fmtSigned(sig.gain_pct)} on the day`);
+  if (weak) what.push('filtered as weak (a small or thin first push, a short pullback, or a stock not up enough on the day)');
+  if (what.length > 0) lines.push(what.join(' · '));
+  const lvl = [
+    sig.svwap != null ? `sVWAP ${fmtPx(sig.svwap)} (${fmtSigned(sig.spx_pct ?? null)})` : null,
+    sig.mvwap != null ? `mVWAP ${fmtPx(sig.mvwap)} (${fmtSigned(sig.px_pct)})` : null,
+    sig.yvwap != null ? `yVWAP ${fmtPx(sig.yvwap)} (${fmtSigned(sig.ypx_pct ?? null)})` : null,
+  ].filter((x): x is string => x != null);
   if (lvl.length > 0) lines.push(lvl.join(' · '));
   lines.push(momentumLine(row));
   const ctx = contextParts(sig);

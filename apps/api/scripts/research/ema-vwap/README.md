@@ -2442,6 +2442,44 @@ loses $185 of its $268 to that assumption; the −15% none). Two stops fewer in 
 (about $48 for $33 on $300), and the worst day −$142 for −$83. Earlier the tighter stops were the ones that flipped under
 that assumption (pop_early_exit_study.py); this is the same finding from the other side. Five days, 25 trades. Not changed.
 
+**The first push's strength, and how many breaks an alert would send** (`band_break_study.py`, its last two tables;
+12-06, the operator, on a 3-minute chart of SXTP whose push was one small candle over a flat band: "such setups shouldn't
+be counted as breakout, their first move by bb upper row is too weak. Proper moves is twg example, upper row candles also
+with higher volume"). The push = the candles from the first close over the band to the candle of the push's high; its
+size = the close before it → its high; its volume = its biggest candle against the average of the 20 candles before it.
+Same five days, `--loose 5`, the buy at the level with +20% / −10%:
+
+| The first push | Trades | In profit | Net | Days ahead |
+|---|---|---|---|---|
+| under 5% | 72 | 57% | +$742 | 4/5 |
+| 5% to 10% | 66 | 45% | +$99 | 3/5 |
+| 10% to 20% | 104 | 42% | −$7 | 3/5 |
+| 20% and more | 63 | 51% | +$636 | 5/5 |
+| its biggest candle under 2x the 20 before | 55 | 55% | +$559 | 4/5 |
+| 2x to 5x | 65 | 42% | +$194 | 3/5 |
+| 5x to 10x | 47 | 60% | +$490 | 5/5 |
+| 10x and more | 126 | 44% | +$296 | 3/5 |
+| **10%+ on 5x+ (the operator's "proper" push)** | 124 | 47% | +$567 | 4/5 |
+| the rest | 152 | 51% | +$883 | 4/5 |
+
+So on these days a strong first push did **not** make the later break better: the weak pushes did as well. What the
+test does is cut the count, which is what an alert for the eyes needs:
+
+| Breaks (each would be an alert) | In 5 days | A day | The buy on them |
+|---|---|---|---|
+| every break | 684 | 137 | 247 trades, +$1,467 |
+| the push 10%+ on 5x+ volume | 173 | 35 | 124 trades, +$567 |
+| …and the stock up 20%+ on the day (the level against the prior close) | 101 | 20 | 80 trades, 46%, +$531 (3/5 days) |
+| …and the pullback 10 candles and more | 35 | 7 | 26 trades, 58%, +6.7% a trade, +$460 (5/5 days) |
+| the pullback 10 candles and more (any push, any stock) | 266 | 53 | 91 trades, 55%, +$1,060 (5/5 days) |
+
+SXTP's pushes on those days were candles of a few hundred shares on a flat band (0–3%, $0K traded); TWG's were 12% to
+55% on 12 to 1,400 times the volume. The alert (script v59, `docs/vwap-setup.md` §24) calls a break weak when the push is
+under 10%, its volume under 5x, or the stock under +20% on the day: the operator's definition of the pattern, about 20
+alerts a day. The pullback's length is an input there, off by default; 10 candles is what did best here. One week.
+The script's replica (`pinesim.simulate_brk`) finds 1,301 of the study's 1,307 breaks on these candles; the other six
+come from where the band's EMA starts.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

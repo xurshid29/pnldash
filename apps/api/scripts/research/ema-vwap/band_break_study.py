@@ -206,7 +206,17 @@ def main():
                 continue
             before = [x['v'] for x in bars[max(0, e['i'] - 5):e['i']]]
             before2 = [x['v'] for x in bars[max(0, e['i'] - 6):e['i'] - 1]]
+            # the first push's strength (the operator, 2026-12-06, on SXTP: "their first move by bb upper row is too
+            # weak. Proper moves is twg example, upper row candles also with higher volume"): the candles from the one
+            # that first closed over the band to the one of the push's high
+            p, top = e['push'], e['top']
+            pushed, quiet = bars[p:top + 1], [x['v'] for x in bars[max(0, p - 20):p]]
+            quiet_v = statistics.fmean(quiet) if quiet else 0.0
             events.append(dict(e, tk=tk, day=day, bars=bars, one=one, basis=basis, upper=upper, t=b['t'], seen=first_pop[(tk, day)],
+                               push_run=(e['level'] / bars[p - 1]['c'] - 1) * 100 if p > 0 else None,
+                               push_n=sum(1 for i in range(p, top + 1) if upper[i] is not None and bars[i]['c'] > upper[i]),
+                               push_vx=max(x['v'] for x in pushed) / quiet_v if quiet_v > 0 else None,
+                               push_usd=sum((x['h'] + x['l'] + x['c']) / 3 * x['v'] for x in pushed) / 1000,
                                pre_x=bars[e['i'] - 1]['v'] / statistics.fmean(before2) if before2 and statistics.fmean(before2) > 0 else None,
                                gain=None if pc is None else (e['level'] / pc - 1) * 100,
                                vol_x=b['v'] / statistics.fmean(before) if before and statistics.fmean(before) > 0 else None,
@@ -365,6 +375,53 @@ def main():
                         ('09:30–16:00 New York', lambda e: minute_of(e['t']) >= 570)):
         print(line(label, trades(buy_at_level, plan, want)))
 
+    print('\nTHE FIRST PUSH\'S STRENGTH, on the buy at the level with the plan\'s exit (the candles from the first close over the band to the push\'s high)')
+    print(head)
+    has = lambda key: (lambda lo, hi: (lambda e: e[key] is not None and lo <= e[key] < hi))
+    run_, vx, usd, n_ = has('push_run'), has('push_vx'), has('push_usd'), has('push_n')
+    INF = float('inf')
+    for label, want in (('the push under 5% (the close before it → its high)', run_(-INF, 5)),
+                        ('…5% to 10%', run_(5, 10)),
+                        ('…10% to 20%', run_(10, 20)),
+                        ('…20% and more', run_(20, INF)),
+                        ('its biggest candle under 2x the 20 candles before', vx(-INF, 2)),
+                        ('…2x to 5x', vx(2, 5)),
+                        ('…5x to 10x', vx(5, 10)),
+                        ('…10x and more', vx(10, INF)),
+                        ('under $20K traded in the push', usd(-INF, 20)),
+                        ('…$20K to $100K', usd(20, 100)),
+                        ('…$100K to $500K', usd(100, 500)),
+                        ('…$500K and more', usd(500, INF)),
+                        ('1 candle closed over the band in it', n_(1, 2)),
+                        ('…2 candles', n_(2, 3)),
+                        ('…3 and more', n_(3, INF)),
+                        ('a push of 10%+ AND 5x+ volume', lambda e: e['push_run'] is not None and e['push_run'] >= 10 and e['push_vx'] is not None and e['push_vx'] >= 5),
+                        ('…the rest', lambda e: not (e['push_run'] is not None and e['push_run'] >= 10 and e['push_vx'] is not None and e['push_vx'] >= 5)),
+                        ('a push of 10%+ AND $100K+', lambda e: e['push_run'] is not None and e['push_run'] >= 10 and e['push_usd'] >= 100),
+                        ('…the rest', lambda e: not (e['push_run'] is not None and e['push_run'] >= 10 and e['push_usd'] >= 100)),
+                        ('a push of 5%+ AND 3x+ volume', lambda e: e['push_run'] is not None and e['push_run'] >= 5 and e['push_vx'] is not None and e['push_vx'] >= 3),
+                        ('…the rest', lambda e: not (e['push_run'] is not None and e['push_run'] >= 5 and e['push_vx'] is not None and e['push_vx'] >= 3))):
+        print(line(label, trades(buy_at_level, plan, want)))
+
+    # What an alert for the eyes would send: every break is one, so the count is what a rule for "weak" is for.
+    strong = lambda e: e['push_run'] is not None and e['push_run'] >= 10 and e['push_vx'] is not None and e['push_vx'] >= 5
+    mover = lambda e: e['gain'] is not None and e['gain'] >= 20
+    print('\nHOW MANY BREAKS (each would be an alert), and the buy at the level with the plan\'s exit on them')
+    print(f"  {'':<58}{'breaks':>6} {'a day':>24} {'first 3 a stock':>16}   |" + head[52:])
+    for label, want in (('every break', lambda e: True),
+                        ('the push 10%+ on 5x+ volume', strong),
+                        ('…and the stock up 20%+ on the day', lambda e: strong(e) and mover(e)),
+                        ('…and the pullback 10 candles and more', lambda e: strong(e) and mover(e) and e['waited'] >= 10),
+                        ('the stock up 20%+ on the day (any push)', mover),
+                        ('the pullback 10 candles and more (any push)', lambda e: e['waited'] >= 10)):
+        got = sorted((e for e in events if want(e)), key=lambda e: e['t'])
+        per = collections.Counter(e['day'] for e in got)
+        seen_n, capped = collections.Counter(), 0
+        for e in got:
+            seen_n[(e['tk'], e['day'])] += 1
+            capped += seen_n[(e['tk'], e['day'])] <= 3
+        print(f"  {label:<58}{len(got):>6} {' / '.join(str(per[d]) for d in days):>24} {capped:>16}   |" + line('', trades(buy_at_level, plan, want))[52:])
+
     if args.list:
         fmt = lambda t: t.astimezone(TASHKENT).strftime('%H:%M')
         print('\nthe buys at the level, the plan\'s exit (times Asia/Tashkent; the date is New York\'s)')
@@ -372,7 +429,8 @@ def main():
             bars = t['bars']
             gain = '   ?' if t['gain'] is None else f"{t['gain']:+4.0f}%"
             vx = '  ?' if t['vol_x'] is None else f"{t['vol_x']:4.1f}x"
-            print(f"  {t['day']:%m-%d} {t['tk']:<5} day {gain} | push {fmt(bars[t['push']]['t'])}, its high {t['level']:<7.4g} at {fmt(bars[t['top']]['t'])}, back to the {t['to']:<5} {fmt(bars[t['touch']]['t'])}"
+            strength = f"{'?' if t['push_run'] is None else format(t['push_run'], '.0f')}% {'?' if t['push_vx'] is None else format(t['push_vx'], '.1f')}x ${t['push_usd']:.0f}K"
+            print(f"  {t['day']:%m-%d} {t['tk']:<5} day {gain} | push {fmt(bars[t['push']]['t'])} ({strength}), its high {t['level']:<7.4g} at {fmt(bars[t['top']]['t'])}, back to the {t['to']:<5} {fmt(bars[t['touch']]['t'])}"
                   f" | bought {t['E']:<7.4g} at {fmt(t['one'][t['j']]['t'])} (candle vol {vx}) | {t['how']:<15} {t['pct']:+6.1f}% at {fmt(t['one'][t['k']]['t'])}")
 
 
