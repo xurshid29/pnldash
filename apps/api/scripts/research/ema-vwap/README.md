@@ -2348,6 +2348,56 @@ numbers (19 and 14 trades), and ten POP alerts of the days had no candle file ye
 it had read them; RETO and VRAX, two of that day's real trades, among them). The one-minute alert's BKs of 12-01 (8 lines:
 +$110 at +20% / −10%) are another alert and are printed apart.
 
+**Through the Bollinger upper band, back to its basis, then a break of the first push's high** (`band_break_study.py
+<the helper's candles> --pops <the real POP alerts> [--loose 5] [--pess] [--list]`; 12-05, the operator with four
+3-minute charts of TWG and three that failed: "price rallies through bb upper row then pulls back to its basis (or
+sometimes to vwap, if its between upper and basis rows) then rises up and breaks that upper row level, with higher volume
+than previous candles ... works well with session's top movers"). On 3-minute candles with the chart's band (20, 2, an EMA
+basis): the push = a close over the upper band, its high rising while the price stays away from the basis; the pullback =
+a low within 1% of the basis (or of the session VWAP when that lies between the basis and the band); the level = the
+push's high; the buy = a stop at the level, limit 1% over it. Five days of the helper's candles (11-30 → 12-04), their own
+day's files, and only buys after the stock's first real POP alert of the day; $300 a trade, net after commissions.
+
+| Bought at the level | Trades | In profit | Net | With the buy minute's low counted (`--pess`) |
+|---|---|---|---|---|
+| all at +20%, stop −10% (the plan's exit) | 200 | 48% | **+$1,043** (−135 / +388 / +428 / +461 / −100) | +$544 |
+| all at +10%, stop −10% | 220 | 58% | +$662 | +$256 |
+| +10% / −5% | 235 | 43% | −$124 | −$781 |
+| +20%, the stop 1% under the pullback's low | 208 | 42% | +$538 | +$48 |
+| bought at the 3m close over the level on 1.5× volume instead | 179 | 39% | −$99 | |
+
+Controls, the plan's exit: any popped stock bought at a random minute after its first POP, −$1.83 a trade (37% in profit);
+the pattern's own stocks 5 to 60 minutes after its buy, −$1.22; the pattern's buys, **+$5.21** (48%; +$2.71 with `--pess`).
+So the break itself is worth something, where the VWAP touch (above) was not. The total stays positive with the tolerance
+at 0.5% or 2%, the cancel 1.5% or 6% under the basis, an SMA basis, a wait of 120 candles (+$109 to +$798 with `--pess`).
+
+What it is not, yet, is a plan for five trades a day: it buys about 40 times a day, and the **first five of a day lose**
+(25 trades, 20% in profit, −$457; the first ten −$64). What sorts the buys:
+
+| | Trades | In profit | Net | Days ahead |
+|---|---|---|---|---|
+| the pullback 1 to 3 candles long | 81 | 43% | −$24 | 3 of 5 |
+| 4 to 15 candles | 97 | 43% | +$147 | 3 of 5 |
+| **16 candles and more (48 minutes)** | 65 | 55% | **+$794** (+$516 `--pess`) | 5 of 5 |
+| …the first five of those a day | 17 | 65% | +$284 (+$191 `--pess`) | 5 of 5 (4) |
+| the breaking candle's volume under 1.5× the five before | 53 | 43% | −$105 | |
+| …3× and more | 104 | 53% | +$933 | 5 of 5 |
+| the candle before the break under 1× the five before it | 113 | 52% | +$835 | |
+| …2× and more | 58 | 45% | +$70 | |
+| up under 30% on the day at the break | 141 | 47% | +$361 ($2.6 a trade) | |
+| up 30% to 100% | 54 | 48% | +$394 ($7.3) | |
+| up 100% and more | 15 | 47% | +$161 ($10.7) | |
+
+The long base is what pays (the operator's first chart, TWG 12-02: the push at 15:12 their time, the level 3.48, the break
+at 16:52, is one of them). The volume is as they say, but it is the break's own volume: it cannot be waited for (the buy at
+the close on volume loses), and before the break the quiet ones did better. A top mover is a little better per trade, on
+few trades. The long-base five-a-day row moves between −$36 and +$207 across the settings above (16 to 20 trades): too few
+to lean on. With `--loose 5` (a fall of 5% from the push's high counts as the pullback too: two of the operator's four
+charts turn up before the basis) the picture is the same: 247 trades, +$1,467, long bases +$892 on every day, the first
+five a day −$219; it then finds TWG's 23:00 break of 12-02 as well. Their three failed charts never break the push's high,
+so the rule buys none of them. Not built: a replica on five days, and a buy at a breakout level is where real fills differ
+most from a replica (the cap IB puts on a triggered limit, a spike that fails in the same second).
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
