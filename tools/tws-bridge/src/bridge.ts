@@ -30,6 +30,7 @@ import {
   planChase,
   planOrder,
   roundDown,
+  roundNearest,
   sellLimit,
   sellOrder,
   stopEntryGoodUntil,
@@ -212,8 +213,10 @@ interface SentChange {
   /**
    * "stop": the exit watch moved the stop of an order the automation placed (or put a new one in its place).
    * "resize": a take-profit TWS reported larger than the part it was sent for went back with its own size.
+   * "target": the exit watch moved the take-profit of an order the automation placed, up out of the
+   * price's way or back to where it was placed (`auto.runOverBand`).
    */
-  what: "chase" | "sell" | "stop" | "resize";
+  what: "chase" | "sell" | "stop" | "resize" | "target";
   /** The order's quantity before the change, when the change carried another: put back if TWS refuses it. Null = it was not known. */
   backQty?: number | null;
   atMs: number;
@@ -354,6 +357,14 @@ export interface StopMove {
   via: "moved" | "placed";
 }
 
+/** A take-profit of an automation order moved by its exit watch (`auto.runOverBand`): where it is now, and for how many shares. */
+export interface TargetMove {
+  order_id: number;
+  leg_order_id: number;
+  take_profit: number;
+  qty: number;
+}
+
 /** Why the automation can place nothing right now: a switch, the connection or the account. */
 /**
  * A quote read for the log listens at least this long (at most half its whole wait) before it takes
@@ -369,6 +380,14 @@ const CANDLES_TIMEOUT_MS = 30_000;
 export const CANDLES_SPAN = "2 D";
 /** What the fine candle saver asks for in one request: an hour of 5-second candles (the most TWS gives of them at once). */
 export const FINE_CANDLES_SPAN = "3600 S";
+/**
+ * What the exit watch reads its band from (`auto.runOverBand`): the 3-minute candles of the day and
+ * of the trading day before, so that the band has its 20 candles, and an EMA that has settled, in
+ * the day's first minutes too.
+ */
+export const BAND_CANDLES_SPAN = "2 D";
+/** The band is read at each 3-minute candle's end and acted on at once: an answer later than this is no use. */
+const BAND_CANDLES_TIMEOUT_MS = 20_000;
 
 export interface AutoBlocker {
   code: "disabled" | "halted" | "tws_down" | "tws_offline" | "not_paper";
@@ -1179,6 +1198,23 @@ export class Bridge {
     }
   }
 
+  /**
+   * The 3-minute candles (trades, every session) of an order's stock up to now, oldest first, the
+   * one still forming among them: what the exit watch works its band out from (`auto.runOverBand`,
+   * src/band.ts). A read of TWS's price history, as `autoCandles`: no order, no market-data line.
+   */
+  async autoBandCandles(orderId: number): Promise<Candle[]> {
+    const record = this.book.get(orderId);
+    if (record === undefined) throw new BridgeError(404, "unknown_order", `order ${orderId} is not a buy order on this bridge's book`);
+    if (!this.link.isReady()) throw new BridgeError(503, "tws_down", `TWS is not connected: no candles for ${record.ticker}`);
+    try {
+      return await this.link.candles(this.contractOf(record), this.clock(), BAND_CANDLES_SPAN, BAND_CANDLES_TIMEOUT_MS, BarSizeSetting.MINUTES_THREE);
+    } catch (err) {
+      if (err instanceof TwsRequestError) throw new BridgeError(502, "tws_error", `TWS gave no candles for ${record.ticker}: ${err.message} (code ${err.code})`);
+      throw this.linkError(err, record.ticker);
+    }
+  }
+
   /** Why the automation could place nothing right now, or null: the switches, the connection, the account. */
   autoBlocker(): AutoBlocker | null {
     if (!this.config.enabled) return { code: "disabled", text: 'orders are switched off ("enabled" is false in config.json)' };
@@ -1540,6 +1576,99 @@ export class Bridge {
     this.sentChanges.set(newId, change);
     this.say(`auto order ${orderId} ${ticker}: a stop of its own, order ${newId}, ${qty} at ${formatPrice(stop)} (the bracket's was gone)`);
     return { legId: newId, change, stop, stopLimit, qty, via: "placed" };
+  }
+
+  /**
+   * The exit watch moves the take-profit of an order the automation placed (`auto.runOverBand`):
+   * up to a far price while the trade is left open over the band, or back to the price it was
+   * placed with. One order changed: the same take-profit again, for the shares it is for, at its
+   * new price. Moved back to a price the market has already passed it sells there at once, which
+   * is what a take-profit left at that price would have done.
+   *
+   * Refused while the buy can still fill, while a sell is working, and when it is gone (cancelled
+   * by hand: left alone). A take-profit that has sold part is moved like any other, the same order
+   * again with its own size: one that was on its way to the far price while its first shares
+   * filled must be able to come back. Nothing here adds an order.
+   */
+  async autoMoveTarget(orderId: number, wanted: number): Promise<TargetMove> {
+    const moved = await this.managed(async () => this.moveTarget(orderId, wanted));
+    await this.waitForWord(moved.legId, moved.change);
+    if (moved.change.refused !== null) {
+      throw new BridgeError(502, "tws_refused", `TWS refused the take-profit of order ${orderId}: ${moved.change.refused}`);
+    }
+    return { order_id: orderId, leg_order_id: moved.legId, take_profit: moved.price, qty: moved.qty };
+  }
+
+  /** Sends the one message of a take-profit move. There is no `await` in here. */
+  private moveTarget(orderId: number, wanted: number): { legId: number; change: SentChange; price: number; qty: number } {
+    const record = this.book.get(orderId);
+    if (record === undefined) {
+      throw new BridgeError(404, "unknown_order", `order ${orderId} is not a buy order on this bridge's book`);
+    }
+    if (record.source !== "auto") {
+      throw new BridgeError(409, "not_auto", `order ${orderId} was not placed by the automation: its take-profit is not moved`);
+    }
+    if (!Number.isFinite(wanted) || !(wanted > 0)) throw badRequest("the take-profit to move to must be a price above 0");
+    this.assertOnline();
+    this.assertAccount();
+    const { ticker, sent } = record;
+    if (record.held_qty <= 0) {
+      throw new BridgeError(409, "nothing_to_sell", `order ${orderId} holds nothing: there is no take-profit to move`);
+    }
+    if (!(isDone(record.status) || record.filled_qty >= sent.qty)) {
+      throw new BridgeError(409, "busy", `the buy of order ${orderId} can still fill: its take-profit is not moved yet`);
+    }
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(409, "busy", `a sell of order ${orderId} is working: its take-profit is not moved`);
+    }
+    const leg = record.legs.take_profit;
+    const legId = sent.order_ids.take_profit;
+    const current = sent.take_profit;
+    if (leg === null || legId === null || current === null || isDone(leg.status)) {
+      throw new BridgeError(409, "target_gone", `the take-profit of order ${orderId} is gone: an exit cancelled by hand is left alone`);
+    }
+    if (leg.status === "PendingCancel") {
+      throw new BridgeError(409, "busy", `the take-profit of order ${orderId} is being cancelled: it is not moved`);
+    }
+    // Not while TWS still owes its word on the change before (one it never answers stops counting after a while).
+    const pending = this.sentChanges.get(legId);
+    const sinceLast = pending === undefined ? Number.POSITIVE_INFINITY : this.clock() - pending.atMs;
+    if (sinceLast >= 0 && sinceLast < CHANGE_ANSWER_MS) {
+      throw new BridgeError(409, "busy", `TWS has not answered the last change to the take-profit of order ${orderId} yet`);
+    }
+    const price = roundNearest(wanted);
+    if (!(price > 0)) throw new BridgeError(422, "bad_prices", `${formatPrice(wanted)} is no price for the take-profit of order ${orderId}`);
+    if (!differs(price, current)) {
+      throw new BridgeError(409, "no_change", `the take-profit of order ${orderId} is already at ${formatPrice(current)}`);
+    }
+    this.assertSpacing(record, [legId]);
+    // The order's own size (what has filled of it included, as TWS counts an order): what it was
+    // sent for, never more than TWS last said it has.
+    const qty = this.quantityFor(legId, sent.take_profit_qty ?? sent.qty);
+    if (!(qty > leg.filled_qty)) {
+      throw new BridgeError(409, "nothing_to_sell", `the take-profit of order ${orderId} has nothing left to sell: it is not moved`);
+    }
+    const prices: PriceChange = { take_profit: price };
+    const back: PriceChange = { take_profit: current };
+    const now = this.clock();
+    try {
+      this.journal.writeOrThrow("target_moved", { order_id: orderId, ticker, leg_order_id: legId, qty, from: { take_profit: current }, prices });
+    } catch (err) {
+      throw new BridgeError(500, "log_failed", `the take-profit was NOT moved: the log cannot be written (${errorMessage(err)})`);
+    }
+    try {
+      this.link.modifyOrder(legId, this.contractOf(record), takeProfitOrder(qty, price, sent.outside_rth, sent.order_ids.parent, true));
+    } catch (err) {
+      const message = `the take-profit order ${legId} of ${ticker} was not moved: ${errorMessage(err)}`;
+      this.journal.write("target_move_failed", { order_id: orderId, ticker, leg_order_id: legId, message, prices: back });
+      throw new BridgeError(502, "send_failed", message);
+    }
+    this.book.setPrices(orderId, prices);
+    this.lastSentMs.set(legId, now);
+    const change: SentChange = { what: "target", atMs: now, expect: { lmtPrice: price, auxPrice: null }, fresh: false, back, refused: null };
+    this.sentChanges.set(legId, change);
+    this.say(`auto order ${orderId} ${ticker}: take-profit ${formatPrice(current)} → ${formatPrice(price)} for ${qty}`);
+    return { legId, change, price, qty };
   }
 
   private autoRequest(buy: AutoBuy): OrderRequest {
@@ -2146,6 +2275,7 @@ export class Bridge {
       exit: null,
       loose_exit: false,
       watch: null,
+      run: null,
       error: null,
       // Set when the price did not come from where the config says (no live ask: from the alert).
       note: priceNote,
@@ -2703,7 +2833,10 @@ export class Bridge {
    *   (held by IB until a trade at its price), and it turns "Submitted" when it has triggered;
    * - for the exit watch's sell of everything, the bid stands at or under its price: that sell
    *   goes out unattended exactly because the price is at the stop, and a trade there triggers
-   *   the stop in TWS the next moment.
+   *   the stop in TWS the next moment;
+   * - for the same sell, its own limit (the bid less the offset) stands at or under the stop's
+   *   price (2026-12-06, a kept trade's band exit with the bid 1% over its raised stop): the sell's
+   *   own fills, walking down the bids, can print at the stop and trigger it.
    *
    * TWS takes one leg's fills off the other only after they have happened. On 2026-12-04 a stop
    * that had sold 300 of 502 VRAX and the take-profit moved down for the other 202 both filled in
@@ -2718,7 +2851,11 @@ export class Bridge {
     if (scope !== "all") return false;
     if (leg.status === "Submitted") return true;
     const stop = record.sent.stop;
-    return byWatch && stop !== null && bid <= stop + PRICE_EPS;
+    if (!byWatch || stop === null) return false;
+    if (bid <= stop + PRICE_EPS) return true;
+    // Where the sell itself will sit: under the bid by the offset. (A bid that gives no usable limit is refused by the sell.)
+    const limit = roundDown(bid * (1 - this.config.order.sellOffsetPct / 100));
+    return limit > 0 && limit <= stop + PRICE_EPS;
   }
 
   /**
@@ -3875,13 +4012,18 @@ export class Bridge {
     // a note on the order, not an error on a buy that did what it was for.
     const filledFirst = leg === "parent" && (record.status === "Filled" || record.filled_qty >= record.sent.qty);
     const resize = change.what === "resize";
+    const target = change.what === "target";
     const text = filledFirst
       ? `the chase came after the buy had filled: ${message}`
       : resize
         ? `TWS did not take the take-profit's own size: ${message}`
-        : `${change.what} refused by TWS: ${message}`;
-    // A resize that TWS refuses leaves a working order as it was: a note, not an error on the order.
-    if (filledFirst || resize) record.note = text;
+        : target
+          ? `TWS did not take the take-profit's new price: ${message}`
+          : `${change.what} refused by TWS: ${message}`;
+    // A resize, or a move of the take-profit, that TWS refuses leaves a working order as it was (a
+    // move that reached TWS after the take-profit had filled is refused for that alone): a note,
+    // not an error on the order.
+    if (filledFirst || resize || target) record.note = text;
     else record.error = text;
     this.journal.write("change_refused", {
       order_id: id,
@@ -3890,7 +4032,7 @@ export class Bridge {
       leg_order_id: event.orderId,
       code: event.code,
       message,
-      ...(filledFirst || resize ? { note: text } : { error: text }),
+      ...(filledFirst || resize || target ? { note: text } : { error: text }),
       prices: change.back,
       ...(change.backExit !== undefined ? { exit: change.backExit === null ? null : { ...change.backExit } } : {}),
     });

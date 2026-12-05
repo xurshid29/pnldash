@@ -910,6 +910,12 @@ test("watch: close() leaves no timer and no stream; not_auto ends the watch on t
     autoMoveStop: async () => {
       throw new Error("the stop of a plain bracket is not tended");
     },
+    autoMoveTarget: async () => {
+      throw new Error("the take-profit of a plain bracket is not moved");
+    },
+    autoBandCandles: async () => {
+      throw new Error("a plain bracket reads no band");
+    },
     stopQtyOf: () => null,
     stopCleanedUp: () => false,
     stopOutForASell: () => false,

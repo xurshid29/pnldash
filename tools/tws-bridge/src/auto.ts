@@ -164,6 +164,10 @@ export interface AutoStatus {
     trail_pct: number;
     /** `auto.trailSteps`: in place of `trail_pct` when there are any. */
     trail_steps: Array<{ from_pct: number; trail_pct: number }>;
+    /** `auto.runOverBand`: the take-profit left open while the price runs over the Bollinger band, a kept trade's stop, and the far take-profit. */
+    run_over_band: boolean;
+    run_stop_pct: number;
+    run_ceiling_pct: number;
     max_alert_age_sec: number;
     /** An alert under this price is not bought; 0 = no floor. */
     min_price: number;
@@ -631,6 +635,10 @@ export class AutoTrader {
         trail_pct: auto.trailPct,
         // the stepped trail, in place of trail_pct when there are steps
         trail_steps: auto.trailSteps.map((step) => ({ from_pct: step.fromPct, trail_pct: step.trailPct })),
+        // the take-profit left open while the price runs over the Bollinger band (2026-12-06)
+        run_over_band: auto.runOverBand,
+        run_stop_pct: auto.runStopPct,
+        run_ceiling_pct: auto.runCeilingPct,
         max_alert_age_sec: auto.maxAlertAgeSec,
         min_price: auto.minPrice,
         min_ran_pct: auto.minRanPct,

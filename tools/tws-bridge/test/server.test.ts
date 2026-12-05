@@ -494,6 +494,7 @@ test("flow: chase and sell over HTTP: a click each, by order id, and nothing but
     "exit",
     "loose_exit",
     "watch",
+    "run",
     "error",
     "note",
   ]);

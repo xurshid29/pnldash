@@ -370,6 +370,10 @@ const AUTO_RULE: AutoConfig = {
   stopToEntryAtPct: 10,
   trailPct: 20,
   trailSteps: [],
+  // the take-profit left open over the band: off until set (2026-12-06)
+  runOverBand: false,
+  runStopPct: 10,
+  runCeilingPct: 100,
   maxAlertAgeSec: 60,
   // "maybe we ignore below $0.5?" (the same day, after the build)
   minPrice: 0.5,
@@ -466,6 +470,10 @@ test("auto: each of its keys may be there without the others", () => {
       { fromPct: 10, trailPct: 15 },
       { fromPct: 30, trailPct: 20 },
     ],
+    // (the switch on needs takeProfitPortion 1 beside it: its own test, below)
+    runOverBand: false,
+    runStopPct: 12,
+    runCeilingPct: 150,
     maxAlertAgeSec: 30,
     minPrice: 1.25,
     minRanPct: 12,
@@ -784,6 +792,27 @@ test("auto: the exit's settings: takeProfitPortion 0.1 to 1, stopToEntryAtPct 0 
     assert.deepEqual(problemsOf(withChange((c) => (c.auto = change))), [], JSON.stringify(change));
     assert.deepEqual(validateConfig(withChange((c) => (c.auto = change))).auto, { ...AUTO_RULE, ...change });
   }
+});
+
+test("auto.runOverBand: a switch that needs the take-profit for all the shares, its stop under the take-profit and its far price over it", () => {
+  const plain = { takeProfitPortion: 1, stopToEntryAtPct: 0 };
+  const on = validateConfig(withChange((c) => (c.auto = { ...plain, runOverBand: true }))).auto;
+  assert.deepEqual([on.runOverBand, on.runStopPct, on.runCeilingPct], [true, 10, 100]);
+  const own = validateConfig(withChange((c) => (c.auto = { ...plain, runOverBand: true, runStopPct: 15, runCeilingPct: 60 }))).auto;
+  assert.deepEqual([own.runStopPct, own.runCeilingPct], [15, 60]);
+  // Off, its two numbers are only read.
+  assert.deepEqual(problemsOf(withChange((c) => (c.auto = { runStopPct: 25, runCeilingPct: 15 }))), []);
+
+  const refused: Array<[Record<string, unknown>, RegExp]> = [
+    [{ runOverBand: true }, /^auto\.runOverBand needs auto\.takeProfitPortion 1: the take-profit it leaves open must be for all the shares$/],
+    [{ ...plain, runOverBand: "yes" }, /^auto\.runOverBand must be true or false$/],
+    [{ ...plain, runOverBand: true, runStopPct: 20 }, /^auto\.runStopPct \(20\) must be under auto\.takeProfitPct \(20\)/],
+    [{ ...plain, runOverBand: true, runCeilingPct: 20 }, /^auto\.runCeilingPct \(20\) must be over auto\.takeProfitPct \(20\)/],
+    [{ ...plain, runOverBand: true, takeProfitPct: 8 }, /^auto\.runStopPct \(10\) must be under auto\.takeProfitPct \(8\)/],
+    [{ runStopPct: -1 }, /^auto\.runStopPct must be at least 0$/],
+    [{ runCeilingPct: 0 }, /^auto\.runCeilingPct must be above 0$/],
+  ];
+  for (const [change, problem] of refused) assertRefused(withChange((c) => (c.auto = change)), problem);
 });
 
 test("auto: trailSteps: up to 5 steps, each { fromPct 0–1000, trailPct 5–90 }, their gains rising (none: trailPct alone); trailPctAt picks the step reached", () => {

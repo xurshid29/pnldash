@@ -44,17 +44,28 @@ export type OrderSource = "click" | "auto";
 
 /**
  * What the automation's exit watch has seen on an order it placed and is acting on: the
- * take-profit's price was traded without the take-profit filling, or the stop is due and has not
- * sold everything. From then on the watch sells at the bid until the order holds nothing.
+ * take-profit's price was traded without the take-profit filling, the stop is due and has not
+ * sold everything, or ("band_exit", `auto.runOverBand`) a trade kept past its take-profit has
+ * closed a 3-minute candle under the band's upper line. From then on the watch sells at the bid
+ * until the order holds nothing.
  */
 export interface ExitWatchState {
-  state: "tp_crossed" | "stop_due";
+  state: "tp_crossed" | "stop_due" | "band_exit";
   /** When it was first seen (ISO). */
   since: string;
   /** How many sells (the first and every move lower) the watch has sent. */
   sells: number;
   /** Why its last sell did not go out, when it did not; null otherwise. */
   last_error: string | null;
+}
+
+/** A take-profit left open over the band, as the exit watch has it (`OrderRecord.run`). */
+export interface RunState {
+  state: "open" | "kept";
+  /** The take-profit's price as the bracket was placed. */
+  target: number;
+  /** Where a kept trade's stop stands (or will stand). */
+  stop: number;
 }
 
 /** One bracket as `GET /orders` shows it. `order_id` is the parent's (the buy's) id. */
@@ -139,6 +150,13 @@ export interface OrderRecord {
   loose_exit: boolean;
   /** The automation's exit watch on this order, once it has something to act on; null before that and for a clicked order. */
   watch: ExitWatchState | null;
+  /**
+   * `auto.runOverBand`: what the exit watch has done with this order's take-profit. "open": it
+   * waits at a far price while the first target (`target`) stands over the band's upper line.
+   * "kept": that target has traded; the stop is being held at `stop`, and the shares are sold when
+   * a 3-minute candle closes under the band's upper line. Null otherwise, and for a clicked order.
+   */
+  run: RunState | null;
   /** The last message from TWS that stopped the order or a leg, or refused a change to one. */
   error: string | null;
   /** The last warning or notice from TWS about the order. */
@@ -223,6 +241,8 @@ const STATE_LINES = new Set([
   "exit_cleanup",
   "stop_moved",
   "stop_move_failed",
+  "target_moved",
+  "target_move_failed",
 ]);
 
 /** The brackets this bridge has placed: kept in memory, rebuilt from the day's log at a start. */
@@ -773,6 +793,7 @@ export function recordFromJournal(event: JournalFields): OrderRecord | null {
     loose_exit: false,
     // Not read back either: the watch looks at the order afresh once TWS is connected.
     watch: null,
+    run: null,
     error: str(event["error"]),
     note: str(event["note"]),
   };

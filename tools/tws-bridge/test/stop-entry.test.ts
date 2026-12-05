@@ -320,6 +320,7 @@ test("stop entry: /order sends the bracket with a BUY STP LMT parent, and the bo
     exit: null,
     loose_exit: false,
     watch: null,
+    run: null,
     error: null,
     note: null,
   });

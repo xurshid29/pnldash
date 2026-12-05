@@ -220,6 +220,7 @@ test("order: the bracket goes out as three orders, in order, on the resolved con
     exit: null,
     loose_exit: false,
     watch: null,
+    run: null,
     error: null,
     note: null,
   });

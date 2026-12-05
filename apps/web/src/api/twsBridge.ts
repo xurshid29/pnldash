@@ -228,10 +228,23 @@ export interface BridgeOrderRecord {
   // The automation's exit watch on one of its own orders: it has seen the take-profit crossed
   // without a fill, or the stop due, and is selling at the bid. Null otherwise.
   watch?: BridgeExitWatch | null;
+  // 2026-12-06, the bridge's auto.runOverBand: what its exit watch has done with this order's
+  // take-profit while the price runs over the Bollinger band. Null otherwise, and on an older bridge.
+  run?: BridgeRun | null;
+}
+
+// "open": the take-profit order waits at a far price while its first price (`target`) stands over
+// the band's upper line. "kept": that price has traded; the stop is held at `stop` and the shares
+// are sold when a 3-minute candle closes under the band.
+export interface BridgeRun {
+  state: 'open' | 'kept';
+  target: number;
+  stop: number;
 }
 
 export interface BridgeExitWatch {
-  state: 'tp_crossed' | 'stop_due';
+  // band_exit (2026-12-06): a trade kept past its take-profit closed a 3-minute candle under the band
+  state: 'tp_crossed' | 'stop_due' | 'band_exit';
   since: string;                   // ISO
   sells: number;                   // sells it has sent for it
   last_error: string | null;       // TWS's or the bridge's last word against one of them
@@ -290,6 +303,11 @@ export interface AutoRule {
   trail_pct?: number;
   // a stepped trail in place of trail_pct when it has steps (2026-12-02): from this gain on, this trail
   trail_steps?: Array<{ from_pct: number; trail_pct: number }>;
+  // 2026-12-06: a trade is kept past its take-profit while the price runs over the 3-minute
+  // Bollinger band; its stop then stands this many percent over the buy's trigger
+  run_over_band?: boolean;
+  run_stop_pct?: number;
+  run_ceiling_pct?: number;
   paper_only: boolean;
   exit_watch: { tp_grace_ms: number; stop_grace_ms: number; resell_ms: number };
 }
@@ -576,10 +594,14 @@ function cleanRecord(o: BridgeOrderRecord): BridgeOrderRecord {
         last_error: typeof raw.watch.last_error === 'string' && raw.watch.last_error !== '' ? raw.watch.last_error : null,
       }
       : null,
+    run: isRun(raw.run) ? { state: raw.run.state, target: raw.run.target, stop: raw.run.stop } : null,
   };
 }
 function isWatch(w: unknown): w is Obj & { state: BridgeExitWatch['state'] } {
-  return isObj(w) && (w.state === 'tp_crossed' || w.state === 'stop_due');
+  return isObj(w) && (w.state === 'tp_crossed' || w.state === 'stop_due' || w.state === 'band_exit');
+}
+function isRun(x: unknown): x is BridgeRun {
+  return isObj(x) && (x.state === 'open' || x.state === 'kept') && isNum(x.target) && isNum(x.stop);
 }
 function asOrders(d: unknown): BridgeOrderRecord[] {
   if (!Array.isArray(d)) throw notTheBridge('/orders');
@@ -1027,9 +1049,22 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
   const maxChases = settings?.maxChases ?? 0;
   // The exit watch says what it is doing only while there is something left to sell.
   const w = o.watch ?? null;
+  // While it sells nothing: what it has done with the take-profit of a trade running over the band.
+  const run = o.run ?? null;
   const watch = w != null && (!knowsHeld || held > 0)
-    ? { text: w.state === 'tp_crossed' ? 'take-profit crossed, selling at the bid' : 'stop due, selling at the bid', error: w.last_error }
-    : null;
+    ? {
+      text: w.state === 'tp_crossed' ? 'take-profit crossed, selling at the bid'
+        : w.state === 'band_exit' ? 'closed under the band, selling at the bid' : 'stop due, selling at the bid',
+      error: w.last_error,
+    }
+    : run != null && held > 0
+      ? {
+        text: run.state === 'kept'
+          ? `kept past ${bridgePx(run.target)} over the band, stop ${bridgePx(run.stop)}`
+          : `take-profit ${bridgePx(run.target)} left open over the band`,
+        error: null,
+      }
+      : null;
   return {
     text,
     tone,

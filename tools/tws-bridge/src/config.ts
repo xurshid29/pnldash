@@ -206,6 +206,24 @@ export interface AutoConfig {
    * the price to lift it). Empty (the default): `trailPct` alone.
    */
   trailSteps: AutoTrailStep[];
+  /**
+   * The take-profit left open while the price runs over the Bollinger band (the operator, 2026-12-05:
+   * "what if we check before exitting at +20%, if it above the bb upper row keep running?", then
+   * "when price reaches the 20% and above the bb upper row, we move stoploss … and keep running",
+   * "lets build it with +10%"; research/ema-vwap/pop_run_exit_study.py). For a POP's position whose
+   * take-profit is for all the shares: while that take-profit's price stands over the band's upper
+   * line (20, 2, an EMA basis, 3-minute candles, as the last finished candle left it), the take-profit
+   * order waits at `runCeilingPct` instead; when the first price then trades, the stop goes to
+   * `runStopPct` over the price the exits were measured from, and the shares are sold at the bid at
+   * the first 3-minute candle that closes under its band's upper line (src/watch.ts). With the price
+   * at or under the band, or with no band to read, the take-profit stays where it was placed: the
+   * plain exit. It needs `takeProfitPortion` 1. Off by default.
+   */
+  runOverBand: boolean;
+  /** A kept trade's stop: this many percent over the price the exits were measured from (the buy's trigger). Under `takeProfitPct`. */
+  runStopPct: number;
+  /** Where the take-profit order waits while a trade is left open: this many percent over that price. Over `takeProfitPct`. */
+  runCeilingPct: number;
   /** An alert older than this when it reaches the bridge is not bought. */
   maxAlertAgeSec: number;
   /** An alert whose price is under this many dollars is not bought. 0 = no floor. */
@@ -366,6 +384,9 @@ export const AUTO_DEFAULTS: AutoConfig = {
   stopToEntryAtPct: 10.0,
   trailPct: 20.0,
   trailSteps: [],
+  runOverBand: false,
+  runStopPct: 10.0,
+  runCeilingPct: 100.0,
   maxAlertAgeSec: 60,
   minPrice: 0.5,
   minRanPct: 0,
@@ -799,6 +820,21 @@ export function validateConfig(raw: unknown): Config {
   };
   const autoTrailSteps = readSteps("trailSteps");
   const autoBackTrailSteps = readSteps("backTrailSteps");
+  // The take-profit left open over the band: its stop under the first target, its far take-profit over it.
+  const autoRunOverBand = "runOverBand" in auto ? c.boolean(auto, "auto", "runOverBand") : D.runOverBand;
+  const autoRunStopPct = c.number(auto, "auto", "runStopPct", { min: 0, max: 1000 }, D.runStopPct);
+  const autoRunCeilingPct = c.number(auto, "auto", "runCeilingPct", { above: 0, max: 10000 }, D.runCeilingPct);
+  if (autoRunOverBand) {
+    if (autoTakeProfitPortion < 1) {
+      c.problems.push("auto.runOverBand needs auto.takeProfitPortion 1: the take-profit it leaves open must be for all the shares");
+    }
+    if (!(autoRunStopPct < autoTakeProfitPct)) {
+      c.problems.push(`auto.runStopPct (${autoRunStopPct}) must be under auto.takeProfitPct (${autoTakeProfitPct}): a kept trade's stop stands under the price it was kept at`);
+    }
+    if (!(autoRunCeilingPct > autoTakeProfitPct)) {
+      c.problems.push(`auto.runCeilingPct (${autoRunCeilingPct}) must be over auto.takeProfitPct (${autoTakeProfitPct}): it is where the take-profit waits while a trade is left open`);
+    }
+  }
   const autoMaxAlertAgeSec = c.number(auto, "auto", "maxAlertAgeSec", { integer: true, min: 5, max: 600 }, D.maxAlertAgeSec);
   const autoMinPrice = c.number(auto, "auto", "minPrice", { min: 0, max: 10000 }, D.minPrice);
   const autoMinRanPct = c.number(auto, "auto", "minRanPct", { min: 0, max: 1000 }, D.minRanPct);
@@ -855,6 +891,9 @@ export function validateConfig(raw: unknown): Config {
       stopToEntryAtPct: autoStopToEntryAtPct,
       trailPct: autoTrailPct,
       trailSteps: autoTrailSteps,
+      runOverBand: autoRunOverBand,
+      runStopPct: autoRunStopPct,
+      runCeilingPct: autoRunCeilingPct,
       maxAlertAgeSec: autoMaxAlertAgeSec,
       minPrice: autoMinPrice,
       minRanPct: autoMinRanPct,

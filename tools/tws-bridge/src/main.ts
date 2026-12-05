@@ -162,6 +162,7 @@ async function main(): Promise<void> {
             ? `, then trailing ${a.trailPct}%`
             : ""
       }` +
+      `${a.runOverBand ? `, kept past the take-profit while the price runs over the 3-minute Bollinger band (stop to +${a.runStopPct}%, sold at a close under the band)` : ""}` +
       `${a.minPrice > 0 ? `, alerts from ${formatUsd(a.minPrice)}` : ""}` +
       `${a.minRanPct > 0 ? `, pops from ${a.minRanPct}% above the basis` : ""}` +
       `${a.minRvol1 > 0 ? `, list stocks from RVol 1m ${a.minRvol1.toLocaleString("en-US")}%` : ""}` +
@@ -218,15 +219,33 @@ async function main(): Promise<void> {
     auto.close();
     candles?.stop();
     fineCandles?.stop();
-    watch.close();
-    bridge.close();
-    link.stop();
-    server.close(() => process.exit(0));
-    server.closeAllConnections();
-    setTimeout(() => process.exit(0), 2000).unref();
+    const finish = (): void => {
+      watch.close();
+      bridge.close();
+      link.stop();
+      server.close(() => process.exit(0));
+      server.closeAllConnections();
+      setTimeout(() => process.exit(0), 2000).unref();
+    };
+    // A take-profit the exit watch has moved out of the way for a trade it has not kept goes back
+    // first (`auto.runOverBand`): TWS gets a few seconds to take it, no more.
+    let settled = false;
+    const back = watch.putBack().then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    const wait = new Promise<void>((resolve) => setTimeout(resolve, 3000).unref());
+    void Promise.race([back, wait]).finally(() => {
+      if (!settled) say("stopping before TWS answered about a take-profit being put back: look at the automation's take-profits in TWS");
+      finish();
+    });
   };
-  process.on("SIGINT", () => shutdown("SIGINT"));
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  // A closed Terminal window is a stop like the others (SIGHUP).
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => shutdown(signal));
 }
 
 void main();

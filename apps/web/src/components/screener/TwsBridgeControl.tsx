@@ -172,7 +172,9 @@ function exitsText(r: AutoStatus['rule']): string {
     : steps.length > 0 ? `, the rest trails ${steps.map((x, i) => `${x.trail_pct}%${i === 0 ? ' under the high' : ''} from +${x.from_pct}%`).join(', ')}`
       : typeof r.trail_pct === 'number' && r.trail_pct > 0 ? `, the rest trails ${r.trail_pct}% under the high` : '';
   const even = typeof r.stop_to_entry_at_pct === 'number' && r.stop_to_entry_at_pct > 0 ? `, to the entry at +${r.stop_to_entry_at_pct}%` : '';
-  return `take-profit +${r.take_profit_pct}%${share}${trail} · stop −${r.stop_pct}%${even}`;
+  // 2026-12-06: "over the band: kept, stop +10%" (a trade running over the 3-minute Bollinger band is not sold at its take-profit)
+  const run = r.run_over_band === true ? ` · over the band: kept, stop +${r.run_stop_pct ?? '?'}%` : '';
+  return `take-profit +${r.take_profit_pct}%${share}${trail} · stop −${r.stop_pct}%${even}${run}`;
 }
 
 // The rule that is the same in every range:
