@@ -2480,6 +2480,52 @@ alerts a day. The pullback's length is an input there, off by default; 10 candle
 The script's replica (`pinesim.simulate_brk`) finds 1,301 of the study's 1,307 breaks on these candles; the other six
 come from where the band's EMA starts.
 
+**The BRK alert as script v59 sends it** (`brk_alert_study.py <candles> --pops <real_pops.csv> [--pess] [--list]`; 12-06,
+the operator, with v59 pasted: "measure this new breakout with new rules"). The alerts are the script's own
+(`pinesim.simulate_brk`), announced = not weak (push 10%+, 5x+ volume, up 20%+ on the day) and one of the stock's first
+three of the day: **101 in the five days, 20 a day, on 74 stock-days** (586 more are gray). Bought two ways: a buy stop
+resting at the level (it fills as the alert fires), or the next one-minute candle's open (a person who sees the alert,
+then buys). $300 a trade, net:
+
+| | Trades | In profit | Net, +20% / −10% | …the buy minute's low counted | +10% / −10% | Kept over the band |
+|---|---|---|---|---|---|---|
+| announced, at the level | 80 | 46% | +$531 (3/5 days) | −$118 | +$323 | +$231 |
+| announced, a minute later | 87 | 40% | −$19 (2/5) | −$19 | −$62 | −$252 |
+| announced, the first 5 buys of a day | 25 | 40% | +$36 | −$150 | +$5 | +$21 |
+| the gray ones, at the level | 188 | 51% | +$1,057 (4/5) | | +$794 | +$714 |
+| the gray ones, a minute later | 237 | 38% | −$571 (1/5) | | −$423 | −$1,123 |
+| **with "pullback 10 candles+" set** (35 alerts, 7 a day), at the level | 26 | 58% | **+$460 (5/5)** | +$182 (4/5) | +$416 (5/5) | +$272 |
+| …a minute later | 29 | 55% | **+$334 (4/5)** | +$334 | +$266 | +$179 |
+| …the first 5 buys of a day | 21 | 57% | +$313 (5/5) | +$35 | +$270 | +$166 |
+
+Read: as sent by default the alert is worth something only to an order already resting at the level, and even that
+does not survive the hard count; a minute after the alert there is nothing left. The gray ones are no worse than the
+announced ones (the push test is a count, not a sorter, as before). With the pullback's length set to 10 candles it
+holds in every row, a minute late too. The exit that keeps a trade over the band is worse than the plain +20% here in
+every row (a break of an old high is not a run along the band). Among the 101 announced (at the level, +20% / −10%):
+
+| | Trades | In profit | Net |
+|---|---|---|---|
+| the push 10% to 20% | 38 | 37% | −$90 |
+| 20% to 40% | 26 | 54% | +$273 |
+| 40% and more | 19 | 58% | +$357 |
+| up 20% to 50% on the day | 50 | 40% | −$18 |
+| 50% to 100% | 18 | 44% | +$112 |
+| 100% and more | 14 | 71% | +$441 (4/5 days) |
+| the pullback 1 to 3 candles | 33 | 39% | +$96 |
+| 4 to 9 | 25 | 40% | −$61 |
+| 10 to 19 | 14 | 57% | +$222 (5/5) |
+| 20 and more | 12 | 58% | +$239 |
+| back to the basis | 11 | 45% | +$79 |
+| back to the VWAP | 29 | 38% | −$48 |
+| a 5% fall short of both | 44 | 55% | +$576 |
+| the stock's first of the day | 64 | 47% | +$421 |
+| its second or third | 24 | 46% | +$107 |
+
+The push's volume does not sort them (5x to 20x +$270, 20x to 100x −$178, 100x and more +$477). Small counts, one week:
+the pullback's length is the one reading that also held on the wider sample two days earlier; the push at 20% and the
+day's gain at 50% or 100% are candidates to look at again when there are more days and real alert rows.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
