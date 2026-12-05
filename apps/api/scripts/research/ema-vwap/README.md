@@ -2398,6 +2398,27 @@ five a day −$219; it then finds TWG's 23:00 break of 12-02 as well. Their thre
 so the rule buys none of them. Not built: a replica on five days, and a buy at a breakout level is where real fills differ
 most from a replica (the cap IB puts on a triggered limit, a spike that fails in the same second).
 
+**Past +20% while the price is over the upper band** (`pop_run_exit_study.py . <candles> [--pess]` for the POP's trades,
+`band_break_study.py`'s section "LEFT TO RUN" for the band break's; 12-05, the operator: "what if we check before exitting
+at +20%, if it above the bb upper row keep running?"). When +20% trades, the level is held against the upper band (20, 2,
+EMA basis, 3-minute candles) as the last finished candle left it: at or under it the shares are sold there as now; over it
+they are kept, with a stop at +10% of the buy, until a 3-minute candle closes back under its upper band, and sold at the
+next one-minute open. Five days, 11-30 → 12-04:
+
+| | As set (all at +20%) | Kept while over the band, stop at +10% | …stop at the buy's price | …till a close under the basis, stop +10% |
+|---|---|---|---|---|
+| the POP plan, 25 trades | +$268 (+$152 without the best 2) | **+$596** (+$284) | +$607 (+$295) | +$519 (+$183) |
+| …with the buy minute's low counted | +$83 | +$319 | +$331 | +$250 |
+| every POP fill, 91 trades | −$149 (−$268) | +$116 (−$300) | +$21 (−$395) | −$58 (−$460) |
+| the band break's buys, 200 trades | **+$1,043** (+$882) | +$550 (+$180) | +$553 (+$183) | +$491 (−$27) |
+
+It helps the POP and hurts the band break. A POP is bought on the first candles of a move, and its +20% usually trades
+inside the push: all 12 of the plan's trades that reached +20% were over the band there, 7 of them ended higher (+30%,
++49%, +41%, +56%, +50%, +36%, +20%) and 5 lower (+9%, +9%, +18%, +20%, +13%): +29% a trade for +20%. The band break is
+bought at the top of an earlier push, and at +20% it is mostly near its end: 54 kept, 41 of them ended under +20%. Twelve
+trades carry the POP's row, so it is a direction; and the helper has no candles or band of its own today (it would need
+TWS's 3-minute candles kept up to date for each position). Not built.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

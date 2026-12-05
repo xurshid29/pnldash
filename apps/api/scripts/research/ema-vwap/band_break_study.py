@@ -113,6 +113,48 @@ def play(one, j, E, stop, target):
     return (one[-1]['c'] / E - 1) * 100, 'open at the end', len(one) - 1
 
 
+def bucket(t):
+    m = t.hour * 60 + t.minute
+    return t.replace(hour=m // 3 * 3 // 60, minute=m // 3 * 3 % 60, second=0, microsecond=0)
+
+
+def play_run(one, j, E, bars, basis, upper, mode, floor, tp=20.0, sl=10.0):
+    """The plan's exit with the target left open while the price is over the band (the operator, 2026-12-05: "what if
+    we check before exitting at +20%, if it above the bb upper row keep running?"). When +tp% trades, the level is held
+    against the upper band as the last finished 3-minute candle left it: at or under the band the shares are sold there,
+    as now; over it they are kept, with a stop at +floor% of the buy, until a 3-minute candle closes under its upper band
+    (`mode` 'band') or under its basis ('basis'); then they are sold at the next one-minute open.
+    → (pct, how, k)"""
+    target, stop = E * (1 + tp / 100), E * (1 - sl / 100)
+    times = [b['t'] for b in bars]
+    index = {t: i for i, t in enumerate(times)}
+    running, keep = False, E * (1 + floor / 100)
+    for k in range(j, len(one)):
+        r, o = one[k], one[k]['o']
+        if not running:
+            if r['l'] <= stop and (k > j or PESS or r['c'] <= stop):
+                return (min(stop, o if k > j else stop) * (1 - SLIP / 100) / E - 1) * 100, 'stop', k
+            if r['h'] < target:
+                continue
+            b = index.get(bucket(r['t']))
+            before = b - 1 if b is not None else max((i for i, t in enumerate(times) if t < r['t']), default=None)
+            band_at = upper[before] if before is not None and before >= 0 else None
+            if band_at is None or max(target, o if k > j else target) <= band_at:
+                return (max(target, o if k > j else target) / E - 1) * 100, 'take-profit', k
+            running = True                                           # over the band at the target: kept
+            if r['c'] <= keep:
+                return (keep * (1 - SLIP / 100) / E - 1) * 100, 'back to the floor', k
+        elif r['l'] <= keep:
+            return (min(keep, o) * (1 - SLIP / 100) / E - 1) * 100, 'back to the floor', k
+        # at a 3-minute candle's close: is it still over the line?
+        if k + 1 < len(one) and bucket(one[k + 1]['t']) != bucket(r['t']):
+            b = index.get(bucket(r['t']))
+            line_ = None if b is None else (upper[b] if mode == 'band' else basis[b])
+            if line_ is not None and bars[b]['c'] < line_:
+                return (one[k + 1]['o'] * (1 - SLIP / 100) / E - 1) * 100, 'closed under the ' + mode, k + 1
+    return (one[-1]['c'] / E - 1) * 100, 'kept to the end' if running else 'open at the end', len(one) - 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('candles')
@@ -164,7 +206,7 @@ def main():
                 continue
             before = [x['v'] for x in bars[max(0, e['i'] - 5):e['i']]]
             before2 = [x['v'] for x in bars[max(0, e['i'] - 6):e['i'] - 1]]
-            events.append(dict(e, tk=tk, day=day, bars=bars, one=one, basis=basis, t=b['t'], seen=first_pop[(tk, day)],
+            events.append(dict(e, tk=tk, day=day, bars=bars, one=one, basis=basis, upper=upper, t=b['t'], seen=first_pop[(tk, day)],
                                pre_x=bars[e['i'] - 1]['v'] / statistics.fmean(before2) if before2 and statistics.fmean(before2) > 0 else None,
                                gain=None if pc is None else (e['level'] / pc - 1) * 100,
                                vol_x=b['v'] / statistics.fmean(before) if before and statistics.fmean(before) > 0 else None,
@@ -223,8 +265,11 @@ def main():
                 continue
             n[e['day']] += 1
             j, E = got
-            stop, target = exit_(e, E)
-            pct, how, k = play(e['one'], j, E, stop, target)
+            rule = exit_(e, E)
+            if len(rule) == 2:
+                pct, how, k = play(e['one'], j, E, rule[0], rule[1])
+            else:                                                     # ('run', mode, floor): the target left open over the band
+                pct, how, k = play_run(e['one'], j, E, e['bars'], e['basis'], e['upper'], rule[1], rule[2])
             busy[key] = e['one'][k]['t']
             out.append(dict(e, j=j, E=E, pct=pct, how=how, k=k))
         return out
@@ -252,6 +297,18 @@ def main():
             print(line(label, trades(buy, exit_)))
 
     plan = EXITS[0][1]
+    print('\nLEFT TO RUN PAST +20% WHILE OVER THE UPPER BAND (bought at the level; the stop -10% until +20% trades)')
+    print(head)
+    print(line('as set: all sold at +20%', trades(buy_at_level, plan)))
+    for mode, words in (('band', 'a 3m close under the upper band'), ('basis', 'a 3m close under the basis')):
+        for floor in (0, 10, 15):
+            got = trades(buy_at_level, lambda e, E, mode=mode, floor=floor: ('run', mode, floor))
+            ran = [t for t in got if t['how'] in ('back to the floor', 'kept to the end') or t['how'].startswith('closed under')]
+            sold = sum(t['how'] == 'take-profit' for t in got)
+            more = (f"   [+20% traded on {len(ran) + sold}: {sold} sold there (not over the band), {len(ran)} kept: {statistics.fmean(t['pct'] for t in ran):+.1f}% a trade, "
+                    f"best {max(t['pct'] for t in ran):+.0f}%, {sum(t['pct'] < 20 for t in ran)} ended under +20%]") if ran else ''
+            print(line(f'kept till {words}, stop at +{floor}%', got) + more)
+
     print('\nTHE PLAN\'S SIZE: only the first buys of a day, at the level')
     print(head)
     for n_day in (5, 10):
