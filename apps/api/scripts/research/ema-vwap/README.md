@@ -2589,6 +2589,24 @@ red delta is the best row on the plan's trades, the hard way too, but on the two
 is; a red candle on twice the volume does most of it without the indicator. Twelve winners in a week: a direction for a
 hand on a runner, not a rule to build yet.
 
+*The delta from 5-second slices, a first look* (`pop_fine_delta_study.py <the helper's logs folder>`; 12-06, the
+operator, with the companion indicator `apps/web/src/tv/volume-delta-seconds.pine` on the chart: "would those 5 sec data
+help with POP exits?"). The helper's 5-second candles of 12-03 and 12-04: 39 POP hours, of which **12 fill the plan's
+buy**. Too few to rank anything: as set −$72, the watch on a red delta −$44 (one-minute slices) and −$61 (5-second
+slices), every row within $30 of the next. What can be said already:
+
+- the two readings are not the same thing: the same sign on 72% of 3-minute candles; the one-minute delta has the
+  candle's own colour on 81% of them, the 5-second one on 67%, and reads less one-sided (|delta| ÷ volume: median 0.74
+  against 0.39). The finer one says more that the candle does not;
+- a red delta's low breaks within two candles as often either way (52% and 53%);
+- the first stop (what these candles were saved for): −3% … −15% all between −$11 and −$93 on the 12 trades, no order
+  in them. In the three minutes after the buy the price stood a median 8.7% under the trigger at its lowest, under −5%
+  on 9 of the 12 and under −10% on 4: a tight stop is hit on most trades.
+
+Each file ends 55 minutes after its alert, so a trade that runs longer is cut there: these candles can judge the first
+minutes of a trade, not the exit of a runner. Rerun when there are 60 or more fills (two to three weeks of the helper
+running).
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
