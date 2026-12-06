@@ -23,6 +23,9 @@ on the paper account through the TWS bridge. What matters now, newest first:
   yet): all fixed. **Not proven on a real TWS yet.** Owed on paper: does TWS take the far take-profit (`target_moved`
   with no `change_refused`); do the `auto_band` lines agree with the chart's band; README checklist item 43. On five
   replica days the rule made +$596 against +$268; small numbers.
+- **12-06: an Orders tab in the 📐 sidebar** (while the TWS bridge is on in that browser): every order of the helper that
+  is waiting or holds shares, the automation's (tagged auto) and the clicked ones, with the same Cancel / Chase / Sell as
+  on its card (`bridgeActiveOrders`, `TvSetupsSidebar.tsx`). Built and type-checked; not yet seen with real orders.
 - **12-06: script v59 — a third alert, BRK, shown as BREAKOUT** (`docs/vwap-setup.md` §24; research
   `band_break_study.py`): through the Bollinger upper band (20, 2, EMA basis, 3-minute candles), back to its basis,
   then a trade over the push's high. Weak (gray, quiet) when the first push is under 10%, on under 5x volume, or the

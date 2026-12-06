@@ -728,28 +728,50 @@ export interface BridgeCard {
   any: boolean;
 }
 
+// An order as a card shows it. A Chase needs what an order needs (but for the day's count); a
+// Sell needs only the bridge and TWS — not the halt switch, and not a fresh alert. On a live
+// account the Sell button says so, as the Buy button does.
+export function bridgeOrderBlock(
+  tws: Pick<TwsBridgeState, 'status' | 'busy'> & { view: BridgeView },
+  o: BridgeOrderRecord,
+): BridgeOrderBlock {
+  const v = bridgeOrderView(o, tws.status?.order ?? null);
+  return {
+    ...v,
+    order_id: o.order_id,
+    placed_at: o.placed_at,
+    chase: v.chase && tws.view.canChase,
+    sell: v.sell != null && tws.view.canSell
+      ? { ...v.sell, label: tws.view.liveAccount ? v.sell.label.replace(/^Sell/, 'Sell LIVE') : v.sell.label }
+      : null,
+    busy: tws.busy[o.order_id] ?? null,
+  };
+}
+
+// The sidebar's Orders tab (2026-12-06, the operator: "maybe we should add a separate list for
+// automation's active orders?"): every order of the bridge that is still working, holds shares, or
+// has an exit left loose (`bridgeOrderLive`), the automation's and the clicked ones, newest first.
+// Each is the block its card shows, so it has the same Cancel, Chase and Sell.
+export interface BridgeActiveOrder extends BridgeOrderBlock {
+  ticker: string;
+  held: boolean;   // it holds shares (its buy filled, in part at least)
+}
+export function bridgeActiveOrders(
+  tws: Pick<TwsBridgeState, 'status' | 'orders' | 'busy'> & { view: BridgeView },
+): BridgeActiveOrder[] {
+  return tws.orders
+    .filter(bridgeOrderLive)
+    .sort((a, b) => Date.parse(b.placed_at) - Date.parse(a.placed_at) || b.order_id - a.order_id)
+    .map((o) => ({ ...bridgeOrderBlock(tws, o), ticker: o.ticker, held: (o.held_qty ?? 0) > 0 }));
+}
+
 export function bridgeCard(
   tws: Pick<TwsBridgeState, 'settings' | 'status' | 'orders' | 'clicks' | 'notes' | 'busy'> & { view: BridgeView },
   alert: BridgeCardAlert,
   now: number,
 ): BridgeCard {
   const note = tws.notes[alert.ticker] ?? null;
-  // An order as the card shows it. A Chase needs what an order needs (but for the day's count); a
-  // Sell needs only the bridge and TWS — not the halt switch, and not a fresh alert. On a live
-  // account the Sell button says so, as the Buy button does.
-  const block = (o: BridgeOrderRecord): BridgeOrderBlock => {
-    const v = bridgeOrderView(o, tws.status?.order ?? null);
-    return {
-      ...v,
-      order_id: o.order_id,
-      placed_at: o.placed_at,
-      chase: v.chase && tws.view.canChase,
-      sell: v.sell != null && tws.view.canSell
-        ? { ...v.sell, label: tws.view.liveAccount ? v.sell.label.replace(/^Sell/, 'Sell LIVE') : v.sell.label }
-        : null,
-      busy: tws.busy[o.order_id] ?? null,
-    };
-  };
+  const block = (o: BridgeOrderRecord): BridgeOrderBlock => bridgeOrderBlock(tws, o);
   const click = alert.ids.map((id) => tws.clicks[id]).find((x) => x != null) ?? null;
   const sending = click?.phase === 'sending' ? click.entry : null;
   const sentOrder = click?.phase === 'sent' ? click.order : null;
