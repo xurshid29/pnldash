@@ -2656,6 +2656,25 @@ picture. A third to a half of those trades reach neither the target nor the stop
 price. The top movers lose with every exit. And the buy itself is the weak point in stocks like LOBO: a stop order
 triggered at 2.34 inside a minute that runs from 2.20 to 2.73 on 13,000 shares does not fill at 2.34.
 
+*A larger timeframe, sold at the breakout candle's close* (`--tfs 3,10,15,30,60`; the operator: "what if we increase a
+tf, and try sell full size at the candle's close (also, -20% stoploss), or try to sell at the candle's close with our
+current POP exit rule?"). The lines, the buy (3% over the newest line) and the breakout candle on each timeframe, the
+day's own lines after the first POP alert:
+
+| Candles | Lines | Buys | The candle's close, stop −20% | …a trade (random minutes) | The POP's exit (+20% / −10%), else the close | The POP's exit alone, to the day's end |
+|---|---|---|---|---|---|---|
+| 3 minutes | 1,564 | 561 | −$3,295, 25% in profit | −$5.9 (−$6.0) | −$2,970 | −$1,123 |
+| 10 minutes | 709 | 224 | −$1,159, 26% | −$5.2 (−$6.1) | −$1,327 | −$860 |
+| 15 minutes | 539 | 166 | −$785, 31% | −$4.7 (−$6.2) | −$1,057 | −$546 |
+| 30 minutes | 332 | 77 | −$475, 32% | −$6.2 (−$6.1) | −$481 | −$81 |
+| 60 minutes | 115 | 27 | +$55, 30% (−$459 without the best two) | +$2.1 (−$5.7) | −$348 | −$248 |
+
+A larger timeframe gives fewer trades, not better ones: about a quarter to a third close over the buy at their candle's
+close on every timeframe, and a trade loses about what a random minute in the same stock loses (the average is −0.5% to
+−1.1% a trade with the 1% the sale is assumed to slip: the breakout candle closes, on average, about where the buy
+filled). The one plus, 60 minutes, is 27 trades and one day. The POP's exit on top of the candle's close changes
+nothing; without the close it loses less, and on no timeframe makes money. Top movers the same. Not built.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's

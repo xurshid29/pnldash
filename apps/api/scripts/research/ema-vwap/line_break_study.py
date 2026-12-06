@@ -30,6 +30,14 @@ impossible?"; the next line's price is the breakout's own high, which is known o
                a trailing stop               sold N% under the highest price since the buy (one-minute candles)
              each with the stop standing.
 
+A larger timeframe (`--tfs 10,15,30,60`; the operator, the same day: "what if we increase a tf, and try sell full size at
+the candle's close (also, -20% stoploss), or try to sell at the candle's close with our current POP exit rule?"): the
+lines, the buy and the breakout candle on each timeframe, cut A only, with
+               the candle's close, stop -20%      everything sold at the close of the candle the buy filled in
+               the POP's exit, else the close     all at +20%, stop -10% (the helper's exit), and whatever is still held at
+                                                  that candle's close is sold there
+               the POP's exit alone               +20% / -10% to the day's end, for comparison
+
 Two sets of lines:
   A. the day's own   lines that appear after the stock's first real POP alert of the day (`--pops`), the order good to
                      the end of that day (20:00 New York). No hindsight in the choice of stock.
@@ -111,10 +119,11 @@ def run(one, lines, over, stop_pct, exit_, start, until, entries=None, tf=10):
     def opened(r, i, E, line):
         """The position, and at once what its own minute settles: bought on the way up, the minute's high came after."""
         m = r['t'].hour * 60 + r['t'].minute
-        p = dict(E=E, t=r['t'], i=i, line=line, stop=E * (1 - stop_pct / 100), hi=max(E, r['h']),
+        p = dict(E=E, t=r['t'], i=i, line=line, stop=E * (1 - (arg[1] if kind == 'pop' else stop_pct) / 100), hi=max(E, r['h']),
                  close_at=r['t'].replace(second=0, microsecond=0) + datetime.timedelta(minutes=tf - m % tf))
-        if kind == 'target' and r['o'] < E and r['h'] >= E * (1 + arg / 100):
-            out.append(dict(E=E, t=r['t'], line=line, pct=arg, how='the rule', out=r['t']))
+        tp = arg if kind == 'target' else arg[0] if kind == 'pop' else None
+        if tp is not None and r['o'] < E and r['h'] >= E * (1 + tp / 100):
+            out.append(dict(E=E, t=r['t'], line=line, pct=tp, how='target', out=r['t']))
             return None
         return p
     for i, r in enumerate(one):
@@ -131,14 +140,16 @@ def run(one, lines, over, stop_pct, exit_, start, until, entries=None, tf=10):
                     pos['limit'] = fresh[0]['level']
             if sold is None and exit_ == 'high' and pos.get('hind') is None:
                 pos['hind'] = next((ln for ln in lines if ln['at'] > pos['t']), False)      # the first line to appear after the buy, known ahead
-            if sold is None and kind == 'close' and r['t'] >= pos['close_at']:
+            if sold is None and (kind == 'close' or (kind == 'pop' and arg[2])) and r['t'] >= pos['close_at']:
                 sold = (r['o'] * (1 - SLIP / 100), 'the rule')
             if sold is None:
                 trail = pos['hi'] * (1 - arg / 100) if kind == 'trail' else None
                 if r['l'] <= pos['stop'] and (i > pos['i'] or r['c'] <= pos['stop']):
                     sold = (min(pos['stop'], r['o'] if i > pos['i'] else pos['stop']) * (1 - SLIP / 100), 'stop')
                 elif kind == 'target' and i > pos['i'] and r['h'] >= pos['E'] * (1 + arg / 100):
-                    sold = (max(pos['E'] * (1 + arg / 100), r['o']), 'the rule')
+                    sold = (max(pos['E'] * (1 + arg / 100), r['o']), 'target')
+                elif kind == 'pop' and i > pos['i'] and r['h'] >= pos['E'] * (1 + arg[0] / 100):
+                    sold = (max(pos['E'] * (1 + arg[0] / 100), r['o']), 'target')
                 elif kind == 'trail' and i > pos['i'] and r['l'] <= trail:
                     sold = (min(trail, r['o']) * (1 - SLIP / 100), 'the rule')          # under the high as the minute before left it
                 elif kind == 'trail' and r['c'] <= max(pos['hi'], r['h']) * (1 - arg / 100):
@@ -174,6 +185,7 @@ def main():
     ap.add_argument('--over', type=float, default=3.0)
     ap.add_argument('--stop', type=float, default=20.0)
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--tfs', help='several timeframes side by side, e.g. 10,15,30,60: the breakout candle\'s close as the exit')
     args = ap.parse_args()
 
     first_pop = {}
@@ -188,6 +200,49 @@ def main():
     regular = bk.regular_closes(args.candles)
     days = sorted({d for _, d in data})
     rng = random.Random(7)
+
+    if args.tfs:
+        WIDE = ((('close',), f'the candle\'s close, stop -{args.stop:g}%'), (('pop', (20.0, 10.0, True)), 'the POP\'s exit (+20% / -10%), else the close'),
+                (('pop', (20.0, 10.0, False)), 'the POP\'s exit alone, to the day\'s end'))
+        print(f"{len(data)} stock-days (their own day's files), {days[0]} → {days[-1]}; the day's own lines after the stock's first POP alert; a buy {args.over:g}% over the newest line; "
+              f"$300 a trade, net after commissions")
+        for tf in [int(x) for x in args.tfs.split(',')]:
+            res = {(ex, c): [] for ex, _ in WIDE for c in 'LR'}
+            n = 0
+            pick_rng = random.Random(7)
+            for (tk, day), rows in data.items():
+                if (tk, day) not in first_pop:
+                    continue
+                one_day = [r for r in rows if r['t'].date() == day]
+                if not one_day:
+                    continue
+                pc = sh.prev_close(regular, tk, day, one_day)
+                seen = first_pop[(tk, day)]
+                end = one_day[-1]['t'] + datetime.timedelta(minutes=1)
+                own_lines = [ln for ln in lines_of(pinesim.with_session_vwap(aggregate(rows, tf)), tf) if ln['at'] >= seen and ln['at'].date() == day]
+                n += len(own_lines)
+                ok = [i for i, r in enumerate(one_day) if r['t'] >= seen and r['o'] >= 0.5]
+                picks = pick_rng.sample(ok, min(5, len(ok))) if ok else []
+                for ex, _ in WIDE:
+                    for c, kw in (('L', {}), ('R', dict(entries=picks))):
+                        res[(ex, c)] += [dict(t, tk=tk, day=day, gain=None if pc is None else (t['E'] / pc - 1) * 100)
+                                         for t in run(one_day, own_lines, args.over, args.stop, ex, seen, end, tf=tf, **kw)]
+            print(f"\n{tf}-MINUTE CANDLES: {n} lines")
+            print(f"  {'':<48}{'trades':>6} {'win':>5} {'avg':>7} {'net':>7} {'no best 2':>9} {'days +':>6}   {'target':>6} {'close':>6} {'stop':>5} {'open':>5}   {'a trade':>8} {'random':>8}   {'top movers':>18}   by day")
+            for ex, words in WIDE:
+                trs, rnd = res[(ex, 'L')], res[(ex, 'R')]
+                if not trs:
+                    print(f"  {words:<48}{0:>6}")
+                    continue
+                net = [3 * t['pct'] - ls.fees(dict(E=t['E'], pct=t['pct'], how='stop' if t['how'] == 'stop' else 'take-profit', quarter=False), 300, ls.fixed) for t in trs]
+                rnet = [3 * t['pct'] - ls.fees(dict(E=t['E'], pct=t['pct'], how='stop' if t['how'] == 'stop' else 'take-profit', quarter=False), 300, ls.fixed) for t in rnd]
+                per = [sum(x for x, t in zip(net, trs) if t['day'] == d) for d in days]
+                cnt = collections.Counter(t['how'] for t in trs)
+                top = [x for x, t in zip(net, trs) if t['gain'] is not None and t['gain'] >= 100]
+                print(f"  {words:<48}{len(trs):>6} {100 * sum(x > 0 for x in net) / len(net):>4.0f}% {statistics.fmean(t['pct'] for t in trs):>+6.1f}% {sum(net):>+6.0f}$ {sum(sorted(net, reverse=True)[2:]):>+8.0f}$ "
+                      f"{sum(x > 0 for x in per):>4}/{len(days)}   {cnt['target']:>6} {cnt['the rule']:>6} {cnt['stop']:>5} {cnt['open at the end']:>5}   "
+                      f"{statistics.fmean(net):>+7.2f}$ {statistics.fmean(rnet) if rnet else 0:>+7.2f}$   {f'{len(top)} buys {sum(top):+.0f}$':>18}   " + ' / '.join(f'{x:+.0f}' for x in per))
+        return
 
     EXITS = (('appears', 'sold when the next line appears'), ('limit', 'a sell limit at the next line'), ('high', 'at the next line\'s high (hindsight)'))
     DOABLE = ((('close',), 'at the breakout candle\'s close'), (('target', 5.0), 'a target +5%'), (('target', 10.0), 'a target +10%'),
@@ -222,7 +277,7 @@ def main():
             got[('D', ex)] += tag(run(one_day, own_lines, args.over, args.stop, ex, seen, end, tf=args.tf))
             got[('E', ex)] += tag(run(one_day, own_lines, args.over, args.stop, ex, seen, end, entries=picks, tf=args.tf))
 
-    net_of = lambda t: 3 * t['pct'] - ls.fees(dict(E=t['E'], pct=t['pct'], how='take-profit' if t['how'] in ('the next line', 'the rule') else t['how'], quarter=False), 300, ls.fixed)
+    net_of = lambda t: 3 * t['pct'] - ls.fees(dict(E=t['E'], pct=t['pct'], how='take-profit' if t['how'] in ('the next line', 'the rule', 'target') else t['how'], quarter=False), 300, ls.fixed)
 
     def cell(trs):
         if not trs:
@@ -231,7 +286,7 @@ def main():
         per = [sum(x for x, t in zip(net, trs) if t['day'] == d) for d in days]
         cnt = collections.Counter(t['how'] for t in trs)
         return (f"{len(trs):>5} {100 * sum(x > 0 for x in net) / len(net):>4.0f}% {statistics.fmean(t['pct'] for t in trs):>+6.1f}% {sum(net):>+7.0f}$ {sum(sorted(net, reverse=True)[2:]):>+7.0f}$ "
-                f"{sum(x > 0 for x in per)}/{len(days)}   {cnt['the next line'] + cnt['the rule']:>4} {cnt['stop']:>4} {cnt['open at the end']:>4}   " + ' / '.join(f'{x:+.0f}' for x in per))
+                f"{sum(x > 0 for x in per)}/{len(days)}   {cnt['the next line'] + cnt['the rule'] + cnt['target']:>4} {cnt['stop']:>4} {cnt['open at the end']:>4}   " + ' / '.join(f'{x:+.0f}' for x in per))
 
     head = f"  {'':<46}{'trades':>5} {'win':>5} {'avg':>7} {'net':>8} {'no best 2':>8} {'days+':>4}   {'line':>4} {'stop':>4} {'open':>4}   " + ' / '.join(f'{d:%m-%d}' for d in days)
     movers = (('every buy', lambda t: True), ('up under 20% on the day at the buy', lambda t: t['gain'] is not None and t['gain'] < 20),
