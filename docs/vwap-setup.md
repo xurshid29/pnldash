@@ -1718,7 +1718,7 @@ study's numbers are for the one-minute version.
 all the seconds of that candle at once, so v1 drew the finished candle's delta from the candle's first second (the
 operator saw a delta of −127K under a candle that had traded 27K). v2's last input, on by default, counts the slices
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
-Compiled on TradingView; how it behaves in Replay is for the operator's eyes (the script cannot be replayed from here).
+Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)
 
