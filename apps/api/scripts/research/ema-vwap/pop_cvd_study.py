@@ -28,6 +28,12 @@ one-minute candles.
 3. As the only way out on the upside: no target at all, the stop -10%, sold at the sign. Is the delta a better seller
    than the fixed +20%?
 
+4. As a watch, not a sell (the operator, the same day: "or, treat it's red candle as a watch and be prepared to sell
+   signal?"). A red delta candle arms a level, its own low, for the next two 3-minute candles; the trade is sold only
+   if a one-minute candle then trades under that level (at the next minute's open: a person who sees it break and
+   sells). A later red delta candle moves the level to its own low. Beside it the same watch armed by any red CANDLE,
+   with no delta at all: what the delta adds to the plain chart.
+
 `--pess` counts the low of the buy's own one-minute candle as after the buy. Their own day's files only.
 
 Usage: python3 -I -B pop_cvd_study.py <the helper's candles folder> --pops <real_pops.csv> [--pess]
@@ -118,6 +124,46 @@ def gated(test, how):
     return rule
 
 
+def red_candle(c, b, s):
+    bar = c['bars'][b]
+    return bar['c'] < bar['o']
+
+
+def big_red_candle(mult):
+    """The plain chart's own "big red": a red candle on at least `mult` times the average volume of the 10 before it."""
+    def test(c, b, s):
+        bars = c['bars']
+        before = [x['v'] for x in bars[max(0, b - 10):b]]
+        return bars[b]['c'] < bars[b]['o'] and bool(before) and bars[b]['v'] >= mult * statistics.fmean(before) > 0
+    return test
+
+
+def watch(test, how, hold=2):
+    """`test` on a 3-minute candle arms its low for the next `hold` candles; a one-minute candle under that low is the
+    sign. `how` as in `gated` (asked when the level breaks)."""
+    def rule(c):
+        one, j, E, bars, index = c['one'], c['j'], c['E'], c['bars'], c['index']
+        state = {'level': None, 'until': -1}
+
+        def sign(k):
+            b = index.get(ee.bucket(one[k]['t']))
+            if b is None or b < 2:
+                return False
+            hit = state['level'] is not None and b <= state['until'] and one[k]['l'] < state['level']
+            closes = k + 1 < len(one) and ee.bucket(one[k + 1]['t']) != ee.bucket(one[k]['t'])
+            if closes and test(c, b, state):
+                state['level'], state['until'] = bars[b]['l'], b + hold          # armed from the next candle on
+            if not hit:
+                return False
+            if how == 'profit':
+                return one[k]['c'] > E
+            if how == 'up10':
+                return max(r['h'] for r in one[j:k + 1]) >= E * 1.10
+            return True
+        return None, sign
+    return rule
+
+
 SIGNS = (('a red delta', red), ('a big red delta (1x the 10 before)', big_red(1.0)), ('a big red delta (2x the 10 before)', big_red(2.0)),
          ('a red delta of half the candle', half_red), ('two red deltas running', two_red), ('the sum since the buy under zero', sum_red))
 
@@ -142,6 +188,7 @@ def main():
             key = (tk, t.date())
             first_pop[key] = min(t, first_pop.get(key, t))
     rows_out = []                                                    # (delta / volume, green candle?, big?, fwd1, fwd3, fwd10)
+    watches = []                                                     # red delta candles: (its low broke within 2 candles?, the close 10 on against the low / the close)
     for (tk, day), rows in data.items():
         if (tk, day) not in first_pop:
             continue
@@ -156,6 +203,9 @@ def main():
             big = bool(before) and statistics.fmean(before) > 0 and abs(d[i]) >= 2 * statistics.fmean(before)
             fwd = lambda n: (bars[i + n]['c'] / b['c'] - 1) * 100
             rows_out.append((d[i] / b['v'], b['c'] > b['o'], b['c'] < b['o'], big, fwd(1), fwd(3), fwd(10)))
+            if d[i] < 0:
+                broke = min(bars[i + 1]['l'], bars[i + 2]['l']) < b['l']
+                watches.append((broke, (bars[i + 10]['c'] / (b['l'] if broke else b['c']) - 1) * 100))
     print(f"{len(data)} stock-days (their own day's files), {days[0]} → {days[-1]}; the delta of a 3-minute candle = the volume of its green minutes less its red minutes")
     print(f"\n1. WHAT FOLLOWS A 3-MINUTE CANDLE, BY ITS DELTA ({len(rows_out)} candles of stocks in play, after their first POP alert)")
     print(f"  {'':<52}{'candles':>8} {'next candle':>12} {'3 candles on':>13} {'10 candles on':>14} {'lower 10 on':>12}")
@@ -177,6 +227,9 @@ def main():
     line('  a red candle, a green delta', [r for r in rows_out if r[2] and r[0] > 0])
     line('  a green candle, a green delta', [r for r in rows_out if r[1] and r[0] > 0])
     line('  a green candle, a red delta (selling inside it)', [r for r in rows_out if r[1] and r[0] < 0])
+    print('  a red delta as a watch (its low breaks within the next 2 candles, or not; the close 10 candles on against the price sold at / held at):')
+    for label, part in (('  the low breaks: sold there', [w for w in watches if w[0]]), ('  the low holds: kept', [w for w in watches if not w[0]])):
+        print(f"  {label:<52}{len(part):>8} {'':>12} {'':>13} {statistics.fmean(w[1] for w in part):>+13.2f}% {100 * sum(w[1] < 0 for w in part) / len(part):>11.0f}%")
     agree = sum((r[1] and r[0] > 0) or (r[2] and r[0] < 0) for r in rows_out)
     coloured = sum(r[1] or r[2] for r in rows_out)
     print(f"  the delta has the candle's own colour on {100 * agree / coloured:.0f}% of the candles that have one")
@@ -244,6 +297,19 @@ def main():
         runs.append((name, gated(test, 'profit')))
         runs.append((f'…after the trade was 10% up', gated(test, 'up10')))
     exits('3. NO TARGET: the stop -10%, and out at the sign only (the sign asked in profit, or once the trade was 10% up)', runs, 100000.0)
+    WATCHES = (('a red delta', red), ('a big red delta (2x the 10 before)', big_red(2.0)), ('a red delta of half the candle', half_red),
+               ('any red candle (no delta: the plain chart)', red_candle), ('a red candle on 2x volume (no delta)', big_red_candle(2.0)))
+    watched = [('as set: all at +20%, stop -10%', None)]
+    for name, test in WATCHES:
+        watched.append((f'watch: {name}', watch(test, None)))
+        watched.append(('…in profit only', watch(test, 'profit')))
+        watched.append(('…after the trade was 10% up', watch(test, 'up10')))
+    exits('4. THE DELTA AS A WATCH: sold only when the price then trades under the watch candle\'s low within 2 candles; the stop and the +20% target standing', watched, 20.0)
+    free = [('as set: all at +20%, stop -10%', None)]
+    for name, test in WATCHES:
+        free.append((f'watch: {name}, in profit', watch(test, 'profit')))
+        free.append(('…after the trade was 10% up', watch(test, 'up10')))
+    exits('4b. THE SAME WATCH WITH NO TARGET: the stop -10%, out only when a watch candle\'s low breaks', free, 100000.0)
 
 
 if __name__ == '__main__':

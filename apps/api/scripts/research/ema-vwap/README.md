@@ -2565,6 +2565,30 @@ of the operator's two charts shows it: the largest red delta of TWG's climb on 1
 the seller of a trade that is let run past its target does it do something, about what the band rule does, a little
 less, and it leans on a few runners. Not built.
 
+*As a watch, not a sell* (the operator, the same day: "or, treat it's red candle as a watch and be prepared to sell
+signal?"; the study's sections 4 and 4b). A red delta candle arms its own low for the next two candles, and the trade is
+sold only when a one-minute candle trades under it. The low breaks after 51% of red delta candles; when it does the price
+is 0.34% under the price sold at ten candles on (lower 54% of the time), when it holds it is 1.80% higher (lower 35%):
+the wait throws out the red candles that bounce.
+
+| | The plan, 25 trades | …the hard way | Every fill, 91 trades | Without the best two (plan) |
+|---|---|---|---|---|
+| as set: all at +20%, stop −10% | +$268 | +$83 | −$149 | +$152 |
+| target standing + watch: a red delta | +$192 | | −$485 | +$76 |
+| target standing + watch: a big red delta (2x) | +$230 | | −$368 | +$114 |
+| target standing + watch: any red candle (no delta) | +$191 | | −$526 | +$75 |
+| target standing + watch: a red candle on 2x volume (no delta) | +$241 | | −$294 | +$125 |
+| no target, watch: a red delta, once 10% up | +$537 | +$297 | −$161 | +$265 |
+| **no target, watch: a big red delta (2x), in profit** | **+$780** (5/5 days) | +$540 | +$93 | +$193 |
+| no target, watch: a red candle on 2x volume, in profit | +$534 (5/5) | +$293 | +$72 | +$138 |
+| the helper's "kept over the band" exit | +$596 | +$319 | +$116 | +$284 |
+
+With the target standing the watch is still behind the plan as set, and the plain red candle is as good a watch as the
+red delta: the indicator adds nothing there. As the way out of a trade that is let run (no target), the watch on a big
+red delta is the best row on the plan's trades, the hard way too, but on the two best trades more than the band rule
+is; a red candle on twice the volume does most of it without the indicator. Twelve winners in a week: a direction for a
+hand on a runner, not a rule to build yet.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
