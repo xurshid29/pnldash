@@ -38,6 +38,10 @@ lines, the buy and the breakout candle on each timeframe, cut A only, with
                                                   that candle's close is sold there
                the POP's exit alone               +20% / -10% to the day's end, for comparison
 
+`--purple` keeps only the lines whose break the script would mark purple, by what is known when the line appears: the
+push 10% or more, its biggest candle 5 times the 20 before it or more, the line 20% or more over the prior close (the
+operator: "did we measure the purple BRKs already?"; brk_alert_study.py is the 3-minute alert itself).
+
 Two sets of lines:
   A. the day's own   lines that appear after the stock's first real POP alert of the day (`--pops`), the order good to
                      the end of that day (20:00 New York). No hindsight in the choice of stock.
@@ -77,10 +81,16 @@ P = pinesim.BRK_DEFAULTS
 
 def lines_of(bars, tf):
     """The script's BRK phases on these candles (pinesim.simulate_brk's, kept in step with it) → the lines:
-    [{at: the moment the line appears (its candle's close), top: when its high was made, level}]"""
+    [{at: the moment the line appears (its candle's close), top: when its high was made, level,
+      push: the push's size %, pvol: its biggest candle against the 20 before it}]"""
     basis, upper = pinesim.brk_band([b['c'] for b in bars], P['len'], P['mult'])
     span = datetime.timedelta(minutes=tf)
     out, ph, level, top, touch, prev_day = [], 0, None, None, None, None
+    frm = quiet = vmax = vrun = None
+
+    def begin(i):
+        """The push's first candle: the close before it, the 20 candles' average volume, its own volume."""
+        return (bars[i - 1]['c'] if i >= 1 else None, sum(x['v'] for x in bars[i - 20:i]) / 20 if i >= 20 else None, bars[i]['v'], bars[i]['v'])
     for i, b in enumerate(bars):
         if prev_day is not None and b['t'].date() != prev_day:
             ph = 0
@@ -91,19 +101,24 @@ def lines_of(bars, tf):
         if ph == 2:
             if b['h'] > level:
                 ph, level, top = (1, b['h'], i) if b['c'] > up else (0, None, None)
+                if ph == 1:
+                    frm, quiet, vmax, vrun = begin(i)
             elif b['c'] < mid * (1 - P['fail'] / 100) or i - touch >= P['wait']:
                 ph = 0
         elif ph == 1:
+            vrun = max(vrun, b['v'])
             if b['h'] > level:
-                level, top = b['h'], i
+                level, top, vmax = b['h'], i, vrun
             else:
                 vw = b.get('vw')
                 ref = vw if vw is not None and mid < vw < up else mid
                 if b['l'] <= ref * (1 + P['tol'] / 100) or (P['loose'] > 0 and b['l'] <= level * (1 - P['loose'] / 100)):
                     ph, touch = 2, i
-                    out.append(dict(at=b['t'] + span, top=bars[top]['t'], level=level))
+                    out.append(dict(at=b['t'] + span, top=bars[top]['t'], level=level,
+                                    push=(level / frm - 1) * 100 if frm else None, pvol=vmax / quiet if quiet else None))
         elif b['c'] > up:
             ph, level, top = 1, b['h'], i
+            frm, quiet, vmax, vrun = begin(i)
     return out
 
 
@@ -185,6 +200,7 @@ def main():
     ap.add_argument('--over', type=float, default=3.0)
     ap.add_argument('--stop', type=float, default=20.0)
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--purple', action='store_true', help='only the lines whose break the script would mark purple')
     ap.add_argument('--tfs', help='several timeframes side by side, e.g. 10,15,30,60: the breakout candle\'s close as the exit')
     args = ap.parse_args()
 
@@ -201,10 +217,15 @@ def main():
     days = sorted({d for _, d in data})
     rng = random.Random(7)
 
+    def strong(ln, pc):
+        return (ln['push'] is not None and ln['push'] >= 10 and ln['pvol'] is not None and ln['pvol'] >= 5
+                and pc is not None and (ln['level'] / pc - 1) * 100 >= 20)
+    kept = lambda lines, pc: [ln for ln in lines if strong(ln, pc)] if args.purple else lines
+
     if args.tfs:
         WIDE = ((('close',), f'the candle\'s close, stop -{args.stop:g}%'), (('pop', (20.0, 10.0, True)), 'the POP\'s exit (+20% / -10%), else the close'),
                 (('pop', (20.0, 10.0, False)), 'the POP\'s exit alone, to the day\'s end'))
-        print(f"{len(data)} stock-days (their own day's files), {days[0]} → {days[-1]}; the day's own lines after the stock's first POP alert; a buy {args.over:g}% over the newest line; "
+        print(f"{len(data)} stock-days (their own day's files), {days[0]} → {days[-1]}; the day's own {'PURPLE ' if args.purple else ''}lines after the stock's first POP alert; a buy {args.over:g}% over the newest line; "
               f"$300 a trade, net after commissions")
         for tf in [int(x) for x in args.tfs.split(',')]:
             res = {(ex, c): [] for ex, _ in WIDE for c in 'LR'}
@@ -219,7 +240,7 @@ def main():
                 pc = sh.prev_close(regular, tk, day, one_day)
                 seen = first_pop[(tk, day)]
                 end = one_day[-1]['t'] + datetime.timedelta(minutes=1)
-                own_lines = [ln for ln in lines_of(pinesim.with_session_vwap(aggregate(rows, tf)), tf) if ln['at'] >= seen and ln['at'].date() == day]
+                own_lines = kept([ln for ln in lines_of(pinesim.with_session_vwap(aggregate(rows, tf)), tf) if ln['at'] >= seen and ln['at'].date() == day], pc)
                 n += len(own_lines)
                 ok = [i for i, r in enumerate(one_day) if r['t'] >= seen and r['o'] >= 0.5]
                 picks = pick_rng.sample(ok, min(5, len(ok))) if ok else []
@@ -262,7 +283,8 @@ def main():
         lines = lines_of(pinesim.with_session_vwap(aggregate(rows, args.tf)), args.tf)
         seen = first_pop[(tk, day)]
         end = one_day[-1]['t'] + datetime.timedelta(minutes=1)
-        own_lines = [ln for ln in lines if ln['at'] >= seen and ln['at'].date() == day]
+        own_lines = kept([ln for ln in lines if ln['at'] >= seen and ln['at'].date() == day], pc)
+        lines = kept(lines, pc)
         n_lines['A'] += len(own_lines)
         n_lines['B'] += len(lines)
         tag = lambda trs: [dict(t, tk=tk, day=day, gain=None if pc is None else (t['E'] / pc - 1) * 100) for t in trs]
@@ -292,7 +314,7 @@ def main():
     movers = (('every buy', lambda t: True), ('up under 20% on the day at the buy', lambda t: t['gain'] is not None and t['gain'] < 20),
               ('up 20% to 50%', lambda t: t['gain'] is not None and 20 <= t['gain'] < 50), ('up 50% to 100%', lambda t: t['gain'] is not None and 50 <= t['gain'] < 100),
               ('up 100% and more (top movers)', lambda t: t['gain'] is not None and t['gain'] >= 100))
-    print(f"{len(data)} stock-days (their own day's files), {days[0]} → {days[-1]}; the lines on {args.tf}-minute candles; a buy {args.over:g}% over the newest line, "
+    print(f"{len(data)} stock-days (their own day's files), {days[0]} → {days[-1]}; the {'PURPLE ' if args.purple else ''}lines on {args.tf}-minute candles; a buy {args.over:g}% over the newest line, "
           f"stop -{args.stop:g}%; $300 a trade, net after commissions")
     for cut, title in (('A', f"A. THE DAY'S OWN LINES, after the stock's first POP alert ({n_lines['A']} lines), the order good to the day's end"),
                        ('B', f"B. YESTERDAY'S LINES CARRIED OVER TOO ({n_lines['B']} lines in the files; the stocks are known to pop that day: the charts' picture, not a result)")):

@@ -2675,6 +2675,15 @@ close on every timeframe, and a trade loses about what a random minute in the sa
 filled). The one plus, 60 minutes, is 27 trades and one day. The POP's exit on top of the candle's close changes
 nothing; without the close it loses less, and on no timeframe makes money. Top movers the same. Not built.
 
+*The purple lines alone* (`--purple`; the operator: "did we measure the purple BRKs already?"). The 3-minute alert's
+own purple BRKs are `brk_alert_study.py` above (101 alerts, a buy stop at the level +$531, a minute later −$19). The
+line tests here took every line; with only the lines whose break would be purple (the push 10%+, 5x+ volume, the line
+20%+ over the prior close: 244 of the 709 ten-minute lines, 86 buys) nothing is better: sold when the next line appears
+−$741, a sell limit at it −$114, the breakout candle's close −$565, a target +10% / +20% / +30% +$50 / +$46 / +$172
+(under a dollar or two a trade), trailing −$264 to −$465; the candle's close on 3 / 15 / 30 / 60 minutes −$1,229 / −$544
+/ −$376 / −$87. Even with hindsight (sold at the next line's own high) the purple lines give +$781 against +$5,114 for
+all of them: after a big push on volume the next high is not much higher.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
