@@ -1700,7 +1700,7 @@ read the same:
 - The best-measured uses are the 1m+5m burst pair as "where the action is" and
   the drying-up tell as an exit assist, not volume as an entry filter.
 
-### 15b. Companion: volume delta from seconds (`apps/web/src/tv/volume-delta-seconds.pine`, v1, 2026-12-06)
+### 15b. Companion: volume delta from seconds (`apps/web/src/tv/volume-delta-seconds.pine`, v2, 2026-12-06)
 
 A second small indicator beside the RVol one, for the operator's eyes only (no alert, no message, nothing on the
 server). TradingView's own Cumulative Volume Delta reads a 3-minute candle from the one-minute candles inside it on the
@@ -1713,6 +1713,12 @@ delta at least 2 times the average size of the ten before it is drawn bright (th
 of them). It still does not know which side of the bid and ask a trade hit: that is TradingView's tick-based mode, or
 TWS's tick-by-tick data. Compiled on TradingView (valid, no warnings); not replicated in `pinesim`, not measured: the
 study's numbers are for the one-minute version.
+
+**v2 (the same day): Bar Replay.** In Replay TradingView builds the chart's candle step by step but hands a script
+all the seconds of that candle at once, so v1 drew the finished candle's delta from the candle's first second (the
+operator saw a delta of −127K under a candle that had traded 27K). v2's last input, on by default, counts the slices
+only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
+Compiled on TradingView; how it behaves in Replay is for the operator's eyes (the script cannot be replayed from here).
 
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)
 
