@@ -2770,6 +2770,26 @@ line tests here took every line; with only the lines whose break would be purple
 / −$376 / −$87. Even with hindsight (sold at the next line's own high) the purple lines give +$781 against +$5,114 for
 all of them: after a big push on volume the next high is not much higher.
 
+*The volume delta as an ENTRY filter for the POP* (`pop_cvd_study.py`, table 5; 12-06, the operator, on a 3-minute chart
+of FGL with the VD-S indicator under it: "shouldn't we add a filter by the red candle of our VD-s indicator (1sec) when
+we entering POP trade? Or, it's impossible to do that?"). The plan's buy is a stop order resting in TWS: it fills the
+moment the price trades 1% over the POP candle's high, and a candle's delta is known at its close. So a filter can read
+only the POP candle's delta and the candles that finished between the alert and the fill; of 91 fills 59 came in the
+candle right after the POP, with nothing in between. The delta here is the one-minute one (the minutes inside each
+3-minute candle), not the indicator's seconds. The plan's exit (+20% / −10%):
+
+| | 5 a day: trades, in profit, net | Every fill: trades, in profit, net |
+|---|---|---|
+| as set: every POP | 25, 52%, **+$268** | 91, 41%, −$149 |
+| skip when the POP candle's delta is red | 25, 40%, −$8 | 79, 41%, −$157 |
+| skip when a candle between the POP and the fill was red | 25, 48%, +$179 | 76, 38%, −$295 |
+| skip when the last candle finished before the fill was red | 25, 48%, +$178 | 74, 42%, −$52 |
+| hindsight: the fill candle itself closed green / red | | 60, 45%, −$0 / 35, 34%, −$103 |
+
+No filter that can be known before the fill does better than none (the hard count agrees: +$83 as set, −$286 / −$98 /
+−$100). The fill candle's own delta does go with the worse trades, but it is known after the buy: that is the exit
+question of tables 2 to 4b and of `pop_fine_delta_study.py` (too few fills yet). Not built.
+
 *The purple BRKs that break a yellow POP* (`brk_alert_study.py`, its block "BRKs THAT BREAK A YELLOW POP"; 12-06, the
 operator, with two 3-minute charts of LICN, a yellow POP, the white line at its high and a BRK through it: "can we
 measure BRKs only when they break yellow POPs?"). For each BRK, the last real yellow POP alert of the stock before its

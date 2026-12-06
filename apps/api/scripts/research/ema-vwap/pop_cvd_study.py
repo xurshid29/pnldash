@@ -311,6 +311,55 @@ def main():
         free.append(('…after the trade was 10% up', watch(test, 'up10')))
     exits('4b. THE SAME WATCH WITH NO TARGET: the stop -10%, out only when a watch candle\'s low breaks', free, 100000.0)
 
+    # ---- 5. the delta as an ENTRY filter (the operator, 12-06, on FGL: "shouldn't we add a filter by the red candle of our
+    # VD-s indicator when we entering POP trade?"). What is known before the fill: the POP candle's delta, and the deltas
+    # of the candles that finished between the alert and the fill. The fill candle's own delta is known at its close only.
+    print("\n5. THE DELTA AS AN ENTRY FILTER (the plan's buy and exit; the delta from the one-minute candles inside each 3-minute candle)")
+
+    def tags(c):
+        fi = c['index'][ee.bucket(c['one'][c['j']]['t'])]
+        between = c['cvd'][c['pi'] + 1:fi]
+        last = c['cvd'][fi - 1] if fi - 1 >= c['pi'] else c['cvd'][c['pi']]
+        return dict(pop=c['cvd'][c['pi']], any_red=any(x < 0 for x in between), last=last, fill=c['cvd'][fi], waited=fi - c['pi'] - 1)
+
+    def picked(per_day, keep):
+        taken, n, out = set(), collections.Counter(), []
+        for c in filled:
+            key = (c['tk'], c['day'])
+            if key in taken or (per_day and n[c['day']] >= per_day) or not keep(tags(c)):
+                continue
+            taken.add(key)
+            n[c['day']] += 1
+            out.append(c)
+        return out
+    ee.TP = 20.0
+    FILTERS = (('as set: every POP', lambda g: True),
+               ('skip when the POP candle\'s delta is red', lambda g: g['pop'] >= 0),
+               ('…only those (the POP candle\'s delta red)', lambda g: g['pop'] < 0),
+               ('skip when a candle between the POP and the fill was red', lambda g: not g['any_red']),
+               ('…only those', lambda g: g['any_red']),
+               ('skip when the last candle finished before the fill was red', lambda g: g['last'] >= 0),
+               ('…only those', lambda g: g['last'] < 0),
+               ('HINDSIGHT: the fill candle itself closed with a green delta', lambda g: g['fill'] >= 0),
+               ('HINDSIGHT: the fill candle itself closed with a red delta', lambda g: g['fill'] < 0))
+    for per_day, lab in ((5, 'the plan: 5 a day'), (None, 'every fill (one trade a stock a day)')):
+        print(f"\n  {lab}")
+        print(f"  {'':<62}{'trades':>6} {'win':>5} {'avg':>7} {'net':>7} {'no best 2':>9} {'days +':>6}   " + ' / '.join(f'{d:%m-%d}' for d in days))
+        for name, keep in FILTERS:
+            trs = picked(per_day, keep)
+            if not trs:
+                print(f"  {name:<62}{0:>6}")
+                continue
+            got = [ee.play(c, None) for c in trs]
+            net = [net_of(c, pct, how) for c, (pct, how) in zip(trs, got)]
+            per = [sum(n for n, c in zip(net, trs) if c['day'] == d) for d in days]
+            print(f"  {name:<62}{len(trs):>6} {100 * sum(n > 0 for n in net) / len(net):>4.0f}% {statistics.fmean(p for p, _ in got):>+6.1f}% {sum(net):>+6.0f}$ "
+                  f"{sum(sorted(net, reverse=True)[2:]):>+8.0f}$ {sum(x > 0 for x in per):>3}/{len(days)}   " + ' / '.join(f'{x:+.0f}' for x in per))
+    every = picked(None, lambda g: True)
+    w = [tags(c)['waited'] for c in every]
+    print(f"\n  of {len(every)} fills, {sum(x <= 0 for x in w)} came in the candle right after the POP (nothing finished in between), "
+          f"{sum(x == 1 for x in w)} one candle later, {sum(x >= 2 for x in w)} later still")
+
 
 if __name__ == '__main__':
     main()
