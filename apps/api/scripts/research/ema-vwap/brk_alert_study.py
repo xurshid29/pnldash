@@ -280,6 +280,27 @@ def main():
     table('BRKs THAT BREAK A YELLOW POP, bought a minute later', pop_groups, minute_later)
     table('BRKs THAT BREAK A YELLOW POP, at the level, only the first 5 buys of a day', pop_groups[:4] + pop_groups[9:11], at_level, per_day=5)
 
+    # the same groups under the helper's POP settings (the operator: "measure this with any BRKs with yellow POPs, with the current POPs configuration")
+    had = lambda a: a['pop'] is not None
+    late = lambda a, lo, hi: hit(a) and lo < a['pop']['mins'] <= hi
+    print('\nBRKs WITH A YELLOW POP, AS THE POP IS SET: a buy stop 1% over the level as the alert fires, for 15 minutes, one trade a stock a day, $300')
+    print(f"  {'':<62}   " + '   '.join(f"{name + ': trades, win, avg, net, no best 2, days +':<72}" for name, _ in PLAN))
+    for label, alerts in (('ANY BRK (gray too), a yellow POP earlier that day', [a for a in built if had(a)]),
+                          ('…a new high since that POP', [a for a in built if hit(a)]),
+                          ('……within 15 min of the POP', [a for a in built if late(a, -1, 15)]),
+                          ('……15 to 60 min after it', [a for a in built if late(a, 15, 60)]),
+                          ('……more than 60 min after it', [a for a in built if late(a, 60, 1e9)]),
+                          ('any BRK, no yellow POP before it that day', [a for a in built if not had(a)]),
+                          ('PURPLE only, a yellow POP earlier that day', [a for a in said if had(a)]),
+                          ('…a new high since that POP', [a for a in said if hit(a)]),
+                          ('……within 15 min of the POP', [a for a in said if late(a, -1, 15)]),
+                          ('……15 to 60 min after it', [a for a in said if late(a, 15, 60)]),
+                          ('……more than 60 min after it', [a for a in said if late(a, 60, 1e9)]),
+                          ('GRAY only, a yellow POP earlier that day', [a for a in built if had(a) and not a['said']])):
+        for per_day, lab in ((5, 'first 5 a day'), (None, 'every fill')):
+            name = f"{label}: {lab}"
+            print(f"  {name:<62}   " + '   '.join(f"{cell(trades(alerts, over_level, fn, per_day, once=True)):<72}" for _, fn in PLAN))
+
     # What the announced ones look like, and which readings go with the good ones (at the level, the plan's exit)
     plan = EXITS[0][1]
     print('\nTHE ANNOUNCED ALERTS BY THEIR OWN READINGS (at the level, +20% / -10%)')

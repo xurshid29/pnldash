@@ -2796,6 +2796,29 @@ that break is what the helper's own POP buy (1% over the POP candle's high, for 
 is in the BRKs that come more than an hour after the POP (23 trades, 65%, 4 of 5 days ahead): the long pullback again,
 as in the tables above. Small numbers; the hard count leaves only the last row ahead.
 
+*Any BRK after a yellow POP, under the POP's own settings* (the same script, block "BRKs WITH A YELLOW POP, AS THE POP
+IS SET"; the operator: "we have to measure this with any BRKs with yellow POPs, with the current POPs configuration"):
+a buy stop 1% over the level as the alert fires, limit 1% over that, for 15 minutes, one trade a stock a day, $300, all
+at +20%, stop −10%; "kept" = a trade kept past +20% over the band (`runOverBand`).
+
+| BRKs of a stock that had a yellow POP earlier that day | Trades | In profit | +20% / −10% | Hard count | Kept over the band |
+|---|---|---|---|---|---|
+| any mark, gray too: the first 5 fills a day (the plan) | 25 | 36% | **−$159** | −$251 | −$206 |
+| …every fill | 107 | 41% | −$37 | −$222 | −$190 |
+| …a new high since the POP, every fill | 75 | 40% | −$127 | −$405 | −$220 |
+| purple only: the first 5 fills a day | 21 | 52% | **+$209** | +$24 | +$63 |
+| …every fill | 46 | 46% | +$179 | −$7 | −$27 |
+| …more than 60 minutes after the POP, every fill | 21 | 57% | +$317 | +$39 | +$249 |
+| …within 15 minutes of the POP | 14 | 29% | −$104 | −$197 | −$170 |
+| gray only: the first 5 fills a day | 25 | 40% | −$69 | −$69 | −$101 |
+| …every fill | 87 | 41% | −$56 | −$149 | −$80 |
+| for comparison, the POP plan itself on the same days | 25 | 52% | +$268 | +$83 | +$596 |
+
+The gray marks are what loses: with them the channel is under zero, without them it is +$209 on 21 trades, still behind
+the POP plan and hurt, not helped, by the band exit. The yellow POP is no filter once the gray marks are in: the BRKs
+with no yellow POP before them did better here (58 trades, 45%, +$415 every fill). Measured as a channel alone: in the
+helper the stock's one trade of the day would often already be the POP's.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
