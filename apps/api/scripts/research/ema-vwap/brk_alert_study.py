@@ -20,12 +20,18 @@ Each announced alert is bought two ways and sold three ways:
                       then at +10%) and sold at the first 3-minute close under it: the exit the helper has for POPs
                       since 12-06 (band_break_study.play_run)
 
+  the candle's close  (the operator, 12-06: "what if we increase a tf, and try sell full size at the candle's close (also,
+                      -20% stoploss), or try to sell at the candle's close with our current POP exit rule?", then "I meant
+                      only purple BRK alerts, not those white lines") everything sold at the close of the alert's own
+                      candle, the stop -20% until then; and the plan's +20% / -10% with whatever is left sold at that close.
+                      `--tf N` runs the whole alert on N-minute candles (the script's "BRK: its candles' timeframe").
+
 One trade a stock at a time; $300 a trade, net after floor_study.py's commission estimate; a stop sells 1% under its
 price. Only alerts after the stock's first real POP alert of the day are counted (`--pops`: a stock's candles were saved
 because it popped, so an earlier break is seen with hindsight), and only the stock-days whose file is in that day's own
 folder. `--pess` counts the low of the buy's own minute as after the buy.
 
-Usage: python3 -I -B brk_alert_study.py <the helper's candles folder> --pops <real_pops.csv> [--pess] [--list]
+Usage: python3 -I -B brk_alert_study.py <the helper's candles folder> --pops <real_pops.csv> [--tf 3] [--pess] [--list]
 """
 import argparse
 import collections
@@ -46,7 +52,6 @@ import session_high_study as sh  # noqa: E402
 from bk_tf_study import load, aggregate, TZ  # noqa: E402
 
 TASHKENT = datetime.timezone(datetime.timedelta(hours=5))
-THREE = datetime.timedelta(minutes=3)
 CAP = 3                                     # TV_SETUP.br_cap
 
 
@@ -56,8 +61,10 @@ def main():
     ap.add_argument('--pops', required=True)
     ap.add_argument('--pess', action='store_true')
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--tf', type=int, default=3, help="the alert's candles, minutes")
     args = ap.parse_args()
     bb.PESS = args.pess
+    span = datetime.timedelta(minutes=args.tf)
 
     first_pop = {}
     for tk, ts, _tf, weak, _price in csv.reader(open(args.pops)):
@@ -80,7 +87,7 @@ def main():
             one = [r for r in rows if r['t'].date() == day]
             if not one or (tk, day) not in first_pop:
                 continue
-            bars = aggregate(rows, 3)
+            bars = aggregate(rows, args.tf)
             pc = sh.prev_close(regular, tk, day, one)
             basis, upper = bb.band(bars)
             for x in pinesim.simulate_brk(pinesim.with_session_vwap(bars), params, lambda d, day=day, pc=pc: pc if d == day else None):
@@ -95,7 +102,7 @@ def main():
         for k, r in enumerate(a['one']):
             if r['t'] < a['t']:
                 continue
-            if r['t'] >= a['t'] + THREE:
+            if r['t'] >= a['t'] + span:
                 return None
             if r['h'] > a['top']:
                 E = max(a['top'], r['o'])
@@ -107,13 +114,34 @@ def main():
         for k, r in enumerate(a['one']):
             if r['t'] < a['t']:
                 continue
-            if r['t'] >= a['t'] + THREE:
+            if r['t'] >= a['t'] + span:
                 return None
             if r['h'] > a['top']:
                 return (k + 1, a['one'][k + 1]['o']) if k + 1 < len(a['one']) else None
         return None
 
+    def play_close(a, j, E, sl, tp):
+        """Sold at the close of the alert's candle (the candle the buy is in, when the buy came after it), the stop and
+        the target (None = none) standing until then. → (pct, how, k)"""
+        one = a['one']
+        stop, target = E * (1 - sl / 100), None if tp is None else E * (1 + tp / 100)
+        end = a['t'] + span
+        if one[j]['t'] >= end:
+            m = one[j]['t'].hour * 60 + one[j]['t'].minute
+            end = one[j]['t'].replace(second=0, microsecond=0) + datetime.timedelta(minutes=args.tf - m % args.tf)
+        for k in range(j, len(one)):
+            r, o = one[k], one[k]['o']
+            if k > j and r['t'] >= end:
+                return (o * (1 - bb.SLIP / 100) / E - 1) * 100, 'the candle\'s close', k
+            if r['l'] <= stop and (k > j or bb.PESS or r['c'] <= stop):
+                return (min(stop, o if k > j else stop) * (1 - bb.SLIP / 100) / E - 1) * 100, 'stop', k
+            if target is not None and r['h'] >= target:
+                return (max(target, o if k > j else target) / E - 1) * 100, 'take-profit', k
+        return (one[-1]['c'] / E - 1) * 100, 'open at the end', len(one) - 1
+
     EXITS = (('+20% / -10%', lambda a, j, E: bb.play(a['one'], j, E, E * 0.9, E * 1.2)),
+             ('the candle\'s close, stop -20%', lambda a, j, E: play_close(a, j, E, 20.0, None)),
+             ('+20% / -10%, else the candle\'s close', lambda a, j, E: play_close(a, j, E, 10.0, 20.0)),
              ('+10% / -10%', lambda a, j, E: bb.play(a['one'], j, E, E * 0.9, E * 1.1)),
              ('kept over the band', lambda a, j, E: bb.play_run(a['one'], j, E, a['bars3'], a['basis'], a['upper'], 'band', 10)))
 
@@ -160,7 +188,7 @@ def main():
               ('every break (no test at all)', built),
               ('announced, with "pullback 10 candles+" set', [a for a in long_base if a['said']])]
     per = collections.Counter(a['day'] for a in said)
-    print(f"{len(data)} stock-days (their own day's files), {days[0]} → {days[-1]}; script v59's BRK on 3-minute candles, counted after the stock's first POP alert; "
+    print(f"{len(data)} stock-days (their own day's files), {days[0]} → {days[-1]}; script v59's BRK on {args.tf}-minute candles, counted after the stock's first POP alert; "
           f"$300 a trade, net after commissions{'; the buy minute\'s low counted' if args.pess else ''}")
     print(f"announced: {len(said)} alerts on {len({(a['tk'], a['day']) for a in said})} stock-days ({', '.join(f'{d:%m-%d} {per[d]}' for d in days)})")
     table('BOUGHT AT THE LEVEL (a buy stop resting at the push\'s high: it fills as the alert fires)', groups, at_level)
@@ -186,7 +214,7 @@ def main():
     if args.list:
         fmt = lambda t: t.astimezone(TASHKENT).strftime('%H:%M')
         print('\nthe announced alerts (times Asia/Tashkent; the date is New York\'s), bought at the level, +20% / -10% and kept over the band')
-        kept = {(t['tk'], t['t']): t for t in trades(said, at_level, EXITS[2][1])}
+        kept = {(t['tk'], t['t']): t for t in trades(said, at_level, EXITS[-1][1])}
         for t in trades(said, at_level, plan):
             k = kept.get((t['tk'], t['t']))
             print(f"  {t['day']:%m-%d} {t['tk']:<5} {fmt(t['t'])} over {t['top']:<7.4g} push {t['push_pct']:>4.0f}% on {t['pvol']:>6.1f}x, {t['bars']:>2} candles back to the {t['off']:<5}, "
