@@ -1,0 +1,51 @@
+//@version=6
+// Volume delta from seconds — a companion to TradingView's own CVD for a plan without its "Tick-based calculation".
+// v1 (2026-12-06). The operator, with the built-in CVD under a 3-minute chart: "could it be improved, so it'd be close
+// to real buy/sell tape?" On their plan the built-in one reads a 3-minute candle from the one-minute candles inside
+// it and offers nothing finer (its settings are "Anchor period" and "Tick-based calculation", the second for another
+// plan). This one reads the candle from slices of seconds instead: each slice counts whole as bought when it closed over
+// its open and as sold when it closed under it; a slice that closed where it opened goes by its close against the slice
+// before, and failing that as the slice before went. At one second most slices hold one or two trades, so this is close
+// to judging trade by trade against the trade before. It still does not know which side of the bid and ask a trade hit.
+//
+// What it draws, in a pane of its own: one candle a chart candle, from zero to the candle's delta, its wicks the highest
+// and lowest the running delta stood inside the candle (as the built-in CVD draws with the anchor period set to the
+// chart's timeframe). A red delta at least "big" times the average size of the ten before it is drawn bright: the watch
+// candle of research/ema-vwap/pop_cvd_study.py (sold only when the price then trades under that chart candle's low).
+//
+// The cost of fine slices: TradingView reads a limited number of them, so the finer the slice, the fewer chart candles
+// back have a delta (at 1 second on a 3-minute chart about a day and a half of candles, at 5 seconds about a week;
+// fewer slices in a thin stock reach further). Seconds need a plan with second-based intervals.
+// Nothing is sent from it: no alert, no message. The server and the dashboard know nothing of it.
+indicator("Volume delta from seconds", shorttitle = "VD-S", overlay = false, format = format.volume)
+sliceTf = input.timeframe("5S", "Slice: each candle of this timeframe counts whole as bought or sold (1S is the finest; finer = fewer chart candles covered)")
+bigX    = input.float(2.0, "A red delta at least this many times the average size of the 10 before it is drawn bright (0 = none)", minval = 0, step = 0.5)
+if timeframe.in_seconds(timeframe.period) <= timeframe.in_seconds(sliceTf)
+    runtime.error("The chart's timeframe must be larger than the slice's: lower the slice, or open a larger chart.")
+[sO, sC, sV] = request.security_lower_tf(syminfo.tickerid, sliceTf, [open, close, volume])
+// The slice before, across chart candles. `var`: on a candle that is still open every update starts from what the last
+// closed candle left and goes through its slices again, so nothing is counted twice.
+var float prevC = na
+var int   prevS = 0
+float delta = 0.0
+float top   = 0.0
+float bot   = 0.0
+int   n     = array.size(sC)
+if n > 0
+    for i = 0 to n - 1
+        float o = array.get(sO, i)
+        float c = array.get(sC, i)
+        float v = nz(array.get(sV, i))
+        int   s = c > o ? 1 : c < o ? -1 : 0
+        if s == 0
+            s := not na(prevC) and c > prevC ? 1 : not na(prevC) and c < prevC ? -1 : prevS
+        delta += s * v
+        top   := math.max(top, delta)
+        bot   := math.min(bot, delta)
+        prevC := c
+        prevS := s
+float avg10 = ta.sma(math.abs(delta), 10)[1]
+bool  big   = bigX > 0 and delta < 0 and not na(avg10) and avg10 > 0 and math.abs(delta) >= bigX * avg10
+color col   = delta >= 0 ? color.new(color.teal, 20) : big ? color.new(color.red, 0) : color.new(color.red, 55)
+plotcandle(0.0, top, bot, delta, "Delta", col, wickcolor = col, bordercolor = col)
+hline(0, "Zero", color.new(color.gray, 60))
