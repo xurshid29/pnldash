@@ -2607,6 +2607,33 @@ Each file ends 55 minutes after its alert, so a trade that runs longer is cut th
 minutes of a trade, not the exit of a runner. Rerun when there are 60 or more fills (two to three weeks of the helper
 running).
 
+**The breakout lines on 10-minute candles: bought 3% over a line, sold at the next line, stop −20%**
+(`line_break_study.py <candles> --pops <real_pops.csv> [--tf 10] [--over 3] [--stop 20] [--list]`; 12-06, the operator,
+with 10-minute charts of EVRL and SRTM and v59's white lines on them: "buy +3% from these lines (filling can take a
+longer time) and sell at the next such line, also -20% stoploss", then "with top movers if possible"). The lines are the
+script's (section 11 on 10-minute candles); a line appears at the close of the candle that began the pullback, so the
+high it marks is already behind. Same five days, $300 a trade. Cut A = the day's own lines after the stock's first POP
+alert (709 lines, 224 buys); cut B = the lines of the day before carried over too, as in the operator's examples, on
+stocks known to pop that day (biased: the charts' picture).
+
+| "Sold at the next line", read as | A: every buy | A: up under 50% at the buy | A: up 100%+ (top movers, 34 buys) | B (biased) |
+|---|---|---|---|---|
+| sold when the next line appears (doable) | −$720, 36% in profit, 1/5 days | +$625 | −$821 | −$2,997 |
+| a sell limit at that line's level once it appears | +$492, 48%, 3/5 days (−$189 without the best two) | +$1,295 | −$393 | +$327 |
+| at the line's high itself (hindsight: the line was not there yet) | +$5,114 | +$4,481 | +$383 | +$13,020 |
+
+The control, the same stocks bought at random minutes and sold the same way: −$4.67 a trade against −$3.21 for the
+lines' buys: the entry adds nothing. On 3-minute candles it is worse (−$3,997 and −$521 on 561 buys). The buy 0%, 1% or
+5% over the line, or the stop at −10%, change nothing of note. The top movers are the worst group, not the best: 12 of
+their 34 buys are stopped at −20%.
+
+What the chart shows is the third row; the gap to the first is that a line is drawn only after its push has topped and
+come back (5% or to the basis), so "the next line" is sold into the pullback, a median 26 minutes after the buy. The
+operator's two examples in the replay: SRTM 12-04, bought 0.175 over the 0.1699 line, sold when the next line appeared,
++21% (that line's own level, 0.2736, would have been +56%); EVRL 12-04, bought 1.082 over the 1.05 line at 14:04
+Tashkent and stopped a minute later (TWS's one-minute candles show lows of 0.75 at 14:05 and 0.77 at 14:06, under the
+−20% stop at 0.866) before the run to 2.23. Not built.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
