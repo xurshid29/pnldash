@@ -355,6 +355,53 @@ def main():
             per = [sum(n for n, c in zip(net, trs) if c['day'] == d) for d in days]
             print(f"  {name:<62}{len(trs):>6} {100 * sum(n > 0 for n in net) / len(net):>4.0f}% {statistics.fmean(p for p, _ in got):>+6.1f}% {sum(net):>+6.0f}$ "
                   f"{sum(sorted(net, reverse=True)[2:]):>+8.0f}$ {sum(x > 0 for x in per):>3}/{len(days)}   " + ' / '.join(f'{x:+.0f}' for x in per))
+    # the candle the buy fills in (the operator: "the red delta must be for the candle which we're entering, not for the candle
+    # where POP mark drawn"): what of it is known as the buy fills (its minutes before the fill's minute), and what can be done
+    # once it has closed red (sold at the next minute's open)
+    signs_of = {}
+
+    def before_fill(c):
+        """(the minutes of the fill's candle that finished before the fill's minute, their delta)"""
+        key = (c['tk'], c['day'])
+        if key not in signs_of:
+            signs_of[key] = minute_signs(c['one'])
+        fb = ee.bucket(c['one'][c['j']]['t'])
+        ks = [k for k in range(max(0, c['j'] - 2), c['j']) if ee.bucket(c['one'][k]['t']) == fb]
+        return len(ks), sum(signs_of[key][k] * c['one'][k]['v'] for k in ks)
+
+    def closed_red(extra=None):
+        def rule(c):
+            fb = ee.bucket(c['one'][c['j']]['t'])
+            fi = c['index'][fb]
+
+            def sign(k):
+                last = ee.bucket(c['one'][k]['t']) == fb and (k + 1 >= len(c['one']) or ee.bucket(c['one'][k + 1]['t']) != fb)
+                return last and c['cvd'][fi] < 0 and (extra is None or extra(c, k, fi))
+            return None, sign
+        return rule
+    big = lambda c, k, fi: abs(c['cvd'][fi]) >= 2 * statistics.fmean(abs(x) for x in c['cvd'][max(0, fi - 10):fi] or [0.0])
+    for per_day, lab in ((5, 'the plan: 5 a day'), (None, 'every fill (one trade a stock a day)')):
+        print(f"\n  THE FILL'S OWN CANDLE, {lab}")
+        print(f"  {'':<62}{'trades':>6} {'win':>5} {'avg':>7} {'net':>7} {'no best 2':>9} {'days +':>6}   " + ' / '.join(f'{d:%m-%d}' for d in days))
+
+        def show(name, trs, rule=None):
+            if not trs:
+                print(f"  {name:<62}{0:>6}")
+                return
+            got = [ee.play(c, rule) for c in trs]
+            net = [net_of(c, pct, how) for c, (pct, how) in zip(trs, got)]
+            per = [sum(n for n, c in zip(net, trs) if c['day'] == d) for d in days]
+            early = sum(how == 'early' for _, how in got)
+            print(f"  {name:<62}{len(trs):>6} {100 * sum(n > 0 for n in net) / len(net):>4.0f}% {statistics.fmean(p for p, _ in got):>+6.1f}% {sum(net):>+6.0f}$ "
+                  f"{sum(sorted(net, reverse=True)[2:]):>+8.0f}$ {sum(x > 0 for x in per):>3}/{len(days)}   " + ' / '.join(f'{x:+.0f}' for x in per) + (f"   [{early} sold at the candle's close]" if rule else ''))
+        base = picked(per_day, lambda g: True)
+        show('as set', base)
+        show('known AT the fill: it comes in the candle\'s first minute', [c for c in base if before_fill(c)[0] == 0])
+        show('…later, the candle\'s delta green up to that minute', [c for c in base if before_fill(c)[0] > 0 and before_fill(c)[1] >= 0])
+        show('…later, the candle\'s delta RED up to that minute', [c for c in base if before_fill(c)[0] > 0 and before_fill(c)[1] < 0])
+        show('AFTER it: sold at the fill candle\'s close when it closed red', base, closed_red())
+        show('…only when it closed red and under the buy\'s price', base, closed_red(lambda c, k, fi: c['one'][k]['c'] < c['E']))
+        show('…only when the red delta is 2x the 10 before', base, closed_red(big))
     every = picked(None, lambda g: True)
     w = [tags(c)['waited'] for c in every]
     print(f"\n  of {len(every)} fills, {sum(x <= 0 for x in w)} came in the candle right after the POP (nothing finished in between), "

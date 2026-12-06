@@ -2790,6 +2790,25 @@ No filter that can be known before the fill does better than none (the hard coun
 −$100). The fill candle's own delta does go with the worse trades, but it is known after the buy: that is the exit
 question of tables 2 to 4b and of `pop_fine_delta_study.py` (too few fills yet). Not built.
 
+The operator, next: "The red delta must be for the candle which we're entering, not for the candle where POP mark
+drawn." Two more blocks in table 5 ("THE FILL'S OWN CANDLE") and `pop_fill_delta.py <the helper's logs>`:
+
+| The fill's own candle, every fill | Trades | In profit | Net |
+|---|---|---|---|
+| as set | 91 | 41% | −$149 |
+| known as the buy fills: the fill is in the candle's first minute (nothing to read) | 53 | 42% | +$62 |
+| …later, the candle's delta green up to the fill's minute | 30 | 43% | −$117 |
+| …later, the candle's delta red up to the fill's minute | 8 | 25% | −$94 |
+| after it: sold at the fill candle's close when it closed red (20 sold there) | 91 | 34% | −$393 |
+| …only when it closed red and under the buy's price (14) | 91 | 36% | −$232 |
+| …only when the red delta is 2× the 10 before (14) | 91 | 36% | −$217 |
+
+At the plan's five a day: as set +$268; sold at a red close +$155, red and under the buy +$215, a big red +$284 (one
+trade sold). On the helper's 5-second candles (12 fills, 12-03 and 12-04) the fill candle's delta was red as the buy
+filled in 2 of 12 and red at its close in 4 of 12; of those 4, three were green or flat at the fill. **Read:** the red
+of the candle one enters in mostly appears after the buy; a buy with the candle already red before it is rare (8 of 91)
+and did worse, too few to build on; selling when the entry candle closes red loses more than holding.
+
 *The purple BRKs that break a yellow POP* (`brk_alert_study.py`, its block "BRKs THAT BREAK A YELLOW POP"; 12-06, the
 operator, with two 3-minute charts of LICN, a yellow POP, the white line at its high and a BRK through it: "can we
 measure BRKs only when they break yellow POPs?"). For each BRK, the last real yellow POP alert of the stock before its
