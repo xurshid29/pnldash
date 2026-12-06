@@ -2526,6 +2526,45 @@ The push's volume does not sort them (5x to 20x +$270, 20x to 100x −$178, 100x
 the pullback's length is the one reading that also held on the wider sample two days earlier; the push at 20% and the
 day's gain at 50% or 100% are candidates to look at again when there are more days and real alert rows.
 
+**TradingView's Cumulative Volume Delta as an exit** (`pop_cvd_study.py <candles> --pops <real_pops.csv> [--pess]`;
+12-06, the operator, with "CVD 3 Time 1" under two 3-minute charts of TWG: "does tv's CumulativeVolumeDelta indicator
+help with exits, at least when trading manually?"). The indicator has no tape: it counts each one-minute candle whole as
+bought (closed over its open) or sold, and adds them up inside the 3-minute candle, so a candle's delta is the volume
+of its green minutes less its red minutes. It has the candle's own colour on 80% of candles. Same five days.
+
+*What follows a 3-minute candle* (25,453 candles of stocks in play, after their first POP alert; the close 10 candles on):
+
+| This candle | Candles | 10 candles on | Lower 10 candles on |
+|---|---|---|---|
+| a red delta | 13,386 | +0.33% | 47% |
+| a green delta | 11,982 | −0.06% | 54% |
+| a big red delta (2x the 10 before) | 2,845 | +0.47% | 45% |
+| a big green delta | 2,639 | −0.25% | 56% |
+| a green candle with a red delta (selling inside it) | 2,396 | −0.30% | 55% |
+| a green candle with a green delta | 8,417 | −0.12% | 55% |
+
+A red delta is followed by a bounce a little more often than by a fall: it says what the candle already said.
+
+*As an exit on the POP plan's trades* (a sign asked at a 3-minute close, sold at the next minute's open; $300 a trade):
+
+| | The plan, 25 trades | Every fill, 91 trades |
+|---|---|---|
+| as set: all at +20%, stop −10% | +$268 | −$149 |
+| + sell at a red delta | +$162 (3 of the 12 winners sold at +0.6%) | −$476 |
+| + only in profit | +$119 | −$569 |
+| + only after the trade was 10% up | +$165 | −$342 |
+| + a big red delta (2x) | +$155 | −$564 |
+| + two red deltas running | +$172 | −$513 |
+| + the delta's sum since the buy under zero | +$119 | −$600 |
+| **no target at all**, out at the first red delta once 10% up | +$520 (+$202 the hard way, against +$83) | +$97 (−$247, against −$427) |
+| …without the two best trades | +$181 (as set +$152) | −$425 (as set −$268) |
+| the helper's "kept over the band" exit, for comparison | +$596 | +$116 |
+
+With the +20% target standing every delta sign is worse than doing nothing: it sells winners on the way up (the first
+of the operator's two charts shows it: the largest red delta of TWG's climb on 12-01 came about halfway up). Only as
+the seller of a trade that is let run past its target does it do something, about what the band rule does, a little
+less, and it leans on a few runners. Not built.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
