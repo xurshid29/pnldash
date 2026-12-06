@@ -238,6 +238,48 @@ def main():
                 print(f"  {label:<62}" if len(label) <= 62 else f"  {label}\n  {'':<62}", end='')
                 print('   ' + '   '.join(f"{cell(trades(alerts, buy, fn, per_day, once=True)):<72}" for _, fn in PLAN))
 
+    # ---- the BRKs that break a yellow POP (the operator, 12-06, on LICN: "can we measure BRKs only when they break yellow POPs?")
+    yellow = collections.defaultdict(list)                   # (ticker, New York day) → the real yellow POP alerts: (the candle's start, its end)
+    for tk, ts, tf, weak, _price in csv.reader(open(args.pops)):
+        if weak != 'true':
+            end = datetime.datetime.fromtimestamp(int(ts), ET).replace(second=0, microsecond=0)      # the alert comes seconds after its candle's close
+            yellow[(tk, end.date())].append((end - datetime.timedelta(minutes=int(tf)), end))
+    marks = collections.defaultdict(list)                    # every BRK mark of the stock-day, gray ones too
+    for a in built:
+        marks[(a['tk'], a['day'])].append(a['t'])
+
+    def pop_of(a):
+        """The last yellow POP before this BRK's candle → what the BRK is to it, or None when the stock had none yet."""
+        before = [(ps, pe) for ps, pe in yellow.get((a['tk'], a['day']), ()) if pe <= a['t']]
+        if not before:
+            return None
+        ps, pe = max(before, key=lambda x: x[1])
+        own = max((r['h'] for r in a['one'] if ps <= r['t'] < pe), default=None)          # the POP candle's high
+        since = max((b['h'] for b in a['bars3'] if ps - span < b['t'] < a['t'] and b['t'] + span > ps), default=None)
+        return dict(mins=(a['t'] - pe).total_seconds() / 60, new_high=since is not None and a['top'] >= since * 0.99999,
+                    own=own is not None and abs(a['top'] / own - 1) <= 0.0005,
+                    first=not any(pe <= t < a['t'] for t in marks[(a['tk'], a['day'])]))
+    for a in built:
+        a['pop'] = pop_of(a)
+    hit = lambda a: a['pop'] is not None and a['pop']['new_high']
+    pop_groups = [('every purple BRK', said),
+                  ('purple, a yellow POP earlier that day', [a for a in said if a['pop'] is not None]),
+                  ('…and the BRK is a new high since that POP', [a for a in said if hit(a)]),
+                  ('……the first mark after the POP (its line)', [a for a in said if hit(a) and a['pop']['first']]),
+                  ('……the level is the POP candle\'s own high', [a for a in said if hit(a) and a['pop']['own']]),
+                  ('……within 15 min of the POP (the helper\'s wait)', [a for a in said if hit(a) and a['pop']['mins'] <= 15]),
+                  ('……15 to 60 min after it', [a for a in said if hit(a) and 15 < a['pop']['mins'] <= 60]),
+                  ('……later than 60 min', [a for a in said if hit(a) and a['pop']['mins'] > 60]),
+                  ('purple, no yellow POP before it that day', [a for a in said if a['pop'] is None]),
+                  ('gray too: a new high since a yellow POP', [a for a in built if hit(a)]),
+                  ('…the first mark after the POP (its line)', [a for a in built if hit(a) and a['pop']['first']]),
+                  ('……and within 15 min of the POP', [a for a in built if hit(a) and a['pop']['first'] and a['pop']['mins'] <= 15]),
+                  ('……and later than 15 min', [a for a in built if hit(a) and a['pop']['first'] and a['pop']['mins'] > 15]),
+                  ('…the level is the POP candle\'s own high', [a for a in built if hit(a) and a['pop']['own']])]
+    table('BRKs THAT BREAK A YELLOW POP, bought at the level', pop_groups, at_level)
+    table('BRKs THAT BREAK A YELLOW POP, bought a minute later', pop_groups, minute_later)
+    table('BRKs THAT BREAK A YELLOW POP, at the level, only the first 5 buys of a day', pop_groups[:4] + pop_groups[9:11], at_level, per_day=5)
+
     # What the announced ones look like, and which readings go with the good ones (at the level, the plan's exit)
     plan = EXITS[0][1]
     print('\nTHE ANNOUNCED ALERTS BY THEIR OWN READINGS (at the level, +20% / -10%)')

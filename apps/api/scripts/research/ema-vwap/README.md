@@ -2770,6 +2770,32 @@ line tests here took every line; with only the lines whose break would be purple
 / −$376 / −$87. Even with hindsight (sold at the next line's own high) the purple lines give +$781 against +$5,114 for
 all of them: after a big push on volume the next high is not much higher.
 
+*The purple BRKs that break a yellow POP* (`brk_alert_study.py`, its block "BRKs THAT BREAK A YELLOW POP"; 12-06, the
+operator, with two 3-minute charts of LICN, a yellow POP, the white line at its high and a BRK through it: "can we
+measure BRKs only when they break yellow POPs?"). For each BRK, the last real yellow POP alert of the stock before its
+candle; "breaks it" = the BRK is a new high since that POP's candle began. Bought at the level, +20% / −10% (after the
+clock fix above):
+
+| The purple BRKs | Alerts | Trades | In profit | Net | Hard count | A minute later |
+|---|---|---|---|---|---|---|
+| every one | 107 | 80 | 46% | +$545 | −$104 | +$15 |
+| a yellow POP earlier that day | 72 | 61 | 51% | +$596 | −$53 | +$203 |
+| …and a new high since that POP (it breaks the POP) | 66 | 55 | 51% | +$512 | −$137 | +$116 |
+| ……the first mark after the POP (the POP's own line) | 45 | 42 | 45% | +$119 | −$67 | −$211 |
+| ……the level is the POP candle's own high | 18 | 17 | 35% | −$89 | −$89 | −$159 |
+| ……within 15 minutes of the POP | 15 | 15 | 33% | −$136 | −$228 | −$235 |
+| ……15 to 60 minutes after it | 20 | 19 | 47% | +$79 | −$14 | −$57 |
+| ……**more than 60 minutes after it** | 31 | 23 | 65% | **+$593** | +$129 | +$426 |
+| no yellow POP before it that day | 35 | 19 | 32% | −$51 | −$51 | −$188 |
+
+With the gray marks counted too, the breaks of a yellow POP are 105 trades, 40%, −$128 (the first mark after the POP 82
+trades, −$125). **Read:** a yellow POP earlier in the day is a fair filter (it keeps all of the purple BRKs' profit on
+two thirds of the alerts; the BRKs with none before them lose), but the picture on the chart, the POP, the line at its
+high and the break a few candles later, is the losing part: within 15 minutes of the POP 15 trades, 33%, −$136, and
+that break is what the helper's own POP buy (1% over the POP candle's high, for 15 minutes) already takes. The profit
+is in the BRKs that come more than an hour after the POP (23 trades, 65%, 4 of 5 days ahead): the long pullback again,
+as in the tables above. Small numbers; the hard count leaves only the last row ahead.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
