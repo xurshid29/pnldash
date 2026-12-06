@@ -2544,6 +2544,26 @@ plan's own exit on every timeframe with enough trades to say so: at its candle's
 back under the level. With the pullback set to 10 candles on 3 minutes (35 alerts): +$460 with +20% / −10%, −$5 at the
 candle's close. So the 3-minute alert with the long pullback and the plan's exit is still the one version that holds.
 
+*The purple BRK alerts under the POP's own settings* (`brk_alert_study.py`, its block "AS THE POP IS SET"; 12-06, the
+operator: "what we measure same as our current POP configured?"). The helper's plan as it trades the POP, with a purple
+BRK in the POP's place: a buy stop 1% over a high, its limit 1% over that, 15 minutes; one trade a stock a day, the
+first five fills of a day, $300; all at +20%, stop −10%. 3-minute alerts, the same five days:
+
+| | Trades | In profit | +20% / −10% | …the hard way | …kept past +20% over the band |
+|---|---|---|---|---|---|
+| **the POP plan itself** (pop_run_exit_study.py) | 25 | 52% | **+$268** | +$83 | **+$596** |
+| purple BRK, 1% over the level as the alert fires, 5 a day | 24 | 46% | +$160 (3/5 days) | +$67 | +$81 |
+| …every fill | 61 | 46% | +$292 | +$107 | +$38 |
+| purple BRK, 1% over the alert candle's high at its close (the POP's own way), 5 a day | 22 | 36% | +$78 | −$15 | −$74 |
+| …every fill | 41 | 39% | +$194 | +$102 | −$63 |
+| purple BRK with "pullback 10 candles+", 1% over the level, 5 a day | 21 | 57% | +$235 (4/5 days) | −$43 | +$140 |
+| …every fill | 24 | 58% | +$317 (5/5 days) | +$38 | +$187 |
+
+Under the POP's settings the purple BRK is in profit and behind the POP on the same days, and the exit that keeps a
+trade over the band, which doubles the POP's result, takes from the BRK's. Waiting for the alert candle's close (as a
+POP's alert does) is worse than sending the order as the alert fires. The two cannot be added: they would share the
+day's five trades and often the same stocks.
+
 **TradingView's Cumulative Volume Delta as an exit** (`pop_cvd_study.py <candles> --pops <real_pops.csv> [--pess]`;
 12-06, the operator, with "CVD 3 Time 1" under two 3-minute charts of TWG: "does tv's CumulativeVolumeDelta indicator
 help with exits, at least when trading manually?"). The indicator has no tape: it counts each one-minute candle whole as

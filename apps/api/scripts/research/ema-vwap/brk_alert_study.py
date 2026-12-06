@@ -26,6 +26,13 @@ Each announced alert is bought two ways and sold three ways:
                       candle, the stop -20% until then; and the plan's +20% / -10% with whatever is left sold at that close.
                       `--tf N` runs the whole alert on N-minute candles (the script's "BRK: its candles' timeframe").
 
+  as the POP is set   (the operator, 12-06: "what we measure same as our current POP configured?") the helper's own
+                      settings on the purple alerts: a buy stop 1% over a high, its limit 1% over that, 15 minutes; the
+                      exits from that trigger, all at +20%, stop -10%, and the same with a trade kept past +20% over
+                      the band; one trade a stock a day, the first five fills of a day, $300 each. "A high" two ways:
+                      the level itself (the push's high, the order sent as the alert fires) and, as for a POP, the
+                      alert candle's own high (the order sent at that candle's close).
+
 One trade a stock at a time; $300 a trade, net after floor_study.py's commission estimate; a stop sells 1% under its
 price. Only alerts after the stock's first real POP alert of the day are counted (`--pops`: a stock's candles were saved
 because it popped, so an earlier break is seen with hindsight), and only the stock-days whose file is in that day's own
@@ -145,7 +152,8 @@ def main():
              ('+10% / -10%', lambda a, j, E: bb.play(a['one'], j, E, E * 0.9, E * 1.1)),
              ('kept over the band', lambda a, j, E: bb.play_run(a['one'], j, E, a['bars3'], a['basis'], a['upper'], 'band', 10)))
 
-    def trades(alerts, buy, exit_, per_day=None):
+    def trades(alerts, buy, exit_, per_day=None, once=False):
+        """`once`: one trade a stock a day (the helper's rule), not only one at a time."""
         got = []
         for a in alerts:
             f = buy(a)
@@ -154,7 +162,7 @@ def main():
         out, busy, n = [], {}, collections.Counter()
         for when, a, (j, E) in sorted(got, key=lambda x: x[0]):
             key = (a['tk'], a['day'])
-            if (key in busy and when <= busy[key]) or (per_day and n[a['day']] >= per_day):
+            if (key in busy and (once or when <= busy[key])) or (per_day and n[a['day']] >= per_day):
                 continue
             n[a['day']] += 1
             pct, how, k = exit_(a, j, E)
@@ -194,6 +202,41 @@ def main():
     table('BOUGHT AT THE LEVEL (a buy stop resting at the push\'s high: it fills as the alert fires)', groups, at_level)
     table('BOUGHT A MINUTE LATER (the next one-minute candle\'s open: a person who sees the alert, then buys)', groups, minute_later)
     table('ONLY THE FIRST 5 BUYS OF A DAY, at the level (the plan\'s size)', groups[:1] + groups[-1:], at_level, per_day=5)
+
+    # ---- the helper's POP settings on the purple alerts
+    def stop_over(a, high, from_t):
+        """A buy stop 1% over `high`, limit 1% over that, from `from_t` for 15 minutes → (j, E) or None."""
+        trigger = high * 1.01
+        for k, r in enumerate(a['one']):
+            if r['t'] < from_t:
+                continue
+            if r['t'] >= from_t + datetime.timedelta(minutes=15):
+                return None
+            if r['h'] >= trigger:
+                E = max(trigger, r['o'])
+                return (k, E) if E <= trigger * 1.01 else None
+        return None
+
+    def over_level(a):
+        """The order goes out as the alert fires: from the minute that broke the level."""
+        k = next((k for k, r in enumerate(a['one']) if a['t'] <= r['t'] < a['t'] + span and r['h'] > a['top']), None)
+        return None if k is None else stop_over(a, a['top'], a['one'][k]['t'])
+
+    def over_candle(a):
+        """As a POP's: at the alert candle's close, 1% over that candle's high."""
+        i = next((i for i, b in enumerate(a['bars3']) if b['t'] == a['t']), None)
+        return None if i is None else stop_over(a, a['bars3'][i]['h'], a['t'] + span)
+
+    PLAN = (('all at +20%, stop -10%', lambda a, j, E: bb.play(a['one'], j, E, E * 0.9, E * 1.2)),
+            ('…a trade kept past +20% over the band', lambda a, j, E: bb.play_run(a['one'], j, E, a['bars3'], a['basis'], a['upper'], 'band', 10)))
+    print('\nAS THE POP IS SET: a buy stop 1% over a high for 15 minutes, one trade a stock a day, $300')
+    print(f"  {'':<62}   " + '   '.join(f"{name + ': trades, win, avg, net, no best 2, days +':<72}" for name, _ in PLAN))
+    for set_name, alerts in (('the purple alerts', said), ('the purple alerts with "pullback 10 candles+" set', [a for a in long_base if a['said']])):
+        for buy_name, buy in (('1% over the level, as the alert fires', over_level), ('1% over the alert candle\'s high, at its close', over_candle)):
+            for per_day, lab in ((5, 'the first 5 fills a day (the plan)'), (None, 'every fill')):
+                label = f"{set_name}: {buy_name}, {lab}"
+                print(f"  {label:<62}" if len(label) <= 62 else f"  {label}\n  {'':<62}", end='')
+                print('   ' + '   '.join(f"{cell(trades(alerts, buy, fn, per_day, once=True)):<72}" for _, fn in PLAN))
 
     # What the announced ones look like, and which readings go with the good ones (at the level, the plan's exit)
     plan = EXITS[0][1]
