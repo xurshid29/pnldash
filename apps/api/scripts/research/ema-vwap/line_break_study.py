@@ -22,6 +22,14 @@ behind.
                                     can do, because the line was not there yet.
              After a sale that same line is the next buy's level.
 
+Exits that need no line from the future (the operator, the same day, on LOBO: "I meant sold at the candle which
+breakout should cross … we buy at the 2.34 … and sell around 2.74 (where will be drown the next white), or is it
+impossible?"; the next line's price is the breakout's own high, which is known only once the price has turned):
+               the breakout candle's close   sold at the close of the candle the buy filled in
+               a target                      a sell limit N% over the buy
+               a trailing stop               sold N% under the highest price since the buy (one-minute candles)
+             each with the stop standing.
+
 Two sets of lines:
   A. the day's own   lines that appear after the stock's first real POP alert of the day (`--pops`), the order good to
                      the end of that day (20:00 New York). No hindsight in the choice of stock.
@@ -91,13 +99,24 @@ def lines_of(bars, tf):
     return out
 
 
-def run(one, lines, over, stop_pct, exit_, start, until, entries=None):
+def run(one, lines, over, stop_pct, exit_, start, until, entries=None, tf=10):
     """One stock's candles (`one`, one-minute, in order) and its lines → the trades:
     [{E, t (the buy's minute), line (its level), pct, how, out (the sale's minute)}]. A buy is taken from `start` to `until`;
     `entries` (minutes' indexes) in the lines' place buys at those minutes' opens (the control)."""
     out, k = [], 0                                           # k: the next line not yet seen
     level, pos = None, None
     want = set(entries or ())
+    kind, arg = (exit_[0], exit_[1] if len(exit_) > 1 else None) if isinstance(exit_, tuple) else (exit_, None)
+
+    def opened(r, i, E, line):
+        """The position, and at once what its own minute settles: bought on the way up, the minute's high came after."""
+        m = r['t'].hour * 60 + r['t'].minute
+        p = dict(E=E, t=r['t'], i=i, line=line, stop=E * (1 - stop_pct / 100), hi=max(E, r['h']),
+                 close_at=r['t'].replace(second=0, microsecond=0) + datetime.timedelta(minutes=tf - m % tf))
+        if kind == 'target' and r['o'] < E and r['h'] >= E * (1 + arg / 100):
+            out.append(dict(E=E, t=r['t'], line=line, pct=arg, how='the rule', out=r['t']))
+            return None
+        return p
     for i, r in enumerate(one):
         fresh = []
         while k < len(lines) and lines[k]['at'] <= r['t']:
@@ -112,9 +131,18 @@ def run(one, lines, over, stop_pct, exit_, start, until, entries=None):
                     pos['limit'] = fresh[0]['level']
             if sold is None and exit_ == 'high' and pos.get('hind') is None:
                 pos['hind'] = next((ln for ln in lines if ln['at'] > pos['t']), False)      # the first line to appear after the buy, known ahead
+            if sold is None and kind == 'close' and r['t'] >= pos['close_at']:
+                sold = (r['o'] * (1 - SLIP / 100), 'the rule')
             if sold is None:
+                trail = pos['hi'] * (1 - arg / 100) if kind == 'trail' else None
                 if r['l'] <= pos['stop'] and (i > pos['i'] or r['c'] <= pos['stop']):
                     sold = (min(pos['stop'], r['o'] if i > pos['i'] else pos['stop']) * (1 - SLIP / 100), 'stop')
+                elif kind == 'target' and i > pos['i'] and r['h'] >= pos['E'] * (1 + arg / 100):
+                    sold = (max(pos['E'] * (1 + arg / 100), r['o']), 'the rule')
+                elif kind == 'trail' and i > pos['i'] and r['l'] <= trail:
+                    sold = (min(trail, r['o']) * (1 - SLIP / 100), 'the rule')          # under the high as the minute before left it
+                elif kind == 'trail' and r['c'] <= max(pos['hi'], r['h']) * (1 - arg / 100):
+                    sold = (r['c'] * (1 - SLIP / 100), 'the rule')                      # a new high and the fall from it inside one minute
                 elif exit_ == 'limit' and pos.get('limit') is not None and i > pos['i'] and r['h'] >= pos['limit']:
                     sold = (max(pos['limit'], r['o']), 'the next line')
                 elif exit_ == 'high' and pos.get('hind') and i > pos['i'] and r['t'] >= pos['hind']['top'] and r['h'] >= pos['hind']['level'] * 0.99999:
@@ -122,15 +150,16 @@ def run(one, lines, over, stop_pct, exit_, start, until, entries=None):
             if sold is not None:
                 out.append(dict(E=pos['E'], t=pos['t'], line=pos['line'], pct=(sold[0] / pos['E'] - 1) * 100, how=sold[1], out=r['t']))
                 pos = None
+            else:
+                pos['hi'] = max(pos['hi'], r['h'])
         if fresh:
             level = fresh[-1]['level']
         if pos is None and start <= r['t'] < until:
             if entries is not None:
                 if i in want:
-                    pos = dict(E=r['o'], t=r['t'], i=i, line=None, stop=r['o'] * (1 - stop_pct / 100))
+                    pos = opened(r, i, r['o'], None)
             elif level is not None and r['h'] >= level * (1 + over / 100):
-                E = max(level * (1 + over / 100), r['o'])
-                pos = dict(E=E, t=r['t'], i=i, line=level, stop=E * (1 - stop_pct / 100))
+                pos = opened(r, i, max(level * (1 + over / 100), r['o']), level)
                 level = None
     if pos is not None:
         out.append(dict(E=pos['E'], t=pos['t'], line=pos['line'], pct=(one[-1]['c'] / pos['E'] - 1) * 100, how='open at the end', out=one[-1]['t']))
@@ -161,7 +190,12 @@ def main():
     rng = random.Random(7)
 
     EXITS = (('appears', 'sold when the next line appears'), ('limit', 'a sell limit at the next line'), ('high', 'at the next line\'s high (hindsight)'))
+    DOABLE = ((('close',), 'at the breakout candle\'s close'), (('target', 5.0), 'a target +5%'), (('target', 10.0), 'a target +10%'),
+              (('target', 15.0), 'a target +15%'), (('target', 20.0), 'a target +20%'), (('target', 30.0), 'a target +30%'),
+              (('trail', 5.0), 'trailing 5% under the high'), (('trail', 8.0), 'trailing 8% under the high'), (('trail', 12.0), 'trailing 12% under the high'))
     got = {(cut, ex): [] for cut in 'ABC' for ex, _ in EXITS}
+    got.update({('D', ex): [] for ex, _ in DOABLE})
+    got.update({('E', ex): [] for ex, _ in DOABLE})
     n_lines = collections.Counter()
     for (tk, day), rows in data.items():
         if (tk, day) not in first_pop:
@@ -180,12 +214,15 @@ def main():
         ok = [i for i, r in enumerate(one_day) if r['t'] >= seen and r['o'] >= 0.5]
         picks = rng.sample(ok, min(5, len(ok))) if ok else []
         for ex, _ in EXITS:
-            got[('A', ex)] += tag(run(one_day, own_lines, args.over, args.stop, ex, seen, end))
+            got[('A', ex)] += tag(run(one_day, own_lines, args.over, args.stop, ex, seen, end, tf=args.tf))
             # B: both days' candles and lines, the order resting overnight; only the buys of the file's own day are counted
             got[('B', ex)] += [t for t in tag(run(rows, lines, args.over, args.stop, ex, rows[0]['t'], end)) if t['t'].date() == day]
             got[('C', ex)] += tag(run(one_day, own_lines, args.over, args.stop, ex, seen, end, entries=picks))
+        for ex, _ in DOABLE:
+            got[('D', ex)] += tag(run(one_day, own_lines, args.over, args.stop, ex, seen, end, tf=args.tf))
+            got[('E', ex)] += tag(run(one_day, own_lines, args.over, args.stop, ex, seen, end, entries=picks, tf=args.tf))
 
-    net_of = lambda t: 3 * t['pct'] - ls.fees(dict(E=t['E'], pct=t['pct'], how='take-profit' if t['how'] == 'the next line' else t['how'], quarter=False), 300, ls.fixed)
+    net_of = lambda t: 3 * t['pct'] - ls.fees(dict(E=t['E'], pct=t['pct'], how='take-profit' if t['how'] in ('the next line', 'the rule') else t['how'], quarter=False), 300, ls.fixed)
 
     def cell(trs):
         if not trs:
@@ -194,7 +231,7 @@ def main():
         per = [sum(x for x, t in zip(net, trs) if t['day'] == d) for d in days]
         cnt = collections.Counter(t['how'] for t in trs)
         return (f"{len(trs):>5} {100 * sum(x > 0 for x in net) / len(net):>4.0f}% {statistics.fmean(t['pct'] for t in trs):>+6.1f}% {sum(net):>+7.0f}$ {sum(sorted(net, reverse=True)[2:]):>+7.0f}$ "
-                f"{sum(x > 0 for x in per)}/{len(days)}   {cnt['the next line']:>4} {cnt['stop']:>4} {cnt['open at the end']:>4}   " + ' / '.join(f'{x:+.0f}' for x in per))
+                f"{sum(x > 0 for x in per)}/{len(days)}   {cnt['the next line'] + cnt['the rule']:>4} {cnt['stop']:>4} {cnt['open at the end']:>4}   " + ' / '.join(f'{x:+.0f}' for x in per))
 
     head = f"  {'':<46}{'trades':>5} {'win':>5} {'avg':>7} {'net':>8} {'no best 2':>8} {'days+':>4}   {'line':>4} {'stop':>4} {'open':>4}   " + ' / '.join(f'{d:%m-%d}' for d in days)
     movers = (('every buy', lambda t: True), ('up under 20% on the day at the buy', lambda t: t['gain'] is not None and t['gain'] < 20),
@@ -213,6 +250,12 @@ def main():
     print(head)
     for ex, words in EXITS[:2]:
         print(f"  {words:<46}{cell(got[('C', ex)])}")
+    print(f"\nD. EXITS THAT NEED NO LINE FROM THE FUTURE, on the day's own lines (A), the stop -{args.stop:g}% standing; under each, the control (random minutes, the same exit)")
+    print(head)
+    for ex, words in DOABLE:
+        print(f"  {words:<46}{cell(got[('D', ex)])}")
+        print(f"  {'  …top movers (up 100%+ at the buy)':<46}{cell([t for t in got[('D', ex)] if t['gain'] is not None and t['gain'] >= 100])}")
+        print(f"  {'  …the control':<46}{cell(got[('E', ex)])}")
     a = got[('A', 'appears')]
     c = got[('C', 'appears')]
     if a and c:

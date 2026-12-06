@@ -2634,6 +2634,28 @@ operator's two examples in the replay: SRTM 12-04, bought 0.175 over the 0.1699 
 Tashkent and stopped a minute later (TWS's one-minute candles show lows of 0.75 at 14:05 and 0.77 at 14:06, under the
 −20% stop at 0.866) before the run to 2.23. Not built.
 
+*Exits that need no line from the future* (the operator, on LOBO 12-02: "I meant sold at the candle which breakout
+should cross … we buy at the 2.34 at 19:33 (above the white line) and sell around 2.74 (where will be drown the next
+white), or is it impossible?"). The next line's price is the breakout's own high: it is known only once the price has
+turned. On LOBO the whole move, 2.20 to 2.73, is one minute (19:33 Tashkent, 13,055 shares), the high 2.74 prints the
+minute after, and the next trades are at 2.49. What can be placed ahead is a target at a fixed distance. The same 224
+buys (the day's own lines, 3% over, stop −20%), beside random minutes in the same stocks sold the same way:
+
+| The sale | Net | In profit | A trade | Random minutes, a trade | Top movers (34) |
+|---|---|---|---|---|---|
+| at the breakout candle's close | −$1,159 | 26% | −$5.2 | −$6.1 | −$190 |
+| a target +5% | −$208 | 73% | −$0.9 | −$2.6 | −$43 |
+| a target +10% | +$394 (4/5 days) | 62% | +$1.8 | −$2.1 | −$101 |
+| a target +20% | +$546 (4/5 days) | 50% | +$2.7 | −$1.9 | −$237 |
+| a target +30% | +$760 (3/5 days) | 45% | +$4.2 | −$2.4 | −$424 |
+| trailing 5% / 8% / 12% under the high | −$1,393 / −$1,906 / −$1,386 | 27–29% | | | |
+| at the next line's own high (hindsight) | +$5,114 | 64% | +$22.8 | | +$383 |
+
+A fixed target of 10% to 30% is a few dollars a trade ahead of random minutes: something, and far from the chart's
+picture. A third to a half of those trades reach neither the target nor the stop and are counted at the day's last
+price. The top movers lose with every exit. And the buy itself is the weak point in stocks like LOBO: a stop order
+triggered at 2.34 inside a minute that runs from 2.20 to 2.73 on 13,000 shares does not fill at 2.34.
+
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which
 can help us build proper conditions and pick high quality moves"). It reads the helper's
