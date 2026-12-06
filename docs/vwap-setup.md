@@ -4119,17 +4119,21 @@ The first two are the operator's SXTP point. Each has `0 = no test`.
 saved candles (11-30 → 12-04), counted only after a stock's first POP alert of the day, a buy stop at the level, $300 a
 trade:
 
-- **The break is worth something:** +20% / −10% → 247 trades, 50% in profit, +$1,467 (+$5.94 a trade), against −$1.83 a
-  trade for a random minute in any popped stock and −$0.57 for a random minute in the same stocks after the buy.
-- **There are far too many to look at:** 684 breaks in five days, 137 a day.
-- **The strong push does not sort them.** A push of 10%+ on 5x+ volume: 124 trades, +$567; the rest: 152 trades, +$883.
-  The weakest pushes (under 5%) did as well as the strongest. So the test is the operator's definition of the pattern;
-  what it does is cut the count: 173 breaks (35 a day), and with the stock up 20%+ on the day 101 (20 a day; 80 trades,
-  +$531).
-- **The long pullbacks are the good ones:** 10 candles or more → 91 trades, 55% in profit, +$1,060, every day ahead;
-  with the two tests above → 35 breaks (7 a day), 26 trades, 58%, +$460, every day ahead. That is `brBaseMin`, off by
+- **The break is worth something:** +20% / −10% → 231 trades, 48% in profit, +$1,277 (+$5.53 a trade), against −$2.81 a
+  trade for a random minute in any popped stock and −$0.80 for a random minute in the same stocks after the buy.
+- **There are far too many to look at:** 798 breaks in five days, 160 a day.
+- **The strong push does not sort them.** A push of 10%+ on 5x+ volume: 124 trades, +$475; the rest: 137 trades, +$730.
+  The weakest pushes (under 5%) did about as well as the strongest. So the test is the operator's definition of the
+  pattern; what it does is cut the count: 184 breaks (37 a day), and with the stock up 20%+ on the day 107 (21 a day;
+  80 trades, +$545).
+- **The long pullbacks are the good ones:** 10 candles or more → 81 trades, 51% in profit, +$757, every day ahead;
+  with the two tests above → 38 breaks (8 a day), 27 trades, 56%, +$439, every day ahead. That is `brBaseMin`, off by
   default so that the marks match what the operator described; **10 is the number to try**.
-- The first five buys of a day lose (−$219): it is not a setup for the helper's plan as it stands.
+- The first five buys of a day are about even (−$14): it is not a setup for the helper's plan as it stands.
+
+(These numbers were corrected on 12-06 in the evening: the study had dated each POP alert on the Tashkent clock, which
+let breaks before a stock's first POP of the day into a quarter of the stock-days. The first figures were 247 trades,
++$1,467, 684 breaks, 137 a day; nothing in the reading changed. The research README has the table of both.)
 
 One week, one market. The stored rows (weak ones too) are how it gets graded.
 

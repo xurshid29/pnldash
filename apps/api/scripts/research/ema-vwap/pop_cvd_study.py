@@ -53,7 +53,7 @@ import live_start_study as ls  # noqa: E402
 import pop_break_study as pb  # noqa: E402
 import pop_early_exit_study as ee  # noqa: E402
 import pop_tf_study as pt  # noqa: E402
-from bk_tf_study import load, aggregate, minute_of, TZ  # noqa: E402
+from bk_tf_study import load, aggregate, minute_of, ET  # noqa: E402
 
 
 def minute_signs(rows):
@@ -183,7 +183,7 @@ def main():
     # ---- 1. what follows a candle, by its delta
     first_pop = {}
     for tk, ts, _tf, weak, _price in csv.reader(open(args.pops)):
-        t = datetime.datetime.fromtimestamp(int(ts), TZ)
+        t = datetime.datetime.fromtimestamp(int(ts), ET)                 # the New York day: the files' and the candles' own
         if weak != 'true' or t.date() >= datetime.date(2026, 12, 2):
             key = (tk, t.date())
             first_pop[key] = min(t, first_pop.get(key, t))

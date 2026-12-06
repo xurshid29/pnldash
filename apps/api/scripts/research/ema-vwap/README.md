@@ -2348,6 +2348,54 @@ numbers (19 and 14 trades), and ten POP alerts of the days had no candle file ye
 it had read them; RETO and VRAX, two of that day's real trades, among them). The one-minute alert's BKs of 12-01 (8 lines:
 +$110 at +20% / −10%) are another alert and are printed apart.
 
+**Correction, 2026-12-06 (evening): four studies dated a POP alert on the wrong clock.** `band_break_study.py`,
+`brk_alert_study.py`, `line_break_study.py` and `pop_cvd_study.py` (its table 1) count "after the stock's first POP alert
+of the day" from `real_pops.csv`, and they dated each alert on the Tashkent clock, not New York's, so a POP from 14:00
+New York on was put on the next day. Of the 742 stock-days, 72 whose first POP came that late were left out, and 125
+were counted from the day's first minute because the stock had popped late the day before: a break before that day's
+first POP was counted, which is the hindsight the rule is there to keep out. Found while building `first_line_study.py`
+and fixed in the four scripts (`vwap_reject_study.py` and the POP studies never had it). **The sections from here down
+to the white lines' keep their tables as first written; these are the corrected numbers; no conclusion
+turns around:**
+
+| | As written below | Corrected |
+|---|---|---|
+| `band_break_study.py`: breaks after the first POP, at $0.50 and over | 603 on 290 stock-days | 715 on 329 |
+| …bought at the level, +20% / −10% | 200 trades, 48%, +$1,043 | 185 trades, 47%, **+$907** (+$409 with `--pess`) |
+| …+10% / −10% | 220 trades, +$662 | 203 trades, +$525 |
+| …bought at the close over the level on 1.5× volume | 179 trades, −$99 | 168 trades, −$289 |
+| …a trade against the controls (any popped stock at a random minute / the pattern's stocks later) | +$5.21 against −$1.83 / −$1.22 | **+$4.90 against −$2.81 / −$1.17** |
+| …kept over the band, stop at +10% | +$550 | +$558 (no better than +$907 as set: unchanged) |
+| …the first 5 buys a day | 25 trades, 20%, −$457 | 25 trades, 32%, −$210 |
+| …a pullback of 10 candles and more | 90 trades, 54%, +$1,029, 5/5 days | 80 trades, 50%, **+$725**, 5/5 days |
+| …a pullback of 16 and more | 65 trades, 55%, +$794 | 58 trades, 50%, +$535 |
+| with `--loose 5` (script v59's rule): every break | 684 (137 a day) | **798 (160 a day)**; 231 trades, 48%, +$1,277; a trade +$5.53 against −$2.81 |
+| …the push 10%+ on 5×+ volume / and up 20%+ / and the pullback 10+ | 173 / 101 / 35 | 184 / 107 / 38 |
+| `brk_alert_study.py`: announced (purple) alerts | 101 on 74 stock-days, 586 gray | **107 on 78, 694 gray** |
+| …at the level, +20% / −10% | 80 trades, 46%, +$531 (−$118 with `--pess`) | 80 trades, 46%, **+$545**, 4/5 days (−$104) |
+| …a minute later | 87 trades, −$19 | 86 trades, +$15 |
+| …the first 5 a day, at the level | 25 trades, 40%, +$36 | 25 trades, 48%, **+$221**, 5/5 days (+$36 with `--pess`) |
+| …the gray ones, at the level / a minute later | +$1,057 / −$571 | +$777 / −$675 |
+| …with "pullback 10 candles+", at the level / a minute later | 26 trades, 58%, +$460 / +$334 | 27 trades, 56%, +$439 / +$299 (+$161 with `--pess`) |
+| …sold at the alert candle's close, stop −20% | −$32 | +$8 |
+| …on 10 / 15 / 30 / 60-minute candles, +20% / −10% | +$77 / −$3 / −$114 / +$17 | +$91 / +$31 / −$117 / +$17 (67 / 59 / 29 / 6 alerts) |
+| …as the POP is set, 1% over the level, the first 5 fills a day | 24 trades, 46%, +$160 (+$67 `--pess`; kept over the band +$81) | 24 trades, 50%, **+$198** (+$105; +$118) |
+| …every fill | 61 trades, +$292 (+$107; +$38) | 61 trades, +$292 (+$107; +$38) |
+| …1% over the alert candle's high at its close, 5 a day / every fill | +$78 / +$194 | +$78 / +$125 (43 trades) |
+| …with "pullback 10 candles+", 1% over the level, 5 a day / every fill | 21 trades, 57%, +$235 / 24 trades, +$317 | 22 trades, 55%, +$200 / 25 trades, +$282 (−$78 / +$3 with `--pess`) |
+| `pop_cvd_study.py`, table 1: 3-minute candles after the first POP | 25,453; a red delta followed by +0.33% ten candles on | 23,092; +0.27% (the exits' tables read real POP alerts and are unchanged) |
+| `line_break_study.py`, 10-minute lines after the first POP | 709 lines, 224 buys | 752 lines, 220 buys |
+| …sold when the next line appears / a sell limit at it / its high (hindsight) | −$720 / +$492 / +$5,114 | **−$1,188 / +$58 / +$4,432** |
+| …a trade against a random minute, sold when the next line appears | −$3.21 against −$4.67 | −$5.40 against −$4.92 (no better than random now) |
+| …the breakout candle's close / a target +10% / +20% / +30% (stop −20%) | −$1,159 / +$394 / +$546 / +$760 | −$1,326 / +$29 / −$95 / +$156 |
+| …trailing 5% / 8% / 12% | −$1,393 / −$1,906 / −$1,386 | −$1,423 / −$2,011 / −$1,765 |
+| …the candle's close, stop −20%, on 3 / 10 / 15 / 30 / 60-minute candles | −$3,295 / −$1,159 / −$785 / −$475 / +$55 | −$3,161 / −$1,326 / −$1,086 / −$638 / −$2 |
+| …the purple lines only (10-minute): lines, buys, sold when the next appears | 244 lines, 86 buys | 280 lines, 97 buys, −$1,150 (a sell limit at the next −$414) |
+
+The purple BRK alert reads a little better than written (the plan's five a day is ahead on every day, still about even on
+the hard count); the white lines read worse (a target that was +$546 is −$95, and the lines' buys no longer beat a
+random minute).
+
 **Through the Bollinger upper band, back to its basis, then a break of the first push's high** (`band_break_study.py
 <the helper's candles> --pops <the real POP alerts> [--loose 5] [--pess] [--list]`; 12-05, the operator with four
 3-minute charts of TWG and three that failed: "price rallies through bb upper row then pulls back to its basis (or
@@ -2721,6 +2769,68 @@ line tests here took every line; with only the lines whose break would be purple
 (under a dollar or two a trade), trailing −$264 to −$465; the candle's close on 3 / 15 / 30 / 60 minutes −$1,229 / −$544
 / −$376 / −$87. Even with hindsight (sold at the next line's own high) the purple lines give +$781 against +$5,114 for
 all of them: after a big push on volume the next high is not much higher.
+
+**The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
+<real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
+… --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
+only if the ticker's volume data is high?"). A buy stop at the line (also 1% and 3% over it), resting until the line
+goes without a break or a second line appears; one buy a stock a day; $300, net.
+
+*On the helper's candles* (five days, 613 stock-days with a POP alert), the first line that appears after the stock's
+first POP alert, bought at the line:
+
+| | Buys | In profit | +20% / −10% | +10% / −10% | +20% / −20% | +30% / −20% |
+|---|---|---|---|---|---|---|
+| 3-minute: every line after the first POP | 650 | 35% | −$2,570 | −$2,992 | −$323 | +$9 |
+| **3-minute: the first line after the first POP** | 261 | 33% | **−$1,741** | −$1,472 | −$660 | −$1,122 |
+| …a random minute after that line (a trade) | 1,355 | 31% | −$3.83 against the line's −$6.67 | | | |
+| 10-minute: every line | 279 | 34% | −$1,350 | −$1,481 | −$468 | −$221 |
+| **10-minute: the first line after the first POP** | 174 | 39% | **−$309** | −$402 | +$181 | −$412 |
+| …a random minute (a trade) | 1,150 | 35% | −$1.57 against −$1.78 | | | |
+
+1% and 3% over the line read the same (3-minute −$970 / −$876, 10-minute −$150 / −$924 with +20% / −10%); the hard count
+is worse (3-minute −$2,169). By volume, in thirds of the 3-minute buys at the line (+20% / −10%): the dollars traded in
+the day up to the line, under $64K 18% in profit and −$14.68 a trade, the middle −$2.49, $452K and more 40% and −$2.84;
+the push's biggest candle in dollars −$11.73 / −$4.94 / −$3.34; the dollars a minute before the buy −$12.04 / −$5.08 /
+−$2.88; the push's candle against the 20 before it (the script's `pvol`) and the shares against the day before sort
+nothing. **Thin stocks are the worst; high volume brings the first line to about even, not to a profit.** The purple
+test (push 10%+, 5×, up 20%+): 82 buys, 39%, −$340.
+
+*What the files cannot say.* The day's first line whether it came before the POP or not: 403 buys, 55% in profit,
++$4,547 on 3-minute candles, all of it from the 311 lines that came before the POP (62%, +$5,252). The stocks are in
+the files because they popped later that day, so this is the chart's own picture (a line before the run, seen after the
+run) and no result.
+
+*On the whole watchlist* (`first_line_open_study.py`): the list as of the night before each day (`screener_ticker_days`:
+up 30%+ in the 90 days before, or 20%+ in the 5 days before; 929 to 997 stocks a day, 96% of the stocks that popped are
+on it), Yahoo's one-minute candles for 1,004 of 1,036 stocks, 3,380 stock-days traded. Yahoo has a third of the helper's
+premarket candles (44K against 133K one-minute candles on the same stock-days) and no premarket volume, so the two
+sources agree on the day's first line on 125 of 484 stock-days and the fair rows are **the lines drawn 09:30–16:00**;
+where they agree on the line, they agree on the trade (+$2.54 and +$3.28 a trade). The same cut A on Yahoo's candles:
+208 buys, 31%, −$1,580, against the files' 261, 33%, −$1,741. The first line drawn in regular hours, bought at the line,
+3-minute candles, +20% / −10%:
+
+| | Buys | In profit | Net | A trade |
+|---|---|---|---|---|
+| every stock of the list, no gate | 1,125 | 29% | −$5,400 | −$4.80 |
+| …that got a POP alert that day (hindsight) | 176 | 36% | −$542 | −$3.08 |
+| …that got none (the kind the files never held) | 949 | 28% | −$4,858 | −$5.12 |
+| **the stock up 10%+ as the line appears (the script's gainer gate)** | 175 | 33% | **−$1,425** | −$8.14 |
+| …up 20%+ | 49 | 27% | −$698 | −$14.24 |
+| …a random minute after the line, the same stocks | 1,566 | 32% | | −$6.04 |
+| gated, $247K+ traded since 09:30 (the highest third) | 59 | 36% | −$512 | −$8.68 |
+| gated, $1M+ traded since 09:30 | 24 | 38% | −$135 | −$5.63 |
+| gated, the day's shares 1× the whole day before and more | 58 | 31% | −$593 | −$10.22 |
+| gated, 3× and more | 23 | 39% | −$128 | −$5.58 |
+| gated, up 20%+ and $1M+ | 10 | 30% | −$74 | −$7.39 |
+
+With +20% / −20% the gated row is −$650, with +30% / −20% −$370; 1% over the line −$1,080, 3% over −$1,112; on
+10-minute candles −$1,038 (157 buys, 34%); the hard count −$1,490. No third of any volume reading is in profit with
++20% / −10%. **Read:** the first white line's break is not an entry on these five days, with or without high volume: it
+does no better than a random minute in the same stocks, and the stocks that never popped (which the saved candles
+could not show) lose a little more than the ones that did. What makes it look good on a chart is that the chart is
+opened after the stock has run. Five days, one market; the stored BRK rows (`brk 1`, `pvol`, every watchlist stock)
+will grade the same question on real alerts.
 
 **The Watch-only run's day report** (`watch_report.py <the helper's log of the day>`; since
 2026-11-30, when the operator put the helper on Watch only to "collect more data, the data which

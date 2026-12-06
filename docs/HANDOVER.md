@@ -27,8 +27,8 @@ on the paper account through the TWS bridge. What matters now, newest first:
   `band_break_study.py`): through the Bollinger upper band (20, 2, EMA basis, 3-minute candles), back to its basis,
   then a trade over the push's high. Weak (gray, quiet) when the first push is under 10%, on under 5x volume, or the
   stock under +20% on the day (the operator, on SXTP: "their first move by bb upper row is too weak"). An alert for
-  the eyes: the helper does not trade it. Measured: the break beat a random minute, but 137 a day; the push test does
-  not sort them, it cuts them to about 20; long pullbacks (10+ candles, `brBaseMin`, off by default) did best.
+  the eyes: the helper does not trade it. Measured: the break beat a random minute, but 160 a day; the push test does
+  not sort them, it cuts them to about 21; long pullbacks (10+ candles, `brBaseMin`, off by default) did best.
   **Operator steps:** paste v59 (no Reset settings), recreate the 3-minute alert. Owed: grade the stored rows (weak
   ones too) after a week or two; rerun the study as candle days accumulate.
 - **12-04 evening: the helper oversold, and the fix** (bridge README "One sell order at a time", "Sold more than bought"). Second

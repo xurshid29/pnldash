@@ -49,7 +49,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import bk_close_study as bk  # noqa: E402
 import live_start_study as ls  # noqa: E402
 import session_high_study as sh  # noqa: E402
-from bk_tf_study import load, aggregate, minute_of, TZ  # noqa: E402
+from bk_tf_study import load, aggregate, minute_of, ET  # noqa: E402
 
 TASHKENT = datetime.timezone(datetime.timedelta(hours=5))
 SLIP = 1.0
@@ -174,7 +174,7 @@ def main():
 
     first_pop = {}
     for tk, ts, tf, weak, _price in csv.reader(open(args.pops)):
-        t = datetime.datetime.fromtimestamp(int(ts), TZ)
+        t = datetime.datetime.fromtimestamp(int(ts), ET)                 # the New York day: the files' and the candles' own
         if weak != 'true' or t.date() >= datetime.date(2026, 12, 2):       # before 12-02 only a yellow POP's stock was saved
             key = (tk, t.date())
             first_pop[key] = min(t, first_pop.get(key, t))

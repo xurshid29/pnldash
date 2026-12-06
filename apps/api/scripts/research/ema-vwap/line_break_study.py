@@ -72,7 +72,7 @@ import bk_close_study as bk  # noqa: E402
 import live_start_study as ls  # noqa: E402
 import pinesim  # noqa: E402
 import session_high_study as sh  # noqa: E402
-from bk_tf_study import load, aggregate, TZ  # noqa: E402
+from bk_tf_study import load, aggregate, ET  # noqa: E402
 
 TASHKENT = datetime.timezone(datetime.timedelta(hours=5))
 SLIP = 1.0
@@ -82,7 +82,9 @@ P = pinesim.BRK_DEFAULTS
 def lines_of(bars, tf):
     """The script's BRK phases on these candles (pinesim.simulate_brk's, kept in step with it) → the lines:
     [{at: the moment the line appears (its candle's close), top: when its high was made, level,
-      push: the push's size %, pvol: its biggest candle against the 20 before it}]"""
+      push: the push's size %, pvol: its biggest candle against the 20 before it, vmax: that candle's volume,
+      broke: the candle the price went over it in, off: the moment it went without a break (a close under the basis,
+      the wait over, a new day); both None while it stands}]"""
     basis, upper = pinesim.brk_band([b['c'] for b in bars], P['len'], P['mult'])
     span = datetime.timedelta(minutes=tf)
     out, ph, level, top, touch, prev_day = [], 0, None, None, None, None
@@ -93,6 +95,8 @@ def lines_of(bars, tf):
         return (bars[i - 1]['c'] if i >= 1 else None, sum(x['v'] for x in bars[i - 20:i]) / 20 if i >= 20 else None, bars[i]['v'], bars[i]['v'])
     for i, b in enumerate(bars):
         if prev_day is not None and b['t'].date() != prev_day:
+            if ph == 2:
+                out[-1]['off'] = b['t']
             ph = 0
         prev_day = b['t'].date()
         mid, up = basis[i], upper[i]
@@ -100,11 +104,13 @@ def lines_of(bars, tf):
             continue
         if ph == 2:
             if b['h'] > level:
+                out[-1]['broke'] = b['t']
                 ph, level, top = (1, b['h'], i) if b['c'] > up else (0, None, None)
                 if ph == 1:
                     frm, quiet, vmax, vrun = begin(i)
             elif b['c'] < mid * (1 - P['fail'] / 100) or i - touch >= P['wait']:
                 ph = 0
+                out[-1]['off'] = b['t'] + span
         elif ph == 1:
             vrun = max(vrun, b['v'])
             if b['h'] > level:
@@ -114,7 +120,7 @@ def lines_of(bars, tf):
                 ref = vw if vw is not None and mid < vw < up else mid
                 if b['l'] <= ref * (1 + P['tol'] / 100) or (P['loose'] > 0 and b['l'] <= level * (1 - P['loose'] / 100)):
                     ph, touch = 2, i
-                    out.append(dict(at=b['t'] + span, top=bars[top]['t'], level=level,
+                    out.append(dict(at=b['t'] + span, top=bars[top]['t'], level=level, vmax=vmax, broke=None, off=None,
                                     push=(level / frm - 1) * 100 if frm else None, pvol=vmax / quiet if quiet else None))
         elif b['c'] > up:
             ph, level, top = 1, b['h'], i
@@ -122,10 +128,11 @@ def lines_of(bars, tf):
     return out
 
 
-def run(one, lines, over, stop_pct, exit_, start, until, entries=None, tf=10):
+def run(one, lines, over, stop_pct, exit_, start, until, entries=None, tf=10, hard=False):
     """One stock's candles (`one`, one-minute, in order) and its lines → the trades:
     [{E, t (the buy's minute), line (its level), pct, how, out (the sale's minute)}]. A buy is taken from `start` to `until`;
-    `entries` (minutes' indexes) in the lines' place buys at those minutes' opens (the control)."""
+    `entries` (minutes' indexes) in the lines' place buys at those minutes' opens (the control). `hard`: the buy's own
+    minute counts against the trade (its low sells at the stop, its high is no target)."""
     out, k = [], 0                                           # k: the next line not yet seen
     level, pos = None, None
     want = set(entries or ())
@@ -137,7 +144,10 @@ def run(one, lines, over, stop_pct, exit_, start, until, entries=None, tf=10):
         p = dict(E=E, t=r['t'], i=i, line=line, stop=E * (1 - (arg[1] if kind == 'pop' else stop_pct) / 100), hi=max(E, r['h']),
                  close_at=r['t'].replace(second=0, microsecond=0) + datetime.timedelta(minutes=tf - m % tf))
         tp = arg if kind == 'target' else arg[0] if kind == 'pop' else None
-        if tp is not None and r['o'] < E and r['h'] >= E * (1 + tp / 100):
+        if hard and r['l'] <= p['stop']:
+            out.append(dict(E=E, t=r['t'], line=line, pct=(p['stop'] * (1 - SLIP / 100) / E - 1) * 100, how='stop', out=r['t']))
+            return None
+        if tp is not None and not hard and r['o'] < E and r['h'] >= E * (1 + tp / 100):
             out.append(dict(E=E, t=r['t'], line=line, pct=tp, how='target', out=r['t']))
             return None
         return p
@@ -206,7 +216,7 @@ def main():
 
     first_pop = {}
     for tk, ts, _tf, weak, _price in csv.reader(open(args.pops)):
-        t = datetime.datetime.fromtimestamp(int(ts), TZ)
+        t = datetime.datetime.fromtimestamp(int(ts), ET)                 # the New York day: the files' and the candles' own
         if weak != 'true' or t.date() >= datetime.date(2026, 12, 2):
             key = (tk, t.date())
             first_pop[key] = min(t, first_pop.get(key, t))
