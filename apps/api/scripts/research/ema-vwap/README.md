@@ -3149,6 +3149,34 @@ of the script's rules, old and new, each against the plain stop in eight compari
 a trade that was never 3% up → sold): +$621 / +$389 against +$596 / +$116 as set, and against +$319 / −$220 on the hard
 count. One week, 25 and 91 trades, a replica; and seventy rules were looked at to find it.
 
+*That pair on the helper's own days: it does not hold* (`pop_real_replay.py <the helper's logs folder> [--pess]
+[--list]`; 12-08, the operator: "can you measure POPs applied this new rule and runOverBand enable, with real 5 days
+logs, to see what is the current result and what would be the result with these new rules?"). Not the replica: the
+helper's log says which POP alerts it passed (`auto_decision`: placed, would place, or stopped only by a full day) and
+what it really bought and sold (`fill`), its saved one-minute candles say what the price did. Four days, 12-02 → 12-07
+(the alert is a 3-minute one since 12-02); 106 POPs passed, 30 stock-days whose buy would fill.
+
+| | as set: stop −10%, kept over the band | stop −15% | stop −10% and the cut | the pair: −15% and the cut |
+|---|---|---|---|---|
+| the 13 real paper buys that have candles, from their real price and minute (before commissions) | −$68 | | | −$127 |
+| every POP passed, the first five fills a day (20 trades, net) | **+$217** | +$98 | +$154 | +$97 |
+| every POP passed, every fill (30 trades, net) | **+$1** | −$124 | −$103 | −$204 |
+
+(The hard count changes the last column by $4. The 13 real buys made −$75 in fact; 12-03 and 12-04 ran with older
+exits. On 12-07, the one day run as set, the replay says stop / kept to the floor / stop where the helper's fills say
+−11.0% / +11.3% / −9.7%. CHGA and UPLD of 12-07 had no candle file yet.)
+
+- **The −15% stop:** of the 14 trades the −10% stop took, one was still alive at −15%; the other 13 lost 5% more. On
+  the replica it was 15 of 49, and almost all of that on one day: its gain by day was −$59 / +$334 / +$39 / +$13 /
+  −$89, so 12-01 alone. On the three days both studies have, the replica says what the real alerts say.
+- **The cut:** it sold 12 to 14 trades; six losers lost $77 less between them, and three winners were sold on their
+  first dip (STEM +$58 → −$19, NCT +$44 → −$22, SXTC +$25 → −$7): $175. On the replica it sold 0 or 1 winner of 5.
+- **Read:** the scan found its best pair on five days of which two (11-30, 12-01) carried it, and those two are the
+  days the real alert was a one-minute one. On the days that can be checked against the helper's own log the plan as
+  set is ahead of every variant, by $120 on the plan's trades and $205 on every fill. Thirty trades; it says the pair
+  is not shown, not that it is wrong. Not switched on: the helper gets the cut as a setting that starts on "watch"
+  (it writes down what it would have sold; the stop stays at −10%), so that real trades grade it.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
