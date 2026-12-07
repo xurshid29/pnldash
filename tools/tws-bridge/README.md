@@ -223,6 +223,25 @@ Each item of `/orders` has `held_qty` (what a sell would sell) and, once Sell wa
 
 What the bridge cannot know: shares you sold by hand in TWS. Its book still counts them as held, and the position check is what stops a second sale. If you close a position by hand, cancel that bracket's take-profit and stop in TWS too: an exit left working on a position that is gone is the one way this setup can go short, and the bridge cannot see that one (see the next section for the ones it can).
 
+## Quick order (2026-12-07)
+
+The operator: "to be able to execute an order fastly, with any selected ticker, so I don't have to use TWS ui when
+trading manually". The dashboard's quick-order strip (at the top of the 📐 sidebar, for the ticker selected on the page)
+sends `/order` with `{ ticker, quick: true }`: the same bracket as a card's Buy, with no alert behind it.
+
+- **The price is TWS's live ask, read at the click.** That ask stands where the alert's price would: the limit is the
+  ask + `limitOffsetPct`, the exits are worked out as for any click, and a later **Chase** is capped at `maxChasePct`
+  over that ask. With `entry: "stop"` the buy waits `entryStopPct` over the ask for `entryValidSec`.
+- **No live ask, no order** (`504 no_ask`, or `502` when TWS refuses the snapshot): there is no alert's price to fall
+  back to, whatever `askFallback` says.
+- **It has to say so.** A body that only lacks `alert_price` is the bad request it always was; with `quick: true` the
+  body may not carry `alert_price`, `alert_stop`, `alert_at` or `alert_id`.
+- **Every rail of `/order` holds**: enabled, the halt, `paperOnly`, TWS connected and online, the day's count of clicks,
+  the ticker's duplicate window, `maxShares`, `maxNotionalUsd`. There is no alert to be stale or used up. The order is a
+  click's (`source: "click"`, `stage: "manual"` from the page): the exit watch does not tend it, and the automation
+  leaves the ticker alone while it works or holds shares.
+- The order's note says where the price came from: "no alert behind it: priced from the live ask 2.52".
+
 ## Automation
 
 The operator's rule (2026-11-28), run by the bridge itself. It is switched in the dashboard's TWS panel: **Off**, **Watch only** or **On**. The switch is kept in `state.json` next to `config.json`, so a restart comes back in the mode it was in (the start-up lines say which).
@@ -450,6 +469,7 @@ The automation has never run against a real TWS (2026-11-28). Its buy is the sto
 41. **The 5-second candles.** With `"saveFineCandles": true` in `auto` the start-up line should name "5-second candles of the hour around each POP it buys or would buy". About 56 minutes after a POP that was bought (or, on Watch only, would have been) the log should show `auto_fine_candles` for it with some hundreds of candles and `logs/candles-5s/<date>/<TICKER>-<hhmmss>.json` should exist: compare a few candles around the buy with TWS's 5-second chart. A skipped POP gets no file. An `error` there is TWS's own words ("no data", a pacing violation: it tries again by itself).
 42. **One sell order at a time.** When a stop of the automation triggers and does not sell everything at once (the price falls through its limit), the log should show, in this order: the stop's fills, `auto_watch` `stop_due`, a `cancel` line with `leg: "stop"` and `for: "sell"`, the stop's `order_status` `Cancelled`, and only then the `sell` through the take-profit, for what is still held. The account's position in TWS must read 0 afterwards, never a negative number, and no `oversold` line may appear. If one does, the helper's window says OVERSOLD in capitals: close the short by hand and send the log.
 43. **Kept past the take-profit.** With `"runOverBand": true` in `auto` the start-up line should say "kept past the take-profit while the price runs over the 3-minute Bollinger band (stop to +10%, sold at a close under the band)" and the panel's rule line "over the band: kept, stop +10%". For each position the log should show an `auto_band` line a few seconds after every 3-minute candle: compare its `upper` with the upper line of a 3-minute chart with BB (20, 2, EMA basis) at that candle; they should agree to about a cent. **The first thing to learn:** when a trade is up 10% with its take-profit over the band, the log should show `target_moved` (to +100% of the buy's trigger) and no `change_refused` after it, and TWS's order list the take-profit at that price. If TWS refuses it, the order keeps its first take-profit and carries a note. Then, on a trade that reaches +20%: `auto_run` `kept`, a `stop_moved` to +10%, and at the first 3-minute close under the upper line `auto_watch` `band_exit` followed by the `sell`. Stop the helper with Ctrl-C while a take-profit is out of the way and the trade not kept: the window should say "its take-profit is back at …" before it exits, and TWS should show it there. And when a kept trade is sold with the bid within about 2% of its raised stop, the log should show the stop's `cancel` (`for: "sell"`) and its `Cancelled` before the `sell`, as in item 42.
+44. **A quick order.** Select a ticker on the dashboard: the strip at the top of the 📐 sidebar should read "Buy $400 @ ask +1%" (your sizes). One click: a bracket in TWS priced from the ask of that moment, the line on the strip and in the Orders tab with "no alert behind it: priced from the live ask …", Cancel while it waits, Sell once it holds. A second click on the same ticker inside 10 s is refused as a duplicate; a ticker TWS has no live ask for is refused with "no ask for … from TWS", and nothing is sent.
 
 ## Live accounts
 
@@ -535,7 +555,7 @@ JSON in and out. Every request except `OPTIONS` needs the `X-Bridge-Token` heade
 | `GET /status` | – | `{ version, tws: { connected, port, paper, accounts, offline }, enabled, halted, paper_only, display_group, display_groups: [{ id, shows }], order, limits, today: { orders, filled } }` (`order` has every setting of the table above, `order.maxChases`, `order.sellOffsetPct`, `order.amountUsd`, `order.askFallback`, `order.entryStopPct`, `order.entryStopLimitPct` and `order.entryValidSec` among them) |
 | `POST /focus` | `{ ticker }` | `{ ticker, conid, group }` |
 | `POST /preview` | the same body as `/order` | `{ ticker, entry, qty, sizing, limit, trigger, good_until, take_profit, stop, stop_limit, notional, price_from, note, checks }` |
-| `POST /order` | `{ ticker, alert_price, alert_stop?, qty?, stage?, alert_at?, alert_id?, entry? }` | `{ order_id, ticker, entry, qty, sizing, limit, trigger, good_until, take_profit, stop, stop_limit, price_from, note, status }` |
+| `POST /order` | `{ ticker, alert_price, alert_stop?, qty?, stage?, alert_at?, alert_id?, entry? }`, or for a quick order `{ ticker, quick: true, qty?, stage?, entry? }` | `{ order_id, ticker, entry, qty, sizing, limit, trigger, good_until, take_profit, stop, stop_limit, price_from, note, status }` |
 | `GET /orders` | – | today's orders (New York date), newest first |
 | `POST /cancel` | `{ order_id }` | `{ order_id, status }` |
 | `POST /chase` | `{ order_id }` | `{ order_id, limit, take_profit, stop, stop_limit, chases, status }` |

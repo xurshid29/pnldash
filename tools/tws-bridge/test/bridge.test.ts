@@ -484,6 +484,63 @@ test('order: priceFrom "ask" takes one free snapshot and prices off its ask', as
   assert.equal(r.world.allPlaced().length, 3);
 });
 
+// ----------------------------------------------------------- quick orders (no alert behind them)
+
+test("quick order: no alert_price, so the live ask is the price it starts from", async (t) => {
+  // priceFrom is "alert" in the rig: for an order with no alert the ask is read all the same.
+  const r = await rig(t, { world: (w) => w.asks.set("ABCD", 2.52) });
+  const body = { ticker: "ABCD", stage: "manual", quick: true };
+  const preview = await r.bridge.preview(body);
+  assert.equal(preview.limit, 2.55); // 2.52 + 1%
+  assert.equal(preview.note, "no alert behind it: priced from the live ask 2.52");
+  assert.deepEqual(r.world.allPlaced(), []);
+
+  const result = await r.bridge.order(body);
+  assert.equal(result.limit, 2.55);
+  assert.equal(result.take_profit, 2.81);
+  assert.equal(result.stop, 2.42);
+  assert.equal(result.note, "no alert behind it: priced from the live ask 2.52");
+  const record = r.bridge.orders()[0];
+  // The ask stands where the alert's price would: a Chase is capped against it.
+  assert.equal(record?.asked.alert_price, 2.52);
+  assert.equal(record?.asked.alert_id, null);
+  assert.equal(record?.asked.stage, "manual");
+  assert.equal(record?.source, "click");
+  assert.equal(r.world.allPlaced().length, 3);
+});
+
+test("quick order: no live ask, no order (there is no alert to fall back to)", async (t) => {
+  const r = await rig(t); // askFallback is "alert" in the rig
+  await refuses(r.bridge.order({ ticker: "WXYZ", quick: true }), 504, "no_ask", /^no ask for WXYZ from TWS within 40 ms$/);
+  await refuses(r.bridge.preview({ ticker: "WXYZ", quick: true }), 504, "no_ask");
+  assert.deepEqual(r.world.allPlaced(), []);
+});
+
+test("quick order: a stop entry waits entryStopPct over the live ask", async (t) => {
+  const r = await rig(t, { world: (w) => w.asks.set("ABCD", 2.0) });
+  const result = await r.bridge.order({ ticker: "ABCD", entry: "stop", quick: true });
+  assert.equal(result.entry, "stop");
+  assert.equal(result.trigger, 2.06); // 2.00 + 3%
+  assert.equal(r.bridge.orders()[0]?.asked.alert_price, 2);
+});
+
+test("quick order: it has to say so, it carries nothing of an alert, and the rails hold", async (t) => {
+  const r = await rig(t, { world: (w) => w.asks.set("ABCD", 2.52) });
+  // A body that only lacks the price is the bad request it always was.
+  await refuses(r.bridge.order({ ticker: "ABCD" }), 400, "bad_request", /alert_price must be a number above 0 and under 100000/);
+  await refuses(r.bridge.order({ ticker: "ABCD", quick: "yes" }), 400, "bad_request", /^quick must be true or false$/);
+  for (const extra of [{ alert_price: 2.5 }, { alert_stop: 2.4 }, { alert_at: Date.now() }, { alert_id: "a1" }]) {
+    await refuses(r.bridge.order({ ticker: "ABCD", quick: true, ...extra }), 400, "bad_request", /^a quick order has no alert_/);
+  }
+  assert.deepEqual(r.world.allPlaced(), []);
+  // `quick: false` is an alert's order like any other.
+  assert.equal((await r.bridge.preview(buy({ quick: false }))).price_from, "alert");
+
+  await r.bridge.order({ ticker: "ABCD", quick: true });
+  await refuses(r.bridge.order({ ticker: "ABCD", quick: true }), 409, "duplicate"); // the same ticker inside the window
+  assert.equal(r.world.allPlaced().length, 3);
+});
+
 // ----------------------------------------------------------- daily count
 
 test("rail: the daily count is by New York date, and resets at New York midnight", async (t) => {

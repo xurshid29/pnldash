@@ -128,6 +128,7 @@ function logFields(body: unknown): JournalFields {
     if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
   }
   if (typeof source["halted"] === "boolean") out["halted"] = source["halted"];
+  if (typeof source["quick"] === "boolean") out["quick"] = source["quick"];
   // `/auto`'s switch and `/auto/feed`'s server. The feed's token is a body field too, and is never taken.
   for (const key of ["mode", "server"]) {
     const value = source[key];

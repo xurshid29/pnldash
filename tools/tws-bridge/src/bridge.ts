@@ -251,6 +251,13 @@ interface FlatWatch {
   due: boolean;
 }
 
+/**
+ * An order as it was asked for. A quick order (2026-12-07: a click on the page's quick-order strip,
+ * with no alert behind it) carries no price: `prepare` reads TWS's live ask for it and that ask
+ * stands where the alert's price would (`OrderRequest`, which is what is sent and kept).
+ */
+type OrderAsk = Omit<OrderRequest, "alertPrice"> & { alertPrice: number | null };
+
 interface OrderRequest {
   ticker: string;
   alertPrice: number;
@@ -596,12 +603,24 @@ function parseAlertAt(value: unknown): { ms: number; text: string } {
   return { ms, text: new Date(ms).toISOString() };
 }
 
-const ORDER_FIELDS = ["ticker", "alert_price", "alert_stop", "qty", "stage", "alert_at", "alert_id", "entry"] as const;
+const ORDER_FIELDS = ["ticker", "alert_price", "alert_stop", "qty", "stage", "alert_at", "alert_id", "entry", "quick"] as const;
 
-function parseOrderRequest(body: unknown): OrderRequest {
+function parseOrderRequest(body: unknown): OrderAsk {
   const f = fields(body, ORDER_FIELDS);
   const ticker = parseTicker(f["ticker"]);
-  const alertPrice = parsePrice(f["alert_price"], "alert_price");
+  // `quick: true` = a quick order: no alert stands behind it and it is priced from the live ask
+  // alone. It has to say so: a body that merely lacks `alert_price` is a bad request, as it always was.
+  let quick = false;
+  if (given(f["quick"])) {
+    if (typeof f["quick"] !== "boolean") throw badRequest("quick must be true or false");
+    quick = f["quick"];
+  }
+  if (quick) {
+    for (const key of ["alert_price", "alert_stop", "alert_at", "alert_id"] as const) {
+      if (given(f[key])) throw badRequest(`a quick order has no ${key}: it is priced from the live ask and belongs to no alert`);
+    }
+  }
+  const alertPrice = quick ? null : parsePrice(f["alert_price"], "alert_price");
   const alertStop = given(f["alert_stop"]) ? parsePrice(f["alert_stop"], "alert_stop") : null;
 
   let qty: number | null = null;
@@ -883,8 +902,7 @@ export class Bridge {
 
   /** The order `/order` would send right now, or the error it would give. Sends nothing. */
   async preview(body: unknown): Promise<PreviewData> {
-    const request = parseOrderRequest(body);
-    const { plan, checks, priceNote, goodUntilMs } = await this.prepare(request);
+    const { request, plan, checks, priceNote, goodUntilMs } = await this.prepare(parseOrderRequest(body));
     return {
       ticker: request.ticker,
       entry: plan.entry,
@@ -905,9 +923,9 @@ export class Bridge {
 
   /** Step 2: places the bracket. One order at a time: a second click waits, then hits the duplicate rail. */
   async order(body: unknown): Promise<OrderData> {
-    const request = parseOrderRequest(body);
+    const asked = parseOrderRequest(body);
     const { record, priceNote } = await this.serial(async () => {
-      const { plan, contract, priceNote: note } = await this.prepare(request);
+      const { request, plan, contract, priceNote: note } = await this.prepare(asked);
       return { record: this.send(request, plan, contract, note), priceNote: note };
     });
     await this.waitForAck(record);
@@ -1963,15 +1981,18 @@ export class Bridge {
    * stop waiting; null for a buy now.
    */
   private async prepare(
-    request: OrderRequest,
+    asked: OrderAsk,
     profile: Profile = this.clickProfile(),
   ): Promise<{
+    /** What was asked, with its price settled: the alert's, or for a quick order the live ask. */
+    request: OrderRequest;
     plan: OrderPlan;
     contract: ResolvedContract;
     checks: Check[];
     priceNote: string | null;
     goodUntilMs: number | null;
   }> {
+    const request = asked;   // its price is settled further down, once TWS has been asked for the ask
     const { limits } = this.config;
     const orderCfg = profile.order;
     const checks: Check[] = [];
@@ -2073,8 +2094,17 @@ export class Bridge {
 
     let ask: number | null = null;
     let priceNote: string | null = null;
-    // A stop entry reads no ask: its prices come from the alert alone.
-    if (!stopEntry && orderCfg.priceFrom === "ask") {
+    let alertPrice = request.alertPrice;
+    if (alertPrice === null) {
+      // A quick order: no alert stands behind it, so the live ask is the price it starts from, for
+      // a buy now and for a stop entry alike (the trigger is then `entryStopPct` over that ask).
+      // No ask, no order: there is nothing to fall back to.
+      const live = await this.readQuote("ask", ticker, this.ibContract(contract));
+      alertPrice = live;
+      priceNote = `no alert behind it: priced from the live ask ${formatPrice(live)}`;
+      if (!stopEntry) ask = live;
+    } else if (!stopEntry && orderCfg.priceFrom === "ask") {
+      // A stop entry reads no ask: its prices come from the alert alone.
       try {
         ask = await this.readQuote("ask", ticker, this.ibContract(contract));
       } catch (err) {
@@ -2090,7 +2120,7 @@ export class Bridge {
 
     const plan = planOrder(ask === null ? { ...orderCfg, priceFrom: "alert" } : orderCfg, {
       qty: request.qty,
-      alertPrice: request.alertPrice,
+      alertPrice,
       alertStop: request.alertStop,
       ask,
       entry: request.entry,
@@ -2115,7 +2145,7 @@ export class Bridge {
       checks.push({
         name: "trigger",
         detail:
-          `${formatPrice(plan.trigger)} = the alert's price ${formatPrice(plan.basePrice)} + ${orderCfg.entryStopPct}%; ` +
+          `${formatPrice(plan.trigger)} = the ${asked.alertPrice === null ? "live ask" : "alert's price"} ${formatPrice(plan.basePrice)} + ${orderCfg.entryStopPct}%; ` +
           `the buy waits for it until ${nyTime(goodUntilMs)} New York (${orderCfg.entryValidSec} s)`,
       });
       checks.push({
@@ -2156,7 +2186,7 @@ export class Bridge {
     }
     checks.push({ name: "notional", detail: `$${plan.notional.toFixed(2)} of $${limits.maxNotionalUsd} allowed` });
 
-    return { plan, contract, checks, priceNote, goodUntilMs };
+    return { request: { ...request, alertPrice }, plan, contract, checks, priceNote, goodUntilMs };
   }
 
   /**
