@@ -23,6 +23,10 @@ on the paper account through the TWS bridge. What matters now, newest first:
   yet): all fixed. **Not proven on a real TWS yet.** Owed on paper: does TWS take the far take-profit (`target_moved`
   with no `change_refused`); do the `auto_band` lines agree with the chart's band; README checklist item 43. On five
   replica days the rule made +$596 against +$268; small numbers.
+- **Owed at the next script version (the operator, 12-07: "ok, next time"):** the POP's volume reading counts the two
+  candles before the POP candle only when they are of the same day (MXCT 12-07: yesterday's closing candles made the
+  morning's first print yellow; measured free on five days, research `pop_first_candle_study.py`). Not a version of
+  its own: fold it into the next script change, with `pinesim` and `verify-tv-setups.ts`.
 - **12-06: an Orders tab in the 📐 sidebar** (while the TWS bridge is on in that browser): every order of the helper that
   is waiting or holds shares, the automation's (tagged auto) and the clicked ones, with the same Cancel / Chase / Sell as
   on its card (`bridgeActiveOrders`, `TvSetupsSidebar.tsx`). Built and type-checked; not yet seen with real orders.
