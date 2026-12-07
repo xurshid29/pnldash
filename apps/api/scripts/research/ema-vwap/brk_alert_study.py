@@ -425,6 +425,53 @@ def main():
                 label = f"    {money(floor)}+ a minute, one a stock a day, {lab}"
                 print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn, per_day, True)):<72}" for _, fn in CLOSE_EXITS[:2]))
 
+    # small candles (the operator, the same day, with 2-minute charts of GEMI, whose candles are a percent or two, and
+    # JLHL, whose candles are five and ten: "maybe we need to ignore the BRKs with such small candle, and enter to these
+    # longer ones?"). Two readings known at the buy: how long the stock's candles have been (the average high-to-low of
+    # the ten candles of the alert's timeframe before the break's, in % of their close), and how long the break's own
+    # candle is (its high over its low, on the timeframe whose close is waited for).
+    def candle_lengths(a, minutes):
+        i = next((i for i, b in enumerate(a['bars3']) if b['t'] == a['t']), None)
+        before = a['bars3'][max(0, i - 10):i] if i is not None else []
+        usual = statistics.fmean((b['h'] - b['l']) / b['c'] * 100 for b in before if b['c'] > 0) if before else None
+        found = break_candle(a, minutes)
+        own = None
+        if found is not None:
+            kc, end, _ = found
+            rows = [r for r in a['one'][max(0, kc - minutes):kc + 1] if r['t'] >= end - datetime.timedelta(minutes=minutes)]
+            if rows and min(r['l'] for r in rows) > 0:
+                own = (max(r['h'] for r in rows) / min(r['l'] for r in rows) - 1) * 100
+        return usual, own
+    print(f"\nSMALL CANDLES: the close over the line, bought at the next open, by how long the stock's candles are ({len(said)} purple alerts)")
+    print(f"  {'':<62}   " + '   '.join(f"{name + ': trades, win, avg, net, no best 2, days +':<72}" for name, _ in CLOSE_EXITS[:2]))
+    for minutes in (2, 1, 3):
+        buy = on_close(minutes, 'over')
+        for a in said:
+            a['usual_len'], a['own_len'] = candle_lengths(a, minutes)
+        print(f"  the {minutes}-minute candle's close")
+        for key, words in (('usual_len', f"the ten {args.tf}-minute candles before: high to low"), ('own_len', f"the break's own {minutes}-minute candle: high over low")):
+            vals = sorted(a[key] for a in said if a[key] is not None)
+            if len(vals) < 9:
+                continue
+            lo, hi = vals[len(vals) // 3], vals[2 * len(vals) // 3]
+            for label, want in ((f"    {words} under {lo:.1f}%", lambda a: a[key] is not None and a[key] < lo),
+                                (f"    …{lo:.1f}% to {hi:.1f}%", lambda a: a[key] is not None and lo <= a[key] < hi),
+                                (f"    …{hi:.1f}% and more", lambda a: a[key] is not None and a[key] >= hi)):
+                some = [a for a in said if want(a)]
+                print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn)):<72}" for _, fn in CLOSE_EXITS[:2]))
+        for floor in (2.0, 3.0):
+            some = [a for a in said if a['usual_len'] is not None and a['usual_len'] >= floor]
+            for per_day, lab in ((5, 'the first 5 a day'), (None, 'every fill')):
+                label = f"    candles of {floor:g}%+ before, one a stock a day, {lab}"
+                print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn, per_day, True)):<72}" for _, fn in CLOSE_EXITS[:2]))
+        for floor in (6.0, 10.0):
+            some = [a for a in said if a['own_len'] is not None and a['own_len'] >= floor]
+            label = f"    the break's own candle {floor:g}%+ long ({len(some)} alerts): every alert"
+            print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn)):<72}" for _, fn in CLOSE_EXITS[:2]))
+            for per_day, lab in ((5, 'the first 5 a day'), (None, 'every fill')):
+                label = f"    …one a stock a day, {lab}"
+                print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn, per_day, True)):<72}" for _, fn in CLOSE_EXITS[:2]))
+
     # What the announced ones look like, and which readings go with the good ones (at the level, the plan's exit)
     plan = EXITS[0][1]
     print('\nTHE ANNOUNCED ALERTS BY THEIR OWN READINGS (at the level, +20% / -10%)')

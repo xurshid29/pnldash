@@ -2976,6 +2976,30 @@ is not. **Read:** the thin ones are where nothing is made (about zero on 41 aler
 the 1- and 2-minute closes; so a low floor takes alerts away at no cost a trade, and a high one is not worth what it
 does to a plan of five trades a day. A floor of $5K a minute would have left LCU gray.
 
+*Small candles among the purple BRKs* (the same script, block "SMALL CANDLES"; 12-08, the operator, with 2-minute
+charts of GEMI, whose candles are a percent or two, and JLHL, whose candles are five and ten: "maybe we need to ignore
+the BRKs with such small candle, and enter to these longer ones?"). Two readings: the average high-to-low of the ten
+3-minute candles before the break's, and the break's own candle, high over low, on the timeframe whose close is waited
+for. The close over the line, bought at the next open, +20% / −10%, in thirds of the alerts:
+
+| | 2-minute close: trades, net | 1-minute close | 3-minute close |
+|---|---|---|---|
+| the ten candles before under 2.8% high to low | 15, +$54 | 17, −$8 | 18, +$16 |
+| …2.8% to 5.9% | 21, +$108 | 22, −$14 | 19, +$188 |
+| …5.9% and more | 20, **+$272** | 23, **+$404** | 20, +$46 |
+| the break's own candle, the shortest third | 19, +$37 | 18, −$130 | 19, −$44 |
+| …the middle third | 17, −$21 | 22, +$229 | 18, −$36 |
+| …the longest third (12.1% / 9.5% / 14.4% and more) | 21, **+$356** | 23, +$216 | 20, **+$239** |
+| the break's own candle 10% and more, every alert | 27, 52%, **+$360**, 5/5 days | 22, 50%, +$252 | 28, 46%, +$193 |
+| …under the POP's limits (one a stock a day, five a day) | 21, +$290 | 17, +$55 | 20, +$145 |
+
+**Read:** the operator's eye is right again: the breaks out of small candles make nothing, and a break candle 10% long
+keeps the whole profit of the close entries on half the trades (2-minute: 27 trades for +$360 where 55 made +$377;
+3-minute: 28 for +$193 where 56 made +$194). As with the thin stocks it is the quality of an alert that rises, not a
+five-a-day plan's total (+$290 against +$413 on the 2-minute close: fewer than five long ones on some days). And it is
+the third cut of the same 107 alerts in one evening (the close, the dollars, the candle's length): the picture is one
+picture, a BRK is worth taking where the stock is really moving, but each threshold is fitted to one week.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
