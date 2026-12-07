@@ -2926,6 +2926,35 @@ the POP plan and hurt, not helped, by the band exit. The yellow POP is no filter
 with no yellow POP before them did better here (58 trades, 45%, +$415 every fill). Measured as a channel alone: in the
 helper the stock's one trade of the day would often already be the POP's.
 
+*The purple BRKs bought on the break candle's close over the line* (`brk_alert_study.py`, its block "THE BREAK
+CANDLE'S CLOSE OVER THE LINE, ELSE THE NEXT BREAK"; 12-08, the operator: "can we measure purple BRKs, only if the
+candle's close (maybe lower timeframes than 3min) which contains purple BRK is above the white breakout line, or if
+it's closed below it then wait for price to break it? And it's exit rule is current POP rule, and also stop -15%").
+The candle the break came in, on 3-, 2- and 1-minute candles: closed over the line → bought at the next one-minute
+open (that minute counted whole against the stop); closed at or under it → a buy stop at the line for 30 minutes.
+The 107 purple alerts of the five days; all at +20%:
+
+| | Trades | In profit | Stop −10% | Stop −15% | Kept over the band (−10%) |
+|---|---|---|---|---|---|
+| for comparison: at the line as the alert fires (hard count) | 80 | 46% | +$545 (−$104) | +$653 (+$438) | +$245 (−$333) |
+| for comparison: a minute later, whatever the close | 86 | 41% | +$15 | +$63 | −$218 |
+| the 3-minute candle closed over the line (64 of 107): the next open | 56 | 45% | +$194 | +$186 | −$92 |
+| …closed under it: the next trade over the line | 24 | 29% | −$272 | −$39 | −$354 |
+| the 2-minute candle closed over (64): the next open | 55 | 49% | **+$377** | +$171 | +$166 |
+| …closed under it: the next trade over the line | 26 | 42% | −$3 | +$29 | −$154 |
+| the 1-minute candle closed over (71): the next open | 61 | 48% | **+$325** | +$316 | +$141 |
+| …closed under it: the next trade over the line | 23 | 39% | −$70 | −$130 | −$187 |
+
+Under the POP's limits (one trade a stock a day, the first five a day, $300), the close over the line only: 3-minute 22
+trades, 55%, +$275; 2-minute 23, 57%, **+$413** (4 of 5 days, +$297 without the two best); 1-minute 23, 52%, +$234;
+with the stop at −15% +$237 / +$281 / +$232; the whole rule (with the wait for a second break) +$139 / +$131 / +$46.
+The POP plan itself on those days: 25 trades, 52%, +$268 (+$83 on the hard count, which is the count these rows
+already are). **Read:** waiting for the close over the line is what the BRK lacked: it turns "a minute later" (+$15)
+into +$194 to +$377 and does not need the fill at the line, which the hard count takes away. The second half of the
+rule loses: an alert whose candle closed back under the line is best left alone. A stop at −15% does nothing for the
+close entries (it is what saves the buy at the line: −$104 → +$438) and the band exit still costs. Three timeframes
+agree in sign and size, on 22 to 61 trades each: the best BRK entry measured so far, and still one week.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,

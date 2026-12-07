@@ -301,6 +301,95 @@ def main():
             name = f"{label}: {lab}"
             print(f"  {name:<62}   " + '   '.join(f"{cell(trades(alerts, over_level, fn, per_day, once=True)):<72}" for _, fn in PLAN))
 
+    # ---- the break candle's close over the line, else the next break (the operator, 2026-12-08: "can we measure purple
+    # BRKs, only if the candle's close (maybe lower timeframes than 3min) which contains purple BRK is above the white
+    # breakout line, or if it's closed below it then wait for price to break it? And it's exit rule is current POP rule,
+    # and also stop -15%")
+    WAIT_MIN = 30
+
+    def break_candle(a, minutes):
+        """The `minutes`-minute candle (on the clock) the break came in → (the index of its last one-minute candle, its
+        end, whether it closed over the line), or None when the break is not in the candles."""
+        one = a['one']
+        k0 = next((k for k, r in enumerate(one) if a['t'] <= r['t'] < a['t'] + span and r['h'] > a['top']), None)
+        if k0 is None:
+            return None
+        m = one[k0]['t'].hour * 60 + one[k0]['t'].minute
+        end = one[k0]['t'].replace(second=0, microsecond=0) + datetime.timedelta(minutes=minutes - m % minutes)
+        kc = max(k for k in range(k0, len(one)) if one[k]['t'] < end)
+        return kc, end, one[kc]['c'] > a['top']
+
+    def on_close(minutes, which):
+        """`which` 'over': the candle closed over the line, bought at the next one-minute open. 'again': it closed at or
+        under it, and the price trades over the line again within WAIT_MIN minutes of that close (a buy stop at the line,
+        limit 1% over). 'both': the one or the other."""
+        def buy(a):
+            found = break_candle(a, minutes)
+            if found is None:
+                return None
+            kc, end, over = found
+            one = a['one']
+            if over:
+                if which == 'again' or kc + 1 >= len(one):
+                    return None
+                a['at_open'] = True                         # the whole of that minute comes after the buy
+                return kc + 1, one[kc + 1]['o']
+            if which == 'over':
+                return None
+            for k in range(kc + 1, len(one)):
+                if one[k]['t'] >= end + datetime.timedelta(minutes=WAIT_MIN):
+                    return None
+                if one[k]['h'] > a['top']:
+                    E = max(a['top'], one[k]['o'])
+                    a['at_open'] = one[k]['o'] >= a['top']
+                    return (k, E) if E <= a['top'] * 1.01 else None
+            return None
+        return buy
+
+    def with_stop(sl, kept):
+        def exit_(a, j, E):
+            was = bb.PESS
+            bb.PESS = was or a.get('at_open', False)        # bought at an open: that minute's low is after the buy
+            try:
+                if kept:
+                    return bb.play_run(a['one'], j, E, a['bars3'], a['basis'], a['upper'], 'band', 10, sl=sl)
+                return bb.play(a['one'], j, E, E * (1 - sl / 100), E * 1.2)
+            finally:
+                bb.PESS = was
+        return exit_
+    CLOSE_EXITS = (('+20% / -10%', with_stop(10.0, False)), ('+20% / -15%', with_stop(15.0, False)),
+                   ('kept over the band, stop -10%', with_stop(10.0, True)), ('kept over the band, stop -15%', with_stop(15.0, True)))
+
+    def plain(buy):
+        def f(a):
+            a['at_open'] = False
+            return buy(a)
+        return f
+
+    def later(a):
+        got = minute_later(a)
+        a['at_open'] = True
+        return got
+    print(f"\nTHE BREAK CANDLE'S CLOSE OVER THE LINE, ELSE THE NEXT BREAK: the {len(said)} purple alerts; a close over the line is bought at the next one-minute open, "
+          f"a close under it waits {WAIT_MIN} min for a trade over the line")
+    print(f"  {'':<62}   " + '   '.join(f"{name + ': trades, win, avg, net, no best 2, days +':<72}" for name, _ in CLOSE_EXITS))
+
+    def close_row(label, buy, per_day=None, once=False):
+        print(f"  {label:<62}   " + '   '.join(f"{cell(trades(said, buy, fn, per_day, once)):<72}" for _, fn in CLOSE_EXITS))
+    close_row('for comparison: at the line, as the alert fires', plain(at_level))
+    close_row('for comparison: a minute later, whatever the close', later)
+    for minutes in (3, 2, 1):
+        seen_ = [break_candle(a, minutes) for a in said]
+        over_n = sum(1 for x in seen_ if x is not None and x[2])
+        print(f"  the {minutes}-minute candle the break came in: closed over the line {over_n} of {sum(x is not None for x in seen_)}")
+        close_row(f"  …over the line: bought at the next open", on_close(minutes, 'over'))
+        close_row(f"  …at or under it: the next trade over the line", on_close(minutes, 'again'))
+        close_row(f"  …the one or the other (the rule)", on_close(minutes, 'both'))
+        close_row(f"  …the rule, one trade a stock a day, the first 5 a day", on_close(minutes, 'both'), 5, True)
+        close_row(f"  …the rule, one trade a stock a day, every fill", on_close(minutes, 'both'), None, True)
+        close_row(f"  …over the line only, one a stock a day, the first 5 a day", on_close(minutes, 'over'), 5, True)
+        close_row(f"  …over the line only, one a stock a day, every fill", on_close(minutes, 'over'), None, True)
+
     # What the announced ones look like, and which readings go with the good ones (at the level, the plan's exit)
     plan = EXITS[0][1]
     print('\nTHE ANNOUNCED ALERTS BY THEIR OWN READINGS (at the level, +20% / -10%)')
