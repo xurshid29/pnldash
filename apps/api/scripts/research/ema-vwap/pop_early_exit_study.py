@@ -290,7 +290,11 @@ RULES = (
     ('a 1m close back under the POP high', on_1m(lambda c, k: c['one'][k]['c'] < c['high'])),
     ('a 3m close back under the POP high', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['high'])),
     ('a 3m close under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'])),
+    ('a 3m close 2% under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'] * 0.98)),
     ('a 3m close 3% under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'] * 0.97)),
+    ('a 3m close 4% under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'] * 0.96)),
+    ('a 1m close 3% under the buy', on_1m(lambda c, k: c['one'][k]['c'] < c['E'] * 0.97)),
+    ('a 1m close 5% under the buy', on_1m(lambda c, k: c['one'][k]['c'] < c['E'] * 0.95)),
     ('a 3m close 5% under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'] * 0.95)),
     ('a 3m close under the basis', on_3m(under('basis'))),
     ('a 3m close under the session VWAP', on_3m(under('vwap'))),
@@ -346,7 +350,9 @@ def main():
             key = id(c['bars'])
             if key not in bands:
                 bands[key] = bb.band(c['bars'])
-            return bb.play_run(c['one'], c['j'], c['E'], c['bars'], bands[key][0], bands[key][1], 'band', 10, tp=TP, sl=SL)[:2]
+            first = rule(c)[0] if rule else None             # a rule's own first stop (a tighter one) stands in the kept exit too
+            sl = SL if not first else min(SL, (1 - first / c['E']) * 100)
+            return bb.play_run(c['one'], c['j'], c['E'], c['bars'], bands[key][0], bands[key][1], 'band', 10, tp=TP, sl=sl)[:2]
         globals()['play'] = kept
     data = load(args.candles)
     if args.own:

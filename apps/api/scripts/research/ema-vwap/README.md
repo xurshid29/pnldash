@@ -3088,6 +3088,30 @@ loss it only comes back to the plain stop. The loss alone does a little: a candl
 ahead of the plain stop in all eight comparisons, by $13 to $140, on one week: a candidate, not a finding. (On 12-04,
 on four days, the same row was not ahead; the helper's entry was another then.)
 
+*Around the 3% close, and against a plainly tighter stop* (the same script, `--run`; the operator: "I'm trying to cut
+loss earlier as possible, so they don't hurt the profitable ones. Is this new … rule [better] than our current one?").
+Kept over the band; the hard count in brackets:
+
+| Besides the −10% stop | Five a day | Every fill |
+|---|---|---|
+| nothing (as set) | +$596 (+$319) | +$116 (−$220) |
+| a 3-minute close under the buy | +$552 (+$225) | +$75 (−$295) |
+| a 3-minute close 2% under the buy | +$644 (+$344) | +$239 (−$137) |
+| a 3-minute close 3% under the buy | +$632 (+$333) | +$256 (−$120) |
+| a 3-minute close 4% under the buy | +$610 (+$311) | +$299 (−$77) |
+| a 3-minute close 5% under the buy | +$592 (+$293) | +$207 (−$169) |
+| a 1-minute close 3% under the buy | +$550 (+$257) | +$131 (−$225) |
+| a 1-minute close 5% under the buy | +$494 (+$192) | +$159 (−$206) |
+| the stop itself at −7% | +$514 (+$66) | +$124 (−$361) |
+| the stop itself at −5% | +$595 (−$148) | +$305 (−$591) |
+
+**Read:** yes, a little, and not by luck of one number: 2%, 3% and 4% under the buy on a 3-minute close are all ahead
+of the plain stop on both sets and both counts, by $14 to $48 on the plan's 25 trades and $91 to $183 on all 91; at the
+buy's own price it sells too many that come back, at 5% it is the plain stop again. A one-minute close is too quick
+(worse on the plan). And the stop itself moved closer is what not to do: it looks even on the easy count and falls
+apart on the hard one (−5%: +$595 → −$148), because the wick of the candle the buy fills in takes it out. A close is
+what tells a failing trade from a wick. One week of a replica; not built.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
