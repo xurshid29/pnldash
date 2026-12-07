@@ -194,10 +194,20 @@ test("delta watch: a divergence the research sold on is said once a rule, with t
     "auto ABCD delta (watching only): would sell at 2.2 (+10% from the buy): the high met again on a red delta, the trade 10% up before",
   ]);
 
-  // The order is flat: the watch's last word, and it is forgotten.
+  // Inside the candles: the buy's own candle stood at +1000 as the buy filled, and the first bright red moment after it
+  // was the second slice of the fourth candle (-1800 against a usual 740), written down once.
+  const bright = { at: iso(W0 + 3 * BAR + 5 * SEC), secs: 515, price: 2.2, gain_pct: 10, running: -1800, usual: 740 };
+  assert.deepEqual(w.of("bright"), [{ type: "auto_delta", what: "bright", order_id: 7, ticker: "ABCD", fill: 2, at_fill: { running: 1000, usual: 100 }, ...bright }]);
+
+  // The order is flat: one more read ten seconds on, the watch's last word, and it is forgotten.
   w.host.orders = [{ ...held(7, "ABCD", 2), held_qty: 0 }];
   w.clock.now += 10 * SEC;
   await w.watch.sweep();
+  assert.deepEqual(w.of("ended"), []);
+  const asked = w.host.asked.length;
+  w.clock.now += 10 * SEC;
+  await w.watch.sweep();
+  assert.equal(w.host.asked.length, asked + 1);
   assert.deepEqual(w.of("ended"), [
     {
       type: "auto_delta", what: "ended", order_id: 7, ticker: "ABCD", candles: 5,
@@ -205,6 +215,8 @@ test("delta watch: a divergence the research sold on is said once a rule, with t
         { rule: "weaker_high", at: iso(W0 + 2 * BAR), price: 2.24, gain_pct: 12 },
         { rule: "high_red", at: iso(W0 + 3 * BAR), price: 2.2, gain_pct: 10 },
       ],
+      at_fill: { running: 1000, usual: 100 },
+      bright,
     },
   ]);
   assert.deepEqual(w.watch.watching(), []);
@@ -283,4 +295,26 @@ test("delta watch: no more than a third of IB's ten-minute allowance of history 
   w.clock.now = W0 + 30 * SEC + 10 * 60 * SEC + 1 * SEC;
   await w.watch.sweep();
   assert.deepEqual(w.host.asked.slice(before).map((a) => a.ticker), ["T4", "T5", "T6", "T7", "T0", "T1", "T2", "T3"]);
+});
+
+test("delta watch: a trade that begins and ends inside one candle still leaves its seconds, the delta at its fill and its first bright red moment", async (t) => {
+  // The buy fills 7 seconds into a candle that was being bought; 8 seconds later the candle's delta is bright red, and
+  // the stop has the shares sold before the candle is over (CHGA, 2026-12-07: 94 seconds from the buy to the stop).
+  const w = watcher(t, W0 + 8 * SEC);
+  w.journal.days.set("2026-11-25", [{ type: "fill", t: iso(W0 + 7 * SEC), order_id: 7, leg: "parent", shares: 100 }]);
+  w.host.orders = [held(7, "ABCD", 2.1)];
+  w.host.bars.set("ABCD", [...quiet(W0), ...slices(W0, [[2, 2.1, 2000], [2.1, 2.1, 0], [2.1, 2.12, 500], [2.12, 2, 4000], [2, 1.9, 3000]])]);
+  await w.watch.sweep();
+  assert.deepEqual(w.of("bright"), []);
+  w.host.orders = [{ ...held(7, "ABCD", 2.1), held_qty: 0 }];
+  w.clock.now = W0 + 26 * SEC;
+  await w.watch.sweep();
+  w.clock.now = W0 + 36 * SEC;
+  await w.watch.sweep();
+  const bright = { at: iso(W0 + 15 * SEC), secs: 8, price: 2, gain_pct: -4.76, running: -1500, usual: 100 };
+  assert.deepEqual(w.of("bright"), [{ type: "auto_delta", what: "bright", order_id: 7, ticker: "ABCD", fill: 2.1, at_fill: { running: 2000, usual: 100 }, ...bright }]);
+  assert.deepEqual(w.of("candle"), []);
+  assert.deepEqual(w.of("ended"), [{ type: "auto_delta", what: "ended", order_id: 7, ticker: "ABCD", candles: 0, would: [], at_fill: { running: 2000, usual: 100 }, bright }]);
+  const file = JSON.parse(fs.readFileSync(path.join(w.dir, "2026-11-25", "ABCD-7.json"), "utf8")) as { candles: unknown[] };
+  assert.equal(file.candles.length, 15); // the ten quiet candles' slices and the five of the trade's own candle
 });

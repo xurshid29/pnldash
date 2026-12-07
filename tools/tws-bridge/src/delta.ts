@@ -85,6 +85,56 @@ export function deltaCandles(bars: readonly Candle[]): DeltaCandle[] {
   return out;
 }
 
+/** The delta as it stood inside a 3-minute candle at one 5-second candle's close. */
+export interface DeltaMoment {
+  /** That 5-second candle's start (epoch seconds) and close. */
+  t: number;
+  price: number;
+  /** The 3-minute candle's delta so far, that slice included… */
+  running: number;
+  /** …and the average size of the deltas of the (up to ten) whole candles before it; 0 when there is none. */
+  usual: number;
+}
+
+/**
+ * The delta inside the candles, slice by slice, from the first slice at or after `fromSec`: where
+ * it stood just before that moment (`before`: the buy's candle as the buy filled; null when the
+ * buy opens a candle or nothing is known of it), and the first moment it was red and at least
+ * `DELTA_BIG_X` times the usual size (`bright`: what the chart's indicator draws bright red while
+ * the candle is still forming).
+ */
+export function deltaInside(bars: readonly Candle[], fromSec: number): { before: DeltaMoment | null; bright: DeltaMoment | null } {
+  const signs = sliceSigns(bars);
+  const whole = deltaCandles(bars);
+  let before: DeltaMoment | null = null;
+  let bright: DeltaMoment | null = null;
+  let candleT = Number.NaN;
+  let running = 0;
+  let usual = 0;
+  for (let i = 0; i < bars.length; i++) {
+    const bar = bars[i] as Candle;
+    const t = Math.floor(bar.t / DELTA_BAR_SEC) * DELTA_BAR_SEC;
+    if (t !== candleT) {
+      candleT = t;
+      running = 0;
+      const sizes = whole.filter((c) => c.t < t).slice(-DELTA_BEFORE).map((c) => Math.abs(c.delta));
+      usual = sizes.length === 0 ? 0 : sizes.reduce((sum, x) => sum + x, 0) / sizes.length;
+    }
+    running += (signs[i] ?? 0) * bar.v;
+    const moment = { t: bar.t, price: bar.c, running, usual };
+    if (bar.t < fromSec) {
+      // Only a slice of the buy's own candle says how that candle stood as the buy filled.
+      before = t === Math.floor(fromSec / DELTA_BAR_SEC) * DELTA_BAR_SEC ? moment : null;
+      continue;
+    }
+    if (usual > 0 && running <= -DELTA_BIG_X * usual) {
+      bright = moment;
+      break;
+    }
+  }
+  return { before, bright };
+}
+
 /**
  * What candle `i` shows. `from` is the candle the buy filled in: the two signs that speak of "the
  * high since the buy" need a candle after it, and look no further back than it.

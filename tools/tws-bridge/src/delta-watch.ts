@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { OrderRecord } from "./book.js";
-import { DELTA_BAR_SEC, deltaCandles, readDelta } from "./delta.js";
-import type { DeltaCandle, DeltaSign } from "./delta.js";
+import { DELTA_BAR_SEC, deltaCandles, deltaInside, readDelta } from "./delta.js";
+import type { DeltaCandle, DeltaMoment, DeltaSign } from "./delta.js";
 import { BridgeError, errorMessage } from "./errors.js";
 import type { Journal } from "./journal.js";
 import type { Candle } from "./link.js";
@@ -23,6 +23,13 @@ import type { Clock } from "./time.js";
 // appears that the research sold on, a line says what would have been sold, at what price. The
 // candles are kept beside the log (`logs/delta/<New York date>/<TICKER>-<order id>.json`), so the
 // seconds of the whole trade are there to measure the idea on.
+//
+// Inside the candle (the same day, after CHGA: bought at a spike's top and stopped 94 seconds
+// later, all of it inside one 3-minute candle, the operator: "we should somehow exit the trade
+// earlier if red deltas are rising"): each read also says where the buy's own candle stood as the
+// buy filled, and the first moment after it at which the forming candle's delta was red and twice
+// the usual size (`what: "bright"`, the price then). A trade is read once more ten seconds after
+// it has ended, so one that lived inside a single candle still leaves its seconds and that line.
 //
 // It reads TWS's price history and writes files. It places, changes and cancels nothing, holds no
 // market-data line, and nothing of the automation waits for it or is decided by it.
@@ -57,6 +64,8 @@ const RULES: ReadonlyArray<{ rule: DeltaRule; sign: DeltaSign; needs: "up10" | "
 export const DELTA_LAG_MS = 5_000;
 /** A read that failed is not asked again before this. */
 const RETRY_MS = 30_000;
+/** A trade that has ended is read once more this long after: TWS has its last seconds by then. */
+export const DELTA_LAST_READ_MS = 10_000;
 /**
  * The most reads in any ten minutes. IB allows 60 history requests in ten minutes for everything
  * the helper asks (the band of each kept trade, the candle savers), and the band's reads decide an
@@ -84,6 +93,14 @@ interface Held {
   /** How many candles a line was written for. */
   lines: number;
   notBeforeMs: number;
+  /** The buy's price, as last seen on the order. */
+  fill: number | null;
+  /** When the order was first seen to hold nothing; null while it holds shares. */
+  endedMs: number | null;
+  /** The first bright red moment after the buy, once found and written down. */
+  bright: Record<string, number | string> | null;
+  /** Where the buy's candle stood as the buy filled. */
+  atFill: Record<string, number> | null;
 }
 
 export class DeltaWatch {
@@ -143,17 +160,32 @@ export class DeltaWatch {
     const holding = new Map<number, OrderRecord>();
     for (const record of this.bridge.allOrders()) if (record.held_qty > 0) holding.set(record.order_id, record);
 
-    // An order that holds nothing any more: its last word, and it is let go.
+    // An order that holds nothing any more: one last read a few seconds on (a trade can begin and
+    // end inside one candle), its last word, and it is let go.
     for (const [orderId, h] of this.held) {
-      if (holding.has(orderId)) continue;
+      if (holding.has(orderId)) {
+        h.endedMs = null;
+        continue;
+      }
+      if (h.endedMs === null) h.endedMs = now;
+      if (now - h.endedMs < DELTA_LAST_READ_MS) continue;
       this.held.delete(orderId);
-      this.journal.write("auto_delta", { what: "ended", order_id: orderId, ticker: h.ticker, candles: h.lines, would: h.would });
+      try {
+        for (const bar of await this.bridge.autoFineCandles(h.ticker, now)) h.bars.set(bar.t, bar);
+        this.asks.push(now);
+        this.judge(h, h.fill, Math.floor((now - DELTA_LAG_MS) / BAR_MS));
+        this.inside(h);
+        this.keep(h);
+      } catch (err) {
+        if (!(err instanceof BridgeError && err.code === "tws_down")) this.journal.write("auto_delta_failed", { order_id: h.orderId, ticker: h.ticker, error: errorMessage(err) });
+      }
+      this.journal.write("auto_delta", { what: "ended", order_id: orderId, ticker: h.ticker, candles: h.lines, would: h.would, at_fill: h.atFill, bright: h.bright });
     }
 
     const mark = Math.floor((now - DELTA_LAG_MS) / BAR_MS);
     for (const record of holding.values()) {
       if (this.held.has(record.order_id)) continue;
-      const h: Held = { orderId: record.order_id, ticker: record.ticker, sinceMs: this.filledAt(record, now), bars: new Map(), mark: -1, judged: -1, best: 0, would: [], lines: 0, notBeforeMs: 0 };
+      const h: Held = { orderId: record.order_id, ticker: record.ticker, sinceMs: this.filledAt(record, now), bars: new Map(), mark: -1, judged: -1, best: 0, would: [], lines: 0, notBeforeMs: 0, fill: record.avg_fill_price, endedMs: null, bright: null, atFill: null };
       this.held.set(record.order_id, h);
       this.journal.write("auto_delta", { what: "watching", order_id: h.orderId, ticker: h.ticker, since: new Date(h.sinceMs).toISOString() });
     }
@@ -176,15 +208,38 @@ export class DeltaWatch {
         continue;
       }
       h.mark = mark;
+      h.fill = record.avg_fill_price;
       for (const bar of read) h.bars.set(bar.t, bar);
-      this.judge(h, record, mark);
-      this.keep(h, record);
+      this.judge(h, h.fill, mark);
+      this.inside(h);
+      this.keep(h);
     }
   }
 
+  /**
+   * The delta inside the candles since the buy: how the buy's own candle stood as the buy filled,
+   * and the first bright red moment after it, each written down once.
+   */
+  private inside(h: Held): void {
+    const fill = h.fill;
+    if (fill === null || !(fill > 0) || h.bright !== null) return;
+    const bars = [...h.bars.values()].sort((a, b) => a.t - b.t);
+    const { before, bright } = deltaInside(bars, h.sinceMs / 1000);
+    const size = (m: DeltaMoment): Record<string, number> => ({ running: Math.round(m.running), usual: Math.round(m.usual) });
+    if (h.atFill === null && before !== null) h.atFill = size(before);
+    if (bright === null) return;
+    h.bright = {
+      at: new Date(bright.t * 1000).toISOString(),
+      secs: Math.round(bright.t - h.sinceMs / 1000),
+      price: bright.price,
+      gain_pct: round2((bright.price / fill - 1) * 100),
+      ...size(bright),
+    };
+    this.journal.write("auto_delta", { what: "bright", order_id: h.orderId, ticker: h.ticker, fill, at_fill: h.atFill, ...h.bright });
+  }
+
   /** A line for each 3-minute candle that has ended since the last look, from the buy's own candle on. */
-  private judge(h: Held, record: OrderRecord, mark: number): void {
-    const fill = record.avg_fill_price;
+  private judge(h: Held, fill: number | null, mark: number): void {
     if (fill === null || !(fill > 0)) return;
     const bars = [...h.bars.values()].sort((a, b) => a.t - b.t);
     // Only whole candles: the one still forming (and one whose end has not had its lag) waits.
@@ -242,7 +297,7 @@ export class DeltaWatch {
   }
 
   /** The trade's 5-second candles, rewritten whole at each read. A failure costs the file, not the watch. */
-  private keep(h: Held, record: OrderRecord): void {
+  private keep(h: Held): void {
     try {
       const file = path.join(this.dir, nyDate(h.sinceMs), `${h.ticker.replaceAll(/[^A-Z0-9.]/g, "_")}-${h.orderId}.json`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -251,7 +306,7 @@ export class DeltaWatch {
         ticker: h.ticker,
         order_id: h.orderId,
         since: new Date(h.sinceMs).toISOString(),
-        fill: record.avg_fill_price,
+        fill: h.fill,
         saved_at: new Date(this.clock()).toISOString(),
         source: "TWS, 5 secs, trades, every session",
         columns: "t o h l c v n",
