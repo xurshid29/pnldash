@@ -2793,6 +2793,27 @@ more than 5% away, 4 filled, and those four made +$50 together. Too few fills to
 ones (a green candle, a near trigger) do not sort the trades here. What remains is the rare case of a second stray
 print over the trigger: the buy then fills at the ask, far under the trigger its exits were worked out from. Not built.
 
+*A POP in the stock's first candles of the day: does its volume reading lean on yesterday's candles?*
+(`pop_first_candle_study.py <candles> [--pess] [--list]`; 12-07, the operator, after MXCT: "yes, lets measure it
+first"). The script's reading is the largest volume among the POP candle and the two candles before it over the
+average of the 20 before those three; in a stock's first or second candle of a day the "two before" are the day
+before's. The fix measured: those two count only when they are of the POP candle's own day (a reading can only fall).
+On the five days, the replica's yellow POPs the plan takes:
+
+| | POPs | Trades (every fill) | In profit | Net | Hard count |
+|---|---|---|---|---|---|
+| every yellow POP | 313 | 91 | 41% | −$149 | −$427 |
+| in the stock's third candle of the day or later | 233 | 74 | 36% | −$435 | −$527 |
+| in its first or second candle | 80 | 18 | 56% | **+$251** | +$65 |
+| …that the fix would turn gray | **0** | | | | |
+
+In none of the 80 did the biggest of the three candles come from the day before: the candle before a stock's first
+candle is nearly always a quiet after-hours one (62 of 72 at 19:xx New York, 9 at 16:xx), and the POP candle's own
+volume was at least 10.5 times the base (for 31 the base was zero). So the plan's numbers do not change (5 a day +$268,
+every fill −$149), and MXCT is the rare case of a stock with no after-hours candle at all, so that its closing candles
+stood right before the morning's first print. **Read:** the fix would cost nothing on this week and would have left
+MXCT gray; the early POPs as a group are the plan's best, so nothing broader than this should touch them. Not built.
+
 *The volume delta as an ENTRY filter for the POP* (`pop_cvd_study.py`, table 5; 12-06, the operator, on a 3-minute chart
 of FGL with the VD-S indicator under it: "shouldn't we add a filter by the red candle of our VD-s indicator (1sec) when
 we entering POP trade? Or, it's impossible to do that?"). The plan's buy is a stop order resting in TWS: it fills the
