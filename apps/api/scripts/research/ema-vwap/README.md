@@ -3022,6 +3022,26 @@ different exits: the POP kept over the band, the BRK sold at +20%. With each at 
 (POP +$596, or +$319 on the hard count; BRK +$275 to +$413), and they cannot be added: they would share the day's five
 trades. What a plan of both would make is not measured.
 
+*The same with the stop at −15%* (`pop_run_exit_study.py . <candles> --stop 15`, and the BRK block's last two
+columns; 12-08, the operator: "if stop -15% ?"). Five a day:
+
+| Five a day | Trades | Stop −10%: at +20% | …kept over the band | Stop −15%: at +20% | …kept over the band |
+|---|---|---|---|---|---|
+| the POP plan | 25 | +$268 (hard +$83) | +$596 (hard +$319) | +$285 | **+$613** |
+| BRK, the 2-minute close over the line | 23 | **+$413** | +$310 | +$281 | +$177 |
+| BRK, the 3-minute close | 22 | +$275 | +$176 | +$237 | +$138 |
+| BRK, the 1-minute close | 23 | +$234 | +$147 | +$232 | +$140 |
+| BRK, the 2-minute close, the candle 10%+ long | 21 | +$290 | +$239 | +$157 | +$107 |
+
+Every POP fill (91 trades): −$149 at +20% and +$116 kept with the stop at −10% (hard −$427 / −$220); **+$172 and +$352
+with it at −15%**, and the hard count is the same to the dollar: in no trade did the buy's own minute fall 15%.
+**Read:** the BRK's close entries gain nothing from a wider stop (the same or less on every row; they are bought at a
+close, after the candle's wick). The POP is bought inside a candle, on the way up, and the −10% stop is what that
+candle's own wick takes out: the hard count of the plan is +$83 because of it. At −15% the plan makes about the same
+on the easy count (+$285 against +$268, 60% in profit against 52%), keeps it on the hard one, and over every fill it
+turns from a loss to a profit. It is the first setting of the POP's exit that looks better on both counts; five days of
+a replica, and a stopped trade then costs 16% where it cost 11%.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,

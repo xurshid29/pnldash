@@ -474,7 +474,7 @@ def main():
 
     # the close entries with the helper's "kept past the take-profit" exit (the operator, the same day: "what if we
     # measure with runOverBand enabled? and compare with POP?")
-    BAND = (CLOSE_EXITS[0], CLOSE_EXITS[2])
+    BAND = (CLOSE_EXITS[0], CLOSE_EXITS[2], CLOSE_EXITS[1], CLOSE_EXITS[3])      # the plan's stop, then -15%
     print(f"\nTHE CLOSE ENTRIES WITH THE BAND EXIT (auto.runOverBand: a trade over the band at +20% is kept, its stop to +10%, sold at a 3-minute close under the band)")
     print(f"  {'':<62}   " + '   '.join(f"{name + ': trades, win, avg, net, no best 2, days +':<72}" for name, _ in BAND))
     for minutes in (2, 1, 3):
