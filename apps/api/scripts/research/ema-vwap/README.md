@@ -3000,6 +3000,28 @@ five-a-day plan's total (+$290 against +$413 on the 2-minute close: fewer than f
 the third cut of the same 107 alerts in one evening (the close, the dollars, the candle's length): the picture is one
 picture, a BRK is worth taking where the stock is really moving, but each threshold is fitted to one week.
 
+*The close entries with the band exit, beside the POP plan* (the same script, block "THE CLOSE ENTRIES WITH THE BAND
+EXIT", and `pop_run_exit_study.py . <candles>`; 12-08, the operator: "what if we measure with runOverBand enabled? and
+compare with POP?"). One trade a stock a day, the first five a day, $300; "kept" = a trade over the band at +20% is
+kept, its stop to +10%, sold at a 3-minute close under the band:
+
+| Five a day | Trades | All at +20%, stop −10% | Kept over the band |
+|---|---|---|---|
+| the POP plan (the buy minute's low counted) | 25 | +$268 (+$83) | **+$596** (+$319) |
+| BRK, the 2-minute close over the line | 23 | **+$413** | +$310 |
+| …and the break's candle 10%+ long | 21 | +$290 | +$239 |
+| BRK, the 3-minute close over the line | 22 | +$275 | +$176 |
+| …and the break's candle 10%+ long | 20 | +$145 | +$113 |
+| BRK, the 1-minute close over the line | 23 | +$234 | +$147 |
+
+Every alert, the 2-minute close: +$377 as set, +$166 kept (the 10%+ candles +$360 / +$212); every POP fill −$149 as set,
++$116 kept. The BRK rows are bought at an open, so their count is already the hard one. **Read:** the band exit takes
+from every BRK entry what it gives the POP. A POP is the start of a move and the band is still under it when +20%
+comes; a BRK is bought after a push and a pullback, at a new high, where +20% more is often the top. So the two want
+different exits: the POP kept over the band, the BRK sold at +20%. With each at its own exit they are in one league
+(POP +$596, or +$319 on the hard count; BRK +$275 to +$413), and they cannot be added: they would share the day's five
+trades. What a plan of both would make is not measured.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,

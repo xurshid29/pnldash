@@ -472,6 +472,22 @@ def main():
                 label = f"    …one a stock a day, {lab}"
                 print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn, per_day, True)):<72}" for _, fn in CLOSE_EXITS[:2]))
 
+    # the close entries with the helper's "kept past the take-profit" exit (the operator, the same day: "what if we
+    # measure with runOverBand enabled? and compare with POP?")
+    BAND = (CLOSE_EXITS[0], CLOSE_EXITS[2])
+    print(f"\nTHE CLOSE ENTRIES WITH THE BAND EXIT (auto.runOverBand: a trade over the band at +20% is kept, its stop to +10%, sold at a 3-minute close under the band)")
+    print(f"  {'':<62}   " + '   '.join(f"{name + ': trades, win, avg, net, no best 2, days +':<72}" for name, _ in BAND))
+    for minutes in (2, 1, 3):
+        buy = on_close(minutes, 'over')
+        for a in said:
+            a['usual_len'], a['own_len'] = candle_lengths(a, minutes)
+        long_ = [a for a in said if a['own_len'] is not None and a['own_len'] >= 10]
+        print(f"  the {minutes}-minute candle's close over the line")
+        for label, some, per_day, once in (('    every alert', said, None, False), ('    …one a stock a day, the first 5 a day', said, 5, True), ('    …one a stock a day, every fill', said, None, True),
+                                           (f"    the break's candle 10%+ long: every alert", long_, None, False), ('    …one a stock a day, the first 5 a day', long_, 5, True),
+                                           ('    …one a stock a day, every fill', long_, None, True)):
+            print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn, per_day, once)):<72}" for _, fn in BAND))
+
     # What the announced ones look like, and which readings go with the good ones (at the level, the plan's exit)
     plan = EXITS[0][1]
     print('\nTHE ANNOUNCED ALERTS BY THEIR OWN READINGS (at the level, +20% / -10%)')
