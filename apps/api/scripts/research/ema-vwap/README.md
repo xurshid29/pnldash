@@ -3112,6 +3112,43 @@ buy's own price it sells too many that come back, at 5% it is the plain stop aga
 apart on the hard one (−5%: +$595 → −$148), because the wick of the candle the buy fills in takes it out. A close is
 what tells a failing trade from a wick. One week of a replica; not built.
 
+*Every early exit against the plain stop, and what else* (`pop_early_exit_study.py <candles> --own [--run] [--pess]
+[--stop 15] [--delay 3]`; 12-08, the operator: "how can we improve it? What else can you suggest? Think harder"). All
+of the script's rules, old and new, each against the plain stop in eight comparisons (five a day and every fill; the
++20% target and the band exit; the easy count and the hard one). Ahead in all eight:
+
+| Besides the −10% stop (kept over the band; hard count in brackets) | Five a day | Every fill | The least it adds |
+|---|---|---|---|
+| nothing (as set) | +$596 (+$319) | +$116 (−$220) | |
+| 9 min after the buy the price is not over it → sold | +$696 (+$392) | +$294 (−$72) | +$71 |
+| a close 3% under the buy, in the first 30 min only | +$658 (+$358) | +$316 (−$59) | +$39 |
+| a close 3% under the buy by a trade never 3% up ("never worked") | +$630 (+$354) | +$383 (+$47) | +$34 |
+| a close 3% under the buy, at any time | +$632 (+$333) | +$256 (−$120) | +$13 |
+| the 9 minutes, or never worked | **+$710** (+$406) | **+$399** (+$32) | +$87 |
+
+- **The time stop is the largest and the least sure:** at 6 minutes it is mixed and at 12 worse than the plain stop
+  (+$565 / +$140). The "never worked" cut and the 30-minute window have neighbours that agree (2% under: +$34 / +$242;
+  never 5% up: +$9 / +$128; the first 9 or 15 minutes: +$57 / +$180, +$62 / +$138).
+- **What never helps:** the stop itself moved closer (−5%, −7%, 1 to 2 ATR: even on the easy count, −$148 to −$810
+  on the hard one), the MACD, the RSI, the band's middle or basis, the VWAP, a one-minute close.
+- **How the stop's trades die** (49 of 91): 17 within 3 minutes of the buy, 10 in 3 to 10, 9 in 10 to 30, 13 later;
+  the median one had been 3% up first. A third are over before any 3-minute candle has closed: no close can cut
+  those, only the entry or the stop's distance.
+- **The stop's distance and the cut are two tools for two deaths.** With the stop at −15% (`--stop 15`) the plan is
+  +$613 and +$352 on both counts (no buy minute falls 15%); with "never worked" besides, **+$621 and +$389 (hard +$621
+  and +$384)**; the 9 minutes or the 30-minute window then cost on every fill (+$282, +$280): a wider stop lets more
+  trades come back, and a cut sells some of them. So: the stop far enough that a wick does not take it, and a close
+  for the trades that never got going.
+- **The entry.** Fills within 3 minutes of the alert are the weak ones (59 trades, 32% in profit, −$339 as set; the 32
+  later ones 56%, +$455). Sending the buy 3 minutes late (`--delay 3`) makes every fill +$314 on 54 trades (hard
+  +$256) where it was +$116 on 91, and the plan's five a day −$55 where it was +$596: another five trades are the
+  day's first. Not usable as it is; the split is worth looking at again with more days.
+- The POP candle's wick and the buy's distance over its close do not sort the trades (the middle third is the worst).
+
+**Read:** the best-founded change is the pair in the fourth bullet (stop −15%, and a 3-minute close 3% under the buy by
+a trade that was never 3% up → sold): +$621 / +$389 against +$596 / +$116 as set, and against +$319 / −$220 on the hard
+count. One week, 25 and 91 trades, a replica; and seventy rules were looked at to find it.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,

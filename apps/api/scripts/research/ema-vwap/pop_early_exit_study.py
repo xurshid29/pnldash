@@ -240,6 +240,56 @@ def under(name):
     return lambda c, b, s: I(c, name, b) is not None and c['bars'][b]['c'] < I(c, name, b)
 
 
+# ---- cutting a failing trade earlier (the operator, 2026-12-08: "I'm trying to cut loss earlier as possible, so they
+# don't hurt the profitable ones … how can we improve it? What else can you suggest? Think harder")
+
+def fill_bar(c):
+    return c['index'].get(bucket(c['one'][c['j']]['t']))
+
+
+def best_since(c, b):
+    """The highest price since the buy, by the 3-minute candles up to b (a high over the buy inside the buy's own candle
+    came with the buy or after it: a buy stop fills on the way up)."""
+    b0 = fill_bar(c)
+    return max(x['h'] for x in c['bars'][b0:b + 1]) if b0 is not None and b >= b0 else c['E']
+
+
+def never_worked(pct, up):
+    """A close pct% under the buy by a trade that was never up% over it."""
+    return lambda c, b, s: c['bars'][b]['c'] < c['E'] * (1 - pct / 100) and best_since(c, b) < c['E'] * (1 + up / 100)
+
+
+def first_candle_fails(c, b, s):
+    """The candle the buy filled in closes back under the buy."""
+    return b == fill_bar(c) and c['bars'][b]['c'] < c['E']
+
+
+def early_cut(pct, minutes):
+    """A close pct% under the buy, within `minutes` of it only."""
+    def test(c, b, s):
+        since = (c['bars'][b]['t'] + datetime.timedelta(minutes=3) - c['one'][c['j']]['t']).total_seconds() / 60
+        return since <= minutes and c['bars'][b]['c'] < c['E'] * (1 - pct / 100)
+    return test
+
+
+def two_closes_under(c, b, s):
+    b0 = fill_bar(c)
+    return b0 is not None and b - 1 >= b0 and c['bars'][b]['c'] < c['E'] and c['bars'][b - 1]['c'] < c['E']
+
+
+def gave_back(up, to):
+    """A trade that was up% over the buy closes back under to% over it."""
+    return lambda c, b, s: best_since(c, b) >= c['E'] * (1 + up / 100) and c['bars'][b]['c'] < c['E'] * (1 + to / 100)
+
+
+def either(*rules):
+    """Sold at the first of several signs."""
+    def rule(c):
+        signs = [r(c)[1] for r in rules]
+        return None, lambda k: any(sign is not None and sign(k) for sign in signs)
+    return rule
+
+
 M1 = {}
 
 
@@ -276,7 +326,7 @@ def red_volume_avg(c, b, s):
 
 
 RULES = (
-    ('as set: stop -10%, nothing else', None),
+    ('as set: the stop, nothing else', None),
     ('stop -7%', tight(7)),
     ('stop -5%', tight(5)),
     ('stop 2 ATR under the buy', atr_stop(2)),
@@ -296,6 +346,21 @@ RULES = (
     ('a 1m close 3% under the buy', on_1m(lambda c, k: c['one'][k]['c'] < c['E'] * 0.97)),
     ('a 1m close 5% under the buy', on_1m(lambda c, k: c['one'][k]['c'] < c['E'] * 0.95)),
     ('a 3m close 5% under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'] * 0.95)),
+    ('cut: 3% under, never 3% up', on_3m(never_worked(3, 3))),
+    ('cut: 3% under, never 5% up', on_3m(never_worked(3, 5))),
+    ('cut: 2% under, never 3% up', on_3m(never_worked(2, 3))),
+    ('cut: the buy\'s own candle closes under the buy', on_3m(first_candle_fails)),
+    ('cut: 3% under, in the first 9 min only', on_3m(early_cut(3, 9))),
+    ('cut: 3% under, in the first 15 min only', on_3m(early_cut(3, 15))),
+    ('cut: 3% under, in the first 30 min only', on_3m(early_cut(3, 30))),
+    ('cut: two closes running under the buy', on_3m(two_closes_under)),
+    ('cut: was 8% up, closes back under the buy', on_3m(gave_back(8, 0))),
+    ('cut: was 10% up, closes back under +2%', on_3m(gave_back(10, 2))),
+    ('cut: was 5% up, closes back under the buy', on_3m(gave_back(5, 0))),
+    ('cut: 3% under, or was 8% up and back under the buy', on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'] * 0.97 or gave_back(8, 0)(c, b, s))),
+    ('cut: 9 min not over the buy, or 3% under never 3% up', either(time_stop(9), on_3m(never_worked(3, 3)))),
+    ('cut: 9 min not over the buy, or a close 3% under', either(time_stop(9), on_3m(lambda c, b, s: c['bars'][b]['c'] < c['E'] * 0.97))),
+    ('12 min after the buy, not over it', time_stop(12)),
     ('a 3m close under the basis', on_3m(under('basis'))),
     ('a 3m close under the session VWAP', on_3m(under('vwap'))),
     ('MACD line under its signal', on_3m(macd_cross)),
@@ -328,16 +393,18 @@ RULES = (
 
 
 def main():
-    global SLIP, PESS
+    global SLIP, PESS, SL
     ap = argparse.ArgumentParser()
     ap.add_argument('candles')
     ap.add_argument('--own', action='store_true')
     ap.add_argument('--pess', action='store_true')
     ap.add_argument('--slip', type=float, default=1.0)
     ap.add_argument('--only', default='')
+    ap.add_argument('--stop', type=float, default=SL, help='the stop, % under the buy (10 as the plan has it)')
+    ap.add_argument('--delay', type=float, default=0.0, help="the buy is sent this many minutes after the alert (it still ends 15 minutes after the alert)")
     ap.add_argument('--run', action='store_true', help="the base exit is the helper's runOverBand (a trade over the band at the target is kept, its stop to +10%, sold at a 3m close under the band); an early exit acts until the target trades")
     args = ap.parse_args()
-    SLIP, PESS = args.slip, args.pess
+    SLIP, PESS, SL = args.slip, args.pess, args.stop
     if args.run:
         import band_break_study as bb
         bb.SLIP, bb.PESS = SLIP, PESS
@@ -364,7 +431,13 @@ def main():
     days = sorted({c['day'] for c in cands})
     filled = []
     for c in cands:
-        f = pb.stop_buy(c, c['high'] * 1.01, 15)
+        if args.delay > 0:
+            # the order goes out later: what traded over the trigger before that is not bought
+            start = c['sent'] + datetime.timedelta(minutes=args.delay)
+            k0 = next((k for k in range(c['k0'], len(c['one'])) if c['one'][k]['t'] >= start), None)
+            f = None if k0 is None else pb.stop_buy(dict(c, k0=k0), c['high'] * 1.01, 15)
+        else:
+            f = pb.stop_buy(c, c['high'] * 1.01, 15)
         if f is not None:
             filled.append(dict(c, j=f[0], E=f[1]))
     filled.sort(key=lambda c: (c['one'][c['j']]['t'], c['sent']))
@@ -415,6 +488,23 @@ def main():
         if k is not None:
             mins.append((one[k]['t'] - one[j]['t']).total_seconds() / 60)
             lows.append(max((r['h'] for r in one[j:k + 1]), default=E) / E * 100 - 100)
+    # what is known as the buy fills, and how those trades end (as set)
+    print("\n  what is known as the buy fills (every fill, as set):")
+    got = [(c, *play(c, None)) for c in trs]
+
+    def split(label, key, cuts):
+        vals = sorted(key(c) for c, _, _ in got)
+        lo, hi = (vals[len(vals) // 3], vals[2 * len(vals) // 3]) if cuts is None else cuts
+        for name, want in ((f"under {lo:.1f}%", lambda x: x < lo), (f"{lo:.1f}% to {hi:.1f}%", lambda x: lo <= x < hi), (f"{hi:.1f}% and more", lambda x: x >= hi)):
+            some = [(c, pct, how) for c, pct, how in got if want(key(c))]
+            if not some:
+                continue
+            net = [net_of(c, pct, how) for c, pct, how in some]
+            print(f"    {label + ' ' + name:<64}{len(some):>4} trades  {100 * sum(n > 0 for n in net) / len(net):>3.0f}% in profit  {sum(net):>+6.0f}$  {statistics.fmean(net):>+6.2f} a trade  "
+                  f"{sum(how == 'stop' for _, _, how in some):>2} stopped")
+    split("the POP candle's wick: its high over its close,", lambda c: (c['high'] / c['close'] - 1) * 100, None)
+    split("the buy over the POP candle's close,", lambda c: (c['E'] / c['close'] - 1) * 100, None)
+    split("minutes from the alert to the fill,", lambda c: (c['one'][c['j']]['t'] - c['sent']).total_seconds() / 60, (3.0, 9.0))
     if mins:
         mins.sort()
         print(f"\n  the {len(mins)} trades the stop took (every fill): minutes from the buy to the stop: median {statistics.median(mins):.0f}, "
