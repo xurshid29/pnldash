@@ -23,6 +23,9 @@ on the paper account through the TWS bridge. What matters now, newest first:
   yet): all fixed. **Not proven on a real TWS yet.** Owed on paper: does TWS take the far take-profit (`target_moved`
   with no `change_refused`); do the `auto_band` lines agree with the chart's band; README checklist item 43. On five
   replica days the rule made +$596 against +$268; small numbers.
+- **12-07: "kept past the take-profit" seen on a real TWS for the first time** (paper, VEEA): the take-profit moved
+  to +100% was accepted (`target_moved`, no refusal), the first target traded, `auto_run kept`, the stop moved to +10%;
+  a restart 12 s later picked the trade up as kept. Still unseen: the sale at a 3-minute close under the band.
 - **12-07: the helper's delta watch, watching only** (`auto.deltaWatch`, on in the operator's file; README "The delta
   watch", checklist item 45): for every held position the volume delta of each 3-minute candle from TWS's 5-second
   candles, an `auto_delta` line a candle, a "would sell" line at the first divergence the research sold on
