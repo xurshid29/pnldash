@@ -105,6 +105,40 @@ def sum_red(c, b, s):
     return b0 is not None and sum(c['cvd'][b0:b + 1]) < 0
 
 
+# ---- the divergence: the price up, the delta down (the operator, 2026-12-07, watching LICN and POAS live with the
+# seconds' delta under the chart: "appeared bearish divergence and price dropped")
+
+def fill_bar(c):
+    return c['index'].get(ee.bucket(c['one'][c['j']]['t']))
+
+
+def green_red(c, b, s):
+    """Selling inside a green candle."""
+    return c['bars'][b]['c'] > c['bars'][b]['o'] and c['cvd'][b] < 0
+
+
+def big_green_red(mult):
+    inner = big_red(mult)
+    return lambda c, b, s: c['bars'][b]['c'] > c['bars'][b]['o'] and inner(c, b, s)
+
+
+def high_red(c, b, s):
+    """The highest high since the buy made or met again (within 1%) by a candle whose delta is red."""
+    b0 = fill_bar(c)
+    if b0 is None or b <= b0:
+        return False
+    return c['bars'][b]['h'] >= 0.99 * max(x['h'] for x in c['bars'][b0:b]) and c['cvd'][b] < 0
+
+
+def weaker_high(c, b, s):
+    """That high met again or passed on under half the delta of the candle that made it (which was bought into)."""
+    b0 = fill_bar(c)
+    if b0 is None or b <= b0:
+        return False
+    hb = max(range(b0, b), key=lambda i: c['bars'][i]['h'])
+    return c['bars'][b]['h'] >= 0.99 * c['bars'][hb]['h'] and c['cvd'][hb] > 0 and c['cvd'][b] < 0.5 * c['cvd'][hb]
+
+
 def gated(test, how):
     """`how` 'profit': only while the last close is over the buy's price; 'up10': only once a high since the buy has
     been 10% over it; None: always."""
@@ -310,6 +344,20 @@ def main():
         free.append((f'watch: {name}, in profit', watch(test, 'profit')))
         free.append(('…after the trade was 10% up', watch(test, 'up10')))
     exits('4b. THE SAME WATCH WITH NO TARGET: the stop -10%, out only when a watch candle\'s low breaks', free, 100000.0)
+
+    # ---- 6. the divergence as an exit
+    DIV = (('a green candle with a red delta', green_red), ('a green candle with a big red delta (2x)', big_green_red(2.0)),
+           ('a new high since the buy on a red delta', high_red), ('the high met again on under half its delta', weaker_high))
+    rules = [('as set: all at +20%, stop -10%', None)]
+    for name, test in DIV:
+        rules.append((name, gated(test, None)))
+        rules.append(('…in profit only', gated(test, 'profit')))
+    exits('6. THE DIVERGENCE (the price up, the delta down) AS AN EXIT, the stop -10% and the target +20% standing', rules, 20.0)
+    runs = [('as set: all at +20%, stop -10%', None)]
+    for name, test in DIV:
+        runs.append((f'{name}, in profit', gated(test, 'profit')))
+        runs.append(('…after the trade was 10% up', gated(test, 'up10')))
+    exits('6b. THE SAME WITH NO TARGET: the stop -10%, and out at the sign only', runs, 100000.0)
 
     # ---- 5. the delta as an ENTRY filter (the operator, 12-06, on FGL: "shouldn't we add a filter by the red candle of our
     # VD-s indicator when we entering POP trade?"). What is known before the fill: the POP candle's delta, and the deltas

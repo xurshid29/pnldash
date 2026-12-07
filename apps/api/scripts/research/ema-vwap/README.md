@@ -2793,6 +2793,30 @@ more than 5% away, 4 filled, and those four made +$50 together. Too few fills to
 ones (a green candle, a near trigger) do not sort the trades here. What remains is the rare case of a second stray
 print over the trigger: the buy then fills at the ask, far under the trigger its exits were worked out from. Not built.
 
+*The divergence as an exit: the price up, the delta down* (`pop_cvd_study.py`, tables 6 and 6b; 12-07, the operator,
+watching LICN and POAS live with the seconds' delta under the chart: "appeared bearish divergence and price dropped.
+With PAOS also, at the top", "delta is working as a cheat-code"). Four signs at a 3-minute close, on the one-minute
+delta: a green candle with a red delta; the same with a big one (2× the 10 before); the high since the buy made or met
+again (within 1%) on a red delta; that high met again on under half the delta of the candle that made it. The plan's
+25 trades (five a day, five days):
+
+| Exit | Net | Hard count | Without the two best |
+|---|---|---|---|
+| as set: all at +20%, stop −10% | +$268 | +$83 | +$152 |
+| the +20% target kept, and out at a divergence too (any of the four) | +$103 to +$237 | | |
+| **no target**, out when the high is met again on under half its delta, once 10% up | **+$1,040** | +$441 | +$384 |
+| no target, out at a new high on a red delta, once 10% up | +$921 | +$322 | +$303 |
+| no target, out at a green candle with a big red delta, in profit | +$1,825 | +$276 | +$196 |
+| no target, out at a green candle with a red delta, once 10% up | +$533 | +$305 | +$185 |
+| for comparison: kept past +20% over the band (the helper's `runOverBand`) | +$596 | +$319 | |
+
+On every fill (91 trades) the same exits are +$8 to +$1,692 against −$149 as set, and under zero without the two best,
+as the plan is. **Read:** with the target standing a divergence only cuts trades short; in the target's place it is
+ahead of the plan on both counts and at least level with the band exit, on 25 trades and a one-minute stand-in for the
+seconds' delta. Table 1 says the same of single candles: a green candle with a red delta is the one pairing followed by
+a fall (−0.45% ten candles on), a red candle with a red delta by a bounce (+0.45%). A candidate to set against the band
+exit once there are real trades with seconds' candles; not built.
+
 *A POP in the stock's first candles of the day: does its volume reading lean on yesterday's candles?*
 (`pop_first_candle_study.py <candles> [--pess] [--list]`; 12-07, the operator, after MXCT: "yes, lets measure it
 first"). The script's reading is the largest volume among the POP candle and the two candles before it over the
