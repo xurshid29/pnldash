@@ -2770,6 +2770,29 @@ line tests here took every line; with only the lines whose break would be purple
 / −$376 / −$87. Even with hindsight (sold at the next line's own high) the purple lines give +$781 against +$5,114 for
 all of them: after a big push on volume the next high is not much higher.
 
+*A POP that is one print, with the market far under the buy's trigger* (`pop_guard_study.py <the helper's logs> <its
+candles>`; 12-07, the operator, with the helper's window and a chart of MXCT: the day's first candle one premarket print
+at 1.60 with no body, yellow because the volume test's two candles before it were yesterday's closing ones; TWS quoted
+1.34 x 1.39 as the helper decided, the spread 3.7%, and the buy stop went out at 1.62: "Is it safe to buy such moves?").
+The helper's own decisions from 12-02 on (`auto_decision` joined to `auto_quote` by the alert), each passed POP played
+from its one-minute candles as the plan has it (the buy minute's low counted):
+
+| The POPs the helper passed, 12-02 to 12-04 | POPs | Filled | Trades | In profit | Net |
+|---|---|---|---|---|---|
+| every one | 72 | 20 | 20 | 35% | −$50 |
+| the POP candle green | 55 | 17 | 17 | 29% | −$97 |
+| …flat or red | 17 | 3 | 3 | 67% | +$46 |
+| the trigger up to 2% over the ask at the decision | 24 | 9 | 9 | 44% | +$38 |
+| …2% to 5% over it | 10 | 6 | 6 | 17% | −$119 |
+| …5% to 10% over it | 19 | 3 | 3 | 33% | −$8 |
+| …more than 10% over it | 14 | 1 | 1 | 100% | +$58 |
+
+**Read:** such POPs are common (about half of what the helper passes has a flat or red candle, or a trigger more than
+5% over the market) and they are not a real move, but the waiting buy is what deals with them: of 33 with the trigger
+more than 5% away, 4 filled, and those four made +$50 together. Too few fills to build a guard on, and the two obvious
+ones (a green candle, a near trigger) do not sort the trades here. What remains is the rare case of a second stray
+print over the trigger: the buy then fills at the ask, far under the trigger its exits were worked out from. Not built.
+
 *The volume delta as an ENTRY filter for the POP* (`pop_cvd_study.py`, table 5; 12-06, the operator, on a 3-minute chart
 of FGL with the VD-S indicator under it: "shouldn't we add a filter by the red candle of our VD-s indicator (1sec) when
 we entering POP trade? Or, it's impossible to do that?"). The plan's buy is a stop order resting in TWS: it fills the
