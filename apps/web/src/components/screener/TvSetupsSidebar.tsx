@@ -14,7 +14,7 @@ import { TickerLinks } from '../common/TickerLinks';
 import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
-import { bridgeActiveOrders, bridgeCard, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
+import { bridgeActiveOrders, bridgeCard, bridgeQuick, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
 import { BRIDGE_ALERT_MAX_AGE_MS, bridgeOrderRequest, type BridgeEntry } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
@@ -245,6 +245,7 @@ const HOW_TO = (
     <div><b>TWS bridge</b> (optional, 11-26): a small program on your own computer (<code>tools/tws-bridge</code>) that talks to the TWS you are logged in to. The <b>TWS</b> button in this panel's header switches it on for this browser and holds its settings; until then nothing changes here. With it on, a row whose alert is no older than 10 minutes has <b>Buy</b>, with the shares and the limit price on it: one click places your bracket in TWS (a limit buy with a take-profit and a stop), and the row then reads what was sent, then the fill against the alert's price, with <b>Cancel</b> beside it until the buy fills. A setup that is over has no Buy: a BROKEN or a HELD row, and a PULLBACK already marked “✗ broke”. A POP has one. One alert, one order at a time: after a buy that is working or filled the button is gone; cancel it unfilled and the button returns, with “cancelled” before it (the same when TWS refused the order). <b>Chase</b>, beside Cancel on a buy that has not filled because the price ran: one click moves that buy up to the live ask plus the same offset, and its take-profit and stop with it; never past the cap against the alert's price, and only so many times (3% and 5 moves unless you changed them in the bridge's config). The line then says where the buy is and where it started (“moved 2×, first 0.4302”). <b>Sell</b>, on an order that holds shares: one click sells what it holds just under the live bid (2% under unless you changed it; a limit order, so it should fill at the bid and no lower than that limit). While that sell is working the button reads <b>Sell lower</b>, and a click moves it down to the bid of that moment; when it is done the line reads what was sold against the buy (“sold 929 @ 0.4101 (−4.7% vs the buy)”). On a buy that only part filled, <b>Cancel the rest</b> cancels what has not filled, and <b>Sell 40</b> sells the shares that did (the bridge cancels the rest first). Every price change is a click: nothing on this page and nothing in the bridge re-prices by itself. Sell and Cancel work while the bridge is halted and whatever the alert's age: an order that holds shares keeps its line and its Sell button on the card for as long as it holds them, after a reload and under a newer alert too (as “earlier order”). If an exit order is left working in TWS on a position that is already closed, the bridge cancels it and the card says so in amber; check TWS when you see it. <b>Dollar sizing</b>: with <code>order.amountUsd</code> in the bridge's config (400, say), a buy is as many whole shares as that pays for at its limit, rounded down, and the button reads <b>Buy $400 ≈ 929 @ 0.4302</b>; when the limit comes from the live ask it reads <b>Buy $400 @ ask +1%</b> and the shares are worked out at the click. A chase does not change the shares. Orders go from this computer straight to TWS and never through the pnldash server. The bridge refuses a live account until its own config says otherwise (<code>"paperOnly": false</code>, set by hand in its file; the button then reads <b>Buy LIVE</b>, in red). It also refuses an alert older than 10 minutes and a second order for the same ticker within 10 seconds (a Buy clicked that soon after the order you cancelled is refused with the bridge's “duplicate” text: click again a few seconds later), and it places nothing while TWS has lost IB's servers (the TWS line then reads “offline”). The prices are the bridge's settings, not this page's: the page sends the ticker, the alert's price and the alert's stop, and the shares, the limit, the take-profit and the stop are worked out by the bridge from <code>tools/tws-bridge/config.json</code> (the TWS button's panel shows them).</div>
     <div><b>Buy if ≥</b> (TWS bridge, 11-27), the outlined button beside Buy: one click places the same bracket with a buy that waits above the alert's price (<b>Buy $400 if ≥ 0.3744 (+5%)</b>), so it fills only if the price gets up there, and a pop that goes nowhere buys nothing. While it waits the row reads <b>waiting: buy … if the price reaches …</b> with the time it waits until; IB then cancels it by itself if it has not filled, the row reads <b>expired unfilled at …</b>, and the two buttons come back while the alert is under 10 minutes old. It has <b>Cancel</b> and no Chase, and its numbers (how far above the alert it triggers, its limit above that, how long it waits) are the bridge's settings, shown in the TWS button's panel as <b>Buy if above</b>.</div>
     <div><b>Automation</b> (TWS bridge, 11-28): the TWS button's panel has a switch, <b>Off / Watch only / On</b>. On, the helper buys every yellow POP (one that is not weak) in its hour of the day by itself, with the same waiting buy as <b>Buy if ≥</b>, and sells by itself at its take-profit or stop; <b>Watch only</b> logs what it would do and places nothing. It works from the server's alerts and goes on with this page closed; the panel shows its rule, today's counts and every decision, and <b>Halt orders</b> stops its buying too. Its orders show on their cards like yours, with a small <b>auto</b> tag before the line, Cancel while they wait and Sell while they hold, and the line says when it is getting out at the bid. The <b>Orders</b> tab at the top of this panel (12-06, there while the bridge is on) lists every order that is waiting or holds shares in one place, yours and the automation's, each with the same line and buttons as on its card; its label turns amber while there is one.</div>
+    <div><b>Quick order</b> (12-07, while the bridge is on): a strip under the tabs for the ticker selected on the page (click any ticker anywhere), with the same two buttons as a card, <b>Buy … @ ask +1%</b> and <b>Buy … if ≥ ask +5%</b>, and no alert needed. The helper reads TWS's live ask at the click and prices the same bracket from it; with no live ask it sends nothing and says so. While an order of that ticker is waiting or holds shares the strip shows that order with its Cancel, Chase and Sell in place of the buy buttons. A click in the first moment after you select another ticker is held back, so a buy never lands on the wrong name.</div>
     <div style={{ marginTop: 8, color: '#8c8c8c' }}>
       <b>Reading the list.</b> Five setups: <b>PULLBACK</b> (price back near a VWAP line after a run; then BROKEN or HELD), the <b>VWAP + BB cross</b> (CROSS, then RETEST), (v35) the <b>EMA cross</b> over VWAP, with (v37) its <b>BOUNCE</b>, (v47) <b>TURN</b> (a bounce off a basis line that fell and turned up), and (v48) <b>POP and BACK</b> (a run gets 10% above its basis line: POP, a heads-up; then it comes back to the basis and bounces: BACK, the entry; since v49 a POP without a volume surge is weak and stays quiet, and so does its BACK). A CROSS or a RETEST pings only when the name is on Momentum (⭐) or its day high is +30% or more; an EMA cross, a BAND cross, a BOUNCE, a TURN, a POP or a BACK pings only when the name is on Momentum (since 11-15; ⚙ → <b>EMA / BAND / BOUNCE / TURN / POP / BACK: Momentum list only</b> — untick it to let a +30% day high ping off the list too). The rule has one exception since 11-27: <b>a POP or a BACK with volume {POP_FREE_VOL}× and over alerts on any name</b>, on the list or not. Off-list ones show dimmed, except such a POP or BACK that pinged: it is a full row and reads <b>off Momentum</b> where the ⭐ would be. <b>Show only Momentum tickers</b> (the checkbox under the title) hides the rows without a ⭐ and silences their toasts and sounds on this dashboard (Telegram is unchanged), again except a POP or a BACK with volume {POP_FREE_VOL}× and over that pinged: it stays in the list and still rings. The browser remembers the checkbox.
       <span style={{ color: '#95de64' }}> ↺ held before</span> / <span style={{ color: '#95de64' }}>↺ touch 3+</span> on a pullback: that line already held today, or this is its 3rd+ touch. On the first 10 live days (to 10-16) those held 33–36% of the time, against 24% for the rest.
@@ -512,22 +513,24 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   // One click on Chase = one /chase call: the bridge moves that buy up to the live ask + offset,
   // once. One click on Sell = one /sell call: it sells what the order holds just under the live
   // bid, or moves a sell that is already working lower. The page sends the order's id, no price.
-  const chaseOrder = (b: BridgeOrderBlock, ticker: string) => {
-    if (heldBack(`chase:${b.order_id}`, ticker, 'Chase')) return;
+  // `scope`: where the button stands ('' = a card or the Orders tab, 'q:' = the quick-order strip),
+  // so that the same order's button in two places is held back by its own place's moves.
+  const chaseOrder = (b: BridgeOrderBlock, ticker: string, scope: string) => {
+    if (heldBack(`${scope}chase:${b.order_id}`, ticker, 'Chase')) return;
     tws.chase(b.order_id, ticker);
   };
-  const sellOrder = (b: BridgeOrderBlock, ticker: string) => {
-    if (b.sell == null || heldBack(`sell:${b.order_id}:${b.sell.lower ? 'lower' : 'first'}`, ticker, b.sell.label)) return;
+  const sellOrder = (b: BridgeOrderBlock, ticker: string, scope: string) => {
+    if (b.sell == null || heldBack(`${scope}sell:${b.order_id}:${b.sell.lower ? 'lower' : 'first'}`, ticker, b.sell.label)) return;
     tws.sell(b.order_id, ticker);
   };
   // An order's buttons, in its text's own flow after the last word, so they cost no line of
   // their own: Chase, Cancel (the buy, or "the rest" of one that part filled), Sell (in the
   // danger style: it sells at the bid). While a call for the order is in flight none takes a click.
-  const orderButtons = (b: BridgeOrderBlock, ticker: string) => (
+  const orderButtons = (b: BridgeOrderBlock, ticker: string, scope = '') => (
     <>
       {b.chase && (
-        <span ref={holdRef(`chase:${b.order_id}`)} style={{ display: 'inline-flex' }}>
-          <Button size="small" disabled={b.busy != null} onClick={() => chaseOrder(b, ticker)} style={ORDER_BTN}>
+        <span ref={holdRef(`${scope}chase:${b.order_id}`)} style={{ display: 'inline-flex' }}>
+          <Button size="small" disabled={b.busy != null} onClick={() => chaseOrder(b, ticker, scope)} style={ORDER_BTN}>
             {b.busy === 'chase' ? 'moving…' : 'Chase'}
           </Button>
         </span>
@@ -538,8 +541,8 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
         </Button>
       )}
       {b.sell != null && (
-        <span ref={holdRef(`sell:${b.order_id}:${b.sell.lower ? 'lower' : 'first'}`)} style={{ display: 'inline-flex' }}>
-          <Button size="small" type="primary" danger disabled={b.busy != null} onClick={() => sellOrder(b, ticker)} style={SELL_BTN}>
+        <span ref={holdRef(`${scope}sell:${b.order_id}:${b.sell.lower ? 'lower' : 'first'}`)} style={{ display: 'inline-flex' }}>
+          <Button size="small" type="primary" danger disabled={b.busy != null} onClick={() => sellOrder(b, ticker, scope)} style={SELL_BTN}>
             {b.busy === 'sell' ? 'selling…' : b.sell.label}
           </Button>
         </span>
@@ -551,7 +554,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   // order that is still working takes no button away. An order the bridge's automation placed
   // (11-28) is the same line with a small "auto" tag before it, and while its exit watch is
   // selling at the bid the line says so.
-  const orderBlock = (b: BridgeOrderBlock, ticker: string, lead: string | null) => (
+  const orderBlock = (b: BridgeOrderBlock, ticker: string, lead: string | null, scope = '') => (
     <span key={b.order_id} style={{ color: ORDER_TONE[b.tone] }}>
       {lead}{b.auto && <span style={AUTO_TAG}>auto</span>}{b.text}
       {b.watch && <span style={{ color: WATCH_TONE }}> · {b.watch.text}</span>}
@@ -559,9 +562,54 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       {b.note && <span style={{ color: '#8c8c8c' }}> · {b.note}</span>}
       {b.error && <span style={{ color: '#ff7875' }}> · {b.error}</span>}
       {b.loose && <span style={{ color: '#faad14' }}> · {LOOSE_EXIT}</span>}
-      {orderButtons(b, ticker)}
+      {orderButtons(b, ticker, scope)}
     </span>
   );
+
+  // The quick-order strip (12-07): the click's bracket for the ticker selected on the page, priced
+  // by the bridge from TWS's live ask, with no alert behind it. Two buttons while no order of the
+  // ticker is working or holds shares; those orders, with their own buttons, while one is. A click
+  // right after the selection changed is held back like any button that has just moved.
+  const quick = twsOn && selected ? bridgeQuick(tws, selected, now) : null;
+  const quickBuy = (ticker: string, entry: BridgeEntry) => {
+    if (heldBack(`${entry === 'stop' ? 'stop' : 'buy'}:quick:${ticker}`, ticker, entry === 'stop' ? '“Buy if ≥”' : 'Buy')) return;
+    tws.quick(ticker, entry);
+  };
+  const quickStrip = () => {
+    if (quick == null || selected == null || !quick.any) return null;
+    const r = rowByTicker.get(selected);
+    const q = r ? null : payload?.tv_quotes?.[selected] ?? null;
+    const nowPx = r?.price != null ? Number(r.price) : q?.price ?? null;
+    const nowChg = r?.change_pct != null ? Number(r.change_pct) : q?.change_pct ?? null;
+    return (
+      <div style={{ padding: '4px 8px', borderBottom: '1px solid #262626', background: '#141414', fontSize: 11, display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 6px' }}>
+        <span style={{ color: '#8c8c8c' }}>Quick order</span>
+        <span style={{ color: '#fff', fontWeight: 600 }}>{selected}</span>
+        {nowPx != null && (
+          <span style={{ color: '#bfbfbf' }}>
+            {fmtPrice(nowPx)}{nowChg != null && <span style={{ color: nowChg >= 0 ? '#95de64' : '#ff7875' }}> {fmtPct(nowChg)}</span>}
+          </span>
+        )}
+        {quick.buyLabel != null && (
+          <span ref={holdRef(`buy:quick:${selected}`)} style={{ display: 'inline-flex' }}>
+            <Button size="small" type="primary" danger={tws.view.live} disabled={quick.sending != null} onClick={() => quickBuy(selected, 'now')} style={BUY_BTN}>
+              {quick.sending === 'now' ? 'sending…' : quick.buyLabel}
+            </Button>
+          </span>
+        )}
+        {quick.stopLabel != null && (
+          <span ref={holdRef(`stop:quick:${selected}`)} style={{ display: 'inline-flex' }}>
+            <Button size="small" type="primary" ghost danger={tws.view.live} disabled={quick.sending != null} onClick={() => quickBuy(selected, 'stop')} style={BUY_BTN}>
+              {quick.sending === 'stop' ? 'sending…' : quick.stopLabel}
+            </Button>
+          </span>
+        )}
+        {quick.orders.map((b) => orderBlock(b, selected, null, 'q:'))}
+        {quick.error && <span style={{ color: '#ff7875' }}>{quick.error}</span>}
+        {quick.note && <span style={{ color: '#ff7875' }}>{quick.note}</span>}
+      </div>
+    );
+  };
 
   // One order in the Orders tab: the ticker (a click shows its chart), when it was placed, the
   // stock's price now when the page knows it, then the same line and buttons as on its card, and
@@ -779,6 +827,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           ))}
         </div>
       )}
+      {quickStrip()}
       {view === 'setups' && (
         <div style={{ padding: '2px 8px', borderBottom: '1px solid #262626', display: 'flex', alignItems: 'center', gap: 6 }}>
           <Checkbox checked={momoOnly} onChange={(e) => setTvMomoOnly(e.target.checked)}>

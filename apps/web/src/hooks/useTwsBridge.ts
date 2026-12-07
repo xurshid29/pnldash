@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_DEFAULT_URL, bridgeAutoMissing, bridgeBuyNumbers, bridgeGetAuto, bridgeOrderBusy,
-  bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeSentText,
+  bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickNumbers,
+  bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText,
   bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
   type AutoMode, type AutoStatus, type BridgeConn, type BridgeEntry, type BridgeFailure, type BridgeOrder,
   type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderView, type BridgeStatus, type BridgeView,
@@ -472,15 +473,28 @@ export class TwsBridgeController {
           void this.loadOrders();
         } else {
           this.locks.delete(alertId);
-          this.setClick(alertId, { phase: 'error', at: Date.now(), ticker: req.ticker, text: f.message });
+          // A helper started before 2026-12-07 does not know a quick order: it says so in its own
+          // words ("unknown field "quick""), which tell the operator nothing.
+          const old = req.quick === true && /^unknown field "quick"/.test(f.message);
+          const text = old ? 'This helper is older than the quick order: stop it (Ctrl-C) and start it again (npm start). Nothing was sent.' : f.message;
+          this.setClick(alertId, { phase: 'error', at: Date.now(), ticker: req.ticker, text });
           if (f.status > 0) void this.loadOrders();   // an order TWS refused is in the bridge's list
         }
       } finally {
         this.locks.delete(tickerLock);
+        // A quick order uses up no alert: its key is held only while its call is in flight. What
+        // stops a second buy of the ticker afterwards is the strip (no button while an order of
+        // the ticker works or holds shares) and the bridge's duplicate window.
+        if (req.quick === true) this.locks.delete(alertId);
         void this.poll();
       }
     })();
   };
+
+  // The quick-order strip's click (2026-12-07): the click's bracket for the ticker selected on the
+  // page, priced by the bridge from TWS's live ask. The same road as a card's Buy, under the
+  // ticker's own key.
+  quick = (ticker: string, entry: BridgeEntry): void => this.buy(quickKey(ticker), bridgeQuickRequest(ticker, entry));
 
   // Cancels a buy that has not filled, or what has not filled of it (TWS cancels its exits with
   // it, or keeps them for the shares that did fill).
@@ -748,6 +762,61 @@ export function bridgeOrderBlock(
   };
 }
 
+// The quick-order strip (2026-12-07, the operator: "to be able to execute an order fastly, with any
+// selected ticker, so I don't have to use TWS ui when trading manually"): for the ticker selected
+// on the page, the two buy buttons while no order of that ticker is working or holds shares, and
+// those orders with their own buttons while one is. The click's state sits under `quickKey`.
+export function quickKey(ticker: string): string {
+  return `quick:${ticker.toUpperCase()}`;
+}
+export interface BridgeQuick {
+  buyLabel: string | null;       // "Buy $400 @ ask +1%" / "Buy LIVE …"; null = no button now
+  stopLabel: string | null;      // "Buy $400 if ≥ ask +5%"; only beside the first
+  sending: BridgeEntry | null;   // whose call is in flight: both are shown, disabled
+  orders: BridgeOrderBlock[];    // the ticker's orders that are working or hold shares, newest first
+  error: string | null;          // the bridge's answer to a click it refused, for a minute
+  note: string | null;           // why a click on an order's button did nothing
+  any: boolean;
+}
+export function bridgeQuick(
+  tws: Pick<TwsBridgeState, 'settings' | 'status' | 'orders' | 'clicks' | 'notes' | 'busy'> & { view: BridgeView },
+  ticker: string,
+  now: number,
+): BridgeQuick {
+  const symbol = ticker.toUpperCase();
+  const click = tws.clicks[quickKey(symbol)] ?? null;
+  const sending = click?.phase === 'sending' ? click.entry : null;
+  const sentOrder = click?.phase === 'sent' ? click.order : null;
+  // An order this page has just placed that /orders does not list yet: the /order answer stands in.
+  const fresh = sentOrder != null && !tws.orders.some((o) => o.order_id === sentOrder.order_id) ? sentOrder : null;
+  const orders: BridgeOrderBlock[] = tws.orders
+    .filter((o) => o.ticker === symbol && bridgeOrderLive(o))
+    .sort((a, b) => Date.parse(b.placed_at) - Date.parse(a.placed_at) || b.order_id - a.order_id)
+    .map((o) => bridgeOrderBlock(tws, o));
+  if (fresh != null) {
+    orders.unshift({
+      order_id: fresh.order_id, placed_at: new Date(click?.at ?? now).toISOString(),
+      text: bridgeSentText(fresh), tone: 'working', error: null, note: fresh.note ?? null, loose: false,
+      cancel: bridgeOrderCancellable(fresh) ? 'Cancel' : null, chase: false, sell: null,
+      auto: false, watch: null,
+      busy: tws.busy[fresh.order_id] ?? null,
+    });
+  }
+  const orderSettings = tws.status?.order ?? null;
+  // No second buy of a ticker from here while an order of it works or holds shares, and none while
+  // a click's outcome is not known yet.
+  const offered = orderSettings != null && tws.settings.buy && tws.view.canOrder
+    && (sending != null || (orders.length === 0 && click?.phase !== 'unknown'));
+  const word = tws.view.live ? 'Buy LIVE' : 'Buy';
+  const buyLabel = offered ? `${word} ${bridgeQuickNumbers(orderSettings)}` : null;
+  const stopNumbers = offered ? bridgeQuickStopNumbers(orderSettings) : null;
+  const stopLabel = stopNumbers != null ? `${word} ${stopNumbers}` : null;
+  const error = click?.phase === 'unknown' ? click.text
+    : click?.phase === 'error' && now - click.at < BUY_ERROR_MS ? click.text : null;
+  const note = tws.notes[symbol] ?? null;
+  return { buyLabel, stopLabel, sending, orders, error, note, any: buyLabel != null || orders.length > 0 || error != null || note != null };
+}
+
 // The sidebar's Orders tab (2026-12-06, the operator: "maybe we should add a separate list for
 // automation's active orders?"): every order of the bridge that is still working, holds shares, or
 // has an exit left loose (`bridgeOrderLive`), the automation's and the clicked ones, newest first.
@@ -845,6 +914,7 @@ export interface TwsBridge extends TwsBridgeState {
   view: BridgeView;
   update: (patch: Partial<TwsBridgeSettings>) => void;
   buy: (alertId: string, req: BridgeOrderRequest) => void;
+  quick: (ticker: string, entry: BridgeEntry) => void;
   cancel: (orderId: number, ticker: string) => void;
   chase: (orderId: number, ticker: string) => void;
   sell: (orderId: number, ticker: string) => void;
@@ -877,7 +947,7 @@ export function useTwsBridge(): TwsBridge {
   const active = settings.enabled && settings.token !== '' && bridgeOrigin(settings.url) != null;
   return {
     ...state, active, view,
-    update: controller.update, buy: controller.buy, cancel: controller.cancel,
+    update: controller.update, buy: controller.buy, quick: controller.quick, cancel: controller.cancel,
     chase: controller.chase, sell: controller.sell, halt: controller.halt, note: controller.note,
     setAutoMode: controller.setAutoMode,
   };

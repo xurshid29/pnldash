@@ -85,7 +85,10 @@ export interface BridgeStatus {
 // The body of /preview and /order. The bridge answers 400 to an unknown field, so only these.
 export interface BridgeOrderRequest {
   ticker: string;
-  alert_price: number;
+  // The alert's price. Left out, with `quick: true`, for a quick order (2026-12-07): no alert
+  // stands behind it, and the bridge prices it from TWS's live ask at the click.
+  alert_price?: number;
+  quick?: true;
   alert_stop?: number;
   qty?: number;
   stage?: string;
@@ -834,6 +837,27 @@ export function bridgeBuyNumbers(order: BridgeOrderSettings, alertPrice: number)
   const limit = bridgeLimit(alertPrice, order.limitOffsetPct);
   if (usd != null) return `${bridgeUsd(usd)} ≈ ${bridgeSharesFor(usd, limit)} @ ${bridgePx(limit)}`;
   return `${order.qty} @ ${bridgePx(limit)}`;
+}
+
+// The quick-order strip (2026-12-07): the bracket of a click for the ticker selected on the page,
+// with no alert behind it. No price is known before the click: the bridge reads TWS's live ask
+// then, so the buttons carry the rule, not a price: "$400 @ ask +1%" and "$400 if ≥ ask +5%" (null
+// when the bridge offers no stop entry).
+export function bridgeQuickNumbers(order: BridgeOrderSettings): string {
+  const usd = order.amountUsd != null && order.amountUsd > 0 ? order.amountUsd : null;
+  return `${usd != null ? bridgeUsd(usd) : order.qty} @ ask +${order.limitOffsetPct}%`;
+}
+export function bridgeQuickStopNumbers(order: BridgeOrderSettings): string | null {
+  const pct = order.entryStopPct;
+  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct <= 0) return null;
+  const usd = order.amountUsd != null && order.amountUsd > 0 ? order.amountUsd : null;
+  return `${usd != null ? bridgeUsd(usd) : order.qty} if ≥ ask +${pct}%`;
+}
+// Its /order body: the ticker and the word that it is a quick order; nothing of an alert.
+export function bridgeQuickRequest(ticker: string, entry: BridgeEntry): BridgeOrderRequest {
+  const req: BridgeOrderRequest = { ticker: ticker.toUpperCase(), quick: true, stage: 'manual' };
+  if (entry === 'stop') req.entry = 'stop';
+  return req;
 }
 
 // The body of /order for one alert row, or null when the row has no usable price. `alert_price`

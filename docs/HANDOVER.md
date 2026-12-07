@@ -23,6 +23,10 @@ on the paper account through the TWS bridge. What matters now, newest first:
   yet): all fixed. **Not proven on a real TWS yet.** Owed on paper: does TWS take the far take-profit (`target_moved`
   with no `change_refused`); do the `auto_band` lines agree with the chart's band; README checklist item 43. On five
   replica days the rule made +$596 against +$268; small numbers.
+- **12-07: a quick order for the selected ticker** (📐 sidebar strip, while the TWS bridge is on): Buy @ ask +1% and
+  Buy if ≥ ask +5% with no alert behind them; the helper prices the click's bracket from TWS's live ask
+  (`/order` `{ ticker, quick: true }`, `tools/tws-bridge` README "Quick order", checklist item 44). Helper tests pass
+  (691); **the helper must be restarted to know it**, and it has not yet placed one on a real TWS.
 - **Owed at the next script version (the operator, 12-07: "ok, next time"):** the POP's volume reading counts the two
   candles before the POP candle only when they are of the same day (MXCT 12-07: yesterday's closing candles made the
   morning's first print yellow; measured free on five days, research `pop_first_candle_study.py`). Not a version of
