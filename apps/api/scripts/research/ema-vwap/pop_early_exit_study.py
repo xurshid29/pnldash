@@ -101,6 +101,7 @@ def indicators(bars, day):
         v += b['v']
         vwap.append(pv / v if v > 0 else None)
     return dict(macd=macd, sig=sig, hist=[m - s for m, s in zip(macd, sig)], rsi=rsi, rsi_ma=sma(rsi, 14), atr=rma(tr, 14), basis=sma(c, 15),
+                ema20=ema(c, 20),                                   # the basis of the helper's own band (src/band.ts) and of the script's BRK band
                 mid=mid, upper=[None if m is None or d is None else m + 2 * d for m, d in zip(mid, dev)], vwap=vwap)
 
 
@@ -125,7 +126,7 @@ def pops(data):
             if ind is None:
                 ind = indicators(bars, day)
             i = index[a['t']]
-            out.append(dict(tk=tk, day=day, sent=sent, rng=rng, one=one, k0=k0, close=a['close'], high=bars[i]['h'], bars=bars, index=index, pi=i, ind=ind, minutes=3))
+            out.append(dict(tk=tk, day=day, sent=sent, rng=rng, one=one, k0=k0, close=a['close'], high=bars[i]['h'], bars=bars, index=index, pi=i, ind=ind, minutes=3, rows=rows))
     return out
 
 
@@ -239,6 +240,20 @@ def under(name):
     return lambda c, b, s: I(c, name, b) is not None and c['bars'][b]['c'] < I(c, name, b)
 
 
+M1 = {}
+
+
+def under_1m_middle(c, k):
+    """The one-minute candle k closed under the middle line of the one-minute band (the SMA of the last 20 one-minute
+    closes, the day before's among them: the indicator on the operator's chart, "BB · 1 20 SMA close 2")."""
+    key = id(c['rows'])
+    if key not in M1:
+        M1[key] = (sma([r['c'] for r in c['rows']], 20), len(c['rows']) - len(c['one']))
+    mid, off = M1[key]
+    m = mid[off + k] if off >= 0 and c['rows'][off + k] is c['one'][k] else None
+    return m is not None and c['one'][k]['c'] < m
+
+
 def back_in_band(c, b, s):
     up = I(c, 'upper', b)
     if up is None:
@@ -289,6 +304,13 @@ RULES = (
     ('RSI under its SMA 14', on_3m(rsi_under_ma)),
     ('RSI under its SMA 14, in loss', on_3m(rsi_under_ma, True)),
     ('a close under the band\'s middle', on_3m(under('mid'))),
+    ('a close under the band\'s middle, in loss', on_3m(under('mid'), True)),
+    # the operator, 2026-12-08: "lets make conditional stp, so we keep our default -10% stp also if candle closes under
+    # the bb basis we close": the same line on the helper's own band (an EMA), and on the one-minute band of their chart
+    ('a 3m close under the EMA 20 (the helper\'s band)', on_3m(under('ema20'))),
+    ('a 3m close under the EMA 20, in loss', on_3m(under('ema20'), True)),
+    ('a 1m close under the 1m band\'s middle', on_1m(under_1m_middle)),
+    ('a 1m close under the 1m band\'s middle, in loss', on_1m(under_1m_middle, True)),
     ('back under the band\'s upper line', on_3m(back_in_band)),
     ('back under the upper line, in loss', on_3m(back_in_band, True)),
     ('a red 3m candle on the POP candle\'s volume', on_3m(red_volume_pop)),
@@ -305,8 +327,23 @@ def main():
     ap.add_argument('--pess', action='store_true')
     ap.add_argument('--slip', type=float, default=1.0)
     ap.add_argument('--only', default='')
+    ap.add_argument('--run', action='store_true', help="the base exit is the helper's runOverBand (a trade over the band at the target is kept, its stop to +10%, sold at a 3m close under the band); an early exit acts until the target trades")
     args = ap.parse_args()
     SLIP, PESS = args.slip, args.pess
+    if args.run:
+        import band_break_study as bb
+        bb.SLIP, bb.PESS = SLIP, PESS
+        bands, plain = {}, play
+
+        def kept(c, rule):
+            pct, how = plain(c, rule)
+            if how == 'early':
+                return pct, how
+            key = id(c['bars'])
+            if key not in bands:
+                bands[key] = bb.band(c['bars'])
+            return bb.play_run(c['one'], c['j'], c['E'], c['bars'], bands[key][0], bands[key][1], 'band', 10, tp=TP, sl=SL)[:2]
+        globals()['play'] = kept
     data = load(args.candles)
     if args.own:
         own = {(os.path.basename(f)[:-5], datetime.date.fromisoformat(os.path.basename(os.path.dirname(f)))) for f in glob.glob(os.path.join(args.candles, '*', '*.json'))}

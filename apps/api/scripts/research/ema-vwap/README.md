@@ -3042,6 +3042,31 @@ on the easy count (+$285 against +$268, 60% in profit against 52%), keeps it on 
 turns from a loss to a profit. It is the first setting of the POP's exit that looks better on both counts; five days of
 a replica, and a stopped trade then costs 16% where it cost 11%.
 
+*A conditional stop for the POP: a close under the Bollinger basis* (`pop_early_exit_study.py <candles> --own [--run]
+[--pess] --only "as set,a close under the band,a 3m close under the EMA,a 1m close under the 1m"`; 12-08, the
+operator: "lets make conditional stp, so we keep our default -10% stp also if candle closes under the bb basis we
+close"). The −10% stop stands; besides it the shares are sold at the next one-minute open when a candle closes under
+the middle line of a band (20, 2): the 3-minute band's (its SMA, and the EMA the helper's own band has), or the
+one-minute band's of the operator's chart; each also only while the trade is in loss. `--run` puts the helper's
+`runOverBand` in the target's place (the early exit acts until +20% trades). The plan's five a day (hard count):
+
+| Besides the −10% stop | All at +20% | Kept over the band |
+|---|---|---|
+| nothing (as set) | **+$268** (+$83) | **+$596** (+$319) |
+| a 3-minute close under the band's middle (SMA 20) | +$206 (+$10) | +$533 (+$246) |
+| …in loss only | +$252 (+$57) | +$580 (+$293) |
+| a 3-minute close under the EMA 20 (the helper's band) | +$195 (−$1) | +$522 (+$235) |
+| …in loss only | +$252 (+$57) | +$580 (+$293) |
+| a 1-minute close under the 1-minute band's middle | +$172 (−$26) | +$500 (+$210) |
+| …in loss only | +$227 (+$29) | +$555 (+$265) |
+
+Every fill (91 trades): −$149 as set, −$368 to −$512 with any of them (kept over the band: +$116 as set, −$3 to −$147).
+What it does there: of the 49 trades the stop takes, 11 to 15 are sold earlier, at −5% to −7% where the stop costs
+−11%; of the 28 that reach +20%, 4 to 7 are sold first, at −4% to +0%. **Read:** the same answer as on 12-04, on a day
+more and with the line asked for: a POP is bought at a spike, and a close back under the middle line a few candles
+later is the ordinary pullback of the ones that go on. The close under the basis saves a few percent on a quarter of
+the losers and gives up the whole +20% of a fifth of the winners. Not built.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
