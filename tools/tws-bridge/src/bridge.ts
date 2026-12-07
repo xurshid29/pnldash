@@ -2746,7 +2746,14 @@ export class Bridge {
     const targetLeft = targetWorking
       ? this.quantityFor(takeProfitId, record.sent.take_profit_qty ?? record.sent.qty) - takeProfit.filled_qty
       : 0;
-    const carries = targetWorking && targetLeft >= record.held_qty;
+    // A take-profit that is being cancelled can carry no sell: TWS refuses a change to it ("Cannot
+    // modify a filled order"). It is going with the stop the bridge took out for this very sell
+    // (the bracket's two exits are one group; 2026-12-07, LVWR: TWS confirmed the stop a hundredth
+    // of a second before the take-profit, the sell was sent through the take-profit, refused, and
+    // went out two seconds later), or somebody cancelled it by hand. Either way the sell waits for
+    // it to be gone and goes out as an order of its own.
+    const targetLeaving = targetWorking && takeProfit.status === "PendingCancel";
+    const carries = targetWorking && !targetLeaving && targetLeft >= record.held_qty;
     const selling = record.exit !== null && !isDone(record.exit.status);
     // The buy can still add shares: its unfilled part is cancelled first. A buy that has filled in
     // full can add none, whatever its status reads: TWS sends no status for an order that ended
@@ -2757,7 +2764,7 @@ export class Bridge {
       // Only the take-profit order is moved, and only it: nothing else of the order is touched.
       if (selling && record.exit?.via === "take_profit") return "reprice";
       if (!buyOver) return "finish_buy";
-      if (targetWorking && targetLeft > 0) return "take_profit";
+      if (targetWorking && !targetLeaving && targetLeft > 0) return "take_profit";
       throw new BridgeError(409, "nothing_to_sell", `the take-profit of order ${record.order_id} has nothing left to sell`);
     }
 

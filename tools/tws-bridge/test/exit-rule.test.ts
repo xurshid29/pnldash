@@ -877,6 +877,41 @@ test("rule h: the stop due at its own price sells everything at once: the take-p
   assert.deepEqual(pick(r.journal.ofType("auto_sell")[0], ["why", "qty", "via"]), { why: "stop_due", qty: 150, via: "new_order" });
 });
 
+test("rule h: TWS takes the take-profit out with the stop the bridge cancelled for the sell: one sell order of its own at once, and no change to an order that is going", async (t) => {
+  // 2026-12-07, LVWR. The stop was due; the bridge cancelled it so that its sell could go alone; TWS cancelled the
+  // take-profit with it (the bracket's two exits are one group) and confirmed the stop a hundredth of a second before
+  // the take-profit. The sell was sent through the take-profit all the same, TWS answered "Cannot modify a filled
+  // order", and the sell went out two seconds later.
+  const r = await ruled(t, {
+    config: (c) => {
+      c.auto.takeProfitPortion = 1;
+      c.auto.stopToEntryAtPct = 0;
+    },
+    world: (w) => {
+      w.onCancel = (ib, id) => {
+        if (id !== 1002) return;
+        queueMicrotask(() => {
+          ib.emit("orderStatus", 1001, "PendingCancel", 0, 150, 0);
+          ib.emit("orderStatus", 1002, "Cancelled", 0, 150, 0);
+          setTimeout(() => ib.emit("orderStatus", 1001, "Cancelled", 0, 150, 0), 15);
+        });
+      };
+    },
+  });
+  const record = await autoHolding(r);
+  const stop = record.sent.stop as number;
+  r.clock.now += 400;
+  quote(r, "bid", stop - 0.02);
+  quote(r, "last", stop - 0.01);
+  assert.equal(r.bridge.orders()[0]?.watch?.state, "stop_due");
+  r.clock.now += STOP_GRACE;
+  await until(() => newOrders(r).length === 1, "the sell");
+  assert.deepEqual(cancels(r), [1002]); // the stop alone: TWS took the take-profit itself
+  assert.deepEqual(changes(r.world.current), []); // and the take-profit was never asked to move
+  assert.deepEqual(r.journal.ofType("auto_sell").map((line) => pick(line, ["why", "via"])), [{ why: "stop_due", via: "new_order" }]);
+  assert.equal(newOrders(r)[0]?.[2], 150);
+});
+
 // ---------------------------------------------- i. the plain bracket, and when not
 
 test("rule i: with takeProfitPortion 1 and stopToEntryAtPct 0 nothing is tended at all", async (t) => {

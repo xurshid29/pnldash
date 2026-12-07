@@ -372,6 +372,16 @@ On the paper account that day the stop of VRAX triggered and sold 300 of 502 sha
 
 Since then a sell never goes out beside a stop that may be live (Sell, "One sell order at a time"), and the helper says so if it ever happens again: when an order's sells have filled for more than it bought, an `oversold` line is written (`bought`, `sold`, `short`) and printed in the helper's window in capitals. The helper buys nothing back: the position is closed by hand in TWS.
 
+**A take-profit that is going can carry no sell (2026-12-07).** LVWR's stop was due; the bridge cancelled the stop so
+that its sell could go alone, and TWS cancelled the take-profit with it (the bracket's two exits are one group),
+confirming the stop a hundredth of a second before the take-profit. The sell was sent through the take-profit all the
+same, TWS answered "Cannot modify a filled order" (code 104), and the sell went out as a new order two seconds later, at
+the watch's next look. Now a take-profit that reads `PendingCancel` is never chosen to carry a sell: the sell waits for
+TWS to confirm it gone (as it does for a take-profit that is too small) and goes out as an order of its own in the
+same pass. The same day's other lesson is IB's, not the bridge's: that sell (limit 1.89 with the bid at 1.93) came back
+with notice 2161, its limit capped by IB at 1.95, over the bid; it rested there for 21 seconds until a buyer came. It
+filled above the stop this time; in a faster fall a capped sell can wait while the price leaves.
+
 ### Kept past the take-profit (2026-12-06)
 
 The operator, 2026-12-05, on charts where a stock went on climbing along the upper Bollinger line after its +20%: "what if we check before exitting at +20%, if it above the bb upper row keep running?", then "when price reaches the 20% and above the bb upper row, we move stoploss … and keep running", and "lets build it with +10%". Measured first (`apps/api/scripts/research/ema-vwap/pop_run_exit_study.py`, five days of the plan's own trades on the helper's saved candles: +$268 as set, +$596 with this rule; +$83 against +$319 counted the hard way; one week, so the paper run is the measurement).
