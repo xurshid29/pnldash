@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AutoTrader } from "./auto.js";
 import { CandleSaver } from "./candles.js";
+import { DeltaWatch } from "./delta-watch.js";
 import { FineCandleSaver } from "./fine-candles.js";
 import { Bridge } from "./bridge.js";
 import { ConfigError, loadOrCreateConfig, minutesOfDay, persistHalted, windowTrades } from "./config.js";
@@ -91,6 +92,8 @@ async function main(): Promise<void> {
   const candles = config.auto.saveCandles ? new CandleSaver({ bridge, journal, dir: path.join(logsDir, "candles") }) : null;
   // …and its 5-second candles of the hour around each POP it buys or would buy (auto.saveFineCandles).
   const fineCandles = config.auto.saveFineCandles ? new FineCandleSaver({ bridge, journal, dir: path.join(logsDir, "candles-5s") }) : null;
+  // …and, watching only, the volume delta of every held position's 3-minute candles from the same 5-second candles (auto.deltaWatch).
+  const deltaWatch = config.auto.deltaWatch ? new DeltaWatch({ bridge, journal, dir: path.join(logsDir, "delta"), say }) : null;
   const auto = new AutoTrader({
     config,
     bridge,
@@ -190,6 +193,7 @@ async function main(): Promise<void> {
           : ""
       }` +
       `${a.logQuotes || a.saveCandles || a.saveFineCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock (gray POPs too) and BK stock" : "", a.saveFineCandles ? "5-second candles of the hour around each POP it buys or would buy" : ""].filter(Boolean).join(", ")}` : ""}` +
+      `${a.deltaWatch ? "; the delta of every held position's 3-minute candles is watched and written down (5-second candles; nothing is sold by it)" : ""}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );
   journal.write("start", {
@@ -209,6 +213,7 @@ async function main(): Promise<void> {
   link.start();
   candles?.start();
   fineCandles?.start();
+  deltaWatch?.start();
 
   let stopping = false;
   const shutdown = (signal: string): void => {
@@ -219,6 +224,7 @@ async function main(): Promise<void> {
     auto.close();
     candles?.stop();
     fineCandles?.stop();
+    deltaWatch?.stop();
     const finish = (): void => {
       watch.close();
       bridge.close();

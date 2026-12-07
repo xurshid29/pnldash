@@ -283,6 +283,16 @@ export interface AutoConfig {
    */
   saveFineCandles: boolean;
   /**
+   * The delta watch (the operator, 2026-12-07, asked what the helper should do with live 5-second
+   * candles for the delta they watch on the chart: "Watch only"). With this on, for every order of
+   * the book that holds shares, a few seconds after each 3-minute candle's end, the hour of TWS's
+   * 5-second candles is read, each finished candle's volume delta since the buy is written down
+   * (`auto_delta`), and a line says so when a divergence the research sold on appears ("would
+   * sell"); the candles are kept in `logs/delta/`. It places, changes and cancels nothing. Off by
+   * default.
+   */
+  deltaWatch: boolean;
+  /**
    * The BK channel (the operator, 2026-12-01: "BK should not replace POPs, it should work in
    * parallel, as a second profit channel. For now, we will watch them, and collect data"). With
    * this on, every BACK alert after a yellow POP is judged by the BK's own rule beside the POPs
@@ -397,6 +407,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   logQuotes: false,
   saveCandles: false,
   saveFineCandles: false,
+  deltaWatch: false,
   backWatch: false,
   backMaxCandles: 10,
   backMaxBandWidthPct: 9.6,
@@ -845,6 +856,7 @@ export function validateConfig(raw: unknown): Config {
   const autoLogQuotes = "logQuotes" in auto ? c.boolean(auto, "auto", "logQuotes") : D.logQuotes;
   const autoSaveCandles = "saveCandles" in auto ? c.boolean(auto, "auto", "saveCandles") : D.saveCandles;
   const autoSaveFineCandles = "saveFineCandles" in auto ? c.boolean(auto, "auto", "saveFineCandles") : D.saveFineCandles;
+  const autoDeltaWatch = "deltaWatch" in auto ? c.boolean(auto, "auto", "deltaWatch") : D.deltaWatch;
   const autoBackWatch = "backWatch" in auto ? c.boolean(auto, "auto", "backWatch") : D.backWatch;
   const autoBackMaxCandles = c.number(auto, "auto", "backMaxCandles", { integer: true, min: 1, max: 100 }, D.backMaxCandles);
   const autoBackMaxBandWidthPct = c.number(auto, "auto", "backMaxBandWidthPct", { min: 0, max: 1000 }, D.backMaxBandWidthPct);
@@ -904,6 +916,7 @@ export function validateConfig(raw: unknown): Config {
       logQuotes: autoLogQuotes,
       saveCandles: autoSaveCandles,
       saveFineCandles: autoSaveFineCandles,
+      deltaWatch: autoDeltaWatch,
       backWatch: autoBackWatch,
       backMaxCandles: autoBackMaxCandles,
       backMaxBandWidthPct: autoBackMaxBandWidthPct,

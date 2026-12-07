@@ -388,6 +388,8 @@ const AUTO_RULE: AutoConfig = {
   logQuotes: false,
   saveCandles: false,
   saveFineCandles: false,
+  // the delta watch of 2026-12-07: off unless config.json switches it on
+  deltaWatch: false,
   // The BK channel of 2026-12-01: off unless config.json switches it on; its rule's numbers are the operator's.
   backWatch: false,
   backMaxCandles: 10,
@@ -484,6 +486,7 @@ test("auto: each of its keys may be there without the others", () => {
     logQuotes: true,
     saveCandles: true,
     saveFineCandles: true,
+    deltaWatch: true,
     backWatch: true,
     backMaxCandles: 6,
     backMaxBandWidthPct: 0,
