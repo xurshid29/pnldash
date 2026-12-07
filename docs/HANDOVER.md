@@ -29,7 +29,7 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`pop_cvd_study.py` tables 6 / 6b), the trade's 5-second candles in `logs/delta/`. It touches no order. **Owed:**
   after 1-2 weeks compare its "would sell" prices with what the band exit and the plain +20% did on the same trades;
   only then, and at the operator's word, let it sell. Needs a helper restart; not yet seen on a real TWS.
-- **12-07: a quick order for the selected ticker** (📐 sidebar strip, while the TWS bridge is on): Buy @ ask +1% and
+- **12-07: a quick order for the selected ticker** (a strip at the foot of the 📐 sidebar, while the TWS bridge is on): Buy @ ask +1% and
   Buy if ≥ ask +5% with no alert behind them; the helper prices the click's bracket from TWS's live ask
   (`/order` `{ ticker, quick: true }`, `tools/tws-bridge` README "Quick order", checklist item 44). Helper tests pass
   (691); **the helper must be restarted to know it**, and it has not yet placed one on a real TWS.
