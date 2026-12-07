@@ -307,6 +307,10 @@ RULES = (
     ('a close under the band\'s middle, in loss', on_3m(under('mid'), True)),
     # the operator, 2026-12-08: "lets make conditional stp, so we keep our default -10% stp also if candle closes under
     # the bb basis we close": the same line on the helper's own band (an EMA), and on the one-minute band of their chart
+    # "can we apply this to only failing ones which are with the negative pnl??": in loss (above), and deeper in loss
+    ('a close under the band\'s middle, 3% in loss', on_3m(lambda c, b, s: under('mid')(c, b, s) and c['bars'][b]['c'] < c['E'] * 0.97)),
+    ('a close under the band\'s middle, 5% in loss', on_3m(lambda c, b, s: under('mid')(c, b, s) and c['bars'][b]['c'] < c['E'] * 0.95)),
+    ('a close under the band\'s middle, 7% in loss', on_3m(lambda c, b, s: under('mid')(c, b, s) and c['bars'][b]['c'] < c['E'] * 0.93)),
     ('a 3m close under the EMA 20 (the helper\'s band)', on_3m(under('ema20'))),
     ('a 3m close under the EMA 20, in loss', on_3m(under('ema20'), True)),
     ('a 1m close under the 1m band\'s middle', on_1m(under_1m_middle)),

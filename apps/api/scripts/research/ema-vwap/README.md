@@ -3067,6 +3067,27 @@ more and with the line asked for: a POP is bought at a spike, and a close back u
 later is the ordinary pullback of the ones that go on. The close under the basis saves a few percent on a quarter of
 the losers and gives up the whole +20% of a fifth of the winners. Not built.
 
+*…only for the trades in loss* (the same script; the operator: "can we apply this to only failing ones which are with
+the negative pnl??"). That is the "in loss only" row above, and the same close under the band's middle asked for only 3%,
+5% or 7% under the buy; beside them the loss alone, with no line: a 3-minute close so far under the buy. Five a day,
+kept over the band (hard count); every fill, kept over the band (hard):
+
+| Besides the −10% stop | Five a day | Every fill |
+|---|---|---|
+| nothing (as set) | +$596 (+$319) | +$116 (−$220) |
+| a close under the band's middle, in loss | +$580 (+$293) | −$56 (−$403) |
+| …and 3% / 5% / 7% under the buy | +$580 / +$580 / +$590 | +$28 / +$18 / +$2 |
+| a 3-minute close under the buy (no line) | +$552 (+$225) | +$75 (−$295) |
+| **a 3-minute close 3% under the buy** | **+$632** (+$333) | **+$256** (−$120) |
+| a 3-minute close 5% under the buy | +$592 (+$293) | +$207 (−$169) |
+
+With the plain +20% target the 3% row is +$304 against +$268 (hard +$96 against +$83) and −$86 against −$149 on every
+fill (hard −$403 against −$427). **Read:** in loss or not, the band's middle line adds nothing: asked for deeper in
+loss it only comes back to the plain stop. The loss alone does a little: a candle that closes 3% under the buy sells
+28 of the 49 trades the stop would take, at −5.8% where the stop costs −11%, and one to three of the winners. It is
+ahead of the plain stop in all eight comparisons, by $13 to $140, on one week: a candidate, not a finding. (On 12-04,
+on four days, the same row was not ahead; the helper's entry was another then.)
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
