@@ -23,6 +23,12 @@ on the paper account through the TWS bridge. What matters now, newest first:
   yet): all fixed. **Not proven on a real TWS yet.** Owed on paper: does TWS take the far take-profit (`target_moved`
   with no `change_refused`); do the `auto_band` lines agree with the chart's band; README checklist item 43. On five
   replica days the rule made +$596 against +$268; small numbers.
+- **12-07: the helper's delta watch, watching only** (`auto.deltaWatch`, on in the operator's file; README "The delta
+  watch", checklist item 45): for every held position the volume delta of each 3-minute candle from TWS's 5-second
+  candles, an `auto_delta` line a candle, a "would sell" line at the first divergence the research sold on
+  (`pop_cvd_study.py` tables 6 / 6b), the trade's 5-second candles in `logs/delta/`. It touches no order. **Owed:**
+  after 1-2 weeks compare its "would sell" prices with what the band exit and the plain +20% did on the same trades;
+  only then, and at the operator's word, let it sell. Needs a helper restart; not yet seen on a real TWS.
 - **12-07: a quick order for the selected ticker** (📐 sidebar strip, while the TWS bridge is on): Buy @ ask +1% and
   Buy if ≥ ask +5% with no alert behind them; the helper prices the click's bracket from TWS's live ask
   (`/order` `{ ticker, quick: true }`, `tools/tws-bridge` README "Quick order", checklist item 44). Helper tests pass
