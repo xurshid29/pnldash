@@ -2955,6 +2955,27 @@ rule loses: an alert whose candle closed back under the line is best left alone.
 close entries (it is what saves the buy at the line: −$104 → +$438) and the band exit still costs. Three timeframes
 agree in sign and size, on 22 to 61 trades each: the best BRK entry measured so far, and still one week.
 
+*Thin stocks among the purple BRKs* (the same script, block "THIN STOCKS"; 12-08, the operator, with a 2-minute chart
+of LCU, a purple BRK in a stock that trades a few hundred shares a candle with the quote 5.82 × 6.34: "also, ignore
+such weak stocks maybe"). The reading: the dollars a minute traded in the ten minutes before the break (a minute with
+no trade counts as none). The close over the line, bought at the next open, +20% / −10%, every alert:
+
+| Dollars a minute before the break | Alerts | 2-minute close: trades, net | 1-minute close | 3-minute close |
+|---|---|---|---|---|
+| under $5K | 21 | 8, −$22 | 9, −$43 | 10, +$49 |
+| $5K to $20K | 20 | 10, −$10 | 11, −$34 | 9, +$10 |
+| $20K to $100K | 30 | 13, +$121 | 14, +$16 | 12, −$15 |
+| $100K and more | 36 | 26, **+$277** | 29, **+$376** | 26, +$115 |
+
+Under the POP's limits (one a stock a day, the first five a day) a floor costs: with $20K and more a minute the
+2-minute close makes +$164 where all of them made +$413 (1-minute +$101 against +$234, 3-minute −$88 against +$275),
+with $5K and more +$320 / +$142 / +$134: the day's first five are often premarket breaks, when little is traded, and
+the floor trades them for later ones. Only one of the 107 alerts had a trade in under 15 of the 30 minutes before it:
+these files are stocks that popped that day, and a stock as thin as LCU is rare among them; on the whole watchlist it
+is not. **Read:** the thin ones are where nothing is made (about zero on 41 alerts), the busy ones carry the profit on
+the 1- and 2-minute closes; so a low floor takes alerts away at no cost a trade, and a high one is not worth what it
+does to a plan of five trades a day. A floor of $5K a minute would have left LCU gray.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,

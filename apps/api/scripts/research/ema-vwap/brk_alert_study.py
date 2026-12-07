@@ -390,6 +390,41 @@ def main():
         close_row(f"  …over the line only, one a stock a day, the first 5 a day", on_close(minutes, 'over'), 5, True)
         close_row(f"  …over the line only, one a stock a day, every fill", on_close(minutes, 'over'), None, True)
 
+    # thin stocks (the operator, the same day, with a 2-minute chart of LCU: a purple BRK in a stock that trades a few
+    # hundred shares a candle, the quote 5.82 x 6.34: "also, ignore such weak stocks maybe"). Two readings known as the
+    # break comes: the dollars a minute traded in the ten minutes before it (a minute with no trade counts as none), and
+    # how many of the thirty minutes before it had a trade at all.
+    def thin(a):
+        found = next((k for k, r in enumerate(a['one']) if a['t'] <= r['t'] < a['t'] + span and r['h'] > a['top']), None)
+        if found is None:
+            return None, None
+        t0 = a['one'][found]['t']
+        ten = [r for r in a['one'][max(0, found - 10):found] if r['t'] >= t0 - datetime.timedelta(minutes=10)]
+        half = [r for r in a['one'][max(0, found - 30):found] if r['t'] >= t0 - datetime.timedelta(minutes=30)]
+        return sum(r['v'] * r['c'] for r in ten) / 10, len(half)
+    for a in said:
+        a['usd_min'], a['mins30'] = thin(a)
+    known = [a for a in said if a['usd_min'] is not None]
+    print(f"\nTHIN STOCKS: the close over the line, bought at the next open, by what the stock traded before the break ({len(known)} purple alerts)")
+    print(f"  {'':<62}   " + '   '.join(f"{name + ': trades, win, avg, net, no best 2, days +':<72}" for name, _ in CLOSE_EXITS[:2]))
+    money = lambda x: f"${x / 1e3:.0f}K"
+    cuts = ((0, 5e3), (5e3, 2e4), (2e4, 1e5), (1e5, float('inf')))
+    for minutes in (2, 1, 3):
+        buy = on_close(minutes, 'over')
+        print(f"  the {minutes}-minute candle's close")
+        for lo, hi in cuts:
+            some = [a for a in known if lo <= a['usd_min'] < hi]
+            label = f"    {'under ' + money(hi) if lo == 0 else money(lo) + ' and more' if hi == float('inf') else money(lo) + ' to ' + money(hi)} a minute ({len(some)} alerts)"
+            print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn)):<72}" for _, fn in CLOSE_EXITS[:2]))
+        for label, some in ((f"    a trade in under 15 of the 30 minutes before ({sum(a['mins30'] < 15 for a in known)})", [a for a in known if a['mins30'] < 15]),
+                            (f"    …in 15 and more ({sum(a['mins30'] >= 15 for a in known)})", [a for a in known if a['mins30'] >= 15])):
+            print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn)):<72}" for _, fn in CLOSE_EXITS[:2]))
+        for floor in (5e3, 2e4):
+            some = [a for a in known if a['usd_min'] >= floor]
+            for per_day, lab in ((5, 'the first 5 a day'), (None, 'every fill')):
+                label = f"    {money(floor)}+ a minute, one a stock a day, {lab}"
+                print(f"  {label:<62}   " + '   '.join(f"{cell(trades(some, buy, fn, per_day, True)):<72}" for _, fn in CLOSE_EXITS[:2]))
+
     # What the announced ones look like, and which readings go with the good ones (at the level, the plan's exit)
     plan = EXITS[0][1]
     print('\nTHE ANNOUNCED ALERTS BY THEIR OWN READINGS (at the level, +20% / -10%)')
