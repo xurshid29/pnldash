@@ -3213,8 +3213,8 @@ before (1-minute alerts, 13 fills). As set: **+$303 at five a day, +$37 on every
 - **What the paper run lacked was the first hours, not a rule.** 12-02 was Watch only; on 12-03 the helper was switched
   On at 17:15 Tashkent, after LICN (+$165) and ARQQ (+$58) of 14:03: −$110 in fact, +$193 in the replay. On the two
   days it ran from 14:00 the fact and the replay agree (12-04 +$63 / +$64; 12-07 −$1 / −$1 before commissions).
-- **What the replay does not know:** IB refused 6 of the 44 buys the helper placed (closing-only, small-cap compliance
-  restrictions: FOFO and SXTC, +$83 in the replay, among them), and two triggered buys filled far under their trigger
+- **What the replay does not know:** IB refused 5 of the 45 buys the helper sent (closing-only, small-cap compliance
+  restrictions: BYAH, FMFC, JYD, FOFO, SXTC; the last two +$83 in the replay), and two triggered buys filled far under their trigger
   after the breakout had failed (GP 1.47 for 1.57, EZGO 6.41 for 7.34).
 
 **Read:** nothing to change on this evidence. Sixty variants on four days would crown the luckiest, as the scan did
