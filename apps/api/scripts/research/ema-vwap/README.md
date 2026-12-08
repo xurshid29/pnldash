@@ -3355,6 +3355,45 @@ the level is the plan's trigger (1% over the POP candle's high), the window the 
 cost of being in the one that runs (11 stops in 30 trades and +$763 in the replay). The one change with a reason and a
 count behind it is not letting a triggered buy rest at its limit.
 
+*The white lines on 10-minute candles, Bollinger band 10* (`line10_study.py <the helper's logs folder> [--list P1]
+[--only-check --check AUID:2026-12-08]`; 12-08, the operator, with 10-minute charts of EVRL 12-04 and AUID 12-08: "we
+need to find a strategy which produces higher win-rate than ours … 10min candle's with BollingBands with length 10, red
+candle's drop and pull back around its basis line and break out the level they dropped … I think we should measure white
+lines not BRKs. Also, if it's needed we should wait longer for breakouts to be fired"; measured by a separate agent, its
+numbers rerun). The script's own line machine (it matches `pinesim.simulate_brk` on all 3,375 BRKs) on 10-minute
+candles built from the traded minutes, band 10 / 2 SMA; a buy stop at the level while the line stands; six days,
+956 stock-days, counted only after the stock's first real POP alert of the day; one trade a stock at a time; $300, net.
+
+| The buy | Five a day, as set | Every fill, as set | Every fill, all at +20% |
+|---|---|---|---|
+| W: every white line | 30 trades, 37%, −$70 | 364, 41%, −$1,193 | −$267 |
+| P: the pullback came within 1% of the basis | 30, 40%, −$22 | 204, 42%, −$409 | +$216 |
+| P: within 5% | 30, 37%, −$54 | 291, 42%, −$777 | +$126 |
+| B: the script's BRK, purple | 29, 41%, −$193 | 105, 48%, +$11 | +$439 |
+| the POP plan on the same days (the real alerts) | 30, **60%**, +$763 | 50, 46%, +$440 | +$295 |
+
+- **No higher win rate.** 37 to 43% in profit for the lines, 41 to 48% for the purple BRKs, against the plan's 60% at
+  five a day and 46% on every fill. The hard count is worse (W every fill −$2,080).
+- **What the charts show is the look-ahead.** Bought at any time the lines make +$1,856; the 163 buys before the
+  stock's first POP alert are 68% in profit (+$3,226) and are in the data only because the stock popped later; the 430
+  after it lose $1,077. EVRL's own break of 1.05 at 14:04 came two minutes before its first POP alert of that day.
+  On 534 stock-days with no POP alert (seen through the next day's file) 27% of the lines' buys are in profit.
+- **A nearer target raises the win rate, of the plan more than of the lines.** +10% / −10%: the lines 52 to 60%, the
+  POP plan 73% at five a day (+$328 where it is +$763 as set) and 58% on every fill. The highest cells of the lines are
+  +10% with the stop under the pullback's low: 57 to 67% at five a day, +$61 to +$256, one family among fifty.
+- **Waiting longer changes nothing** (6 / 12 / 30 / 60 candles: −$1,199 … −$1,193); without the ending at a close 3%
+  under the basis it is worse (−$1,396 … −$2,264); carried over the night, the same.
+- **10 minutes and length 10 are not special:** on 3, 5, 10 and 15-minute candles with the bands 10 SMA, 10 EMA and 20
+  EMA the lines are in profit 34 to 42% of the time and negative on every fill in each cell.
+- **Why not every broken line had a BRK** (EVRL 12-04, the replica draws the chart's lines at 1.05, 1.35 and 1.83): the
+  script marks nothing outside 04:00-16:00 New York, a line does not live through the night, and a line ends at a
+  close 3% under the basis or after 60 candles. The chart's lines fit the script's band at length 10 with its EMA
+  basis, not the "BB 10 SMA" indicator beside it. AUID 12-08 had no candle file yet.
+
+**Read:** not a higher win rate, and no profit after the stock is known to be moving. The one lever on the win rate
+found here is the target's distance, which the plan already has (`takeProfitPct`), at the price of over half its
+replayed profit.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
