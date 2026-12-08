@@ -3317,6 +3317,44 @@ BRK: the next minute's open), (b) the next minute's open for both; then the exit
 **Read:** no edge in being first after the hour. What pays in those hours is the plan's own selection (pop size,
 volume, the buy over the high), not the clock.
 
+*A breakout that must prove itself first* (`pop_confirm_study.py <the helper's logs folder> [--from 2026-12-02]`;
+12-08, the operator, after a paper day of five trades all over within four minutes of the buy, four of them stopped
+(RIME +$22, FGL −$44, AURE −$39, JZ −$34, SPRC −$30): "working with first POP seems very dangerous. We need to find
+better way avoiding such fake breakouts"). The real alerts that pass today's rules on the helper's candles, six days;
+the level is the plan's trigger (1% over the POP candle's high), the window the alert's 15 minutes, the exit as set
+(the 2-minute band); only the way in changes.
+
+| The way in | Five a day | Every fill | Stopped (five a day) |
+|---|---|---|---|
+| as set: bought as the level trades | **+$763** (30 trades, 60%; hard +$546) | **+$440** (50) | 11 of 30 |
+| a 1-minute close over the level, then the next open | +$222 (30, 43%) | −$16 | 15 of 30 |
+| …bought only within 3% of the level | +$78 (23) | +$27 | 10 of 23 |
+| two 1-minute closes over it | +$193 (28) | +$87 | 14 of 28 |
+| a 3-minute close over it | +$42 (28) | −$58 | 15 of 28 |
+| the retest: a limit at the level after it broke | +$291 (29, 52%) | −$64 | 13 of 29 |
+| the retest held: back to it, then a close over it | −$27 (21) | −$83 | 10 of 21 |
+| a second high after a close back under the level | +$120 (14, 57%) | +$120 | 4 of 14 |
+| only when the level is within 5% of the alert's price | +$310 (30) | +$219 | 14 of 30 |
+| only when the level trades a minute or more after the alert | +$147 (22) | +$81 | 9 of 22 |
+
+- **Every way of waiting is behind.** A close over the level buys the same failures a minute later and the runners
+  dearer; the retest misses the trades that never come back, which are the ones that pay. The same on 12-02 → 12-07
+  alone (+$420 as set; the best of the others +$264).
+- **The delta at the fill does not tell them apart** (`pop_fill_delta.py`, the 5-second candles of 21 real fills, three
+  days and this one): losers were green as the buy filled as often as winners (GP, VRAX, CHGA, AURE; LICN and UPLD red).
+- **What the replay leaves out, and it is this kind of trade:** when the minute opens over the buy's limit the model
+  gives no fill, but a triggered stop-limit rests at its limit and fills when the price falls back to it. Eight such
+  alerts in seven days; five would have filled resting, four of them at a loss or flat, −$88 (EHGO of 12-03 was one,
+  in fact). A buy that has triggered and not filled within seconds is a buy of a breakout that is failing.
+- **The paper days against the replay.** Full days in fact: 12-04 +$63, 12-07 −$1, 12-08 −$125. The replay of 12-04
+  and 12-07 says +$56 and +$49: it does not know IB's refusals (FOFO, SXTC, today DPU, which the 5-second model makes
+  +20%), the fills at the limit's top (FGL 1.17 for a 1.15 trigger), or the resting fills above. It is an upper
+  bound, and three full paper days do not show the plan's edge yet.
+
+**Read:** no entry rule in this data keeps the fakes out without losing the moves that pay; a stopped breakout is the
+cost of being in the one that runs (11 stops in 30 trades and +$763 in the replay). The one change with a reason and a
+count behind it is not letting a triggered buy rest at its limit.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
