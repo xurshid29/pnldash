@@ -3397,6 +3397,30 @@ candles built from the traded minutes, band 10 / 2 SMA; a buy stop at the level 
   10 / 2 with an EMA basis. With that band, every white line bought at the line, 1% and 2% over it: five a day 33% /
   40% / 33% in profit, −$129 / +$19 / −$233; every fill 39% / 38% / 35%, −$1,159 / −$633 / −$1,360.
 
+- **The volume, the band's width, the wick** (`line10_filter_study.py <logs> [--basis ema|sma] [--over N]`; the
+  operator, with OXBR 12-07 and BYAH 12-02: "maybe we should add some conditions by volume data … maybe we should not
+  enter if bb too extended, or price is breaking out huge wick"). The 305 buys on the script's own band, each with
+  readings known before it fills; every fill, the exit as set (in profit, net; in profit at +10% / −10%):
+
+  | The reading | The parts |
+  |---|---|
+  | $ a minute before the break | under $2K 40% −$556 · $2K-10K 46% −$29 · $10K-50K 38% −$177 · $50K+ 31% −$439 |
+  | the push's volume against the 20 candles before | under 5x 37% · 5-20x 40% · 20x+ 39% |
+  | the last candle against the pullback's volume | under half **49% +$263** (57% at +10/−10) · half to 1.5x 36% −$1,338 |
+  | the band's half width | under 4% 44% +$45 (17% stopped) · 4-8% 37% · 8-15% 37% · 15%+ 38% (54% stopped) |
+  | the level over the basis | under 5% 45% +$228 · 5-10% 44% −$58 · **10-20% 28% −$1,447, a loss on each of the six days** · 20%+ 43% +$31 |
+  | the line's candle's upper wick | under 1% 40% · 1-3% 42% +$36 · 3-6% 35% −$583 · 6%+ 38% −$558 |
+  | the pullback's depth | **under 5% 52% +$356** (57% at +10/−10) · 5-10% 38% · 10-20% 36% −$967 · 20%+ 38% |
+  | the pullback's candles | 1: 40% · 2-3: 30% −$807 · 4-9: 48% +$332 · 10+: 46% |
+
+  More volume is not better (the heaviest stocks are the worst part, and ZYN's +48% traded $600 a minute); an extended
+  band and a long wick are the worse parts, as the operator thought (BYAH's 2.35 line: a wick of 19% of the price, 28%
+  over the basis; but EVRL's 1.35, the pattern's own example, stood 30% over the basis with a 40% band). What holds on
+  the other candles (5m, 15m, 3m) and bands and on both halves of the days is the shallow pullback, under 5% deep:
+  52% in profit, +$356 on 46 trades (five a day 25 trades, 52%, +$113; 60% at +10/−10). No part reaches the POP
+  plan's 60% at five a day, and conditions set together (volume, band, wick) are negative at five a day in every form
+  tried.
+
 **Read:** not a higher win rate, and no profit after the stock is known to be moving. The one lever on the win rate
 found here is the target's distance, which the plan already has (`takeProfitPct`), at the price of over half its
 replayed profit.
