@@ -393,6 +393,12 @@ export const FINE_CANDLES_SPAN = "3600 S";
  * the day's first minutes too.
  */
 export const BAND_CANDLES_SPAN = "2 D";
+/** TWS's name for each candle length the exit watch may ask for (`auto.runBandMinutes`; the cut's are 3-minute ones). */
+const BAND_BAR_SIZES: ReadonlyMap<number, BarSizeSetting> = new Map([
+  [2, BarSizeSetting.MINUTES_TWO],
+  [3, BarSizeSetting.MINUTES_THREE],
+  [5, BarSizeSetting.MINUTES_FIVE],
+]);
 /** The band is read at each 3-minute candle's end and acted on at once: an answer later than this is no use. */
 const BAND_CANDLES_TIMEOUT_MS = 20_000;
 
@@ -1217,16 +1223,18 @@ export class Bridge {
   }
 
   /**
-   * The 3-minute candles (trades, every session) of an order's stock up to now, oldest first, the
-   * one still forming among them: what the exit watch works its band out from (`auto.runOverBand`,
-   * src/band.ts). A read of TWS's price history, as `autoCandles`: no order, no market-data line.
+   * The candles of `minutes` minutes (trades, every session) of an order's stock up to now, oldest
+   * first, the one still forming among them: what the exit watch works its band out from
+   * (`auto.runOverBand`, `auto.runBandMinutes`, src/band.ts) and judges the cut on (3-minute ones). A read of TWS's price history, as `autoCandles`: no order, no market-data line.
    */
-  async autoBandCandles(orderId: number): Promise<Candle[]> {
+  async autoBandCandles(orderId: number, minutes = 3): Promise<Candle[]> {
     const record = this.book.get(orderId);
     if (record === undefined) throw new BridgeError(404, "unknown_order", `order ${orderId} is not a buy order on this bridge's book`);
+    const size = BAND_BAR_SIZES.get(minutes);
+    if (size === undefined) throw new BridgeError(400, "bad_request", `no ${minutes}-minute candles: the band is read on 2, 3 or 5-minute ones`);
     if (!this.link.isReady()) throw new BridgeError(503, "tws_down", `TWS is not connected: no candles for ${record.ticker}`);
     try {
-      return await this.link.candles(this.contractOf(record), this.clock(), BAND_CANDLES_SPAN, BAND_CANDLES_TIMEOUT_MS, BarSizeSetting.MINUTES_THREE);
+      return await this.link.candles(this.contractOf(record), this.clock(), BAND_CANDLES_SPAN, BAND_CANDLES_TIMEOUT_MS, size);
     } catch (err) {
       if (err instanceof TwsRequestError) throw new BridgeError(502, "tws_error", `TWS gave no candles for ${record.ticker}: ${err.message} (code ${err.code})`);
       throw this.linkError(err, record.ticker);

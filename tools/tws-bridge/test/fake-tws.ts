@@ -184,8 +184,9 @@ export class FakeIb implements IbApi {
   }
 
   /**
-   * Price history: answered from `world.history` (by symbol) with one `historicalData` event per bar and the
-   * "finished" one, or with `world.historyError`; a symbol in neither is left without an answer (a slow TWS).
+   * Price history: answered from `world.history` (by symbol and bar size, "ABCD|2 mins", when there is such an
+   * entry, else by symbol) with one `historicalData` event per bar and the "finished" one, or with
+   * `world.historyError`; a symbol in neither is left without an answer (a slow TWS).
    */
   reqHistoricalData(reqId: number, contract: Contract, endDateTime: string | undefined, durationStr: string, ...rest: unknown[]): this {
     this.calls.push({ name: "reqHistoricalData", args: [reqId, contract, endDateTime, durationStr, ...rest] });
@@ -195,7 +196,7 @@ export class FakeIb implements IbApi {
       queueMicrotask(() => this.emit("error", new Error(refusal.message), refusal.code, reqId));
       return this;
     }
-    const bars = this.world.history.get(symbol);
+    const bars = this.world.history.get(`${symbol}|${String(rest[0])}`) ?? this.world.history.get(symbol);
     if (bars === undefined) return this;
     queueMicrotask(() => {
       for (const bar of bars) this.emit("historicalData", reqId, String(bar.t), bar.o, bar.h, bar.l, bar.c, bar.v, bar.n, bar.c, false);

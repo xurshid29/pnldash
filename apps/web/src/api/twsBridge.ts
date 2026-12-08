@@ -312,6 +312,8 @@ export interface AutoRule {
   run_over_band?: boolean;
   run_stop_pct?: number;
   run_ceiling_pct?: number;
+  // 2026-12-08: the length of the band's candles in minutes (3 unless the helper's config says otherwise)
+  run_band_minutes?: number;
   // 2026-12-08: the "never worked" cut: a trade never early_cut_up_pct up is sold ("sell") or only
   // written down ("watch") at a 3-minute close early_cut_under_pct under the buy
   early_cut?: 'off' | 'watch' | 'sell';

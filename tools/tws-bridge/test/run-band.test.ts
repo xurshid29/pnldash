@@ -793,6 +793,152 @@ test("run: a candle that ends while TWS is answering is not read as finished: it
   assert.deepEqual([line?.["candle"], line?.["close"]], [new Date(W0 - BAR).toISOString(), 2.54]);
 });
 
+// ------------------------------------------------- the band on other candles (auto.runBandMinutes, 2026-12-08)
+
+// The operator, of the 2-minute band, after research/ema-vwap/pop_real_scan.py: "Let's replace the current one with
+// this and use this new one". W0 is the end of a 2-minute candle too.
+const TWO = 120_000;
+const twoMinute = (c: { auto: { runBandMinutes: number } }): void => {
+  c.auto.runBandMinutes = 2;
+};
+/** 2-minute candles, one for each close, the last of them ending at `endMs`. */
+function bars2(closes: number[], endMs: number): Candle[] {
+  return closes.map((c, i) => ({ t: (endMs - (closes.length - i) * TWO) / 1000, o: c, h: c, l: c, c, v: 1000, n: 10 }));
+}
+const sizes = (r: Rig): unknown[] => r.world.current.callsOf("reqHistoricalData").map((call) => call.args[4]);
+
+test("run: on 2-minute candles TWS is asked for 2-minute ones, 3 s after each of their ends, and not at a 3-minute candle's", async (t) => {
+  const r = await banded(t, { config: twoMinute });
+  r.world.history.set("ABCD", bars2(WILD, W0));
+  await autoHolding(r);
+  quote(r, "bid", 2.9);
+  r.clock.now = W0 + LAG;
+  await until(() => reads(r) === 1, "the first read");
+  assert.deepEqual(sizes(r), ["2 mins"]);
+  assert.equal(r.journal.ofType("auto_band")[0]?.["minutes"], 2);
+  r.clock.now = W0 + TWO + LAG - 1;
+  await settle();
+  assert.equal(asked(r), 1);
+  r.clock.now = W0 + TWO + LAG;
+  await until(() => reads(r) === 2, "the read after the 2-minute candle's end");
+  // Three minutes after W0 a 3-minute candle ends: not one of the band's.
+  r.clock.now = W0 + BAR + LAG;
+  await settle();
+  assert.equal(asked(r), 2);
+  r.clock.now = W0 + 2 * TWO + LAG;
+  await until(() => reads(r) === 3, "the read after the next one's end");
+  assert.deepEqual(sizes(r), ["2 mins", "2 mins", "2 mins"]);
+  assert.deepEqual(changes(r.world.current), []);
+});
+
+test("run: on 2-minute candles a kept trade is sold at the first 2-minute close under the band's upper line", async (t) => {
+  const r = await banded(t, { config: twoMinute });
+  r.world.history.set("ABCD", bars2(QUIET, W0));
+  await held(r);
+  quote(r, "bid", 2.9);
+  quote(r, "last", 2.91);
+  await until(() => order(r).run?.state === "open", "the take-profit out of the way");
+  quote(r, "bid", 3.15);
+  quote(r, "last", 3.17);
+  await until(() => changes(r.world.current).length === 2, "the stop up");
+  assert.ok(r.said.some((one) => /it is sold when a 2-minute candle closes under the band's upper line/.test(one)));
+
+  // The 2-minute candle it was kept in closes over its band: held.
+  r.world.history.set("ABCD", bars2([...QUIET, 3.4], W0 + TWO));
+  r.clock.now = W0 + TWO + LAG;
+  await until(() => reads(r) === 2, "that candle's band");
+  await settle();
+  assert.equal(changes(r.world.current).length, 2);
+  assert.equal(order(r).watch, null);
+  // The answer held the candle that had just ended: it is not asked for a second time 20 s later.
+  r.clock.now = W0 + TWO + LAG + 25_000;
+  await settle();
+  assert.equal(asked(r), 2);
+
+  // The next one closes at 3.00, under its upper line: sold four minutes after W0, at a 2-minute candle's end.
+  r.world.history.set("ABCD", bars2([...QUIET, 3.4, 3.0], W0 + 2 * TWO));
+  quote(r, "bid", 2.98);
+  r.clock.now = W0 + 2 * TWO + LAG;
+  await until(() => changes(r.world.current).length === 3, "the sell");
+  assert.deepEqual(changes(r.world.current)[2], [1001, 150, 2.92, undefined]);
+  assert.equal(order(r).watch?.state, "band_exit");
+  const exit = r.journal.ofType("auto_watch").find((one) => one["what"] === "band_exit");
+  assert.deepEqual([exit?.["candle"], exit?.["close"]], [new Date(W0 + TWO).toISOString(), 3]);
+  assert.ok(r.said.some((one) => /the 2-minute candle closed at 3\.00, under the band's upper line 3\.0\d: the kept trade is sold/.test(one)));
+});
+
+test("run: on 2-minute candles a take-profit that is out of the way goes back after two of them with no band read", async (t) => {
+  const r = await banded(t, { config: twoMinute });
+  r.world.history.set("ABCD", bars2(QUIET, W0));
+  await held(r);
+  quote(r, "bid", 2.9);
+  quote(r, "last", 2.91);
+  await until(() => order(r).run?.state === "open", "the take-profit out of the way");
+  r.world.history.delete("ABCD");
+  r.world.historyError.set("ABCD", { code: 162, message: "HMDS query returned no data" });
+  r.clock.now = W0 + TWO + LAG;
+  await until(() => r.journal.ofType("auto_band_failed").length === 1, "the read that failed");
+  await settle();
+  assert.equal(changes(r.world.current).length, 1);
+  // Four minutes and a little with no reading (it would be six on 3-minute candles): back.
+  r.clock.now = W0 + 2 * TWO + LAG + 2000;
+  await until(() => changes(r.world.current).length === 2, "the take-profit back");
+  assert.deepEqual(changes(r.world.current)[1], [1001, 150, 3.16, undefined]);
+});
+
+test("autoBandCandles: 2, 3 and 5-minute candles by TWS's names for them, 3-minute ones when not said, and no other length", async (t) => {
+  const r = await banded(t, { config: (c) => (c.auto.runOverBand = false) });
+  history(r, QUIET, W0);
+  await autoHolding(r);
+  await r.bridge.autoBandCandles(1000);
+  for (const minutes of [2, 3, 5]) await r.bridge.autoBandCandles(1000, minutes);
+  assert.deepEqual(sizes(r), ["3 mins", "2 mins", "3 mins", "5 mins"]);
+  await refuses(r.bridge.autoBandCandles(1000, 4), 400, "bad_request");
+  await refuses(r.bridge.autoBandCandles(1000, 1), 400, "bad_request");
+  assert.equal(asked(r), 4);
+});
+
+test("run: on 2-minute candles the read waits its 3 s after a 2-minute candle's end only: a 3-minute candle's end a second ago holds nothing back", async (t) => {
+  const r = await banded(t, { config: twoMinute });
+  r.world.history.set("ABCD", bars2(WILD, W0));
+  await autoHolding(r);
+  quote(r, "bid", 2.9);
+  r.clock.now = W0 + LAG;
+  await until(() => reads(r) === 1, "the first read");
+  // The clock is next looked at a second after W0 + 3 min: the 2-minute candle that ended a minute before is due.
+  r.clock.now = W0 + BAR + 1000;
+  await until(() => reads(r) === 2, "the read that was due");
+  assert.equal(r.journal.ofType("auto_band")[1]?.["candle"], new Date(W0 - TWO).toISOString());
+});
+
+test("run: on 2-minute candles a kept trade's band is read once more 20 s later when the answer did not hold the candle that had just ended", async (t) => {
+  const r = await banded(t, { config: twoMinute, world: confirmsCancels });
+  r.world.history.set("ABCD", bars2(QUIET, W0));
+  await held(r);
+  quote(r, "bid", 2.9);
+  quote(r, "last", 2.91);
+  await until(() => order(r).run?.state === "open", "the take-profit out of the way");
+  quote(r, "bid", 3.15);
+  quote(r, "last", 3.17);
+  await until(() => changes(r.world.current).length === 2, "the stop up");
+  // Three seconds after the 2-minute candle's end TWS's history still ends with the candle before it.
+  r.clock.now = W0 + TWO + LAG;
+  quote(r, "bid", 3.0);
+  await until(() => reads(r) === 2, "the read after the candle's end");
+  await settle();
+  assert.equal(asked(r), 2);
+  assert.equal(order(r).watch, null);
+  r.clock.now = W0 + TWO + LAG + 19_000;
+  await settle();
+  assert.equal(asked(r), 2);
+  // Twenty seconds on it has the candle, closed under its band: sold. One more read, no third.
+  r.world.history.set("ABCD", bars2([...QUIET, 2.52], W0 + TWO));
+  r.clock.now = W0 + TWO + LAG + 20_000;
+  await until(() => order(r).watch?.state === "band_exit", "the band exit");
+  assert.equal(asked(r), 3);
+  assert.equal(r.journal.ofType("auto_band").at(-1)?.["again"], true);
+});
+
 // ------------------------------------------------- the bridge's own refusals
 
 test("autoMoveTarget: one change to the take-profit order of an automation's position, and what it refuses", async (t) => {

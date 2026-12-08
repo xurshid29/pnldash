@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import { BAND_MINUTES } from "./band.js";
 
 export interface TwsConfig {
   host: string;
@@ -225,6 +226,13 @@ export interface AutoConfig {
   /** Where the take-profit order waits while a trade is left open: this many percent over that price. Over `takeProfitPct`. */
   runCeilingPct: number;
   /**
+   * The length of the band's candles, in minutes: 2, 3 (the default, as the rule was built) or 5.
+   * The operator, 2026-12-08, of the 2-minute band: "Let's replace the current one with this and
+   * use this new one" (research/ema-vwap/pop_real_scan.py: on the helper's six real days the one
+   * change of the exit ahead on both sets and both counts, +$92; fourteen kept trades).
+   */
+  runBandMinutes: number;
+  /**
    * The "never worked" cut (the operator, 2026-12-07: "I'm trying to cut loss earlier as possible, so
    * they don't hurt the profitable ones", then "yes, lets build it"; research/ema-vwap/
    * pop_early_exit_study.py and pop_real_replay.py). For a POP's position, after each 3-minute
@@ -414,6 +422,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   runOverBand: false,
   runStopPct: 10.0,
   runCeilingPct: 100.0,
+  runBandMinutes: 3,
   earlyCut: "off",
   earlyCutUnderPct: 3.0,
   earlyCutUpPct: 3.0,
@@ -855,6 +864,8 @@ export function validateConfig(raw: unknown): Config {
   const autoRunOverBand = "runOverBand" in auto ? c.boolean(auto, "auto", "runOverBand") : D.runOverBand;
   const autoRunStopPct = c.number(auto, "auto", "runStopPct", { min: 0, max: 1000 }, D.runStopPct);
   const autoRunCeilingPct = c.number(auto, "auto", "runCeilingPct", { above: 0, max: 10000 }, D.runCeilingPct);
+  const autoRunBandMinutes = c.number(auto, "auto", "runBandMinutes", { integer: true, min: 2, max: 5 }, D.runBandMinutes);
+  if (!(BAND_MINUTES as readonly number[]).includes(autoRunBandMinutes)) c.problems.push(`auto.runBandMinutes must be one of ${BAND_MINUTES.join(", ")}`);
   if (autoRunOverBand) {
     if (autoTakeProfitPortion < 1) {
       c.problems.push("auto.runOverBand needs auto.takeProfitPortion 1: the take-profit it leaves open must be for all the shares");
@@ -940,6 +951,7 @@ export function validateConfig(raw: unknown): Config {
       runOverBand: autoRunOverBand,
       runStopPct: autoRunStopPct,
       runCeilingPct: autoRunCeilingPct,
+      runBandMinutes: autoRunBandMinutes,
       earlyCut: autoEarlyCut,
       earlyCutUnderPct: autoEarlyCutUnderPct,
       earlyCutUpPct: autoEarlyCutUpPct,

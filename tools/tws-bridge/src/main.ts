@@ -165,7 +165,7 @@ async function main(): Promise<void> {
             ? `, then trailing ${a.trailPct}%`
             : ""
       }` +
-      `${a.runOverBand ? `, kept past the take-profit while the price runs over the 3-minute Bollinger band (stop to +${a.runStopPct}%, sold at a close under the band)` : ""}` +
+      `${a.runOverBand ? `, kept past the take-profit while the price runs over the ${a.runBandMinutes}-minute Bollinger band (stop to +${a.runStopPct}%, sold at a close under the band)` : ""}` +
       `${
         a.earlyCut === "off"
           ? ""

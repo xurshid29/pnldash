@@ -1,10 +1,9 @@
-import { BAND_BAR_SEC } from "./band.js";
 import type { Candle } from "./link.js";
 
 // The "never worked" cut (`auto.earlyCut`, src/watch.ts): the one early exit of
 // research/ema-vwap/pop_early_exit_study.py that stood ahead of the plain stop on the replica's
-// week (`never_worked(3, 3)` there), on the candles the band is read from: three minutes, on the
-// clock's :00, :03, :06 …
+// week (`never_worked(3, 3)` there), on the candles it was measured on: three minutes, on the
+// clock's :00, :03, :06 … whatever the band's own candles are (`auto.runBandMinutes`).
 //
 // A trade "never worked" at a candle's close when that candle closed far enough under what the
 // shares cost and no price since the buy has been far enough over it. The highest price is taken
@@ -13,6 +12,9 @@ import type { Candle } from "./link.js";
 // research (a buy stop fills on the way up, so a high over the buy inside that candle came with
 // the buy or after it); or, when the fill may have been heard of late, the one the buy was placed
 // in, which can only err towards "worked", that is towards leaving the trade to its stop.
+
+/** The cut's candles: three minutes. */
+export const CUT_BAR_SEC = 180;
 
 /** What the trade's candles say. */
 export interface CutReading {
@@ -30,7 +32,7 @@ export interface CutReading {
  * at `nowMs`; null when there is none, or one of them holds a price that is no price.
  */
 export function cutAt(candles: readonly Candle[], nowMs: number, fromMs: number): CutReading | null {
-  const first = Math.floor(fromMs / 1000 / BAND_BAR_SEC) * BAND_BAR_SEC;
+  const first = Math.floor(fromMs / 1000 / CUT_BAR_SEC) * CUT_BAR_SEC;
   const since = candles.filter((candle) => candle.t >= first);
   if (since.length === 0) return null;
   let best = 0;
@@ -43,7 +45,7 @@ export function cutAt(candles: readonly Candle[], nowMs: number, fromMs: number)
       best = candle.h;
       bestT = candle.t;
     }
-    if ((candle.t + BAND_BAR_SEC) * 1000 > nowMs) continue;
+    if ((candle.t + CUT_BAR_SEC) * 1000 > nowMs) continue;
     last = { t: candle.t, close: candle.c };
     done += 1;
   }

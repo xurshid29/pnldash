@@ -374,6 +374,7 @@ const AUTO_RULE: AutoConfig = {
   runOverBand: false,
   runStopPct: 10,
   runCeilingPct: 100,
+  runBandMinutes: 3,
   earlyCut: "off",
   earlyCutUnderPct: 3,
   earlyCutUpPct: 3,
@@ -479,6 +480,7 @@ test("auto: each of its keys may be there without the others", () => {
     runOverBand: false,
     runStopPct: 12,
     runCeilingPct: 150,
+    runBandMinutes: 2,
     earlyCut: "watch",
     earlyCutUnderPct: 4,
     earlyCutUpPct: 5,
@@ -820,7 +822,14 @@ test("auto.runOverBand: a switch that needs the take-profit for all the shares, 
     [{ ...plain, runOverBand: true, takeProfitPct: 8 }, /^auto\.runStopPct \(10\) must be under auto\.takeProfitPct \(8\)/],
     [{ runStopPct: -1 }, /^auto\.runStopPct must be at least 0$/],
     [{ runCeilingPct: 0 }, /^auto\.runCeilingPct must be above 0$/],
+    [{ runBandMinutes: 4 }, /^auto\.runBandMinutes must be one of 2, 3, 5$/],
+    [{ runBandMinutes: 1 }, /^auto\.runBandMinutes must be at least 2$/],
+    [{ runBandMinutes: 10 }, /^auto\.runBandMinutes must be at most 5$/],
+    [{ runBandMinutes: 2.5 }, /^auto\.runBandMinutes must be a whole number$/],
   ];
+  // The band's candles: 3 minutes unless set; 2 and 5 are the others.
+  assert.equal(validateConfig(withChange(() => undefined)).auto.runBandMinutes, 3);
+  for (const minutes of [2, 3, 5]) assert.equal(validateConfig(withChange((c) => (c.auto = { runBandMinutes: minutes }))).auto.runBandMinutes, minutes);
   for (const [change, problem] of refused) assertRefused(withChange((c) => (c.auto = change)), problem);
 });
 

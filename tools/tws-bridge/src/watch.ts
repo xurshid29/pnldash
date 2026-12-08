@@ -1,12 +1,12 @@
 import type { Contract } from "@stoqey/ib";
-import { BAND_BAR_SEC, bandAt } from "./band.js";
+import { bandAt } from "./band.js";
 import type { BandReading } from "./band.js";
 import { isDone } from "./book.js";
 import type { OrderRecord } from "./book.js";
 import type { SellData, SellScope, StopMove, TargetMove } from "./bridge.js";
 import { trailPctFor } from "./config.js";
 import type { AutoConfig } from "./config.js";
-import { cutAt, cutLevels } from "./cut.js";
+import { CUT_BAR_SEC, cutAt, cutLevels } from "./cut.js";
 import type { CutReading } from "./cut.js";
 import { BridgeError, errorMessage } from "./errors.js";
 import type { Journal } from "./journal.js";
@@ -54,9 +54,11 @@ import type { Clock } from "./time.js";
 // And, with `auto.runOverBand` (the operator, 2026-12-05: "when price reaches the 20% and above the
 // bb upper row, we move stoploss … and keep running", "lets build it with +10%"), a POP's trade is
 // kept past its take-profit while the price runs over the Bollinger band's upper line (20, 2, an EMA
-// basis, 3-minute candles: src/band.ts; measured in research/ema-vwap/pop_run_exit_study.py):
+// basis: src/band.ts; measured in research/ema-vwap/pop_run_exit_study.py; on candles of
+// `auto.runBandMinutes`, 3 minutes as it was built, 2 in the operator's file since 2026-12-08 after
+// research/ema-vwap/pop_real_scan.py):
 //
-//   c. After each 3-minute candle's end the band is read from TWS's candles. While the take-profit's
+//   c. After each of those candles' end the band is read from TWS's candles. While the take-profit's
 //      price stands over the upper line as that candle left it, and once the bid has come up to
 //      where a kept trade's stop will stand (so a trade that never gets that far never has its
 //      take-profit touched), the take-profit order is moved out of the price's way, to
@@ -67,8 +69,8 @@ import type { Clock } from "./time.js";
 //   d. A trade at that first price while the take-profit is out of the way, with the bid at or over
 //      where the kept trade's stop will stand, is the trade being kept: its stop goes up to
 //      `auto.runStopPct` over the price the exits were measured from, as (a) moves a stop.
-//   e. A kept trade is sold at the bid, everything it holds, when a 3-minute candle that finished
-//      after that closes under its own band's upper line ("band_exit"); until then the stop of (d)
+//   e. A kept trade is sold at the bid, everything it holds, when a candle of the band's that
+//      finished after that closes under its own band's upper line ("band_exit"); until then the stop of (d)
 //      and the far take-profit stand in TWS.
 //
 // And, with `auto.earlyCut` (the operator, 2026-12-07: "I'm trying to cut loss earlier as possible, so
@@ -77,7 +79,9 @@ import type { Clock } from "./time.js";
 // never got going is cut before its stop (src/cut.ts):
 //
 //   f. After each 3-minute candle's end the trade's candles are looked at (the band's read, shared
-//      with it). A trade that has been `auto.earlyCutUpPct` over what its shares cost has worked,
+//      with it, when the band's candles are 3-minute ones too; with the band on other candles a
+//      read of the cut's own, asked only while the price stands under the cut's close, and at most
+//      `CUT_READS_PER_10_MIN` of them: the band's reads decide an exit and are never held back). A trade that has been `auto.earlyCutUpPct` over what its shares cost has worked,
 //      and the rule is over for it. One that has not, whose candle that has just ended closed more
 //      than `auto.earlyCutUnderPct` under that cost, is sold at the bid, everything it holds
 //      ("cut"), as a band exit is sold. With `auto.earlyCut` "watch" nothing is sold: a line says
@@ -138,13 +142,14 @@ const MOVE_OFF_CODES = new Set(["not_auto", "unknown_order"]);
 const MOVE_GIVE_UP = 5;
 /** Failures that are the connection's, not a refusal: they do not count toward giving up. */
 const MOVE_WAIT_CODES = new Set(["tws_down", "tws_offline", "tws_timeout", "no_position"]);
-const BAND_BAR_MS = BAND_BAR_SEC * 1000;
+/** The cut's candles (`auto.earlyCut`): three minutes, whatever the band's are. */
+const CUT_BAR_MS = CUT_BAR_SEC * 1000;
 /** The band is read this long after a candle's end: TWS's history has a candle's last trades a moment after it closes. */
 const BAND_LAG_MS = 3000;
 /** After a candle read that failed, how long before the next try. */
 const BAND_RETRY_MS = 10_000;
-/** With no band read for this long, a take-profit that is out of the way goes back where it was placed. */
-const BAND_LOST_MS = 2 * BAND_BAR_MS;
+/** With no band read for this many of its candles, a take-profit that is out of the way goes back where it was placed. */
+const BAND_LOST_BARS = 2;
 /** After a take-profit move that failed, how long before the next try. */
 const TARGET_RETRY_MS = 5000;
 /** With no live bid for this long, a take-profit that is out of the way goes back: the watch could not see its price trade. */
@@ -156,6 +161,17 @@ const QUOTES_LOST_MS = 10_000;
 const BAND_AGAIN_MS = 20_000;
 /** After this many take-profit moves in a row that TWS or the bridge refused, the rule leaves that order alone and says so. */
 const TARGET_GIVE_UP = 3;
+/**
+ * `auto.earlyCut`, with the band on other candles than the cut's (so that each read of the cut's
+ * is one more request): the most candle requests of the cut's own in any ten minutes, over all the
+ * positions. The helper's requests in ten minutes with five positions: the band on 2-minute
+ * candles 25 (a kept trade read twice a candle while TWS's history runs behind: up to 50), the
+ * delta watch up to 20, the two candle savers up to 20 each while they have work. IB counts 60 in
+ * ten minutes against a client for its small bars and slows the rest: the cut, which asks only
+ * when a sign is possible, keeps to this; a candle past it is let go.
+ */
+const CUT_READS_PER_10_MIN = 10;
+const TEN_MIN_MS = 600_000;
 /**
  * `auto.earlyCut`: a candle is judged no later than this after its end. The read comes 3 s after
  * it, a second one 20 s later, a retry every 10 s: past this the close is old news, and the
@@ -175,8 +191,8 @@ export interface WatchHost {
   autoMoveStop(orderId: number, stop: number): Promise<StopMove>;
   /** `auto.runOverBand`: the take-profit order moved to `price` (out of the price's way, or back). */
   autoMoveTarget(orderId: number, price: number): Promise<TargetMove>;
-  /** `auto.runOverBand`: the stock's 3-minute candles up to now, oldest first, for the band. */
-  autoBandCandles(orderId: number): Promise<Candle[]>;
+  /** The stock's candles of `minutes` minutes (3 when not given) up to now, oldest first: for the band, and for the cut. */
+  autoBandCandles(orderId: number, minutes?: number): Promise<Candle[]>;
   /** The stop order's own size as last sent or reported; null when not known. */
   stopQtyOf(record: OrderRecord): number | null;
   /** The bridge itself asked TWS to cancel the order's current stop (one TWS answered with an error). */
@@ -216,7 +232,7 @@ interface Run {
   ceiling: number;
   sinceMs: number;
   /**
-   * The band as last read. `mark` counts the 3-minute candles that had ended, with their lag, when
+   * The band as last read. `mark` counts the band's candles that had ended, with their lag, when
    * the read was asked for: a new read is due when the clock's count has passed it.
    */
   read: {
@@ -363,10 +379,11 @@ interface Watched {
   /** The "never worked" cut; null when the rule is off or not for this order. */
   cut: Cut | null;
   /**
-   * TWS's 3-minute candles as last asked for, by the count of candles that had ended (with their
-   * lag) then: the band and the cut read the same answer, so one request serves both.
+   * TWS's candles as last asked for, by their length in minutes: the count of candles that had
+   * ended (with their lag) then, and the answer. The band and the cut read the same answer when
+   * their candles are the same length, so one request serves both.
    */
-  candles: { mark: number; promise: Promise<Candle[]> } | null;
+  candles: Map<number, { mark: number; promise: Promise<Candle[]> }>;
 }
 
 function same(a: number | null, b: number): boolean {
@@ -390,6 +407,18 @@ export class ExitWatch {
   private stopping = false;
   /** `keptInLog`'s answer, once read. */
   private keptLogged: Set<number> | null = null;
+  /** The band's candles (`auto.runBandMinutes`). */
+  private readonly bandMinutes: number;
+  private readonly bandBarMs: number;
+  /**
+   * The band reads other candles than the cut's: a read of the cut's is then a request of its own,
+   * asked only while a sign is possible and counted (`CUT_READS_PER_10_MIN`). With the band off, or
+   * on 3-minute candles, the cut reads after every candle's end as it did before the band's candles
+   * were a setting: there the band's own request serves it, or there is no band's to add to.
+   */
+  private readonly cutFrugal: boolean;
+  /** When each of those reads of the last ten minutes was asked for. */
+  private cutAsks: number[] = [];
   /** Since when this watch has seen TWS connected without a break; null while it is away. */
   private linkSinceMs: number | null = null;
   /**
@@ -406,6 +435,9 @@ export class ExitWatch {
     this.clock = options.clock ?? systemClock;
     this.say = options.say ?? (() => undefined);
     this.idleLookMs = options.idleLookMs ?? 5000;
+    this.bandMinutes = this.auto.runBandMinutes;
+    this.bandBarMs = this.bandMinutes * 60_000;
+    this.cutFrugal = this.auto.runOverBand && this.bandBarMs !== CUT_BAR_MS;
 
     this.bridge.onOrderChanged = (record) => this.consider(record);
     this.bridge.onLinkUp = () => this.resume();
@@ -561,7 +593,7 @@ export class ExitWatch {
       level: null,
       run: this.runFor(record),
       cut: this.cutFor(record),
-      candles: null,
+      candles: new Map(),
     };
     this.watched.set(record.order_id, watch);
     this.journal.write("auto_watch", {
@@ -1274,7 +1306,7 @@ export class ExitWatch {
     });
     this.say(
       `auto order ${record.order_id} ${record.ticker}: ${formatPrice(run.target)} traded over the band (last ${formatPrice(price)}): the trade is kept, ` +
-        `its stop goes to ${formatPrice(run.floor)}, and it is sold when a 3-minute candle closes under the band's upper line`,
+        `its stop goes to ${formatPrice(run.floor)}, and it is sold when a ${this.bandMinutes}-minute candle closes under the band's upper line`,
     );
     this.showRun(watch);
   }
@@ -1310,9 +1342,10 @@ export class ExitWatch {
     // read waits them out too): TWS's history has a candle's last trades a moment after it closes.
     // A kept trade's is read once more a little later when the answer did not hold the candle
     // that had just ended (TWS's history can run behind).
-    const mark = Math.floor((now - BAND_LAG_MS) / BAND_BAR_MS);
-    const sinceEnd = now - Math.floor(now / BAND_BAR_MS) * BAND_BAR_MS;
-    let soon = (mark + 1) * BAND_BAR_MS + BAND_LAG_MS - now;
+    const bar = this.bandBarMs;
+    const mark = Math.floor((now - BAND_LAG_MS) / bar);
+    const sinceEnd = now - Math.floor(now / bar) * bar;
+    let soon = (mark + 1) * bar + BAND_LAG_MS - now;
     const last = run.read;
     const unsure = last !== null && last.mark === mark && !last.exact && !last.again && run.keptMs !== null;
     const again = unsure && now - last.askedMs >= BAND_AGAIN_MS;
@@ -1347,7 +1380,7 @@ export class ExitWatch {
     if (run.keptMs !== null) {
       // A kept trade: each candle that finished after it was kept is held against its own band, once.
       const band = read?.band ?? null;
-      if (isOpen && band !== null && band.t !== run.judgedT && (band.t + BAND_BAR_SEC) * 1000 > run.keptMs) {
+      if (isOpen && band !== null && band.t !== run.judgedT && band.t * 1000 + bar > run.keptMs) {
         run.judgedT = band.t;
         if (band.close < band.upper - PRICE_EPS) {
           watch.due = { state: "band_exit", sinceMs: now };
@@ -1367,7 +1400,7 @@ export class ExitWatch {
             held: record.held_qty,
           });
           this.say(
-            `auto order ${record.order_id} ${record.ticker}: the 3-minute candle closed at ${formatPrice(band.close)}, under the band's upper line ` +
+            `auto order ${record.order_id} ${record.ticker}: the ${this.bandMinutes}-minute candle closed at ${formatPrice(band.close)}, under the band's upper line ` +
               `${formatPrice(band.upper)}: the kept trade is sold`,
           );
         }
@@ -1397,7 +1430,7 @@ export class ExitWatch {
       // read, the stop the rule stands on is gone, the gain is (the bid is back at the price the
       // exits were measured from), or the watch can no longer see the price get there: no live bid
       // for a while, or a candle since shows the price was there and the trade was not kept.
-      const bandGone = known ? !over : now - (read?.atMs ?? run.sinceMs) > BAND_LOST_MS;
+      const bandGone = known ? !over : now - (read?.atMs ?? run.sinceMs) > BAND_LOST_BARS * bar;
       const gainGone = bid !== null && bid <= run.base + PRICE_EPS;
       if (bid === null) run.noBidSinceMs ??= now;
       else run.noBidSinceMs = null;
@@ -1420,21 +1453,23 @@ export class ExitWatch {
     return soon;
   }
 
-  /** One read of the stock's 3-minute candles, and the band on the last finished one. Looks again when it is in. */
+  /** One read of the stock's candles of the band's length, and the band on the last finished one. Looks again when it is in. */
   private readBand(watch: Watched, run: Run, mark: number, askedMs: number, again: boolean): void {
     const { record } = watch;
     run.reading = true;
-    this.candlesFor(watch, mark, again)
+    const bar = this.bandBarMs;
+    ((again ? null : this.candlesHad(watch, this.bandMinutes, mark)) ?? this.candlesAsked(watch, this.bandMinutes, mark))
       .then((candles) => {
         // A candle is finished when it had ended as the read was asked for: one that ended while
         // the answer was on its way may be in it without its last trades.
-        const band = bandAt(candles, askedMs);
-        const justEnded = (Math.floor(askedMs / BAND_BAR_MS) - 1) * BAND_BAR_MS;
+        const band = bandAt(candles, askedMs, bar / 1000);
+        const justEnded = (Math.floor(askedMs / bar) - 1) * bar;
         run.read = { mark, askedMs, atMs: this.clock(), band, exact: band !== null && band.t * 1000 === justEnded, again };
         run.readErrorCode = null;
         this.journal.write("auto_band", {
           order_id: record.order_id,
           ticker: record.ticker,
+          minutes: this.bandMinutes,
           candles: candles.length,
           candle: band === null ? null : new Date(band.t * 1000).toISOString(),
           high: band?.high ?? null,
@@ -1531,18 +1566,22 @@ export class ExitWatch {
   // ------------------------------------------------------- the "never worked" cut
 
   /**
-   * TWS's 3-minute candles of the order's stock, asked for once for each candle's end: a second
-   * asker in the same three minutes gets the first one's answer (a candle is finished by the
-   * clock's count of ended candles, which is the same for both). `fresh`: asked anew all the same
-   * (the second read after a candle's end). A read that failed is not kept.
+   * TWS's candles of `minutes` minutes of the order's stock are asked for once for each candle's
+   * end: a second asker in the same candle gets the first one's answer (a candle is finished by
+   * the clock's count of ended candles, which is the same for both). This is that answer, when
+   * there is one for this count; null otherwise.
    */
-  private candlesFor(watch: Watched, mark: number, fresh: boolean): Promise<Candle[]> {
-    const had = watch.candles;
-    if (!fresh && had !== null && had.mark === mark) return had.promise;
-    const kept = { mark, promise: this.bridge.autoBandCandles(watch.record.order_id) };
-    watch.candles = kept;
+  private candlesHad(watch: Watched, minutes: number, mark: number): Promise<Candle[]> | null {
+    const had = watch.candles.get(minutes);
+    return had !== undefined && had.mark === mark ? had.promise : null;
+  }
+
+  /** One request to TWS for those candles, kept for a second asker. A read that failed is not kept. */
+  private candlesAsked(watch: Watched, minutes: number, mark: number): Promise<Candle[]> {
+    const kept = { mark, promise: this.bridge.autoBandCandles(watch.record.order_id, minutes) };
+    watch.candles.set(minutes, kept);
     kept.promise.catch(() => {
-      if (watch.candles === kept) watch.candles = null;
+      if (watch.candles.get(minutes) === kept) watch.candles.delete(minutes);
     });
     return kept.promise;
   }
@@ -1566,13 +1605,30 @@ export class ExitWatch {
     const { record } = watch;
     // Something is being sold already, by the watch or by a click: the rule waits it out.
     if (watch.due !== null || record.exit !== null || !this.link.isReady()) return null;
+    // A trade the quote stream has shown far enough up has worked: no candles are needed to say so.
+    const paid = record.avg_fill_price;
+    if (paid !== null && paid > 0 && watch.hi !== null && watch.hi >= cutLevels(paid, this.auto.earlyCutUnderPct, this.auto.earlyCutUpPct).up - PRICE_EPS) {
+      cut.over = true;
+      const best = watch.hi;
+      this.journal.write("auto_cut", {
+        order_id: record.order_id,
+        ticker: record.ticker,
+        what: "worked",
+        best,
+        best_pct: Math.round((best / paid - 1) * 10000) / 100,
+        best_candle: null,
+        cost: paid,
+        up: cutLevels(paid, this.auto.earlyCutUnderPct, this.auto.earlyCutUpPct).up,
+      });
+      return null;
+    }
 
     // As the band's: once after each candle's end, never in its first moments, and once more a
     // little later when the answer did not hold the candle that had just ended while the price
     // stands where that candle could be the one.
-    const mark = Math.floor((now - BAND_LAG_MS) / BAND_BAR_MS);
-    const sinceEnd = now - Math.floor(now / BAND_BAR_MS) * BAND_BAR_MS;
-    let soon = (mark + 1) * BAND_BAR_MS + BAND_LAG_MS - now;
+    const mark = Math.floor((now - BAND_LAG_MS) / CUT_BAR_MS);
+    const sinceEnd = now - Math.floor(now / CUT_BAR_MS) * CUT_BAR_MS;
+    let soon = (mark + 1) * CUT_BAR_MS + BAND_LAG_MS - now;
     const last = cut.read;
     const unsure = last !== null && last.mark === mark && !last.exact && !last.again && this.underCut(watch);
     const again = unsure && now - last.askedMs >= BAND_AGAIN_MS;
@@ -1604,7 +1660,7 @@ export class ExitWatch {
     // candle without a trade is no candle), and once.
     const candleOf = reading.last;
     if (candleOf === null || candleOf.t === cut.judgedT) return soon;
-    const endMs = (candleOf.t + BAND_BAR_SEC) * 1000;
+    const endMs = (candleOf.t + CUT_BAR_SEC) * 1000;
     if (endMs <= cut.beganMs || now - endMs > CUT_FRESH_MS) return soon;
     // The buy is over: one still working for a part of its shares is left to its stop until it is.
     if (!(isDone(record.status) || record.filled_qty >= record.sent.qty)) return soon;
@@ -1690,16 +1746,47 @@ export class ExitWatch {
     return null;
   }
 
-  /** One read of the stock's 3-minute candles for the cut (the band's own read, when there is one). Looks again when it is in. */
+  /**
+   * One read of the stock's 3-minute candles for the cut: the band's own answer when the band's
+   * candles are 3-minute ones and it has asked, else a request of the cut's own (`cutFrugal`: when
+   * the band reads other candles, only while a sign is possible, and only so many in ten minutes).
+   * Looks again when it is in.
+   */
   private readCut(watch: Watched, cut: Cut, mark: number, askedMs: number, again: boolean): void {
     const { record } = watch;
+    let asked = again ? null : this.candlesHad(watch, CUT_BAR_SEC / 60, mark);
+    if (asked === null && this.cutFrugal) {
+      // A request of the cut's own, beside the band's. Only while it can lead somewhere: the price
+      // stands at or under the cut's close, and the candle that has just ended is one to judge (it
+      // ended after the watch took the order up, and no longer ago than a close stays news).
+      const endMs = Math.floor(askedMs / CUT_BAR_MS) * CUT_BAR_MS;
+      if (!this.underCut(watch) || endMs <= cut.beganMs || askedMs - endMs > CUT_FRESH_MS) return;
+      this.cutAsks = this.cutAsks.filter((at) => askedMs - at < TEN_MIN_MS);
+      if (this.cutAsks.length >= CUT_READS_PER_10_MIN) {
+        // The band's reads decide an exit, the cut's must not crowd them out: this candle is let
+        // go, and the next look for candles is after the next one's end.
+        cut.readAfterMs = (mark + 1) * CUT_BAR_MS + BAND_LAG_MS;
+        if (cut.readErrorCode !== "busy") {
+          this.journal.write("auto_cut_failed", {
+            order_id: record.order_id,
+            ticker: record.ticker,
+            code: "busy",
+            message: `the cut has asked TWS for candles ${CUT_READS_PER_10_MIN} times in ten minutes: no more until that has passed`,
+          });
+        }
+        cut.readErrorCode = "busy";
+        return;
+      }
+      this.cutAsks.push(askedMs);
+    }
+    asked ??= this.candlesAsked(watch, CUT_BAR_SEC / 60, mark);
     cut.reading = true;
-    this.candlesFor(watch, mark, again)
+    asked
       .then((candles) => {
         // A candle is finished when it had ended as the read was asked for (as the band's).
         const reading = cutAt(candles, askedMs, cut.fromMs);
-        const endMs = Math.floor(askedMs / BAND_BAR_MS) * BAND_BAR_MS;
-        const held = reading !== null && reading.last !== null && (reading.last.t + BAND_BAR_SEC) * 1000 === endMs;
+        const endMs = Math.floor(askedMs / CUT_BAR_MS) * CUT_BAR_MS;
+        const held = reading !== null && reading.last !== null && (reading.last.t + CUT_BAR_SEC) * 1000 === endMs;
         cut.read = { mark, askedMs, reading, exact: held || endMs <= cut.beganMs, again };
         cut.readErrorCode = null;
       })

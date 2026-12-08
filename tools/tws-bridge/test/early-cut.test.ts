@@ -10,7 +10,7 @@ import { sleep, until } from "./fake-tws.js";
 import type { FakeTws } from "./fake-tws.js";
 import { rig, TOKEN } from "./harness.js";
 import type { Rig, RigOptions } from "./harness.js";
-import { answering, autoBuyNow, autoHolding, both, boughtAll, boughtPart, changes, confirmsCancels, fill, taken, tempDir, W0 } from "./scenes.js";
+import { answering, autoBuyNow, autoHolding, both, boughtAll, boughtPart, changes, confirmsCancels, fill, knowMoreTickers, taken, tempDir, W0 } from "./scenes.js";
 
 // The "never worked" cut (`auto.earlyCut`, 2026-12-08; src/cut.ts, src/watch.ts "the never worked
 // cut"). The operator: "I'm trying to cut loss earlier as possible, so they don't hurt the
@@ -885,4 +885,147 @@ test("cut: with the band's rule on and TWS giving no candles, each retry is one 
   await settle();
   assert.equal(asked(r), 4);
   assert.deepEqual(changes(r.world.current), []);
+});
+
+// ------------------------------------------- the band on other candles than the cut's (2026-12-08)
+
+const TWO = 120_000;
+const two = (closes: number[], endMs: number): Candle[] => closes.map((c, i) => ({ t: (endMs - (closes.length - i) * TWO) / 1000, o: c, h: c, l: c, c, v: 1000, n: 10 }));
+const QUIET2 = Array.from({ length: 30 }, (_, i) => (i % 2 === 0 ? 2.5 : 2.54));
+const sizesOf = (r: Rig): unknown[] => r.world.instances.flatMap((ib) => ib.callsOf("reqHistoricalData")).map((call) => call.args[4]);
+const count = (r: Rig, size: string): number => sizesOf(r).filter((one) => one === size).length;
+
+test("cut: with the band on 2-minute candles the cut asks for 3-minute ones of its own, and only while the price stands under its close", async (t) => {
+  const r = await cutting(t, { config: (c) => ((c.auto.runOverBand = true), (c.auto.runBandMinutes = 2)) });
+  r.world.history.set("ABCD|2 mins", two([...QUIET2, 2.64], W0 + TWO));
+  r.world.history.set("ABCD|3 mins", bars([...QUIET, 2.64], W0 + BAR));
+  await autoHolding(r);
+  // The trade's start: the band asks; the cut has nothing to ask for.
+  r.clock.now = W0 + LAG;
+  await until(() => asked(r) === 1, "the band's read");
+  await settle();
+  assert.deepEqual(sizesOf(r), ["2 mins"]);
+  // The buy's own 3-minute candle ends with the price over the cut's close: the cut still asks for nothing.
+  quote(r, "bid", 2.62);
+  quote(r, "last", 2.62);
+  r.world.history.set("ABCD|2 mins", two([...QUIET2, 2.6, 2.62], W0 + 2 * TWO));
+  r.clock.now = W0 + TWO + LAG;
+  await until(() => asked(r) === 2, "the band's read");
+  r.clock.now = W0 + BAR + LAG;
+  await settle();
+  assert.deepEqual(sizesOf(r), ["2 mins", "2 mins"]);
+  assert.deepEqual(cutLines(r), []);
+  // The next 3-minute candle ends 3.4% under the buy, the bid there too: the cut asks, and sells.
+  r.clock.now = W0 + BAR + 60_000;
+  quote(r, "bid", 2.55);
+  quote(r, "last", 2.55);
+  r.world.history.set("ABCD|3 mins", bars([...QUIET, [2.62, 2.66], [2.55, 2.63], 2.55], W0 + 3 * BAR));
+  r.clock.now = W0 + 2 * BAR + LAG;
+  await until(() => order(r).watch?.state === "cut", "the cut");
+  assert.equal(count(r, "3 mins"), 1);
+  assert.deepEqual(changes(r.world.current), [[1001, 150, 2.49, undefined]]);
+  assert.equal(r.journal.ofType("auto_cut")[0]?.["candle"], new Date(W0 + BAR).toISOString());
+});
+
+test("cut: with the band on 2-minute candles a price that comes under the cut's close later than 45 s after a candle's end starts no request: there is nothing left to judge", async (t) => {
+  const r = await cutting(t, { config: (c) => ((c.auto.runOverBand = true), (c.auto.runBandMinutes = 2)) });
+  r.world.history.set("ABCD|2 mins", two([...QUIET2, 2.64], W0 + TWO));
+  r.world.history.set("ABCD|3 mins", bars([...QUIET, [2.62, 2.66], 2.55], W0 + 2 * BAR));
+  await autoHolding(r);
+  quote(r, "bid", 2.62);
+  quote(r, "last", 2.62);
+  r.clock.now = W0 + BAR + LAG;
+  await settle();
+  assert.equal(count(r, "3 mins"), 0);
+  // A minute into the next candle the bid falls under the cut's close.
+  r.clock.now = W0 + BAR + 60_000;
+  quote(r, "bid", 2.55);
+  quote(r, "last", 2.55);
+  await settle();
+  assert.equal(count(r, "3 mins"), 0);
+  // …but within the 45 s it would have asked: the same fall 30 s after the next candle's end.
+  quote(r, "bid", 2.62);
+  quote(r, "last", 2.62);
+  r.clock.now = W0 + 2 * BAR + 30_000;
+  await settle();
+  assert.equal(count(r, "3 mins"), 0);
+  quote(r, "bid", 2.55);
+  quote(r, "last", 2.55);
+  await until(() => count(r, "3 mins") === 1, "asked");
+});
+
+/** `n` positions bought a second after W0, each with its own candles, the bid and the last trade of each at `price`. */
+async function several(t: TestContext, n: number, config: (c: Parameters<NonNullable<RigOptions["config"]>>[0]) => void, price = 2.55): Promise<CutRig> {
+  const tickers = ["ABCD", "WXYZ", "QQQQ", "PENY", "EEEE"].slice(0, n);
+  const conids = [111, 222, 333, 444, 601];
+  const r = await cutting(t, { world: knowMoreTickers, config });
+  for (const [i, ticker] of tickers.entries()) {
+    // 3-minute candles that never close under the cut's close (2.60) and never show the trade 3% up: asked for again at every candle's end.
+    r.world.history.set(`${ticker}|3 mins`, [...bars(QUIET, W0), ...Array.from({ length: 12 }, (_, k) => ({ t: (W0 + k * BAR) / 1000, o: 2.6, h: 2.66, l: 2.55, c: 2.6, v: 1000, n: 10 }))]);
+    r.world.history.set(`${ticker}|2 mins`, [...two(QUIET2, W0), ...Array.from({ length: 18 }, (_, k) => ({ t: (W0 + k * TWO) / 1000, o: 2.6, h: 2.6, l: 2.6, c: 2.6, v: 1000, n: 10 }))]);
+    r.clock.now = W0;
+    await autoHolding(r, 2.64, { ticker });
+    r.world.bids.set(ticker, price);
+    r.world.tick(conids[i] as number, "bid", price);
+    r.world.tick(conids[i] as number, "last", price);
+  }
+  await until(() => r.watch.watching().length === n, "all watched");
+  return r;
+}
+
+/** The clock moved on in 5 s steps to `toMs`; → the clock's time at each step where the count of 3-minute requests rose. */
+async function run(r: Rig, toMs: number): Promise<number[]> {
+  const rose: number[] = [];
+  let before = count(r, "3 mins");
+  while (r.clock.now < toMs) {
+    r.clock.now += 5000;
+    await sleep(14);
+    const now = count(r, "3 mins");
+    if (now > before) rose.push(r.clock.now);
+    before = now;
+  }
+  await settle();
+  return rose;
+}
+
+test("cut: with the band on 2-minute candles its own requests are at most ten in ten minutes over all the positions: past that the candle is let go until the next one's end, and the band's reads go on", async (t) => {
+  const r = await several(t, 5, (c) => ((c.auto.runOverBand = true), (c.auto.runBandMinutes = 2), (c.auto.earlyCut = "watch")));
+  r.clock.now = W0 + LAG;
+  const rose = await run(r, W0 + 16 * 60_000);
+  // None at the trades' start (no candle of theirs has ended). Five at 3:03, five at 6:03; at 9:03 and 12:03 the ten
+  // are spent and those candles are let go; at 15:03 the first five are over ten minutes old.
+  assert.equal(count(r, "3 mins"), 15);
+  for (const at of rose) {
+    const sinceEnd = (at - W0) % BAR;
+    assert.ok(sinceEnd >= LAG && sinceEnd <= 45_000, `asked ${sinceEnd} ms after a candle's end`);
+  }
+  assert.deepEqual([...new Set(rose.map((at) => Math.floor((at - W0) / BAR)))], [1, 2, 5]);
+  // One line for a position when it is first held back.
+  const busy = r.journal.ofType("auto_cut_failed").filter((line) => line["code"] === "busy");
+  assert.equal(busy.length, 5);
+  // The band read every position after every 2-minute candle's end all the while: the start and eight ends.
+  assert.equal(count(r, "2 mins"), 5 * 9);
+  assert.equal(r.journal.ofType("auto_band").length, 45);
+  assert.deepEqual(r.world.allModified(), []);
+});
+
+test("cut: with the band on 3-minute candles the cut's reads are the band's own: five positions, no request more, and nothing held back", async (t) => {
+  const r = await several(t, 5, (c) => ((c.auto.runOverBand = true), (c.auto.earlyCut = "watch")));
+  r.clock.now = W0 + LAG;
+  await run(r, W0 + 16 * 60_000);
+  // The start and five candles' ends, once for each position.
+  assert.equal(count(r, "3 mins"), 5 * 6);
+  assert.equal(sizesOf(r).length, 30);
+  assert.equal(r.journal.ofType("auto_band").length, 30);
+  assert.equal(r.journal.ofType("auto_cut").filter((line) => line["what"] === "candle").length, 5 * 5);
+  assert.deepEqual(r.journal.ofType("auto_cut_failed"), []);
+});
+
+test("cut: with the band's rule off the cut reads after every candle's end for every position, as it did before the band's candles were a setting", async (t) => {
+  const r = await several(t, 5, (c) => (c.auto.earlyCut = "watch"), 2.62);
+  r.clock.now = W0 + LAG;
+  await run(r, W0 + 16 * 60_000);
+  assert.equal(count(r, "3 mins"), 5 * 6);
+  assert.equal(r.journal.ofType("auto_cut").filter((line) => line["what"] === "candle").length, 5 * 5);
+  assert.deepEqual(r.journal.ofType("auto_cut_failed"), []);
 });

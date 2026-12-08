@@ -28,6 +28,15 @@ on the paper account through the TWS bridge. What matters now, newest first:
   a restart 12 s later picked the trade up as kept; three minutes on, a 3-minute close under the band sold it at the
   bid through the take-profit order (`band_exit`), the stop cancelled by TWS, flat: every step of the rule is seen
   (checklist item 43). On that one trade it made +11.3% where the plain +20% target would have made +18.8%.
+- **12-08: the band exit on 2-minute candles** (`auto.runBandMinutes` 2 in the operator's file, 3 by default; README
+  "The band's candles", checklist item 47): the operator's choice after `research/ema-vwap/pop_real_scan.py`, the scan
+  of the helper's own six days. That scan's reading is the thing to remember: on real alerts **every neighbour of the
+  entry (1% over the high, 15 min), the stop (−10%), the target (+20%), the count (5) and the 12% pop floor is worse**,
+  the profit sits in 04:00-07:00 New York (12 trades, +$406; after 09:30 −$128 on 23), and the paper run's shortfall
+  was that the helper was not On in those hours on two of four days. The 2-minute band was the one change ahead on
+  both sets (+$92 over six days, fourteen kept trades, LICN most of it): small. **Owed:** rerun `pop_real_scan.py`
+  as days accumulate; compare `auto_band` lines with a 2-minute chart's band on the first kept trade (item 47).
+  Needs a helper restart; not yet seen on a real TWS.
 - **12-08: the "never worked" cut in the helper, on "watch"** (`auto.earlyCut` `"off" | "watch" | "sell"`, with
   `earlyCutUnderPct` 3 and `earlyCutUpPct` 3; `"watch"` in the operator's file; `src/cut.ts`, `src/watch.ts`, README
   'The "never worked" cut', checklist item 46): a POP's trade that has never been 3% up, whose 3-minute candle closes

@@ -168,6 +168,8 @@ export interface AutoStatus {
     run_over_band: boolean;
     run_stop_pct: number;
     run_ceiling_pct: number;
+    /** `auto.runBandMinutes`: the length of the band's candles. */
+    run_band_minutes: number;
     /** `auto.earlyCut`: the "never worked" cut ("off", "watch": written down only, "sell"), its close under the cost and the gain that ends it. */
     early_cut: "off" | "watch" | "sell";
     early_cut_under_pct: number;
@@ -643,6 +645,7 @@ export class AutoTrader {
         run_over_band: auto.runOverBand,
         run_stop_pct: auto.runStopPct,
         run_ceiling_pct: auto.runCeilingPct,
+        run_band_minutes: auto.runBandMinutes,
         // the "never worked" cut (2026-12-08)
         early_cut: auto.earlyCut,
         early_cut_under_pct: auto.earlyCutUnderPct,
