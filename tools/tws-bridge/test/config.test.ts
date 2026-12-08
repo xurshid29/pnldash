@@ -374,6 +374,9 @@ const AUTO_RULE: AutoConfig = {
   runOverBand: false,
   runStopPct: 10,
   runCeilingPct: 100,
+  earlyCut: "off",
+  earlyCutUnderPct: 3,
+  earlyCutUpPct: 3,
   maxAlertAgeSec: 60,
   // "maybe we ignore below $0.5?" (the same day, after the build)
   minPrice: 0.5,
@@ -476,6 +479,9 @@ test("auto: each of its keys may be there without the others", () => {
     runOverBand: false,
     runStopPct: 12,
     runCeilingPct: 150,
+    earlyCut: "watch",
+    earlyCutUnderPct: 4,
+    earlyCutUpPct: 5,
     maxAlertAgeSec: 30,
     minPrice: 1.25,
     minRanPct: 12,
@@ -816,6 +822,26 @@ test("auto.runOverBand: a switch that needs the take-profit for all the shares, 
     [{ runCeilingPct: 0 }, /^auto\.runCeilingPct must be above 0$/],
   ];
   for (const [change, problem] of refused) assertRefused(withChange((c) => (c.auto = change)), problem);
+});
+
+test("auto.earlyCut: off, watch or sell; its close under the stop's distance and its 'worked' under the take-profit's", () => {
+  const off = validateConfig(withChange(() => undefined)).auto;
+  assert.deepEqual([off.earlyCut, off.earlyCutUnderPct, off.earlyCutUpPct], ["off", 3, 3]);
+  const sell = validateConfig(withChange((c) => (c.auto = { earlyCut: "sell", earlyCutUnderPct: 4, earlyCutUpPct: 5 }))).auto;
+  assert.deepEqual([sell.earlyCut, sell.earlyCutUnderPct, sell.earlyCutUpPct], ["sell", 4, 5]);
+  assert.equal(validateConfig(withChange((c) => (c.auto = { earlyCut: "watch" }))).auto.earlyCut, "watch");
+  // While it is off its two numbers are held against nothing.
+  assert.deepEqual(problemsOf(withChange((c) => (c.auto = { earlyCutUnderPct: 50, earlyCutUpPct: 50 }))), []);
+
+  const bad: Array<[Record<string, unknown>, RegExp]> = [
+    [{ earlyCut: true }, /^auto\.earlyCut must be "off", "watch" or "sell"$/],
+    [{ earlyCut: "on" }, /^auto\.earlyCut must be "off", "watch" or "sell"$/],
+    [{ earlyCut: "sell", earlyCutUnderPct: 10 }, /^auto\.earlyCutUnderPct \(10\) must be under auto\.stopPct \(10\)/],
+    [{ earlyCut: "watch", earlyCutUpPct: 20 }, /^auto\.earlyCutUpPct \(20\) must be under auto\.takeProfitPct \(20\)/],
+    [{ earlyCutUnderPct: 0 }, /^auto\.earlyCutUnderPct must be above 0$/],
+    [{ earlyCutUpPct: 0 }, /^auto\.earlyCutUpPct must be above 0$/],
+  ];
+  for (const [change, problem] of bad) assertRefused(withChange((c) => (c.auto = change)), problem);
 });
 
 test("auto: trailSteps: up to 5 steps, each { fromPct 0–1000, trailPct 5–90 }, their gains rising (none: trailPct alone); trailPctAt picks the step reached", () => {

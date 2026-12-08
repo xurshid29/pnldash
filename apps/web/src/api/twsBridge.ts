@@ -247,7 +247,8 @@ export interface BridgeRun {
 
 export interface BridgeExitWatch {
   // band_exit (2026-12-06): a trade kept past its take-profit closed a 3-minute candle under the band
-  state: 'tp_crossed' | 'stop_due' | 'band_exit';
+  // cut (2026-12-08): a trade that was never up closed a 3-minute candle under the cut's level
+  state: 'tp_crossed' | 'stop_due' | 'band_exit' | 'cut';
   since: string;                   // ISO
   sells: number;                   // sells it has sent for it
   last_error: string | null;       // TWS's or the bridge's last word against one of them
@@ -311,6 +312,11 @@ export interface AutoRule {
   run_over_band?: boolean;
   run_stop_pct?: number;
   run_ceiling_pct?: number;
+  // 2026-12-08: the "never worked" cut: a trade never early_cut_up_pct up is sold ("sell") or only
+  // written down ("watch") at a 3-minute close early_cut_under_pct under the buy
+  early_cut?: 'off' | 'watch' | 'sell';
+  early_cut_under_pct?: number;
+  early_cut_up_pct?: number;
   paper_only: boolean;
   exit_watch: { tp_grace_ms: number; stop_grace_ms: number; resell_ms: number };
 }
@@ -601,7 +607,7 @@ function cleanRecord(o: BridgeOrderRecord): BridgeOrderRecord {
   };
 }
 function isWatch(w: unknown): w is Obj & { state: BridgeExitWatch['state'] } {
-  return isObj(w) && (w.state === 'tp_crossed' || w.state === 'stop_due' || w.state === 'band_exit');
+  return isObj(w) && (w.state === 'tp_crossed' || w.state === 'stop_due' || w.state === 'band_exit' || w.state === 'cut');
 }
 function isRun(x: unknown): x is BridgeRun {
   return isObj(x) && (x.state === 'open' || x.state === 'kept') && isNum(x.target) && isNum(x.stop);
@@ -1078,7 +1084,8 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
   const watch = w != null && (!knowsHeld || held > 0)
     ? {
       text: w.state === 'tp_crossed' ? 'take-profit crossed, selling at the bid'
-        : w.state === 'band_exit' ? 'closed under the band, selling at the bid' : 'stop due, selling at the bid',
+        : w.state === 'band_exit' ? 'closed under the band, selling at the bid'
+          : w.state === 'cut' ? 'never worked, selling at the bid' : 'stop due, selling at the bid',
       error: w.last_error,
     }
     : run != null && held > 0

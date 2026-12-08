@@ -28,6 +28,21 @@ on the paper account through the TWS bridge. What matters now, newest first:
   a restart 12 s later picked the trade up as kept; three minutes on, a 3-minute close under the band sold it at the
   bid through the take-profit order (`band_exit`), the stop cancelled by TWS, flat: every step of the rule is seen
   (checklist item 43). On that one trade it made +11.3% where the plain +20% target would have made +18.8%.
+- **12-08: the "never worked" cut in the helper, on "watch"** (`auto.earlyCut` `"off" | "watch" | "sell"`, with
+  `earlyCutUnderPct` 3 and `earlyCutUpPct` 3; `"watch"` in the operator's file; `src/cut.ts`, `src/watch.ts`, README
+  'The "never worked" cut', checklist item 46): a POP's trade that has never been 3% up, whose 3-minute candle closes
+  more than 3% under the buy, is sold at the bid ("sell") or only written down (`auto_cut` `would_sell`, "watch").
+  The operator asked for it built ("yes, lets build it") and, in the same message, for the pair it came with (stop
+  −15% and the cut) to be measured on the helper's real days: `research/ema-vwap/pop_real_replay.py` says the plan
+  as set is ahead of every variant on 12-02 → 12-07 (five a day +$217 against +$97, every fill +$1 against −$204;
+  the scan's result sat on 11-30 and 12-01). So the stop stays −10% and the cut only watches. **Owed:** after 1-2
+  weeks grade the `would_sell` lines (their `bid_pct`) against what those trades then made; switch it to "sell" only
+  on that and at the operator's word. Reviewed independently twice before the merge (its judging was reworked
+  after the first: only a candle that ended after the watch began, within 45 s of its end; the trade's best price
+  from the candle the buy filled in, or was placed in when the fill was not heard live). Needs a helper restart;
+  not yet seen on a real TWS. **Known, inherited:**
+  a restart while a sell of the watch is resting leaves that sell orphaned in TWS (nothing re-prices it, and its
+  stop may have been taken out for it): do not restart while a position reads "selling at the bid".
 - **12-07: the helper's delta watch, watching only** (`auto.deltaWatch`, on in the operator's file; README "The delta
   watch", checklist item 45): for every held position the volume delta of each 3-minute candle from TWS's 5-second
   candles, an `auto_delta` line a candle, a "would sell" line at the first divergence the research sold on

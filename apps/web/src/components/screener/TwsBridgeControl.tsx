@@ -174,7 +174,11 @@ function exitsText(r: AutoStatus['rule']): string {
   const even = typeof r.stop_to_entry_at_pct === 'number' && r.stop_to_entry_at_pct > 0 ? `, to the entry at +${r.stop_to_entry_at_pct}%` : '';
   // 2026-12-06: "over the band: kept, stop +10%" (a trade running over the 3-minute Bollinger band is not sold at its take-profit)
   const run = r.run_over_band === true ? ` · over the band: kept, stop +${r.run_stop_pct ?? '?'}%` : '';
-  return `take-profit +${r.take_profit_pct}%${share}${trail} · stop −${r.stop_pct}%${even}${run}`;
+  // 2026-12-08: "never +3%: cut at a close −3%", or "… (watching only)" while it only writes the sign down
+  const cut = r.early_cut === 'sell' || r.early_cut === 'watch'
+    ? ` · never +${r.early_cut_up_pct ?? '?'}%: cut at a close −${r.early_cut_under_pct ?? '?'}%${r.early_cut === 'watch' ? ' (watching only)' : ''}`
+    : '';
+  return `take-profit +${r.take_profit_pct}%${share}${trail} · stop −${r.stop_pct}%${even}${run}${cut}`;
 }
 
 // The rule that is the same in every range:

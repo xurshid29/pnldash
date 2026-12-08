@@ -224,6 +224,23 @@ export interface AutoConfig {
   runStopPct: number;
   /** Where the take-profit order waits while a trade is left open: this many percent over that price. Over `takeProfitPct`. */
   runCeilingPct: number;
+  /**
+   * The "never worked" cut (the operator, 2026-12-07: "I'm trying to cut loss earlier as possible, so
+   * they don't hurt the profitable ones", then "yes, lets build it"; research/ema-vwap/
+   * pop_early_exit_study.py and pop_real_replay.py). For a POP's position, after each 3-minute
+   * candle's end: when that candle closed more than `earlyCutUnderPct` under what the shares cost
+   * and no price since the buy was placed has been `earlyCutUpPct` over it, the trade never got going.
+   * "sell": everything the order holds is sold at the bid (the exit watch's own sell, as a band
+   * exit). "watch": nothing is sold; a line says what would have been (`auto_cut`), so real trades
+   * can grade the rule. "off" (the default): the candles are not read for it. On the helper's own
+   * four days (12-02 → 12-07) the rule lost against the plain stop, on the replica's five it won:
+   * not shown either way, which is why "watch" exists.
+   */
+  earlyCut: "off" | "watch" | "sell";
+  /** The cut's close: this many percent under what the shares cost. Under `stopPct`. */
+  earlyCutUnderPct: number;
+  /** A trade that has been this many percent over its cost has worked: the cut is over for it. Under `takeProfitPct`. */
+  earlyCutUpPct: number;
   /** An alert older than this when it reaches the bridge is not bought. */
   maxAlertAgeSec: number;
   /** An alert whose price is under this many dollars is not bought. 0 = no floor. */
@@ -397,6 +414,9 @@ export const AUTO_DEFAULTS: AutoConfig = {
   runOverBand: false,
   runStopPct: 10.0,
   runCeilingPct: 100.0,
+  earlyCut: "off",
+  earlyCutUnderPct: 3.0,
+  earlyCutUpPct: 3.0,
   maxAlertAgeSec: 60,
   minPrice: 0.5,
   minRanPct: 0,
@@ -846,6 +866,20 @@ export function validateConfig(raw: unknown): Config {
       c.problems.push(`auto.runCeilingPct (${autoRunCeilingPct}) must be over auto.takeProfitPct (${autoTakeProfitPct}): it is where the take-profit waits while a trade is left open`);
     }
   }
+  // The "never worked" cut: its close under the stop's distance, its "worked" under the take-profit's.
+  const earlyCutRaw = "earlyCut" in auto ? auto["earlyCut"] : D.earlyCut;
+  if (earlyCutRaw !== "off" && earlyCutRaw !== "watch" && earlyCutRaw !== "sell") c.problems.push('auto.earlyCut must be "off", "watch" or "sell"');
+  const autoEarlyCut: "off" | "watch" | "sell" = earlyCutRaw === "watch" || earlyCutRaw === "sell" ? earlyCutRaw : "off";
+  const autoEarlyCutUnderPct = c.number(auto, "auto", "earlyCutUnderPct", { above: 0, max: 100 }, D.earlyCutUnderPct);
+  const autoEarlyCutUpPct = c.number(auto, "auto", "earlyCutUpPct", { above: 0, max: 1000 }, D.earlyCutUpPct);
+  if (autoEarlyCut !== "off") {
+    if (!(autoEarlyCutUnderPct < autoStopPct)) {
+      c.problems.push(`auto.earlyCutUnderPct (${autoEarlyCutUnderPct}) must be under auto.stopPct (${autoStopPct}): a close that far down is the stop's already`);
+    }
+    if (!(autoEarlyCutUpPct < autoTakeProfitPct)) {
+      c.problems.push(`auto.earlyCutUpPct (${autoEarlyCutUpPct}) must be under auto.takeProfitPct (${autoTakeProfitPct}): a trade that far up has been sold`);
+    }
+  }
   const autoMaxAlertAgeSec = c.number(auto, "auto", "maxAlertAgeSec", { integer: true, min: 5, max: 600 }, D.maxAlertAgeSec);
   const autoMinPrice = c.number(auto, "auto", "minPrice", { min: 0, max: 10000 }, D.minPrice);
   const autoMinRanPct = c.number(auto, "auto", "minRanPct", { min: 0, max: 1000 }, D.minRanPct);
@@ -906,6 +940,9 @@ export function validateConfig(raw: unknown): Config {
       runOverBand: autoRunOverBand,
       runStopPct: autoRunStopPct,
       runCeilingPct: autoRunCeilingPct,
+      earlyCut: autoEarlyCut,
+      earlyCutUnderPct: autoEarlyCutUnderPct,
+      earlyCutUpPct: autoEarlyCutUpPct,
       maxAlertAgeSec: autoMaxAlertAgeSec,
       minPrice: autoMinPrice,
       minRanPct: autoMinRanPct,

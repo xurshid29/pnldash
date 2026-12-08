@@ -122,6 +122,9 @@ Read once, at the start: after an edit, restart the bridge. A missing or unknown
 | `auto.runOverBand` | `false` | The take-profit left open while the price runs over the Bollinger band ("Kept past the take-profit", below): on, a POP's trade whose take-profit price stands over the band's upper line (20, 2, an EMA basis, 3-minute candles) is not sold there; its stop goes up and it is sold when a 3-minute candle closes under the band. Needs `auto.takeProfitPortion` 1. |
 | `auto.runStopPct` | `10.0` | With `runOverBand`: a kept trade's stop, this many percent over the price the exits were measured from (the buy's trigger). Under `auto.takeProfitPct`. It is also how far up the bid must be before the take-profit is moved out of the way at all. |
 | `auto.runCeilingPct` | `100.0` | With `runOverBand`: where the take-profit order waits while a trade is left open, percent over that same price. Over `auto.takeProfitPct`. A trade that gets there is sold there. |
+| `auto.earlyCut` | `"off"` | The "never worked" cut (below): `"sell"` sells a POP's trade at the bid when a 3-minute candle closes more than `earlyCutUnderPct` under what its shares cost and the trade has never been `earlyCutUpPct` over it; `"watch"` sells nothing and writes down what it would have sold (`auto_cut`); `"off"` reads nothing for it. |
+| `auto.earlyCutUnderPct` | `3.0` | The cut's close: this many percent under what the shares cost. Under `auto.stopPct`. |
+| `auto.earlyCutUpPct` | `3.0` | A trade that has been this many percent over its cost has worked, and the cut is over for it. Under `auto.takeProfitPct`. |
 | `auto.maxAlertAgeSec` | `60` | An alert older than this when it reaches the bridge is not bought. |
 | `auto.minPrice` | `0.5` | An alert whose price is under this many dollars is not bought ("skipped: its price … is under the floor"). `0` = no floor. |
 | `auto.minRanPct` | `0` | A POP is bought only when its run's high is at least this many percent above its basis (the alert's `ran`; the script's own floor is 10). `0` = every POP. While it is set, an alert that does not carry `ran` is not bought. The operator's: `12`. |
@@ -446,6 +449,57 @@ Asked what the helper should do with TWS's 5-second candles, the operator chose 
   each in turn. After a restart a trade already held is picked up, its fill time from the day's log; a buy older than
   the hour TWS gives is marked `partial`.
 
+### The "never worked" cut (2026-12-08)
+
+The operator, after a week of stops: "I'm trying to cut loss earlier as possible, so they don't hurt the profitable
+ones", then, of the one early exit that stood ahead of the plain stop in the replica's week
+(`research/ema-vwap/pop_early_exit_study.py`), "yes, lets build it". With `"earlyCut": "sell"` (or `"watch"`) in `auto`,
+for every POP the automation holds:
+
+1. **The candles.** Three seconds after each 3-minute candle's end the stock's 3-minute candles are read from TWS: the
+   band's own read when `runOverBand` is on (one request serves both), else one of its own. The trade's candles run
+   from the candle the buy filled in, that one whole and the one still forming among them, when the helper saw the buy
+   waiting and TWS stayed connected (to the helper, and to IB's servers) until the fill: `from: "fill"` on the
+   `watching` line. For any other buy (a fill heard of after TWS was away, a position found at a start) they run from
+   the candle the buy was placed in, `from: "placed"`: what the trade did before the helper saw it still counts, and a
+   spike before the fill may count too, which can only make the trade read as one that worked.
+2. **Worked.** Once a high of those candles, or a trade the quote stream showed, has been `earlyCutUpPct` (3%) over
+   what the shares cost, the trade has worked: an `auto_cut` line `worked` (`best_pct`, and `best_candle`, the candle
+   the high is in, null for a trade off the stream), and the rule is over for that order.
+3. **The sign.** A trade that has not worked, whose candle that has just ended closed more than `earlyCutUnderPct`
+   (3%) under that cost. Each candle judged is one `auto_cut` line `candle` (`close`, `close_pct`, `best_pct`, `sign`).
+   A candle is judged once, within 45 seconds of its end, and only if it ended after the helper took the order up: a
+   candle TWS gives late, a candle with no trade in it, and one that ended while the helper was not running are let
+   go (the next candle is judged as any other). When the answer does not hold the candle that has just ended and the
+   bid stands under the cut's close, the candles are asked for once more 20 s later.
+4. **"sell".** Everything the order holds is sold at the bid, at once and at any price, the sell moved down every 2 s
+   until nothing is held: `auto_watch` `cut`, then `auto_sell` lines with `why: "cut"`; the order reads "never worked,
+   selling at the bid" on the dashboard. It is the watch's own sell, so one sell order at a time holds: the stop stays
+   where it is while the sell sits over it, and is cancelled first when the sell's limit would sit at or under it or
+   once it has triggered. The price falling through the stop meanwhile does not hand the sale to the stop's rule.
+5. **"watch".** Nothing is sold and no order is touched: one `auto_cut` line `would_sell` (`close_pct`, `bid`,
+   `bid_pct`, `held`) and a line in the window, once for an order. The trade's own fills afterwards say what the cut
+   would have saved or cost.
+
+**What it leaves alone.** A buy still working for a part of its shares (until it is over), a trade whose stop or
+take-profit is not as it was placed (moved, cancelled or part-filled: `auto_cut` `left`, the trade is the operator's),
+one that is being sold already (the watch's sell or a clicked Sell), one whose stop is due (the stop's own sell comes
+first), a BK, a clicked order, and everything once the helper is stopping.
+
+**A restart while a sell is resting** (the cut's, as any sell of the watch) leaves that sell where it is in TWS, the
+take-profit order at the sell's price, and nothing re-prices it: look at the position in TWS before stopping the
+helper while it says "selling at the bid".
+
+**Why "watch" exists.** On the replica's five days (11-30 → 12-04) the cut was ahead of the plain stop; on the POPs the
+helper itself passed on 12-02 → 12-07 (`research/ema-vwap/pop_real_replay.py`) it was behind: six losers lost less, and
+three winners were sold on their first dip. Thirty trades; not shown either way. On "watch" every real trade adds a
+graded case at no cost. The same replay found the stop at −15% losing on those days, so `stopPct` is not part of this.
+
+An independent review before the merge found four ways the first version could judge the wrong candle or miss that a
+trade had been up (a candle given late, a high in the candle still forming after a restart, a fill heard of after TWS
+was away, an order id met in the day before's log), and a second look found a spike before the fill reading as
+"worked"; all are fixed and tested (`test/early-cut.test.ts`).
+
 ## What the bridge does on its own
 
 Reading aside (what the display groups show, an order's status and fills, the open orders when it connects), the bridge sends TWS nothing without a click, with three exceptions, plus what the automation sends while it is switched on (the buys and sells listed under "Automation", for its own orders only). Each of the three is a cancel of an order the bridge itself placed, sent once per order id, and logged:
@@ -523,6 +577,7 @@ The automation has never run against a real TWS (2026-11-28). Its buy is the sto
 43. **Kept past the take-profit.** With `"runOverBand": true` in `auto` the start-up line should say "kept past the take-profit while the price runs over the 3-minute Bollinger band (stop to +10%, sold at a close under the band)" and the panel's rule line "over the band: kept, stop +10%". For each position the log should show an `auto_band` line a few seconds after every 3-minute candle: compare its `upper` with the upper line of a 3-minute chart with BB (20, 2, EMA basis) at that candle; they should agree to about a cent. **The first thing to learn:** when a trade is up 10% with its take-profit over the band, the log should show `target_moved` (to +100% of the buy's trigger) and no `change_refused` after it, and TWS's order list the take-profit at that price. If TWS refuses it, the order keeps its first take-profit and carries a note. Then, on a trade that reaches +20%: `auto_run` `kept`, a `stop_moved` to +10%, and at the first 3-minute close under the upper line `auto_watch` `band_exit` followed by the `sell`. Stop the helper with Ctrl-C while a take-profit is out of the way and the trade not kept: the window should say "its take-profit is back at …" before it exits, and TWS should show it there. And when a kept trade is sold with the bid within about 2% of its raised stop, the log should show the stop's `cancel` (`for: "sell"`) and its `Cancelled` before the `sell`, as in item 42.
 44. **A quick order.** Select a ticker on the dashboard: the strip at the foot of the 📐 sidebar should read "Buy $400 @ ask +1%" (your sizes). One click: a bracket in TWS priced from the ask of that moment, the line on the strip and in the Orders tab with "no alert behind it: priced from the live ask …", Cancel while it waits, Sell once it holds. A second click on the same ticker inside 10 s is refused as a duplicate; a ticker TWS has no live ask for is refused with "no ask for … from TWS", and nothing is sent.
 45. **The delta watch.** With `"deltaWatch": true` in `auto` the start-up line should end "the delta of every held position's 3-minute candles is watched and written down". After a buy fills: an `auto_delta` line `watching`, then one `candle` line about five seconds after each 3-minute candle's end, whose `delta` should have the sign and roughly the size of the VD-S bar on the chart (set to 5 seconds), and a file in `logs/delta/`. No order should change because of it; an `auto_delta_failed` line with "pacing" in it means it asks too often.
+46. **The "never worked" cut.** With `"earlyCut": "watch"` in `auto` the start-up line should say "a trade never 3% up written down (watching only, nothing sold) at a 3-minute close 3% under the buy", and the dashboard's rule line should end "never +3%: cut at a close −3% (watching only)". After a buy fills: `auto_watch` `watching` carries `cut` (`mode`, and `from: "fill"` for a buy placed and filled with TWS connected throughout); about three seconds after each 3-minute candle's end an `auto_cut` line, `candle` or `worked`, and with `runOverBand` on still one history request for a candle (the `auto_band` line beside it). Do the `candle` lines' closes agree with the chart's 3-minute candles? A trade that closes a candle more than 3% under its buy without having been 3% up: one `would_sell` line and a line in the window, and **no order changed**. Compare its `bid_pct` with what the trade then made. With `"sell"` (only at your word): `auto_watch` `cut`, an `auto_sell` with `why: "cut"` at once, the take-profit order in TWS moved to just under the bid, the stop still there, then `flat`.
 
 ## Live accounts
 
@@ -569,6 +624,8 @@ The automation's lines:
 - `auto_delta` (with `auto.deltaWatch`): the delta watch on one order that holds shares. `what` is `watching` (`since`: the fill), `candle` (one finished 3-minute candle: `candle`, `open` / `high` / `low` / `close`, `volume`, `delta`, `times`, `green`, `big`, `signs`, `fill`, `gain_pct`, `best_pct`, `in_profit`, `up10`, `partial` when the buy is older than TWS's hour), `would_sell` (`rule`, `candle`, `price`, `gain_pct`: a sign the research sold on; nothing is sold), `bright` (the first moment after the buy at which the forming candle's delta was red and twice the usual size: `at`, `secs` since the buy, `price`, `gain_pct`, `running`, `usual`, and `at_fill`, the buy's candle as the buy filled) or `ended` (`candles`, `would`, `at_fill`, `bright`). `auto_delta_failed`: a read of the 5-second candles failed (`error`); it is asked again half a minute later.
 - `auto_run`: what the rule did with one order: `what` is `open` (the take-profit moved out of the way: `take_profit`, `target`, `upper`, `bid`), `back` (put back, with the `why`: the band, the gain, the stop, no live bid, a missed trade at its price, a take-profit that had begun to sell, or `stopping`), `kept` (`last`, `bid`, `target`, `stop`), `print_ignored`, `not_kept`, `by_hand` or `gave_up`. `auto_run_failed`: a take-profit move that did not go through. `target_moved` / `target_move_failed` are the order change itself (`from`, `prices`), as `stop_moved` is for a stop.
 - `auto_watch` with `what: "band_exit"`: a kept trade's candle closed under its band (`candle`, `close`, `upper`, `basis`, `bid`, `held`); the `auto_sell` lines after it carry `why: "band_exit"`.
+- `auto_cut` (with `auto.earlyCut`): the "never worked" cut on one position. `what` is `candle` (one finished 3-minute candle judged: `candle`, `close`, `close_pct`, `best`, `best_pct`, `cost`, `under`, `up`, `candles`, `sign`), `worked` (the trade has been `up` over its cost: `best`, `best_pct`, `best_candle`; the rule is over for it), `would_sell` (with `"watch"`: the sign, once; `close_pct`, `best_pct`, `last`, `bid`, `bid_pct`, `held`), or `left` (the sign on a trade whose stop or take-profit is not as it was placed: the `why`). `auto_cut_failed`: the candles could not be read (`code`, `message`); asked again 10 s later.
+- `auto_watch` with `what: "cut"` (with `"earlyCut": "sell"`): the sign acted on (`candle`, `close`, `close_pct`, `best_pct`, `cost`, `under`, `bid`, `held`); the `auto_sell` lines after it carry `why: "cut"`. The `watching` line of a position the rule is for carries `cut` (`mode`, `under_pct`, `up_pct`, `from`: `fill` or `placed`).
 - `cancel` with `why`: a waiting buy of the automation cancelled at a halt, when it was switched off or to watch only, or when its range had its trades.
 - `auto_range_full`: a range's last trade filled while buys of that range were still waiting: `start` / `end` (the range, as set), `trades` (filled in it by then), `max_trades` and `cancelled` (the ids of the buys a cancel went out for; empty while TWS is not connected), and `channel: "back"` when it is the BK channel's range (each channel fills its own range and cancels only its own waiting buys). Written once per batch of cancels; a buy that fills before its cancel arrives counts as a trade and is watched like any other.
 - `auto_cash_full`: a fill left the day's money (`auto.cashUsd`) too small for another buy while buys were still waiting: `cash_usd`, `spent_usd` (today's fills at cost), `held_usd` (positions from an earlier day) and `cancelled` (the ids of the buys a cancel went out for, both channels').

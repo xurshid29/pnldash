@@ -6,6 +6,8 @@ import type { OrderRecord } from "./book.js";
 import type { SellData, SellScope, StopMove, TargetMove } from "./bridge.js";
 import { trailPctFor } from "./config.js";
 import type { AutoConfig } from "./config.js";
+import { cutAt, cutLevels } from "./cut.js";
+import type { CutReading } from "./cut.js";
 import { BridgeError, errorMessage } from "./errors.js";
 import type { Journal } from "./journal.js";
 import type { Candle, QuoteField, QuoteListener } from "./link.js";
@@ -68,6 +70,22 @@ import type { Clock } from "./time.js";
 //   e. A kept trade is sold at the bid, everything it holds, when a 3-minute candle that finished
 //      after that closes under its own band's upper line ("band_exit"); until then the stop of (d)
 //      and the far take-profit stand in TWS.
+//
+// And, with `auto.earlyCut` (the operator, 2026-12-07: "I'm trying to cut loss earlier as possible, so
+// they don't hurt the profitable ones", then "yes, lets build it"; research/ema-vwap/
+// pop_early_exit_study.py, and on the helper's own days pop_real_replay.py), a POP's trade that
+// never got going is cut before its stop (src/cut.ts):
+//
+//   f. After each 3-minute candle's end the trade's candles are looked at (the band's read, shared
+//      with it). A trade that has been `auto.earlyCutUpPct` over what its shares cost has worked,
+//      and the rule is over for it. One that has not, whose candle that has just ended closed more
+//      than `auto.earlyCutUnderPct` under that cost, is sold at the bid, everything it holds
+//      ("cut"), as a band exit is sold. With `auto.earlyCut` "watch" nothing is sold: a line says
+//      what would have been, once. Only a candle that ended after the watch took the order up is
+//      judged, and only within `CUT_FRESH_MS` of its end: one TWS gives late, or one that ended
+//      while the bridge was not running, is let go. It acts only once the buy is over, while the
+//      bracket's two exits stand as they were placed and nothing is being sold: an exit moved or
+//      cancelled by hand makes the trade the operator's.
 //
 // When the bridge is stopped (Ctrl-C) it first puts back every take-profit that is out of the way
 // for a trade not kept (`putBack`). If it dies without that, the stop still stands in TWS where it
@@ -138,6 +156,12 @@ const QUOTES_LOST_MS = 10_000;
 const BAND_AGAIN_MS = 20_000;
 /** After this many take-profit moves in a row that TWS or the bridge refused, the rule leaves that order alone and says so. */
 const TARGET_GIVE_UP = 3;
+/**
+ * `auto.earlyCut`: a candle is judged no later than this after its end. The read comes 3 s after
+ * it, a second one 20 s later, a retry every 10 s: past this the close is old news, and the
+ * research sold at the next minute's open or not at all.
+ */
+const CUT_FRESH_MS = 45_000;
 
 /** What the watch needs of the bridge. */
 export interface WatchHost {
@@ -164,6 +188,8 @@ export interface WatchHost {
 /** The quote streams of the connection to TWS (`TwsLink`). */
 export interface QuoteSource {
   isReady(): boolean;
+  /** How many times TWS has said it lost IB's servers (`TwsLink.serverOutages`); a source without it never has. */
+  serverOutages?(): number;
   watchQuotes(contract: Contract, listener: QuoteListener): number;
   unwatchQuotes(requestId: number): void;
 }
@@ -226,6 +252,44 @@ interface Run {
   printNoted: boolean;
 }
 
+/** The "never worked" cut (`auto.earlyCut`): what the watch knows of one order for it. */
+interface Cut {
+  /**
+   * The trade's highest price is taken from the candle that holds this moment on. "fill": when
+   * the watch took the order up, which is when the buy filled, for a buy the watch saw waiting
+   * with TWS connected, and to IB's servers, from then to the fill. "placed": when the buy was
+   * placed, for any other (a fill heard of after TWS was away, a position found at a start): what
+   * the trade did before the watch saw it still counts, and so may a price from before the fill,
+   * which can only make it read as worked.
+   */
+  fromMs: number;
+  from: "fill" | "placed";
+  /** When the watch took the order up: only a candle that ended after that is judged. */
+  beganMs: number;
+  /**
+   * The trade's candles as last read. `mark` counts the 3-minute candles that had ended, with their
+   * lag, when the read was asked for: a new read is due when the clock's count has passed it.
+   */
+  read: {
+    mark: number;
+    askedMs: number;
+    reading: CutReading | null;
+    /** The read held the candle that had just ended (or that candle is not one to judge: it ended before the watch began). */
+    exact: boolean;
+    /** This was the second read after the same candle's end (`BAND_AGAIN_MS`). */
+    again: boolean;
+  } | null;
+  reading: boolean;
+  readAfterMs: number;
+  readErrorCode: string | null;
+  /** The start of the last candle the trade was judged on. */
+  judgedT: number | null;
+  /** A candle whose sign was left alone was written down (its start). */
+  leftT: number | null;
+  /** The rule is over for this order: the trade worked, its sign was written down ("watch"), or its sell began. */
+  over: boolean;
+}
+
 interface Watched {
   record: OrderRecord;
   streamId: number | null;
@@ -237,7 +301,7 @@ interface Watched {
   bidAtMs: number;
   last: number | null;
   /** What was seen and when; null until then. Once set it stays: the watch sells until the order holds nothing. */
-  due: { state: "tp_crossed" | "stop_due" | "band_exit"; sinceMs: number } | null;
+  due: { state: "tp_crossed" | "stop_due" | "band_exit" | "cut"; sinceMs: number } | null;
   timer: NodeJS.Timeout | null;
   selling: boolean;
   lastSellMs: number | null;
@@ -296,6 +360,13 @@ interface Watched {
   level: number | null;
   /** The take-profit left open over the band; null when the rule is off or not for this order. */
   run: Run | null;
+  /** The "never worked" cut; null when the rule is off or not for this order. */
+  cut: Cut | null;
+  /**
+   * TWS's 3-minute candles as last asked for, by the count of candles that had ended (with their
+   * lag) then: the band and the cut read the same answer, so one request serves both.
+   */
+  candles: { mark: number; promise: Promise<Candle[]> } | null;
 }
 
 function same(a: number | null, b: number): boolean {
@@ -319,6 +390,13 @@ export class ExitWatch {
   private stopping = false;
   /** `keptInLog`'s answer, once read. */
   private keptLogged: Set<number> | null = null;
+  /** Since when this watch has seen TWS connected without a break; null while it is away. */
+  private linkSinceMs: number | null = null;
+  /**
+   * `auto.earlyCut`: the automation's buys seen waiting with nothing filled, and how the connection
+   * stood then. A fill that comes with the connection unchanged since was heard as it came.
+   */
+  private readonly seenWaiting = new Map<number, { linkSinceMs: number; outages: number }>();
 
   constructor(options: ExitWatchOptions) {
     this.auto = options.auto;
@@ -408,6 +486,7 @@ export class ExitWatch {
     const known = this.watched.get(id);
     if (record.held_qty <= 0) {
       if (known !== undefined) this.finish(known);
+      else this.noteWaiting(record);
       return;
     }
     if (this.givenUp.has(id)) return;
@@ -417,11 +496,13 @@ export class ExitWatch {
   /** TWS is connected (again): every position of the automation is taken up, and its quotes asked for anew. */
   private resume(): void {
     if (this.closed) return;
+    this.linkSinceMs = this.clock();
     for (const record of this.bridge.allOrders()) this.consider(record);
   }
 
   /** TWS is gone, and its quote streams with it. What was seen stays seen; nothing can be sold until it is back. */
   private pause(): void {
+    this.linkSinceMs = null;
     for (const watch of this.watched.values()) {
       watch.streamId = null;
       watch.streamAskedMs = null;
@@ -479,6 +560,8 @@ export class ExitWatch {
       targetFillMs: null,
       level: null,
       run: this.runFor(record),
+      cut: this.cutFor(record),
+      candles: null,
     };
     this.watched.set(record.order_id, watch);
     this.journal.write("auto_watch", {
@@ -489,6 +572,7 @@ export class ExitWatch {
       take_profit: record.sent.take_profit,
       stop: record.sent.stop,
       ...(watch.run === null ? {} : { run: { target: watch.run.target, stop: watch.run.floor, ceiling: watch.run.ceiling, kept: watch.run.keptMs !== null } }),
+      ...(watch.cut === null ? {} : { cut: { mode: this.auto.earlyCut, under_pct: this.auto.earlyCutUnderPct, up_pct: this.auto.earlyCutUpPct, from: watch.cut.from } }),
     });
     this.showRun(watch);
     return watch;
@@ -556,6 +640,49 @@ export class ExitWatch {
     }
     this.keptLogged = kept;
     return kept;
+  }
+
+  /**
+   * The cut's state for one order, when the rule is for it: a POP's position of the automation,
+   * bought with a waiting buy over the market.
+   */
+  private cutFor(record: OrderRecord): Cut | null {
+    if (this.auto.earlyCut === "off" || record.source !== "auto" || record.asked.stage === "back" || record.sent.trigger === null) return null;
+    const placedMs = Date.parse(record.placed_at);
+    if (!Number.isFinite(placedMs)) return null;
+    const now = this.clock();
+    // The buy was seen waiting, and the connection has not changed since: its fill was heard as it came.
+    const seen = this.seenWaiting.get(record.order_id);
+    this.seenWaiting.delete(record.order_id);
+    const live = seen !== undefined && this.linkSinceMs !== null && seen.linkSinceMs === this.linkSinceMs && seen.outages === this.outages();
+    return {
+      fromMs: live ? now : placedMs,
+      from: live ? "fill" : "placed",
+      beganMs: now,
+      read: null,
+      reading: false,
+      readAfterMs: 0,
+      readErrorCode: null,
+      judgedT: null,
+      leftT: null,
+      over: false,
+    };
+  }
+
+  private outages(): number {
+    return this.link.serverOutages?.() ?? 0;
+  }
+
+  /** A buy of the automation that holds nothing: while it waits, how the connection stands is written down, once (`seenWaiting`). */
+  private noteWaiting(record: OrderRecord): void {
+    const id = record.order_id;
+    if (this.auto.earlyCut === "off") return;
+    if (isDone(record.status)) {
+      this.seenWaiting.delete(id);
+      return;
+    }
+    if (record.filled_qty > 0 || this.seenWaiting.has(id) || this.linkSinceMs === null || !this.link.isReady()) return;
+    this.seenWaiting.set(id, { linkSinceMs: this.linkSinceMs, outages: this.outages() });
   }
 
   /** The take-profit order stands at the far price by the rule's own move: working, with no sell on it. It may have sold part. */
@@ -724,8 +851,9 @@ export class ExitWatch {
     const { record } = watch;
     const due = watch.due;
     if (due === null) return "wait";
-    // A kept trade whose candle closed under the band is sold, whatever the price does next.
-    if (due.state === "band_exit") return "sell";
+    // A kept trade whose candle closed under the band, and a trade that never worked whose candle
+    // closed under the cut's level, are sold, whatever the price does next.
+    if (due.state === "band_exit" || due.state === "cut") return "sell";
     // The stream's last word on the bid: current while the stream is open, forgotten when it ends.
     const bid = watch.bid;
     if (due.state === "stop_due") {
@@ -797,14 +925,17 @@ export class ExitWatch {
     // The take-profit left open over the band (`auto.runOverBand`) comes first: it may keep the
     // trade, which is what sends the stop up below, or find a kept trade's candle closed under the band.
     const runSoon = this.tendRun(watch, now);
+    // The "never worked" cut (`auto.earlyCut`) next: it reads the same candles, and may find the trade's to be sold.
+    const cutSoon = this.tendCut(watch, now);
     const stopSoon = watch.due === null || watch.due.state === "tp_crossed" ? this.tend(watch, now) : null;
-    const soon = runSoon === null ? stopSoon : stopSoon === null ? runSoon : Math.min(runSoon, stopSoon);
+    const soons = [runSoon, cutSoon, stopSoon].filter((ms): ms is number => ms !== null);
+    const soon = soons.length === 0 ? null : Math.min(...soons);
 
     // The stop being due outranks the take-profit having been passed: a price that came all the
     // way back down is the stop's business, and the stop sells at any price where the take-profit
-    // does not sell under cost. A band exit is not outranked: it sells everything at any price already.
+    // does not sell under cost. A band exit and a cut are not outranked: they sell everything at any price already.
     const state: "tp_crossed" | "stop_due" | null =
-      watch.due?.state !== "stop_due" && watch.due?.state !== "band_exit" && this.stopDue(watch)
+      watch.due?.state !== "stop_due" && watch.due?.state !== "band_exit" && watch.due?.state !== "cut" && this.stopDue(watch)
         ? "stop_due"
         : watch.due === null && this.takeProfitPassed(watch)
           ? "tp_crossed"
@@ -841,7 +972,7 @@ export class ExitWatch {
       if (!watch.moving) this.lookAgainIn(watch, soon === null ? this.idleLookMs : Math.min(this.idleLookMs, soon));
       return;
     }
-    const grace = watch.due.state === "tp_crossed" ? this.auto.tpGraceMs : watch.due.state === "band_exit" ? 0 : this.auto.stopGraceMs;
+    const grace = watch.due.state === "tp_crossed" ? this.auto.tpGraceMs : watch.due.state === "band_exit" || watch.due.state === "cut" ? 0 : this.auto.stopGraceMs;
     const sellAt = Math.max(watch.due.sinceMs + grace, watch.lastSellMs === null ? 0 : watch.lastSellMs + this.auto.resellMs);
     if (now < sellAt) {
       this.lookAgainIn(watch, sellAt - now);
@@ -1293,8 +1424,7 @@ export class ExitWatch {
   private readBand(watch: Watched, run: Run, mark: number, askedMs: number, again: boolean): void {
     const { record } = watch;
     run.reading = true;
-    this.bridge
-      .autoBandCandles(record.order_id)
+    this.candlesFor(watch, mark, again)
       .then((candles) => {
         // A candle is finished when it had ended as the read was asked for: one that ended while
         // the answer was on its way may be in it without its last trades.
@@ -1398,6 +1528,197 @@ export class ExitWatch {
       });
   }
 
+  // ------------------------------------------------------- the "never worked" cut
+
+  /**
+   * TWS's 3-minute candles of the order's stock, asked for once for each candle's end: a second
+   * asker in the same three minutes gets the first one's answer (a candle is finished by the
+   * clock's count of ended candles, which is the same for both). `fresh`: asked anew all the same
+   * (the second read after a candle's end). A read that failed is not kept.
+   */
+  private candlesFor(watch: Watched, mark: number, fresh: boolean): Promise<Candle[]> {
+    const had = watch.candles;
+    if (!fresh && had !== null && had.mark === mark) return had.promise;
+    const kept = { mark, promise: this.bridge.autoBandCandles(watch.record.order_id) };
+    watch.candles = kept;
+    kept.promise.catch(() => {
+      if (watch.candles === kept) watch.candles = null;
+    });
+    return kept.promise;
+  }
+
+  /** The bid (the last trade, with no bid) stands at or under the cut's close now: a candle TWS has not given yet could be the one. */
+  private underCut(watch: Watched): boolean {
+    const cost = watch.record.avg_fill_price;
+    const price = watch.bid ?? watch.last;
+    if (cost === null || !(cost > 0) || price === null) return false;
+    return price <= cutLevels(cost, this.auto.earlyCutUnderPct, this.auto.earlyCutUpPct).under + PRICE_EPS;
+  }
+
+  /**
+   * The rule of `auto.earlyCut` for one order, at every look: the candles read after each candle's
+   * end, and the trade held against them. Returns in how many ms it wants to look again (the next
+   * candle's end); null when the rule is not for this order, or is over for it.
+   */
+  private tendCut(watch: Watched, now: number): number | null {
+    const cut = watch.cut;
+    if (cut === null || cut.over) return null;
+    const { record } = watch;
+    // Something is being sold already, by the watch or by a click: the rule waits it out.
+    if (watch.due !== null || record.exit !== null || !this.link.isReady()) return null;
+
+    // As the band's: once after each candle's end, never in its first moments, and once more a
+    // little later when the answer did not hold the candle that had just ended while the price
+    // stands where that candle could be the one.
+    const mark = Math.floor((now - BAND_LAG_MS) / BAND_BAR_MS);
+    const sinceEnd = now - Math.floor(now / BAND_BAR_MS) * BAND_BAR_MS;
+    let soon = (mark + 1) * BAND_BAR_MS + BAND_LAG_MS - now;
+    const last = cut.read;
+    const unsure = last !== null && last.mark === mark && !last.exact && !last.again && this.underCut(watch);
+    const again = unsure && now - last.askedMs >= BAND_AGAIN_MS;
+    if (unsure && !again) soon = Math.min(soon, BAND_AGAIN_MS - (now - last.askedMs));
+    if ((last === null || last.mark < mark || again) && sinceEnd >= BAND_LAG_MS && !cut.reading) {
+      if (now >= cut.readAfterMs) this.readCut(watch, cut, mark, now, again);
+      else soon = Math.min(soon, cut.readAfterMs - now);
+    }
+    if (watch.selling || this.stopping) return soon;
+    // The stop is due: that is the stop's business, and nothing of this rule's comes before its sell.
+    if (this.stopDue(watch)) return soon;
+
+    const reading = last?.reading ?? null;
+    const cost = record.avg_fill_price;
+    if (reading === null || cost === null || !(cost > 0)) return soon;
+    const { under, up } = cutLevels(cost, this.auto.earlyCutUnderPct, this.auto.earlyCutUpPct);
+    const pct = (price: number): number => Math.round((price / cost - 1) * 10000) / 100;
+    // The highest price since the buy: the candles' (the one still forming too), and any trade the quote stream showed over them.
+    const best = Math.max(reading.best, watch.hi ?? 0);
+    if (best >= up - PRICE_EPS) {
+      cut.over = true;
+      // `best_candle`: the candle the high is in; null when it is a trade the quote stream showed over the candles.
+      const bestCandle = reading.best >= best ? new Date(reading.bestT * 1000).toISOString() : null;
+      this.journal.write("auto_cut", { order_id: record.order_id, ticker: record.ticker, what: "worked", best, best_pct: pct(best), best_candle: bestCandle, cost, up });
+      return null;
+    }
+    // The candle to judge: one that ended after the watch took the order up, while its close is
+    // still news (so never one that TWS gives a candle late: its history can run behind, and a
+    // candle without a trade is no candle), and once.
+    const candleOf = reading.last;
+    if (candleOf === null || candleOf.t === cut.judgedT) return soon;
+    const endMs = (candleOf.t + BAND_BAR_SEC) * 1000;
+    if (endMs <= cut.beganMs || now - endMs > CUT_FRESH_MS) return soon;
+    // The buy is over: one still working for a part of its shares is left to its stop until it is.
+    if (!(isDone(record.status) || record.filled_qty >= record.sent.qty)) return soon;
+    cut.judgedT = candleOf.t;
+    const candle = new Date(candleOf.t * 1000).toISOString();
+    const close = candleOf.close;
+    const sign = close < under - PRICE_EPS;
+    this.journal.write("auto_cut", {
+      order_id: record.order_id,
+      ticker: record.ticker,
+      what: "candle",
+      candle,
+      close,
+      close_pct: pct(close),
+      best,
+      best_pct: pct(best),
+      cost,
+      under,
+      up,
+      candles: reading.candles,
+      sign,
+    });
+    if (!sign) return soon;
+
+    // The sign is there. It is acted on only while the bracket's two exits stand as they were
+    // placed, with nothing sold: an exit moved or cancelled by hand makes the trade the operator's.
+    const { sent } = record;
+    const stopLeg = record.legs.stop;
+    const targetLeg = record.legs.take_profit;
+    const stopAsPlaced = stopLeg !== null && !isDone(stopLeg.status) && stopLeg.filled_qty === 0 && sent.first_stop !== null && same(sent.stop, sent.first_stop);
+    const targetAsPlaced =
+      targetLeg !== null && !isDone(targetLeg.status) && targetLeg.filled_qty === 0 && sent.first_take_profit !== null && same(sent.take_profit, sent.first_take_profit);
+    if (!stopAsPlaced || !targetAsPlaced) {
+      if (cut.leftT !== candleOf.t) {
+        cut.leftT = candleOf.t;
+        const why = !stopAsPlaced ? "its stop is not as it was placed" : "its take-profit is not as it was placed";
+        this.journal.write("auto_cut", { order_id: record.order_id, ticker: record.ticker, what: "left", why, candle, close });
+      }
+      return soon;
+    }
+
+    cut.over = true;
+    const words =
+      `the 3-minute candle closed at ${formatPrice(close)} (${pct(close)}% from the buy at ${formatPrice(cost)}) ` +
+      `and the trade has never been ${this.auto.earlyCutUpPct}% up (its best ${pct(best)}%)`;
+    if (this.auto.earlyCut !== "sell") {
+      this.journal.write("auto_cut", {
+        order_id: record.order_id,
+        ticker: record.ticker,
+        what: "would_sell",
+        candle,
+        close,
+        close_pct: pct(close),
+        best_pct: pct(best),
+        cost,
+        last: watch.last,
+        bid: watch.bid,
+        bid_pct: watch.bid === null ? null : pct(watch.bid),
+        held: record.held_qty,
+      });
+      this.say(`auto order ${record.order_id} ${record.ticker} (the cut, watching only): ${words}: it would be sold now` + (watch.bid === null ? "" : `, the bid ${formatPrice(watch.bid)}`));
+      return null;
+    }
+    watch.due = { state: "cut", sinceMs: now };
+    watch.sells = 0;
+    watch.lastSellMs = null;
+    record.watch = { state: "cut", since: new Date(now).toISOString(), sells: 0, last_error: null };
+    this.journal.write("auto_watch", {
+      order_id: record.order_id,
+      ticker: record.ticker,
+      what: "cut",
+      candle,
+      close,
+      close_pct: pct(close),
+      best_pct: pct(best),
+      cost,
+      under,
+      last: watch.last,
+      bid: watch.bid,
+      held: record.held_qty,
+    });
+    this.say(`auto order ${record.order_id} ${record.ticker}: ${words}: the trade is sold`);
+    return null;
+  }
+
+  /** One read of the stock's 3-minute candles for the cut (the band's own read, when there is one). Looks again when it is in. */
+  private readCut(watch: Watched, cut: Cut, mark: number, askedMs: number, again: boolean): void {
+    const { record } = watch;
+    cut.reading = true;
+    this.candlesFor(watch, mark, again)
+      .then((candles) => {
+        // A candle is finished when it had ended as the read was asked for (as the band's).
+        const reading = cutAt(candles, askedMs, cut.fromMs);
+        const endMs = Math.floor(askedMs / BAND_BAR_MS) * BAND_BAR_MS;
+        const held = reading !== null && reading.last !== null && (reading.last.t + BAND_BAR_SEC) * 1000 === endMs;
+        cut.read = { mark, askedMs, reading, exact: held || endMs <= cut.beganMs, again };
+        cut.readErrorCode = null;
+      })
+      .catch((err: unknown) => {
+        const code = err instanceof BridgeError ? err.code : "internal";
+        cut.readAfterMs = this.clock() + BAND_RETRY_MS;
+        if (code !== cut.readErrorCode) {
+          this.journal.write("auto_cut_failed", { order_id: record.order_id, ticker: record.ticker, code, message: errorMessage(err) });
+        }
+        cut.readErrorCode = code;
+        if (!(err instanceof BridgeError)) console.error("tws-bridge: error in the exit watch:", err);
+      })
+      .finally(() => {
+        cut.reading = false;
+        // (through the timer, which answers for whatever the look throws)
+        if (!this.closed && this.watched.get(record.order_id) === watch) this.lookAgainIn(watch, 1);
+      });
+  }
+
   private lookAgainIn(watch: Watched, ms: number): void {
     if (watch.timer !== null) clearTimeout(watch.timer);
     watch.timer = setTimeout(
@@ -1424,8 +1745,8 @@ export class ExitWatch {
     const now = this.clock();
     const bid = watch.bid !== null && now - watch.bidAtMs <= BID_FRESH_MS ? watch.bid : null;
     try {
-      // A take-profit that was passed over: its own shares, through that order. The stop due, or
-      // a kept trade's candle closed under the band: everything the order holds.
+      // A take-profit that was passed over: its own shares, through that order. The stop due, a
+      // kept trade's candle closed under the band, or a trade that never worked cut: everything the order holds.
       const scope: SellScope = due.state === "tp_crossed" ? "target" : "all";
       const sold = await this.bridge.autoSell(record.order_id, bid, scope);
       watch.sells += 1;

@@ -166,6 +166,11 @@ async function main(): Promise<void> {
             : ""
       }` +
       `${a.runOverBand ? `, kept past the take-profit while the price runs over the 3-minute Bollinger band (stop to +${a.runStopPct}%, sold at a close under the band)` : ""}` +
+      `${
+        a.earlyCut === "off"
+          ? ""
+          : `, a trade never ${a.earlyCutUpPct}% up ${a.earlyCut === "sell" ? "sold" : "written down (watching only, nothing sold)"} at a 3-minute close ${a.earlyCutUnderPct}% under the buy`
+      }` +
       `${a.minPrice > 0 ? `, alerts from ${formatUsd(a.minPrice)}` : ""}` +
       `${a.minRanPct > 0 ? `, pops from ${a.minRanPct}% above the basis` : ""}` +
       `${a.minRvol1 > 0 ? `, list stocks from RVol 1m ${a.minRvol1.toLocaleString("en-US")}%` : ""}` +

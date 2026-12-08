@@ -168,6 +168,10 @@ export interface AutoStatus {
     run_over_band: boolean;
     run_stop_pct: number;
     run_ceiling_pct: number;
+    /** `auto.earlyCut`: the "never worked" cut ("off", "watch": written down only, "sell"), its close under the cost and the gain that ends it. */
+    early_cut: "off" | "watch" | "sell";
+    early_cut_under_pct: number;
+    early_cut_up_pct: number;
     max_alert_age_sec: number;
     /** An alert under this price is not bought; 0 = no floor. */
     min_price: number;
@@ -639,6 +643,10 @@ export class AutoTrader {
         run_over_band: auto.runOverBand,
         run_stop_pct: auto.runStopPct,
         run_ceiling_pct: auto.runCeilingPct,
+        // the "never worked" cut (2026-12-08)
+        early_cut: auto.earlyCut,
+        early_cut_under_pct: auto.earlyCutUnderPct,
+        early_cut_up_pct: auto.earlyCutUpPct,
         max_alert_age_sec: auto.maxAlertAgeSec,
         min_price: auto.minPrice,
         min_ran_pct: auto.minRanPct,

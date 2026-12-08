@@ -46,11 +46,12 @@ export type OrderSource = "click" | "auto";
  * What the automation's exit watch has seen on an order it placed and is acting on: the
  * take-profit's price was traded without the take-profit filling, the stop is due and has not
  * sold everything, or ("band_exit", `auto.runOverBand`) a trade kept past its take-profit has
- * closed a 3-minute candle under the band's upper line. From then on the watch sells at the bid
- * until the order holds nothing.
+ * closed a 3-minute candle under the band's upper line, or ("cut", `auto.earlyCut`) a trade that
+ * was never up closed a 3-minute candle under the cut's level. From then on the watch sells at the
+ * bid until the order holds nothing.
  */
 export interface ExitWatchState {
-  state: "tp_crossed" | "stop_due" | "band_exit";
+  state: "tp_crossed" | "stop_due" | "band_exit" | "cut";
   /** When it was first seen (ISO). */
   since: string;
   /** How many sells (the first and every move lower) the watch has sent. */

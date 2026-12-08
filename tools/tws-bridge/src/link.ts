@@ -261,6 +261,8 @@ export class TwsLink {
   private stopped = true;
   private accounts: string[] = [];
   private serverLinkLost = false;
+  /** How many times TWS has said it lost IB's servers, on any connection, since the bridge started. */
+  private serverOutageCount = 0;
   private displayGroups: number[] | null = null;
   /** Display group → the request id of its subscription on this connection. */
   private readonly groupSubscriptions = new Map<number, number>();
@@ -307,6 +309,15 @@ export class TwsLink {
   }
 
   /** True while TWS says it has lost IB's servers: an order sent now would sit in TWS and go out later. */
+  /**
+   * How many times TWS has said its connection to IB's servers was down. A fill that came in such
+   * a time is heard of only when it is over: who needs to know that a fill was heard as it came
+   * compares this count before and after.
+   */
+  serverOutages(): number {
+    return this.serverOutageCount;
+  }
+
   isServerLinkLost(): boolean {
     return this.serverLinkLost;
   }
@@ -692,8 +703,10 @@ export class TwsLink {
     });
 
     on(EventName.info, (message: string, code: number) => {
-      if (CODE_SERVER_LINK_LOST.includes(code)) this.serverLinkLost = true;
-      else if (CODE_SERVER_LINK_BACK.includes(code)) this.serverLinkLost = false;
+      if (CODE_SERVER_LINK_LOST.includes(code)) {
+        this.serverLinkLost = true;
+        this.serverOutageCount += 1;
+      } else if (CODE_SERVER_LINK_BACK.includes(code)) this.serverLinkLost = false;
       if (!QUIET_INFO_CODES.has(code)) this.handlers.onNote?.("tws_notice", { code, message });
     });
 
