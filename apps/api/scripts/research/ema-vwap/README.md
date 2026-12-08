@@ -3288,6 +3288,35 @@ a stop at the TAP candle's close, limit 1% over, 15 minutes; then all at +20%, s
 which two made the profit. Not enough to automate or to size up; the real alerts accumulate in `tier_events` by
 themselves (`export-taps.sql`), and two more weeks of them is the measurement.
 
+*The first alert after each hour mark of the pre-market* (`first_of_hour_study.py <the helper's logs folder>`, the
+real alerts of every colour in `data/pop_brk_live_1208.csv`; 12-08, the operator: "for pre-market session what if we get
+only very first any color BRK or POP (which one comes first) with 1min tf, for the first minutes of 14:00, 15:00, 16:00,
+17:00, 18:00, one trade with one ticker?"; measured by a separate agent, its numbers rerun). A slot is an hour mark,
+04:00 to 08:00 New York, and the first POP or BRK alert of any colour in the 5, 10 or 15 minutes after it, over all
+stocks: one trade a slot, a stock once a day. (a) the plan's buy (a POP: 1% over its candle's high for 15 minutes; a
+BRK: the next minute's open), (b) the next minute's open for both; then the exit as set (the 2-minute band).
+
+| The real alerts, any colour, 15-minute window | Slots | (a) the plan's buy | (b) the next open |
+|---|---|---|---|
+| the 1-minute alert, 11-30 and 12-01 (POP only) | 10 | 5 trades, 60%, +$414 (+$66 without the best 2; hard +$197) | 9 trades, 44%, +$339 (−$132) |
+| the 3-minute alert, 12-02 → 12-07 (BRK on 12-07) | 20 | 9 trades, 33%, **+$8** (−$187) | 18 trades, 33%, **−$132** (−$287) |
+| …strong ones only | | 6 trades, −$147 | 17 trades, −$260 |
+| the plan as set on the same six days, five a day | | 30 trades, 60%, +$763 (+$362) | |
+
+- **The 1-minute days are three trades** (SLGL +$183, SRTM +$166, LICN +$139), and the open-buy's +$339 is SRTM
+  bought on a dip print: at the open of the alert's own minute the same row is −$139.
+- **On the alert as it runs** (four days) it is nothing with the plan's buy and a loss at the open; the strong ones
+  alone and the $0.50 floor are worse. The one day with real BRKs: three trades, all stopped.
+- **"The very first" at 04:00 is the delivery order:** 4 to 16 alerts arrive in the same five seconds (10 to 50 in the
+  window). Each of those ties played alone, the 04:00 slots of the 1-minute days average +$3 where the first as
+  received made +$131.
+- **The replica on 1-minute candles** (POP and BRK, six days, 30 slots): +$7 on 21 trades with the plan's buy, −$265 on
+  29 at the open; and its profit is the hindsight: the trades on stocks whose real alert came later 75% in profit,
+  +$159; the others 23%, −$152.
+
+**Read:** no edge in being first after the hour. What pays in those hours is the plan's own selection (pop size,
+volume, the buy over the high), not the clock.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
