@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { AutoTrader } from "./auto.js";
 import { CandleSaver } from "./candles.js";
 import { DeltaWatch } from "./delta-watch.js";
+import { EntryGuard } from "./entry-guard.js";
 import { FineCandleSaver } from "./fine-candles.js";
 import { Bridge } from "./bridge.js";
 import { ConfigError, loadOrCreateConfig, minutesOfDay, persistHalted, windowTrades } from "./config.js";
@@ -88,6 +89,8 @@ async function main(): Promise<void> {
   });
   // The automation's two halves: the watch sells what it bought, the trader decides what it buys.
   const watch = new ExitWatch({ auto: config.auto, bridge, link, journal, say });
+  // …and a buy of its that has triggered and does not fill is cancelled (auto.entryUnfilledSec; nothing with 0).
+  const entryGuard = new EntryGuard({ unfilledSec: config.auto.entryUnfilledSec, bridge, journal, say });
   // For the data alone: TWS's own candles of every stock that had a yellow POP (auto.saveCandles).
   const candles = config.auto.saveCandles ? new CandleSaver({ bridge, journal, dir: path.join(logsDir, "candles") }) : null;
   // …and its 5-second candles of the hour around each POP it buys or would buy (auto.saveFineCandles).
@@ -154,7 +157,7 @@ async function main(): Promise<void> {
     )
     .join("; ");
   console.log(
-    `  auto     ${autoMode}. Yellow POPs, ${ranges}. At most ${a.maxWaiting} buys waiting at once, buy if >= ${a.entryFrom === "high" ? `the POP candle's high + ${a.entryOverHighPct}%` : `+${a.entryStopPct}%`} (${Math.round(a.entryValidSec / 60)} min), ` +
+    `  auto     ${autoMode}. Yellow POPs, ${ranges}. At most ${a.maxWaiting} buys waiting at once, buy if >= ${a.entryFrom === "high" ? `the POP candle's high + ${a.entryOverHighPct}%` : `+${a.entryStopPct}%`} (${Math.round(a.entryValidSec / 60)} min${a.entryUnfilledSec > 0 ? `; cancelled when it has triggered and filled nothing in ${a.entryUnfilledSec} s` : ""}), ` +
       `take-profit +${a.takeProfitPct}%${a.takeProfitPortion < 1 ? ` on ${Math.round(a.takeProfitPortion * 100)}% of the shares` : ""}, ` +
       `stop -${a.stopPct}%` +
       `${a.stopToEntryAtPct > 0 ? `, to the entry at +${a.stopToEntryAtPct}%` : ""}` +
@@ -227,6 +230,7 @@ async function main(): Promise<void> {
     say(`${signal}: stopping. Orders already in TWS stay in TWS.`);
     journal.write("stop", { signal });
     auto.close();
+    entryGuard.close();
     candles?.stop();
     fineCandles?.stop();
     deltaWatch?.stop();

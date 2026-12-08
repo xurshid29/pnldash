@@ -172,6 +172,14 @@ export interface AutoConfig {
   /** It waits this many seconds, and never past `windowEnd`; then IB cancels it. */
   entryValidSec: number;
   /**
+   * A buy that has triggered and filled nothing this many seconds later is cancelled (src/entry-guard.ts;
+   * the operator, 2026-12-08, of fake breakouts: "let's build" it). A triggered stop-limit that does not
+   * fill at once was jumped over, and fills only as the price falls back to it. 0 = off (the default).
+   * On the paper account's first twenty buys fifteen seconds would have cancelled five losers and one
+   * winner; five seconds also the best trade of its day.
+   */
+  entryUnfilledSec: number;
+  /**
    * Where the waiting buy's trigger is measured from (2026-12-03, the operator's "buying above the POP
    * candle high seems like a good opportunity to catch the stock who has an intention to move higher",
    * then "let's build it", after research/ema-vwap/pop_break_study.py): "close" = `entryStopPct` over the
@@ -410,6 +418,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   entryStopPct: 5.0,
   entryStopLimitPct: 1.0,
   entryValidSec: 300,
+  entryUnfilledSec: 0,
   entryFrom: "close",
   entryOverHighPct: 1,
   takeProfitPct: 20.0,
@@ -820,6 +829,8 @@ export function validateConfig(raw: unknown): Config {
   const autoEntryStopPct = c.number(auto, "auto", "entryStopPct", { above: 0, max: 50 }, D.entryStopPct);
   const autoEntryStopLimitPct = c.number(auto, "auto", "entryStopLimitPct", { min: 0.1, max: 20 }, D.entryStopLimitPct);
   const autoEntryValidSec = c.number(auto, "auto", "entryValidSec", { integer: true, min: 10, max: 3600 }, D.entryValidSec);
+  const autoEntryUnfilledSec = c.number(auto, "auto", "entryUnfilledSec", { integer: true, min: 0, max: 600 }, D.entryUnfilledSec);
+  if (autoEntryUnfilledSec === 1) c.problems.push("auto.entryUnfilledSec must be 0 (off) or at least 2: a fill takes a moment to be reported");
   const entryFromRaw = "entryFrom" in auto ? auto["entryFrom"] : D.entryFrom;
   if (entryFromRaw !== "close" && entryFromRaw !== "high") c.problems.push('auto.entryFrom must be "close" or "high"');
   const autoEntryFrom: "close" | "high" = entryFromRaw === "high" ? "high" : "close";
@@ -939,6 +950,7 @@ export function validateConfig(raw: unknown): Config {
       entryStopPct: autoEntryStopPct,
       entryStopLimitPct: autoEntryStopLimitPct,
       entryValidSec: autoEntryValidSec,
+      entryUnfilledSec: autoEntryUnfilledSec,
       entryFrom: autoEntryFrom,
       entryOverHighPct: autoEntryOverHighPct,
       takeProfitPct: autoTakeProfitPct,

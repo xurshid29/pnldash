@@ -189,7 +189,9 @@ function autoRuleLine(a: AutoStatus): string {
   const waiting = typeof r.max_waiting === 'number' ? ` · ${r.max_waiting} waiting at most` : '';
   const only = conditionsText(r).map((c) => ` · ${c}`).join('');
   const trigger = r.entry_from === 'high' ? `the POP's high + ${r.entry_over_high_pct ?? '?'}%` : `+${r.entry_stop_pct}%`;
-  return `buy if ≥ ${trigger} (${waitText(r.entry_valid_sec)})${waiting} · ${exitsText(r)}${floor != null ? ` · ${floor} and over` : ''}${only}`;
+  // 2026-12-08: "…, cancelled if unfilled 15 s after it triggers" (a triggered buy that does not fill is a breakout failing)
+  const unfilled = typeof r.entry_unfilled_sec === 'number' && r.entry_unfilled_sec > 0 ? `, cancelled if unfilled ${r.entry_unfilled_sec} s after it triggers` : '';
+  return `buy if ≥ ${trigger} (${waitText(r.entry_valid_sec)}${unfilled})${waiting} · ${exitsText(r)}${floor != null ? ` · ${floor} and over` : ''}${only}`;
 }
 
 // One line per range of the day: "14:00–15:00 · $400 × 5 = $2,000 · 2 of 5 filled, 3 waiting"

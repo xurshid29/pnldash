@@ -150,6 +150,8 @@ export interface AutoStatus {
     entry_stop_pct: number;
     entry_limit_pct: number;
     entry_valid_sec: number;
+    /** `auto.entryUnfilledSec`: a buy that has triggered and filled nothing this many seconds later is cancelled; 0 = never. */
+    entry_unfilled_sec: number;
     /** Where the buy's trigger is measured from: "close" (`entry_stop_pct` over the alert's price) or "high" (`entry_over_high_pct` over the POP candle's high). */
     entry_from: "close" | "high";
     entry_over_high_pct: number;
@@ -631,6 +633,7 @@ export class AutoTrader {
         entry_stop_pct: auto.entryStopPct,
         entry_limit_pct: auto.entryStopLimitPct,
         entry_valid_sec: auto.entryValidSec,
+        entry_unfilled_sec: auto.entryUnfilledSec,
         entry_from: auto.entryFrom,
         entry_over_high_pct: auto.entryOverHighPct,
         take_profit_pct: auto.takeProfitPct,

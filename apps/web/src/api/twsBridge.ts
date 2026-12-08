@@ -277,6 +277,8 @@ export interface AutoRule {
   entry_stop_pct: number;
   entry_limit_pct: number;
   entry_valid_sec: number;
+  // 2026-12-08: a buy that has triggered and filled nothing this many seconds later is cancelled (0 or absent: never)
+  entry_unfilled_sec?: number;
   // 2026-12-03 (an older bridge sends neither): the buy's trigger from the POP candle's close (entry_stop_pct over it) or
   // its high (entry_over_high_pct over it)
   entry_from?: 'close' | 'high';

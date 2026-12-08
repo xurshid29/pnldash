@@ -28,6 +28,16 @@ on the paper account through the TWS bridge. What matters now, newest first:
   a restart 12 s later picked the trade up as kept; three minutes on, a 3-minute close under the band sold it at the
   bid through the take-profit order (`band_exit`), the stop cancelled by TWS, flat: every step of the rule is seen
   (checklist item 43). On that one trade it made +11.3% where the plain +20% target would have made +18.8%.
+- **12-08 (evening): a triggered buy that does not fill is cancelled** (`auto.entryUnfilledSec` 15 in the operator's
+  file; `src/entry-guard.ts`, README "A buy that triggers and does not fill", checklist item 48). The paper day was
+  −$125 (RIME +$22 kept and back to its stop; FGL, AURE, JZ, SPRC stopped, every trade over within four minutes of its
+  buy) and the operator asked for a way to avoid fake breakouts. `research/ema-vwap/pop_confirm_study.py`: every entry
+  that waits for proof is behind buying the breakout on the six real days; the 5-second delta at the fill does not
+  separate them. What the real fills did show: of the paper account's twenty buys, the six that filled later than 15 s
+  after triggering were five losers and one winner. **The plan's edge is not shown in real fills yet**: full paper
+  days +$63, −$1, −$125, where the replay (an upper bound: no IB refusals, no fills at the limit's top) says about
+  +$50 a day. **Owed:** replay 12-08 once its candles are saved; count the `auto_unfilled` lines and what those stocks
+  did next; reread the 15 as fills accumulate. Needs a helper restart; not yet seen on a real TWS.
 - **12-08: the band exit on 2-minute candles** (`auto.runBandMinutes` 2 in the operator's file, 3 by default; README
   "The band's candles", checklist item 47): the operator's choice after `research/ema-vwap/pop_real_scan.py`, the scan
   of the helper's own six days. That scan's reading is the thing to remember: on real alerts **every neighbour of the
