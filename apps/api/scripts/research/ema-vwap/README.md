@@ -3177,6 +3177,49 @@ exits. On 12-07, the one day run as set, the replay says stop / kept to the floo
   is not shown, not that it is wrong. Not switched on: the helper gets the cut as a setting that starts on "watch"
   (it writes down what it would have sold; the stop stays at −10%), so that real trades grade it.
 
+*What on the helper's own days separates the trades that paid?* (`pop_real_scan.py <the helper's logs folder> [--pess]
+[--from 2026-11-30 --to 2026-12-01]`; 12-08, the operator, after the replay above: "I asked to find a way to improve
+current results, but what we got worse results at the end. I'm sure there is way to improve it using current logs.
+Maybe, changing timeframe, or slighltly changing our rules or strategies"). Every yellow POP alert the helper heard,
+the skipped ones too, with the readings it logged, on its own candles; today's rules applied to every day; one thing
+changed at a time. Four days of the 3-minute alert (12-02 → 12-07: 105 alerts pass, 33 fills) and, apart, the two days
+before (1-minute alerts, 13 fills). As set: **+$303 at five a day, +$37 on every fill; six days +$626 / +$353.**
+
+| One thing changed (12-02 → 12-07) | Five a day | Every fill |
+|---|---|---|
+| as set | +$303 | +$37 |
+| the buy stop 0 / 0.5 / 2 / 3 / 5% over the high (now 1%) | +$58 / +$212 / +$174 / +$244 / −$40 | −$321 / +$7 / −$32 / +$35 / −$40 |
+| the buy waits 3 / 6 / 9 / 30 / 60 min (now 15) | +$103 / +$203 / +$203 / +$297 / +$146 | +$14 / +$18 / +$48 / −$34 / −$114 |
+| the buy sent 1 / 2 / 3 / 6 min late | −$35 / +$60 / +$122 / −$41 | −$74 / −$51 / +$38 / −$41 |
+| the stop −5 / −7 / −8 / −12 / −15% (now −10%) | +$274 / +$281 / +$255 / +$261 / +$199 | +$5 / +$5 / +$9 / −$53 / −$102 |
+| the target +10 / +15 / +25 / +30 / +40%, kept over the band | +$189 / +$141 / +$303 / +$309 / +$202 | −$62 / −$118 / +$24 / +$30 / −$77 |
+| a kept trade's stop at 0 / +5 / +15% (now +10%) | +$219 / +$258 / +$237 | −$47 / −$8 / −$29 |
+| the first 3 / 4 / 6 / 8 fills a day (now 5) | +$221 / +$241 / +$234 / +$120 | |
+| not kept over the band: all at +20% | +$368 | +$129 |
+| the band on 1 / 2 / 5-minute candles (now 3) | +$332 / **+$375** / +$299 | +$66 / **+$109** / +$13 |
+
+- **The rules stand where they should.** The entry's distance and wait, the stop, the target and the count each lose
+  when moved either way. Of the filters: the pops of 10-12% the 12% floor skips lost on all six days (−$358 and −$181),
+  a list stock under the RVol limit −$96, a late alert −$157; prices under $0.50 made +$203 as trades of their own and
+  cost $98 when let into the day's five.
+- **Kept over the band or not is two runners.** On the four days all at +20% is ahead by $65 (every day in profit);
+  with the two days before, kept is ahead by $79 (+$626 against +$547): LICN twice and SLGL made +$473 of it.
+- **The band on 2-minute candles** is the one change ahead on both sets and both counts (+$72 and +$19; six days
+  +$718 / +$445). Fourteen kept trades: four sold higher, three a little lower, LICN alone +$54. A candidate, not shown.
+- **The hours** (six days, every fill; New York): 04:00-07:00 12 trades, 67% in profit, **+$406**, in profit on each of
+  the five days it traded; 07:00-09:30 12 trades +$41; 09:30-11:00 18 trades −$67; later 5 trades −$61. The day's first
+  fill made +$191 on the four days, the sixth and later ones lost. Five a day already keeps most of the late ones out:
+  no cut-off hour adds to it (04:00-09:30 only: +$493 against +$626).
+- **What the paper run lacked was the first hours, not a rule.** 12-02 was Watch only; on 12-03 the helper was switched
+  On at 17:15 Tashkent, after LICN (+$165) and ARQQ (+$58) of 14:03: −$110 in fact, +$193 in the replay. On the two
+  days it ran from 14:00 the fact and the replay agree (12-04 +$63 / +$64; 12-07 −$1 / −$1 before commissions).
+- **What the replay does not know:** IB refused 6 of the 44 buys the helper placed (closing-only, small-cap compliance
+  restrictions: FOFO and SXTC, +$83 in the replay, among them), and two triggered buys filled far under their trigger
+  after the breakout had failed (GP 1.47 for 1.57, EZGO 6.41 for 7.34).
+
+**Read:** nothing to change on this evidence. Sixty variants on four days would crown the luckiest, as the scan did
+with the cut; the one with support in both sets is the 2-minute band, to be read again as days accumulate.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
