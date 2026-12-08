@@ -28,6 +28,13 @@ on the paper account through the TWS bridge. What matters now, newest first:
   a restart 12 s later picked the trade up as kept; three minutes on, a 3-minute close under the band sold it at the
   bid through the take-profit order (`band_exit`), the stop cancelled by TWS, flat: every step of the rule is seen
   (checklist item 43). On that one trade it made +11.3% where the plain +20% target would have made +18.8%.
+- **12-09: the operator stopped trading with the automation and trades by hand** ("it seems like automation won't help
+  us for now … turn it off or switch to WatchOnly mode, and, handle trades manually"; Watch only was recommended, since
+  it keeps the decisions and the candles coming; which they chose: read `auto_mode` in the day's log). For that the
+  sidebar's buttons were reworked the same day (bigger, on their own row in two columns, short labels with the details
+  under them, Sell where Buy stood) and the quick order moved back under the tabs with a gap. Clicked orders use
+  `order` in `config.json` ($400, +10% / −5%) and are not watched by the exit watch. **Not seen by me in a browser**:
+  the layout was built from the code and the operator's screenshot; ask how it looks before building on it.
 - **12-08 (evening): a triggered buy that does not fill is cancelled** (`auto.entryUnfilledSec` 15 in the operator's
   file; `src/entry-guard.ts`, README "A buy that triggers and does not fill", checklist item 48). The paper day was
   −$125 (RIME +$22 kept and back to its stop; FGL, AURE, JZ, SPRC stopped, every trade over within four minutes of its

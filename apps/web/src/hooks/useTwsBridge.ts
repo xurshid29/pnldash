@@ -2,9 +2,9 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_DEFAULT_URL, bridgeAutoMissing, bridgeBuyNumbers, bridgeGetAuto, bridgeOrderBusy,
   bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickNumbers,
-  bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText,
+  bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeQuickText, bridgeQuickStopText,
   bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
-  type AutoMode, type AutoStatus, type BridgeConn, type BridgeEntry, type BridgeFailure, type BridgeOrder,
+  type AutoMode, type AutoStatus, type BridgeButtonText, type BridgeConn, type BridgeEntry, type BridgeFailure, type BridgeOrder,
   type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderView, type BridgeStatus, type BridgeView,
 } from '../api/twsBridge';
 import { tvApi } from '../api/tv';
@@ -723,6 +723,10 @@ export interface BridgeCard {
   // "Buy 100 if ≥ 0.3744 (+5%)" / "Buy $400 if ≥ 0.3744 (+5%)" / "Buy LIVE …"; only beside a Buy
   // button, and only when the bridge has stop entries on (order.entryStopPct above 0).
   stopLabel: string | null;
+  // 12-09: the same two buttons as the sidebar draws them, a short word on the button ("Buy $400", "Buy if ≥ 1.40")
+  // and the rest in small text under it ("ask +1%", "$400 · +5% over the alert")
+  buyText: BridgeButtonText | null;
+  stopText: BridgeButtonText | null;
   // which button's /order call is in flight ("now" = Buy, "stop" = the stop entry): both are
   // shown, disabled, and that one reads "sending…"; null = none
   sending: BridgeEntry | null;
@@ -772,6 +776,8 @@ export function quickKey(ticker: string): string {
 export interface BridgeQuick {
   buyLabel: string | null;       // "Buy $400 @ ask +1%" / "Buy LIVE …"; null = no button now
   stopLabel: string | null;      // "Buy $400 if ≥ ask +5%"; only beside the first
+  buyText: BridgeButtonText | null;    // 12-09: "Buy $400" over "ask +1%"
+  stopText: BridgeButtonText | null;   // "Buy if ≥ ask +5%" over "$400"
   sending: BridgeEntry | null;   // whose call is in flight: both are shown, disabled
   orders: BridgeOrderBlock[];    // the ticker's orders that are working or hold shares, newest first
   error: string | null;          // the bridge's answer to a click it refused, for a minute
@@ -811,10 +817,13 @@ export function bridgeQuick(
   const buyLabel = offered ? `${word} ${bridgeQuickNumbers(orderSettings)}` : null;
   const stopNumbers = offered ? bridgeQuickStopNumbers(orderSettings) : null;
   const stopLabel = stopNumbers != null ? `${word} ${stopNumbers}` : null;
+  const named = (t: BridgeButtonText | null): BridgeButtonText | null => (t == null ? null : { main: `${word} ${t.main}`, detail: t.detail });
+  const buyText = offered ? named(bridgeQuickText(orderSettings)) : null;
+  const stopText = offered ? named(bridgeQuickStopText(orderSettings)) : null;
   const error = click?.phase === 'unknown' ? click.text
     : click?.phase === 'error' && now - click.at < BUY_ERROR_MS ? click.text : null;
   const note = tws.notes[symbol] ?? null;
-  return { buyLabel, stopLabel, sending, orders, error, note, any: buyLabel != null || orders.length > 0 || error != null || note != null };
+  return { buyLabel, stopLabel, buyText, stopText, sending, orders, error, note, any: buyLabel != null || orders.length > 0 || error != null || note != null };
 }
 
 // The sidebar's Orders tab (2026-12-06, the operator: "maybe we should add a separate list for
@@ -873,6 +882,9 @@ export function bridgeCard(
   const buyLabel = offered ? `${buyWord} ${bridgeBuyNumbers(orderSettings, price)}` : null;
   const stopNumbers = offered ? bridgeStopNumbers(orderSettings, price) : null;
   const stopLabel = stopNumbers != null ? `${buyWord} ${stopNumbers}` : null;
+  const named = (t: BridgeButtonText | null): BridgeButtonText | null => (t == null ? null : { main: `${buyWord} ${t.main}`, detail: t.detail });
+  const buyText = offered ? named(bridgeBuyText(orderSettings, price)) : null;
+  const stopText = offered ? named(bridgeStopText(orderSettings, price)) : null;
   // Other alerts' orders on this ticker. One that is working or holds shares is always in view,
   // with its buttons: it can be cancelled or sold here whatever alert the card's row shows now.
   // Beside a Buy button, with no order of this alert's own in the way, the last one that filled
@@ -904,7 +916,7 @@ export function bridgeCard(
     order = block(rec);
   }
   const any = buyLabel != null || order != null || error != null || others.length > 0 || note != null;
-  return { note, buyLabel, stopLabel, sending, order, orderEnded: order != null && ended, error, others, any };
+  return { note, buyLabel, stopLabel, buyText, stopText, sending, order, orderEnded: order != null && ended, error, others, any };
 }
 
 export interface TwsBridge extends TwsBridgeState {

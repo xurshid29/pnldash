@@ -792,6 +792,33 @@ export function bridgeStopTrigger(order: Pick<BridgeOrderSettings, 'entryStopPct
 //                              the waiting line then says how many
 // Always the trigger: a stop entry is priced from the alert's price, whatever priceFrom says.
 // Null when there is no stop entry to offer (bridgeStopTrigger).
+// 2026-12-09, the operator going back to trading by hand ("I think we should improve buy/sell buttons": bigger,
+// on a row of their own, shorter labels): a button's two texts, what stands on it and the small line under it.
+// "Buy $400" over "ask +1%"; "Buy if ≥ 1.40" over "$400 · +5% over the alert".
+export interface BridgeButtonText { main: string; detail: string }
+function bridgeSize(order: BridgeOrderSettings): string {
+  return order.amountUsd != null && order.amountUsd > 0 ? bridgeUsd(order.amountUsd) : String(order.qty);
+}
+export function bridgeBuyText(order: BridgeOrderSettings, alertPrice: number): BridgeButtonText {
+  const usd = order.amountUsd != null && order.amountUsd > 0 ? order.amountUsd : null;
+  if (order.priceFrom === 'ask') return { main: bridgeSize(order), detail: `ask +${order.limitOffsetPct}%` };
+  const limit = bridgeLimit(alertPrice, order.limitOffsetPct);
+  return { main: bridgeSize(order), detail: usd != null ? `≈ ${bridgeSharesFor(usd, limit)} @ ${bridgePx(limit)}` : `@ ${bridgePx(limit)}` };
+}
+export function bridgeStopText(order: BridgeOrderSettings, alertPrice: number): BridgeButtonText | null {
+  const trigger = bridgeStopTrigger(order, alertPrice);
+  if (trigger == null) return null;
+  return { main: `if ≥ ${bridgePx(trigger)}`, detail: `${bridgeSize(order)} · +${order.entryStopPct ?? 0}% over the alert` };
+}
+export function bridgeQuickText(order: BridgeOrderSettings): BridgeButtonText {
+  return { main: bridgeSize(order), detail: `ask +${order.limitOffsetPct}%` };
+}
+export function bridgeQuickStopText(order: BridgeOrderSettings): BridgeButtonText | null {
+  const pct = order.entryStopPct;
+  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct <= 0) return null;
+  return { main: `if ≥ ask +${pct}%`, detail: bridgeSize(order) };
+}
+
 export function bridgeStopNumbers(order: BridgeOrderSettings, alertPrice: number): string | null {
   const trigger = bridgeStopTrigger(order, alertPrice);
   if (trigger == null) return null;
