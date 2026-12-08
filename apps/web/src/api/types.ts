@@ -363,8 +363,11 @@ export type OpportunityKind = 'grade_aplus' | 'fast_move' | 'news' | 'tv_setup';
 // upper band, pulls back to the band's basis (or the session VWAP between the two), then trades over the
 // push's high (the alert). An alert for the eyes too. A break whose first push was small or on thin
 // volume, or on a stock not up enough on the day, is weak like a weak TAP. Its own ⚙ switch.
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk';
-export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk'];
+// v60 (2026-12-09), LINE: the BRK's heads-up, sent the moment its pullback is in and the push's high
+// becomes the level to break (the chart's white line). It carries the BRK's fields (no base_n / brk_n)
+// and its own count, is weak by the BRK's tests, and has its own ⚙ switch.
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line';
+export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line'];
 // The ⚙ switch a stage answers to (server: tv-setups.ts stageSwitch).
 export function stageSwitch(stage: TvStage): TvStage {
   return stage === 'bounce' ? 'ema' : stage;
@@ -475,6 +478,8 @@ export interface TvSetupInfo {
   base_n?: number | null;      // candles from the start of the pullback to the break
   pull_to?: 'basis' | 'vwap' | 'part' | null;   // what the pullback came down to (part = a fall short of both)
   brk_n?: number | null;       // the day's BRKs on the ticker, this one included (a weak one isn't counted)
+  // LINE (script v60): brk_top = the level to break, pull_pct = the level over the pullback's low so far
+  line_n?: number | null;      // the day's LINEs on the ticker, this one included (a weak one isn't counted)
   on_screen: boolean;
   notified: boolean;          // false = same stage already announced from another timeframe
 }

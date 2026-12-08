@@ -28,6 +28,15 @@ on the paper account through the TWS bridge. What matters now, newest first:
   a restart 12 s later picked the trade up as kept; three minutes on, a 3-minute close under the band sold it at the
   bid through the take-profit order (`band_exit`), the stop cancelled by TWS, flat: every step of the rule is seen
   (checklist item 43). On that one trade it made +11.3% where the plain +20% target would have made +18.8%.
+- **12-09: script v60, LINE, the heads-up before a BRK** (the operator: "I need to receive an alert when bb white label
+  appeares, not only when brk"; `docs/vwap-setup.md` §24.6). Stage `line`: sent inside the candle the moment a BRK's
+  pullback is in and the push's high becomes the level; weak by the BRK's push and gain tests (a weak line is drawn
+  gray, sent quietly); its own ⚙ switch (on), `ln_cap` 3, slug `tv_line`; in the sidebar it sits in the BRK's thread.
+  Compiled on TradingView (valid). **Waiting on the operator:** paste v60 (no Reset settings) and recreate the alert.
+  Found while building: the alert running on 12-08 sends BRKs of 3-minute candles with band 20 (385 that day, 36
+  strong), not the 10-minute / band 10 lines of the operator's chart, because an alert keeps the settings it was
+  created with and BRK runs only on a chart of its own timeframe; their lines need an alert on a 10-minute chart.
+  Expect about twice as many LINEs as BRKs. Not an entry: bought at the line the lines lost (`line10_study.py`).
 - **12-09: the operator stopped trading with the automation and trades by hand** ("it seems like automation won't help
   us for now … turn it off or switch to WatchOnly mode, and, handle trades manually"; Watch only was recommended, since
   it keeps the decisions and the candles coming; which they chose: read `auto_mode` in the day's log). For that the

@@ -4464,17 +4464,41 @@ def _brk_alert(b, level, frm, quiet, vmax, low, bars_n, to, p, prev_close, count
              'gain_pct': gain, 'brk_n': count, 'weak': weak}, count)
 
 
-def simulate_brk(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=None):
+def _brk_line_alert(b, level, frm, quiet, vmax, to, p, prev_close, count):
+    """v60: the readings and the verdict of one LINE (the pullback is in: the push's high is the level to break) → (the
+    alert's fields, the day's count after it). Weak by the BRK's tests that are settled by then: the push's size and
+    volume and the day's gain (the pullback's length is not known yet). On a finished candle the price is its close and
+    the pullback's low so far is its low."""
+    push = (level / frm - 1) * 100 if frm is not None and frm > 0 else None
+    pvol = vmax / quiet if quiet is not None and quiet > 0 else None
+    pull = (level / b['l'] - 1) * 100 if b['l'] > 0 else None
+    gain = (level / prev_close - 1) * 100 if prev_close is not None and prev_close > 0 else None
+    weak = ((p['push_min'] > 0 and not (push is not None and push >= p['push_min']))
+            or (p['push_vol'] > 0 and not (pvol is not None and pvol >= p['push_vol']))
+            or (p['gain_min'] > 0 and not (gain is not None and gain >= p['gain_min'])))
+    if not weak:
+        count += 1
+    return ({'t': b['t'], 'close': b['c'], 'top': level, 'push_pct': push, 'pvol': pvol, 'pull_pct': pull, 'off': to,
+             'gain_pct': gain, 'line_n': count, 'weak': weak}, count)
+
+
+def simulate_brk(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=None, lines=None):
     """The script's BRK section (v59), statement for statement, on the bars of its own timeframe (dicts with 't', 'o',
     'h', 'l', 'c', 'v', and 'vw' = the session VWAP after the bar: with_session_vwap; the script's brRun is taken as
     true). prev_close_of(day) → the prior regular close (the script's prevDayClose); gainer_of(bar) / in_window_of(bar)
     → bool stand for `(not brGainOn or gainer)` and `inWindow` (default: always true). On a finished candle the script's
     price is its close, so 'close' here is the breaking candle's close.
-    → the BRKs: [{'t', 'close', 'top', 'push_pct', 'pvol', 'pull_pct', 'bars', 'off', 'gain_pct', 'brk_n', 'weak'}]."""
+    → the BRKs: [{'t', 'close', 'top', 'push_pct', 'pvol', 'pull_pct', 'bars', 'off', 'gain_pct', 'brk_n', 'weak'}].
+    v60: `lines`, a list, is filled with the LINEs (the heads-up at the candle the pullback begins on, under the same
+    gates): [{'t', 'close', 'top', 'push_pct', 'pvol', 'pull_pct', 'off', 'gain_pct', 'line_n', 'weak'}]. The script
+    sends a LINE inside the candle, at the first update on which the candle's low is in the pullback's zone with no
+    new high; a candle that then goes on to a new high is the push again and leaves no line on the chart, so the
+    script can have sent a LINE that this list, built from finished candles, does not hold."""
     p = dict(BRK_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
     basis, upper = brk_band(closes, p['len'], p['mult'])
     ph, level, frm, quiet, vmax, vrun, touch, low, to, count = 0, None, None, None, None, None, None, None, '', 0   # the script's `var`s
+    line_count = 0                                                          # brLnN
     out, prev_day = [], None
     for i, b in enumerate(bars):
         new_day = prev_day is not None and b['t'].date() != prev_day        # newDay
@@ -4483,6 +4507,7 @@ def simulate_brk(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=
         prev_c = closes[i - 1] if i >= 1 else None                          # brPrevC
         if new_day:
             count = 0
+            line_count = 0
             ph = 0
         mid, up = basis[i], upper[i]
         if mid is None or up is None:
@@ -4515,15 +4540,23 @@ def simulate_brk(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=
                 near = l <= ref * (1 + p['tol'] / 100)
                 if near or (p['loose'] > 0 and l <= level * (1 - p['loose'] / 100)):
                     ph, touch, low, to = 2, i, l, (('vwap' if via_v else 'basis') if near else 'part')
+                    if lines is not None:                                   # v60: the LINE
+                        gainer = True if gainer_of is None else bool(gainer_of(b))
+                        in_window = True if in_window_of is None else bool(in_window_of(b))
+                        if _brk_hours(b['t']) and in_window and gainer:
+                            alert, line_count = _brk_line_alert(b, level, frm, quiet, vmax, to, p,
+                                                                None if prev_close_of is None else prev_close_of(b['t'].date()), line_count)
+                            lines.append(alert)
         elif c > up:
             ph, level, frm, quiet, vmax, vrun = 1, h, prev_c, vol_avg20, v, v
     return out
 
 
-def brk_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=None):
+def brk_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=None, lines=None):
     """The same BRKs from the rule's definition, a day at a time, with no state carried along: find the first candle
     that closes over the band, walk to the push's high, find the pullback, then the break or the end of the wait; the
-    readings are then taken off the candles (the push = the slice from its first candle to the candle of its high)."""
+    readings are then taken off the candles (the push = the slice from its first candle to the candle of its high).
+    v60: `lines`, a list, is filled with the LINEs, each at the candle its pullback begins on."""
     p = dict(BRK_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
     basis, upper = brk_band(closes, p['len'], p['mult'])
@@ -4533,7 +4566,7 @@ def brk_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_
         days.setdefault(b['t'].date(), []).append(i)
     out = []
     for day in sorted(days):
-        idx, count = [i for i in days[day] if ok(i)], 0
+        idx, count, line_count = [i for i in days[day] if ok(i)], 0, 0
         k = 0                                                       # the place in idx to look for a push from
         while k < len(idx):
             first = idx[k]
@@ -4558,6 +4591,15 @@ def brk_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_
                 j += 1
             if touch is None:
                 break                                               # the day ended inside the push
+            if lines is not None:                                   # v60: the LINE, at the candle the pullback begins on
+                tb = bars[touch]
+                if (_brk_hours(tb['t']) and (True if in_window_of is None else bool(in_window_of(tb)))
+                        and (True if gainer_of is None else bool(gainer_of(tb)))):
+                    alert, line_count = _brk_line_alert(tb, level, closes[first - 1] if first >= 1 else None,
+                                                        sum(x['v'] for x in bars[first - 20:first]) / 20 if first >= 20 else None,
+                                                        max(x['v'] for x in bars[first:top + 1]), to, p,
+                                                        None if prev_close_of is None else prev_close_of(day), line_count)
+                    lines.append(alert)
             # the pullback: the break, a close too far under the basis, or the wait's end
             broke, m = None, j + 1
             while m < len(idx):
@@ -4613,14 +4655,18 @@ def selftest_brk():
              ('wait 5', dict(wait=5)), ('wait 1', dict(wait=1)), ('len 10', dict(len=10)), ('len 30 + 1.5 deviations', dict(len=30, mult=1.5)),
              ('a long pullback only', dict(base_min=10)), ('push 3% on 2x', dict(push_min=3.0, push_vol=2.0)),
              ('len 5 + mult 1 + wait 200 + loose 1', dict(len=5, mult=1.0, wait=200, loose=1.0, push_min=0, push_vol=0, gain_min=0))]
-    bad, got = [], {}
+    bad, got, got_lines, bad_lines = [], {}, {}, []
     for label, q in cases:
-        got[label] = []
+        got[label], got_lines[label] = [], []
         for n, bars in enumerate(tapes):
-            a = simulate_brk(bars, q, pc)
-            if a != brk_rule_direct(bars, q, pc):
+            ln, ln_direct = [], []
+            a = simulate_brk(bars, q, pc, lines=ln)
+            if a != brk_rule_direct(bars, q, pc, lines=ln_direct):
                 bad.append((label, n))
+            if ln != ln_direct or a != simulate_brk(bars, q, pc):   # the LINEs agree, and asking for them changes no BRK
+                bad_lines.append((label, n))
             got[label].append(a)
+            got_lines[label].append(ln)
     flat = lambda label: [x for one in got[label] for x in one]
     base, free = flat('the defaults'), flat('no weak test')
     offs = {x['off'] for x in free}
@@ -4650,12 +4696,42 @@ def selftest_brk():
                and simulate_brk(hand, dict(base_min=10), lambda day: 1.6)[0]['brk_n'] == 0
                and simulate_brk(hand[:35], None, lambda day: 1.6) == [])
     weak_n = sum(x['weak'] for x in base)
+    # v60, the LINEs: every BRK has its LINE (the same level, the same push, on the candle `bars` candles before it; the
+    # same verdict, since the defaults have no pullback-length test), there are more LINEs than BRKs (a line that is
+    # never broken), the day's count holds, the gates shut them, and the hand-made tape's one LINE reads as known.
+    base_lines = [x for one in got_lines['the defaults'] for x in one]
+    by_t = [{x['t']: x for x in one} for one in got_lines['the defaults']]
+    step = dt.timedelta(minutes=3)
+    paired = all((x['t'] - x['bars'] * step) in by_t[n] and by_t[n][x['t'] - x['bars'] * step]['top'] == x['top']
+                 and by_t[n][x['t'] - x['bars'] * step]['push_pct'] == x['push_pct'] and by_t[n][x['t'] - x['bars'] * step]['weak'] == x['weak']
+                 and by_t[n][x['t'] - x['bars'] * step]['off'] == x['off']
+                 for n, one in enumerate(got['the defaults']) for x in one)
+    lines_counted = all(x['line_n'] == sum(1 for y in one[:k + 1] if not y['weak'] and y['t'].date() == x['t'].date())
+                        for one in got_lines['the defaults'] for k, x in enumerate(one))
+    shut_lines, shut_direct = [], []
+    simulate_brk(gate_bars, dict(push_min=0, push_vol=0, gain_min=0), pc, in_window_of=lambda b: b['t'].hour >= 12, lines=shut_lines)
+    brk_rule_direct(gate_bars, dict(push_min=0, push_vol=0, gain_min=0), pc, in_window_of=lambda b: b['t'].hour >= 12, lines=shut_direct)
+    lines_gated = shut_lines == shut_direct and len(shut_lines) > 0 and all(x['t'].hour >= 12 for x in shut_lines)
+    hl, hl_weak, hl_long = [], [], []
+    simulate_brk(hand, None, lambda day: 1.6, lines=hl)
+    simulate_brk(hand, None, lambda day: 2.4, lines=hl_weak)                     # +4% on the day
+    simulate_brk(hand, dict(base_min=10), lambda day: 1.6, lines=hl_long)        # the pullback's length is not a LINE's test
+    hand_line_ok = (len(hl) == 1 and hl[0]['t'] == hand[31]['t'] and hl[0]['top'] == 2.5 and hl[0]['close'] == 2.25 and abs(hl[0]['push_pct'] - 25.0) < 1e-9
+                    and abs(hl[0]['pvol'] - 20.0) < 1e-9 and abs(hl[0]['pull_pct'] - (2.5 / 2.2 - 1) * 100) < 1e-9 and hl[0]['off'] == 'part'
+                    and abs(hl[0]['gain_pct'] - 56.25) < 1e-9 and hl[0]['line_n'] == 1 and hl[0]['weak'] is False and 'bars' not in hl[0]
+                    and len(hl_weak) == 1 and hl_weak[0]['weak'] is True and hl_weak[0]['line_n'] == 0
+                    and len(hl_long) == 1 and hl_long[0]['weak'] is False and hl_long[0]['line_n'] == 1)
+    lines_ok = (not bad_lines and paired and len(base_lines) > len(base) and 0 < sum(x['weak'] for x in base_lines) < len(base_lines)
+                and lines_counted and lines_gated and hand_line_ok)
     ok = (not bad and len(free) >= 60 and len(base) == len(free) and 0 < weak_n < len(base) and offs == {'basis', 'vwap', 'part'}
-          and counted and gated and hand_ok)
+          and counted and gated and hand_ok and lines_ok)
     print(f"BRK (v59): the script's state machine against the rule from its definition on {len(tapes)} generated tapes × {len(cases)} settings: "
           f"{'identical' if not bad else f'DIFFERENT in {len(bad)}: {bad[:3]}'}; under the defaults {len(base)} BRKs ({weak_n} weak; the pullbacks came down to: "
           f"{', '.join(sorted(offs))}); the day's count {'holds' if counted else 'FAILS'}; the gates {'hold' if gated else 'DIFFER'}; "
-          f"the hand-made tape reads {'as expected' if hand_ok else f'UNEXPECTED: {one}'}",
+          f"the hand-made tape reads {'as expected' if hand_ok else f'UNEXPECTED: {one}'}; LINE (v60): {len(base_lines)} LINEs under the defaults "
+          f"({sum(x['weak'] for x in base_lines)} weak), the two ways {'identical' if not bad_lines else f'DIFFERENT in {len(bad_lines)}: {bad_lines[:3]}'}, "
+          f"every BRK {'has its LINE' if paired else 'LACKS its LINE'}, the count {'holds' if lines_counted else 'FAILS'}, the gates "
+          f"{'hold' if lines_gated else 'DIFFER'}, the hand-made tape's LINE reads {'as expected' if hand_line_ok else f'UNEXPECTED: {hl} / {hl_weak} / {hl_long}'}",
           '→', 'OK' if ok else 'UNEXPECTED')
     return ok
 

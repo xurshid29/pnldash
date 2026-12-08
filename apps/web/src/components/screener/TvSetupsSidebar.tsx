@@ -11,7 +11,7 @@ import { setTvMomoOnly, useTvMomoOnly } from '../../hooks/useTvMomoOnly';
 import { useSelection } from '../../context/SelectionContext';
 import { TickerLink } from '../common/TickerLink';
 import { TickerLinks } from '../common/TickerLinks';
-import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
+import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, brkLineLeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
@@ -28,7 +28,7 @@ const LOCAL_TZ = 'Asia/Tashkent'; // UTC+5, the operator's clock
 // v37 BOUNCE like a RETEST. Everything else is "earlier". A v48 POP stays live for the 20
 // minutes its BACK can come in (the script's default wait: 20 candles of 1m) unless a BACK or a
 // newer POP takes its place first; a BACK like a RETEST.
-const LIVE_MIN = { pullback: 60, cross: 15, retest: 15, ema: 15, bounce: 15, band: 15, turn: 15, pop: 20, back: 15, tap: 15, brk: 15 } as const;   // a BAND cross like the EMA's; a v47 TURN like a BOUNCE
+const LIVE_MIN = { pullback: 60, cross: 15, retest: 15, ema: 15, bounce: 15, band: 15, turn: 15, pop: 20, back: 15, tap: 15, brk: 15, line: 30 } as const;   // v60: a LINE waits for its break, so it stays live longer;   // a BAND cross like the EMA's; a v47 TURN like a BOUNCE
 // The 1m and 2m alerts report the same stage separately; within this window
 // they are one event.
 const MERGE_MS = 5 * 60_000;
@@ -93,7 +93,7 @@ interface TickerCard {
 function threadOf(s: TvSetupInfo): string {
   if (isPopBack(s.stage)) return `pp:${s.candle_tf ?? ''}`;   // v48: one thread per basis timeframe (no VWAP line), apart from TURN's
   if (s.stage === 'tap') return `tp:${s.candle_tf ?? ''}`;    // v57: a setup of its own, one thread whatever line it touched
-  if (s.stage === 'brk') return `br:${s.candle_tf ?? ''}`;    // v59: a setup of its own too
+  if (s.stage === 'brk' || s.stage === 'line') return `br:${s.candle_tf ?? ''}`;    // v59: a setup of its own too; v60: its LINE is in its thread, and the BRK takes the LINE's place like a BACK its POP
   if (s.stage === 'turn') return `tn:${s.candle_tf ?? ''}`;   // v47: a setup of its own, one thread per basis timeframe (it has no VWAP line)
   if (isBandCross(s)) return `bd:${lineTokens(s.stage, s.line).join('+')}`;   // v40: the band's crosses, beside the EMA's
   if (s.stage === 'ema' || s.stage === 'bounce') return `em:${lineTokens(s.stage, s.line).join('+')}`;   // v35: its own thread per line, with its v37 BOUNCE
@@ -121,7 +121,8 @@ function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvSt
       // v49: a weak POP / BACK takes no day's number, so the number alone doesn't tell it from the next
       && (!isPopBack(s.stage) || popEventKey(e.setup) === popEventKey(s))
       && (s.stage !== 'tap' || tapEventKey(e.setup) === tapEventKey(s))     // v57: a TAP by its day's number
-      && (s.stage !== 'brk' || brkEventKey(e.setup) === brkEventKey(s)));   // v59: a BRK the same
+      && (s.stage !== 'brk' || brkEventKey(e.setup) === brkEventKey(s))     // v59: a BRK the same
+      && (s.stage !== 'line' || brkLineEventKey(e.setup) === brkLineEventKey(s)));   // v60: and its LINE
     if (dup) {
       if (s.tf && !dup.tfs.includes(s.tf)) dup.tfs.push(s.tf);
       if (!dup.ids.includes(a.id)) dup.ids.push(a.id);
@@ -162,7 +163,7 @@ function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvSt
     const closer = latest.get(threadOf(current.setup));
     const closed = st === 'pullback' && closer != null && closer !== current
       && (closer.setup.stage === 'broken' || closer.setup.stage === 'held');
-    const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'held' || st === 'broken' || closed;
+    const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'line' || st === 'held' || st === 'broken' || closed;
     const outcome = closed ? { stage: closer!.setup.stage as 'broken' | 'held', at: closer!.at } : null;
     cards.push({ ticker, events, current, live: live != null, resolved, outcome });
   }
@@ -718,6 +719,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     const retestStop = s.stage === 'pop' ? popRanText(s)
       : s.stage === 'tap' ? tapLeadText(s)   // v57: no stop either; the fall and the two strength readings
       : s.stage === 'brk' ? brkLeadText(s)   // v59: the level, the push and the pullback
+      : s.stage === 'line' ? brkLineLeadText(s, e.price)   // v60: the level to break and how far away it is
       : s.stage === 'retest' || s.stage === 'bounce' || s.stage === 'turn' || s.stage === 'back' ? retestStopText(s, e.price) : null;
     // TWS bridge: the Buy button of a fresh alert, the order it made, a refusal's text.
     const t = twsOn ? bridgeCard(tws, { ticker: c.ticker, ids: e.ids, at: e.at, price: e.price, over: setupOver(c) }, now) : null;

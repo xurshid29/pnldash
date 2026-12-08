@@ -18,7 +18,7 @@ const KINDS: Array<{ kind: AlertKind; label: string; hint: string }> = [
 // and so do POP and BACK (v48), one each, and TAP (v57). The server's list sets the order: POP and BACK after TURN, then TAP.
 const STAGE_LABEL: Record<TvStage, string> = {
   pullback: 'PULLBACK', broken: 'BROKEN', held: 'HELD', cross: 'CROSS', retest: 'RETEST',
-  ema: 'EMA + BOUNCE', bounce: 'BOUNCE', band: 'BAND (BB upper)', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT',
+  ema: 'EMA + BOUNCE', bounce: 'BOUNCE', band: 'BAND (BB upper)', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE (before a BREAKOUT)',
 };
 
 // Click-to-open switches for which opportunity alerts make a sound and a

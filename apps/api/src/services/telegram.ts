@@ -50,6 +50,7 @@ export type AlertComponent =
   | 'tv_back'       // 📐 BACK (script v48): the first pullback to the basis after a POP, at its bounce — the entry
   | 'tv_tap'        // 📐 TAP (script v57): a touch of a VWAP line from below, then the turn up off the Bollinger middle
   | 'tv_brk'        // 📐 BREAKOUT (script v59): through the Bollinger upper band, back to its basis, then over the push's high
+  | 'tv_line'       // 📐 LINE (script v60): the BREAKOUT's heads-up, the pullback is in and the push's high is the line to break
   | 'tv_year';      // 📐 any setup message about the year VWAP alone (PULLBACK v14, VB v22)
 // (tv_rsi / tv_dip / tv_macd / tv_basis went with their stages on 2026-11-22, script v44.)
 let disabledAlerts: Set<string> | null = null;

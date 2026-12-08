@@ -118,6 +118,8 @@ export interface TvSetupInfo {
   base_n?: number | null;      // candles from the start of the pullback to the break
   pull_to?: 'basis' | 'vwap' | 'part' | null;   // what the pullback came down to
   brk_n?: number | null;       // the day's BRKs sent on the ticker, this one included (a weak one: the count so far)
+  // LINE (script v60), the BRK's heads-up: the BRK's fields without base_n / brk_n, and its own count
+  line_n?: number | null;      // the day's LINEs sent on the ticker, this one included (a weak one: the count so far)
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

@@ -16,7 +16,7 @@ import { useSelection } from '../../context/SelectionContext';
 import { useTvAlertStages } from '../../hooks/useTvAlertStages';
 import { TickerLink } from '../common/TickerLink';
 import { TickerLinks } from '../common/TickerLinks';
-import { TvStageTag, crossTfText, fmtSignedPct, fmtTf, lineDistanceText, lineTokens, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, tagNumber, isLineCross, isPopBack } from '../common/TvStageTag';
+import { TvStageTag, crossTfText, fmtSignedPct, fmtTf, lineDistanceText, lineTokens, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, tagNumber, isLineCross, isPopBack } from '../common/TvStageTag';
 import { GradeCell } from '../common/GradeCell';
 import { fmtBigPct, fmtPct, fmtPrice } from '../../utils/format';
 
@@ -37,7 +37,7 @@ interface SetupEvent {
   outcome: { stage: 'broken' | 'held'; at: number } | null;
 }
 
-type StageFilter = 'on' | 'all' | 'pullback' | 'cross' | 'retest' | 'ema' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk';
+type StageFilter = 'on' | 'all' | 'pullback' | 'cross' | 'retest' | 'ema' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line';
 
 function buildEvents(alerts: OpportunityAlert[]): SetupEvent[] {
   const sorted = alerts
@@ -51,7 +51,7 @@ function buildEvents(alerts: OpportunityAlert[]): SetupEvent[] {
     // A v21 CROSS / v28 RETEST comes from one alert: only a copy of the same one merges, not the next.
     // (A v47 TURN the same: its day's number tells one from the next. A v48 POP and a BACK too,
     // each by its own number; a weak one (v49) takes no number, so by its own readings.)
-    const k = `${a.ticker}|${s.stage}|${lineTokens(s.stage, s.line).join('+')}${s.stage === 'cross' ? `|${s.cross_n ?? ''}` : isLineCross(s.stage) || s.stage === 'bounce' ? `|${emaEventKey(s)}` : s.stage === 'retest' ? `|${s.retest_n ?? ''}` : s.stage === 'turn' ? `|${s.candle_tf ?? ''}|${s.turn_n ?? ''}` : isPopBack(s.stage) ? `|${s.candle_tf ?? ''}|${popEventKey(s)}` : s.stage === 'tap' ? `|${s.candle_tf ?? ''}|${tapEventKey(s)}` : s.stage === 'brk' ? `|${s.candle_tf ?? ''}|${brkEventKey(s)}` : ''}`;
+    const k = `${a.ticker}|${s.stage}|${lineTokens(s.stage, s.line).join('+')}${s.stage === 'cross' ? `|${s.cross_n ?? ''}` : isLineCross(s.stage) || s.stage === 'bounce' ? `|${emaEventKey(s)}` : s.stage === 'retest' ? `|${s.retest_n ?? ''}` : s.stage === 'turn' ? `|${s.candle_tf ?? ''}|${s.turn_n ?? ''}` : isPopBack(s.stage) ? `|${s.candle_tf ?? ''}|${popEventKey(s)}` : s.stage === 'tap' ? `|${s.candle_tf ?? ''}|${tapEventKey(s)}` : s.stage === 'brk' ? `|${s.candle_tf ?? ''}|${brkEventKey(s)}` : s.stage === 'line' ? `|${s.candle_tf ?? ''}|${brkLineEventKey(s)}` : ''}`;
     const prev = last.get(k);
     if (prev && at - prev.at <= MERGE_MS) {
       if (s.tf && !prev.tfs.includes(s.tf)) prev.tfs.push(s.tf);
@@ -125,6 +125,7 @@ export function SetupsHistoryTable({ date }: { date: string }) {
       if (stageFilter === 'pop' && st !== 'pop') return false;               // a run popped above its basis (the heads-up)
       if (stageFilter === 'back' && st !== 'back') return false;             // its first pullback to the basis, at the bounce (the entry)
       if (stageFilter === 'tap' && st !== 'tap') return false;               // a touch of a VWAP line from below, then the turn up (v57)
+      if (stageFilter === 'line' && st !== 'line') return false;             // the BRK's heads-up: the level is up (v60)
       if (stageFilter === 'brk' && st !== 'brk') return false;               // over the first push's high after a pullback to the band's basis (v59)
       return !momentumOnly || e.setup.on_screen;
     });
@@ -243,6 +244,7 @@ export function SetupsHistoryTable({ date }: { date: string }) {
             { label: 'POP', value: 'pop' },
             { label: 'BACK', value: 'back' },
             { label: 'TAP', value: 'tap' },
+            { label: 'LINE', value: 'line' },
             { label: 'BREAKOUT', value: 'brk' },
           ]}
         />
