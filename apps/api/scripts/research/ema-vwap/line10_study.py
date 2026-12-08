@@ -85,6 +85,8 @@ keeps writing files, so a rerun can complete a day's last trades and move its nu
 
 Usage: python3 -I -B line10_study.py <the helper's logs folder> [--alerts data/pop_brk_live_1208.csv] [--to 2026-12-07]
        [--list P1/3] [--check EVRL:2026-12-04,AUID:2026-12-08] [--only-check]      (wide lines: read it with `| less -S`)
+       [--basis ema]   the main tables on the script's own band (its basis an EMA: the lines the operator's chart draws)
+       [--over 1]      the buy stop that many % over the white line
 """
 import argparse
 import bisect
@@ -116,6 +118,7 @@ REST = datetime.timedelta(minutes=15)           # how long an order jumped over 
 STRONG = dict(push=10.0, pvol=5.0, gain=20.0)   # the script's weak tests (brPushMin, brPushVol, brGainMin)
 GAINER, CAP = 10.0, 3                           # the gainer filter's 10% (minDayGain); TV_SETUP.br_cap
 BASE = dict(tf=10, n=10, kind='sma', tol=1.0, loose=5.0, fail=3.0, wait=60, carry=False)
+OVER = 0.0                                      # --over: the buy stop this many % over the white line (W and P; a BRK is bought at its break)
 AS_SET = ('plan', 20.0, 10.0, True)             # +20% / -10%, kept over the 2-minute band
 PLAIN = ('plan', 20.0, 10.0, False)
 EXITS = (('as set: +20% / -10%, kept over the 2m band', AS_SET), ('plain +20% / -10%', PLAIN), ('+10% / -10%', ('plan', 10.0, 10.0, False)),
@@ -420,7 +423,7 @@ CANDS = {}
 def candidates(ctxs, cfg, name, rest=False, over=False, tag='own'):
     """Every order of the definition on every stock-day → (the buys: dict(c, ln, k, j, E, own, t, after, low, cfg),
     lines a day whose order rested at some moment after the stock's first POP alert, the orders jumped over)."""
-    key = (tuple(sorted(cfg.items())), name, rest, over, tag)
+    key = (tuple(sorted(cfg.items())), name, rest, over, tag, OVER)
     if key in CANDS:
         return CANDS[key]
     define, span = DEF[name], datetime.timedelta(minutes=cfg['tf'])
@@ -438,7 +441,7 @@ def candidates(ctxs, cfg, name, rest=False, over=False, tag='own'):
                 if at is None:
                     continue
                 start, end = window(ln, bars, span, at)
-                strict, level = over, ln['level']
+                strict, level = over, ln['level'] * (1 + OVER / 100)
             if c['seen'] is not None and max(start, c['seen']) < min(end, day_end):
                 n_lines[c['day']] += 1
             f = fill(c, level, start, end, strict, rest)
@@ -704,8 +707,12 @@ def main():
     ap.add_argument('--list', default='P1/3', help='the definition whose trades section 7 lists: ' + ', '.join(k for k, _, _ in DEFS))
     ap.add_argument('--check', default='EVRL:2026-12-04,AUID:2026-12-08')
     ap.add_argument('--only-check', action='store_true', help='section 1 alone (a stock whose file was saved after the tables were run)')
+    ap.add_argument('--basis', default='sma', choices=('sma', 'ema'), help="the band's basis in the main tables: the chart's BB indicator (sma) or the script's own (ema)")
+    ap.add_argument('--over', type=float, default=0.0, help='the buy stop this many %% over the white line (the operator, 12-08: "maybe add +1%% or +2%%")')
     args = ap.parse_args()
-    global PESS
+    global PESS, OVER
+    OVER = args.over
+    BASE['kind'] = args.basis
     last_day = datetime.date.fromisoformat(args.to)
 
     first, csv_end, popped = first_pops(args.alerts, args.logs)

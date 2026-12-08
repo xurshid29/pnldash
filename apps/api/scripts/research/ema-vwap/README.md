@@ -3390,6 +3390,13 @@ candles built from the traded minutes, band 10 / 2 SMA; a buy stop at the level 
   close 3% under the basis or after 60 candles. The chart's lines fit the script's band at length 10 with its EMA
   basis, not the "BB 10 SMA" indicator beside it. AUID 12-08 had no candle file yet.
 
+- **On the script's own band, and bought over the line** (`--basis ema --over 0|1|2`; the operator, with their
+  settings and three of the listed trades on the chart: "we must enter when price breaks out the white line (maybe
+  add +1% or +2%), not when white line appears"). The buy was at the break all along (a stop at the level); two of the
+  listed lines (WFF 1.25, DFNS 1.46) were the SMA band's and are not drawn by the script, whose band on that chart is
+  10 / 2 with an EMA basis. With that band, every white line bought at the line, 1% and 2% over it: five a day 33% /
+  40% / 33% in profit, −$129 / +$19 / −$233; every fill 39% / 38% / 35%, −$1,159 / −$633 / −$1,360.
+
 **Read:** not a higher win rate, and no profit after the stock is known to be moving. The one lever on the win rate
 found here is the target's distance, which the plan already has (`takeProfitPct`), at the price of over half its
 replayed profit.
