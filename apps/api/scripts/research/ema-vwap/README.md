@@ -3421,6 +3421,22 @@ candles built from the traded minutes, band 10 / 2 SMA; a buy stop at the level 
   plan's 60% at five a day, and conditions set together (volume, band, wick) are negative at five a day in every form
   tried.
 
+- **On one-hour candles with a band of 20** (`line_tf_study.py <logs> --tf 60 --n 20 [--basis sma|ema|both] [--over N]
+  [--carry] [--list W]`, any candle and length; the operator: "can we change timeframe to 1 hour and bb length to 20
+  and measure it with the first version what I explained?"). Every white line: 36 trades on every fill, **53% in
+  profit, +$211** (hard +$27); five a day 19 trades, 58%, +$127; 62 to 70% at +10% / −10%. It is not to be believed:
+  - **the files cannot judge it.** A file holds the day and the day before, so a band of 20 hourly candles exists on
+    527 of the 956 stock-days and from 07:00 New York at the earliest: every one of the 36 buys is after 09:30, none
+    in the pre-market;
+  - **and the late hours are a look-ahead.** A stock's candles are saved three hours after its last alert, so the
+    afternoon is in the files only for stocks that alerted again (later that day, or the next day, whose file holds
+    it): 35 of the 36 buys are on such stocks. The buys within two hours of the stock's latest alert, whose aftermath
+    is there whatever came later: 12 trades, 42% in profit, −$39; the other 24: 58%, +$250;
+  - **and it is one cell.** 60m / 10: 44%, −$200; 30m / 20: 44%, +$72 (hard −$602); 45m / 20: 41%; 90m / 10: 46%;
+    120m / 10: 39%. First three days 61%, last three 38%.
+  What it would take: the helper keeping a stock's candles to the day's end and for five days back, whoever alerts
+  again; then a week of them.
+
 **Read:** not a higher win rate, and no profit after the stock is known to be moving. The one lever on the win rate
 found here is the target's distance, which the plan already has (`takeProfitPct`), at the price of over half its
 replayed profit.
