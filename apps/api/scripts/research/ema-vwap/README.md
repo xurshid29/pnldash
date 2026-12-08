@@ -3253,6 +3253,41 @@ candles.
   10 of their yellow POPs were not real alerts. Read their numbers so; a replica on these files must drop the
   untraded minutes (`chart()` in `pop_htf_study.py`), and where real alerts exist (`pop_real_scan.py`) use those.
 
+*The TAP bought over its candle's close, with the POP plan's rules* (`tap_cross_study.py <the helper's logs folder>
+--taps data/taps_live_1207.csv --real data/vwaps_real_1204.csv`, the real TAPs from `export-taps.sql`; 12-08, the
+operator: "can we also measure TAP alerts with our 5 day logs, with the same enter and exit rules, when price crosses
+over the TAP's candle's close?", and "the green tap alerts are very few, if it's needed we should increase current
+dollar amount for each trade"; measured by a separate agent, its numbers rerun). Real TAP alerts exist for 12-04 and
+12-07 only (91, 13 of them green), so the script's replica (`pinesim.simulate_tap`, on the traded minutes) finds the
+TAPs on the six days: it has 11 of the 13 real green ones, 9 with the same close, and no green one the script did not
+send. Counted only after the stock's first POP alert of the day (the candle files are of stocks that popped). The buy:
+a stop at the TAP candle's close, limit 1% over, 15 minutes; then all at +20%, stop −10%, kept over the 2-minute band.
+
+| Green TAPs, $300 a trade, net | Trades | In profit | Net | Without the best 2 | Days in profit |
+|---|---|---|---|---|---|
+| the replica, six days, after the first yellow POP | 9 | 67% | **+$223** | +$26 | 3 of 6 |
+| the replica, after the first POP of either colour | 12 | 67% | **+$354** | +$102 | 3 of 6 |
+| the real alerts, 12-04 and 12-07, after a yellow POP | 4 | 75% | +$135 | −$10 | |
+| the real alerts, after a POP of either colour | 7 | 71% | +$178 | +$15 | |
+| gray TAPs, the replica (for the contrast) | 15 | 40% | −$28 | −$125 | 3 of 6 |
+
+- **Few, and two trades carry it.** Two or three playable green TAPs a day. WFF 12-07 (+$121) and SXTC 12-04 (+$77)
+  are $198 of the $223; with EVRL 12-04 (+$131, a replica TAP from before the alert went live) $252 of the $354; of the
+  real alerts WFF alone is $121. About +$25 to +$30 a trade, where the POP plan makes +$22 at five a day.
+- **"Crosses over the close" filters nothing:** 16 of 17 buys fill, each in the minute after the TAP candle. This is
+  the green TAP bought at its close. The stop 1% over it: +$254 on 8 trades, +$412 on 10; noise at this size.
+- **The exit:** the 2-minute band +$223 / +$354, the 3-minute one +$165 / +$280, all at +20% +$188 / +$269 (and ahead
+  without the best two). Eleven trades cannot rank them.
+- **A larger amount a trade** (the day's $1,500 over fewer trades; net / the worst trade): 3 × $500 +$379 to +$600 /
+  −$58; 2 × $750 +$572 to +$900 / −$87; 1 × $1,500 +$519 to +$784 / −$174, and a loss without the best two. With two
+  or three fills a day the trades are the same up to $750: the size multiplies a two-trade result.
+- **Not in it:** a TAP on a stock with no POP that day (38 of the 78 real gray ones were), and year-line TAPs on two
+  thirds of the stock-days (the year line is only where it could be fitted to TradingView's own).
+
+**Read:** the green/gray split points the right way and the entry is not a losing one, on nine to twelve trades of
+which two made the profit. Not enough to automate or to size up; the real alerts accumulate in `tier_events` by
+themselves (`export-taps.sql`), and two more weeks of them is the measurement.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
