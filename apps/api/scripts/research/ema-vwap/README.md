@@ -3220,6 +3220,39 @@ before (1-minute alerts, 13 fills). As set: **+$303 at five a day, +$37 on every
 **Read:** nothing to change on this evidence. Sixty variants on four days would crown the luckiest, as the scan did
 with the cut; the one with support in both sets is the 2-minute band, to be read again as days accumulate.
 
+*The POP on 5, 10 and 15-minute candles* (`pop_htf_study.py <the helper's logs folder> [--as-loaded]`; 12-08, the
+operator: "measure same rules with higher timeframes, such as 5min, 10min, 15min, with our current logs"; measured by a
+separate agent, its numbers rerun). No real alerts of those timeframes exist, so the script's replica finds the POPs on
+candles built from the helper's one-minute ones; the plan as set on each (pop from 12%, $0.50, 04:00-16:00, the buy 1%
+over the POP candle's high for 15 minutes, +20% / −10%, kept over the 3-minute band), six days, played on one-minute
+candles.
+
+| POP on | Five a day | Every fill | Hard count | Days in profit (five a day) |
+|---|---|---|---|---|
+| 3-minute | **+$478** (30 trades) | **+$411** (76) | +$82 / +$16 | 4 of 6 |
+| 5-minute | +$95 (30) | −$45 (72) | +$35 / −$164 | 3 of 6 |
+| 10-minute | −$242 (30) | −$613 (52) | the same | 3 of 6 |
+| 15-minute | −$105 (28) | −$354 (40) | the same | 2 of 6 |
+
+- **10 and 15 minutes lose every way measured** (both counts, every exit and buy variant, the 640 stock-days all four
+  can judge from the day's start). The alert comes at a longer candle's close and the buy sits over a higher high: in
+  the same stocks the 10-minute buy is later in 18 of 32 cases and higher in 19 (median +6.5%); 6 of its 52 trades are
+  kept past +20% against 23 of 76 at 3 minutes.
+- **3 against 5 minutes is not firm:** the 5-minute +$95 is one trade (TRUG +$251), the 3-minute every fill is −$5
+  without its best two, and on the hard count the two stand at +$82 and +$35.
+- The band on 2-minute candles is ahead of the 3-minute one at 3, 5 and 15-minute POPs (3-minute POPs: +$620 / +$699);
+  the band on the signal's own timeframe is worse at each; a buy that waits five candles in place of 15 minutes never helps.
+- **The replica's level is not the plan's.** On 12-02 → 12-07 it sends 272 of the 289 real yellow alerts it could see
+  and takes 16 of 20 / 40 of 46 of their trades with the same fills, but it cannot apply the list's RVol, the spread and
+  the late-alert rules: +$72 / −$197 where the real alerts make +$303 / +$37. Between timeframes it is like for like.
+- **⚠️ What it found about every replica study on the helper's candles:** TWS's files hold a flat zero-volume candle
+  for each minute with no trade (over half of all rows), which TradingView's chart does not have. Fed as loaded, the
+  3-minute replica sends 555 yellow POPs of which 229 sit on a real yellow's candle (149 were gray in fact, 177 nothing);
+  fed the traded minutes of 04:00-20:00 with the day before put back, 310 of which 272 do. `pop_early_exit_study.py`,
+  `pop_break_study.py`, `pop_tf_study.py`, `pop_run_exit_study.py` and the others feed the files as loaded: about 6 in
+  10 of their yellow POPs were not real alerts. Read their numbers so; a replica on these files must drop the
+  untraded minutes (`chart()` in `pop_htf_study.py`), and where real alerts exist (`pop_real_scan.py`) use those.
+
 **The first white line of a stock's day, bought only when its volume is high** (`first_line_study.py <candles> --pops
 <real_pops.csv> [--hard]` and `first_line_open_study.py --days <ticker_days.csv> --cache data/yahoo1m_v [--fetch] --pops
 … --tws <candles>`; 12-06, the operator: "what if we enter only for the breakout of the 1st white line for the session,
