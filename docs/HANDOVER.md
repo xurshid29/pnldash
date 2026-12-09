@@ -1,4 +1,4 @@
-# Session Handover — updated 2026-11-28
+# Session Handover — updated 2026-12-09
 
 A running handover so a fresh session can continue without re-deriving context.
 **Read START HERE below first** — it is the current state in one place.
@@ -10,84 +10,72 @@ Memory files under `…/memory/` also carry the durable facts.
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than this snapshot — the script is at v59 (2026-12-06).** The snapshot below describes
-v31; the session log has each step since. **The operator's focus since 11-26 is the POP**, traded
-on the paper account through the TWS bridge. What matters now, newest first:
-- **12-06: the helper keeps a POP's trade past +20% while it runs over the Bollinger band** (bridge README "Kept past the
-  take-profit"; research `pop_run_exit_study.py`; the operator's "lets build it with +10%"). `auto.runOverBand` (on in
-  their file, with `runStopPct` 10): the exit watch reads TWS's 3-minute candles after each candle, moves the take-profit
-  out of the way (+100%) while its price stands over the band's upper line and the bid is at +10% or better, raises the
-  stop to +10% when +20% trades, and sells at the first 3-minute close under the upper line (`band_exit`). An independent
-  review before the merge found a sell that could go out beside the live raised stop, and four ways the take-profit could
-  be left at the far price (lost quotes, a part fill, a closed Terminal window, a kept trade with no stop at its level
-  yet): all fixed. **Not proven on a real TWS yet.** Owed on paper: does TWS take the far take-profit (`target_moved`
-  with no `change_refused`); do the `auto_band` lines agree with the chart's band; README checklist item 43. On five
-  replica days the rule made +$596 against +$268; small numbers.
-- **12-07: "kept past the take-profit" seen on a real TWS for the first time** (paper, VEEA): the take-profit moved
-  to +100% was accepted (`target_moved`, no refusal), the first target traded, `auto_run kept`, the stop moved to +10%;
-  a restart 12 s later picked the trade up as kept; three minutes on, a 3-minute close under the band sold it at the
-  bid through the take-profit order (`band_exit`), the stop cancelled by TWS, flat: every step of the rule is seen
-  (checklist item 43). On that one trade it made +11.3% where the plain +20% target would have made +18.8%.
-- **12-09: script v60, LINE, the heads-up before a BRK** (the operator: "I need to receive an alert when bb white label
-  appeares, not only when brk"; `docs/vwap-setup.md` §24.6). Stage `line`: sent inside the candle the moment a BRK's
-  pullback is in and the push's high becomes the level; weak by the BRK's push and gain tests (a weak line is drawn
-  gray, sent quietly); its own ⚙ switch (on), `ln_cap` 3, slug `tv_line`; in the sidebar it sits in the BRK's thread.
-  Compiled on TradingView (valid). **Waiting on the operator:** paste v60 (no Reset settings) and recreate the alert.
-  Found while building: the alert running on 12-08 sends BRKs of 3-minute candles with band 20 (385 that day, 36
-  strong), not the 10-minute / band 10 lines of the operator's chart, because an alert keeps the settings it was
-  created with and BRK runs only on a chart of its own timeframe; their lines need an alert on a 10-minute chart.
-  Expect about twice as many LINEs as BRKs. Not an entry: bought at the line the lines lost (`line10_study.py`).
-- **12-09 (11:00 Tashkent): the operator created the two v60 alerts, for trading by hand on 1-minute candles**: "mVWAP-BB
-  1 min" (everything on 1-minute candles) and "mVWAP-BB 5 min" (BRK + LINE, POP and TAP off; created on 5-minute
-  candles with band 20 and edited in place an hour later to **10-minute candles, band 10**, their chart; the name stayed);
-  the 1-minute alert's two timeframes were set from "Chart" to 1 in the same edit; both on a 970-symbol watchlist. The
-  3-minute alert is gone. Read through TradingView's MCP (`mcp-tv-list-alerts` / `get-alerts`: inputs come as `in_0` …
-  `in_52` in the script's input order). The 1-minute alert has the POP's and the BRK's timeframes on "Chart" (an empty
-  string): the setups run, the `candle` piece arrives empty, and the server now reads that as the alert's `tf`. **Open:**
-  (1) no real LINE has arrived yet (created outside market hours): look at the first ones after 04:00 New York
-  (`meta->>'stage' = 'line'`, `candle_tf` 1 and 5); (2) the helper on Watch only now hears 1-minute POPs, so its logged
-  decisions from 12-09 on do not compare with the 3-minute days; (3) fold "write `timeframe.period` for an empty
-  timeframe input" into the next script version.
-- **12-09 (20:40 Tashkent): `rvol-delta.pine` v8**: the operator saw a red chart candle under a full green one (CODX,
-  2-minute chart). It was the single print that reopened the stock after a 5-minute halt (91,696 shares in one
-  second, read through TradingView's MCP). A single slice with more than half of a hot candle's volume now counts for
-  neither side and its column is drawn lighter. **Waiting on the operator:** paste v8 (no reset needed).
-- **12-09 (18:00 Tashkent): `rvol-delta.pine` v7**: the 10,000% line only where the volume has come near it (the
-  operator's "ok" to the offer), so a quiet stock's pane is not half empty; the 1,000% line stays as the reference.
-  Compiled on TradingView. **Waiting on the operator:** paste v7 (no reset needed).
-- **12-09 (17:45 Tashkent): `rvol-delta.pine` v6**: the pane's scale printed "2, 2, 1, 1" (no decimals); it has one
-  decimal now, the status line's numbers stay whole. The operator had v5 on with the settings reset (seen in a
-  screenshot). **Waiting on the operator:** paste v6 (no reset needed).
-- **12-09 (17:30 Tashkent): `rvol-delta.pine` v5**: the diamonds removed at the operator's "ok, remove", and it now
-  reads properly on 5-, 10-minute and larger charts (the line = the last 5 candles there; the unit is that chart's own
-  normal candle). Compiled and run on TradingView on a 5-minute chart. **Waiting on the operator:** paste v5, then
-  Settings → Defaults → Reset settings once (an input left the middle).
+**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-09, 20:45 Tashkent (10:45 New York).** The
+snapshot further down describes v31; the dated bullets under this block have each step since, newest first.
+
+**Where things stand**
+- **The operator trades by hand, on 1-minute charts**, on the paper account in TWS, since 12-09 ("it seems like automation
+  won't help us for now"). The helper's automation is on **Watch only**: it judges every POP and writes it down, and
+  places nothing (`auto_mode` `watch` in the 12-08 log, no change since; read the day's log before assuming). Its
+  settings are as on 12-08 (bridge README; `pop_automation_plan` in memory).
+- **Script v60** (LINE, the heads-up before a BRK) runs in two alerts, read through TradingView's MCP: "mVWAP-BB 1 min"
+  (POP, BACK, TAP, BRK, LINE on 1-minute candles) and one still named "mVWAP-BB 5 min" that runs BRK + LINE on
+  **10-minute candles, band 10** (POP and TAP off). The 3-minute alert is gone. Both were seen delivering on 12-09: by
+  14:15 Tashkent 32 LINEs (6 announced), 10 POPs, 2 BACKs and 5 BRKs from the first and 9 LINEs (3 announced) from the
+  second, none refused.
+- **Dashboard:** a card's Buy / Sell / Chase / Cancel in its head row before the alert's age; the quick order's box
+  under the tabs; the Orders tab. The operator has not said how the head-row buttons look, and I have not seen them in
+  a browser.
+- **`rvol-delta.pine` v8** ("pnldash RVol + delta", `docs/vwap-setup.md` §15c): the chart indicator built on 12-09 for
+  hand trading. **Measured the same day: it is a picture of the candle, not a forecast.**
+- **12-09's paper day by hand, at 19:44 Tashkent: −$16** (AUID −42, FFAI +9, MOBX +21, NIVF +37, OMSW −41). The plan on
+  the helper's log for the same hours: −$69 on two trades, three POPs not known yet (`pop_day_replay.py`).
+
+**Waiting on the operator**
+- to paste `rvol-delta.pine` v8 over v7 (no Reset settings);
+- to say how the cards' head-row buttons look in the app;
+- offered and not answered: two ready-made alert entries for the line's change of colour in `rvol-delta.pine` (they can
+  set it by hand now: Crossing Up / Down, "Net of the last 5 candles, % of their volume", value 0, once per bar close);
+  the candle-saver change (to the day's end, five days back) that a study of late entries would need.
+
+**Open, in the order I would take them**
+1. Rerun `research/ema-vwap/pop_day_replay.py <logs> --day 2026-12-09` once the day's candles are saved (three POPs
+   had none at 19:50 Tashkent, and the plan runs to 16:00 New York). The operator may ask for it on later days too.
+2. The helper's decisions from 12-09 on are about **1-minute** POPs: do not pool them with the 3-minute days
+   (12-02 → 12-08) in any study of the plan.
+3. POP alerts arrive late: of 12-08's 263, half reached the server more than 15 s after their candle's close and 76
+   more than a minute after (`tier_events.at` against the 3-minute boundary). Not looked into; it matters more on
+   1-minute candles.
+4. For the next script version (none is planned): write `timeframe.period` where a timeframe input is left on "Chart"
+   (the server reads the empty `candle` piece as the alert's `tf` meanwhile), and the POP volume reading owed since
+   12-07 (below).
+5. Paused while the automation is on Watch only: grading the `auto_cut` `would_sell` lines, counting `auto_unfilled`,
+   seeing the entry guard on a real TWS.
+
+**The steps since the snapshot, newest first**
+- **12-09 (19:50 Tashkent): one day of the plan from the helper's log** (`research/ema-vwap/pop_day_replay.py`, README;
+  the operator, with −$16 by hand: "Let's simulate today's POP trading by helper logs"). The day's POPs the helper
+  passed, the buy played **by the seconds** on its 5-second candles (the trigger, the fill inside the limit, the
+  15-second cancel), the exit as set on the one-minute candles. To 19:50: 40 POPs judged, 10 passed, 5 never bought
+  (on 1-minute alerts the POP candle's high is mostly a spike well over its close), OMSW and GOVX bought and stopped
+  (−$69), HUBC / MYSE / DTSS not known yet. The operator's three winners that day were stocks the rules skip (NIVF and
+  FFAI under $0.50, MOBX under the RVol floor).
+- **12-09 (15:30 → 20:40 Tashkent): `rvol-delta.pine`, v1 to v8 in one afternoon** (`apps/web/src/tv/rvol-delta.pine`;
+  `docs/vwap-setup.md` §15c has each version's reason; the ⋯ menu's "Copy RVol + delta script"). The operator, after
+  JYD fell 25% under a green RVol pane: "could we improve it and combine those into one?" As it stands (v8): a gray
+  column for the candle's volume in percent of a normal candle of that chart (compressed scale, 1 = 1,000%); on it the
+  candle's net as a **share of the column** (green inside it, red hanging under zero); a line for the last 5 candles;
+  the burst and drying-up markers on a 1-minute chart; a slice of seconds is judged against the slice before it (v4,
+  measured: `delta_rule_study.py`); a single print with more than half of a hot candle's volume counts for neither
+  side (v8: the print that reopened CODX after a halt had drawn a full green bar on a red candle); it reads on 2-, 5-,
+  10-minute charts in their own candles (v5); the 10,000% line only where volume comes near it (v7). The diamonds
+  (v1–v4) were removed in v5 at the operator's "ok, remove" after the measurement in the next bullet. Every version
+  was compiled on TradingView through its MCP before the operator pasted it; they pasted each and sent a screenshot.
 - **12-09 (17:10 Tashkent): the delta pane measured as a forecast: it is not one** (`research/ema-vwap/delta_turn_study.py`,
   66 hours of the helper's 5-second candles). On NIVF a red diamond came 8 minutes before a 30% fall; across the hours,
   after a red diamond the price fell less than after an ordinary hot candle (−2.5% against −4.9% in 10 minutes), after
   a green one more, and net-bought hot candles were followed by the largest falls. About 7 hot candles in 10 around a
   POP are lower ten minutes later whatever the tape says. Told the operator; the diamonds went out in v5.
-- **12-09 (16:30 Tashkent): `rvol-delta.pine` v4**: the operator asked whether a sliver on a minute that rose 12% was
-  right. It is what the count gives (about one busy minute in eight that rose 5%+ nets under 10% of its volume by
-  TradingView's rule); judging each slice against the slice before it is a little better (8%, and a higher correlation:
-  `research/ema-vwap/delta_rule_study.py`, the helper's 5-second candles) and is the default since v4, the old rule the
-  last input's other choice. **Waiting on the operator:** paste v4.
-- **12-09 (16:05 Tashkent): `rvol-delta.pine` v3**: v2 on the operator's NIVF chart drew large red candles under a
-  rising price: the net was compressed by itself, so 2% of the volume stood half as tall as the column. v3: the column
-  is always up, the candle is the net's SHARE of it (green inside, red hanging under zero), the line the same for 5
-  minutes; the status line shows the two shares. **Waiting on the operator:** paste v3 over v2 and say how it reads.
-- **12-09 (15:45 Tashkent): `rvol-delta.pine` v2**: with v1 on the operator's JYD chart no diamond had come at the turn
-  (v1 needed the 5-minute net clearly on one side, then the other: lagging, and the buyers never held 20%). v2 marks the
-  candle itself: a candle of 1,000%+ sold (bought) by 30% of its own volume against the side that led the 5 minutes
-  before; and the white border only on hot candles. One red and one green diamond on JYD's 12-08 session. Still
-  unmeasured as a signal. **Waiting on the operator:** paste v2 over v1.
-- **12-09 (15:30 Tashkent): `rvol-delta.pine` v1, RVol and the seconds' delta in one pane** (the operator, after JYD
-  fell 25% under a green RVol pane: "could we improve it and combine those into one?"; `docs/vwap-setup.md` §15c). A
-  dim column for the candle's volume in percent of a normal candle, up when net bought and down when net sold, the net
-  as a candle on it, the 5-minute net as a line, burst / drying-up markers, diamonds where the lead changes hands on hot
-  volume; compressed scale. Compiled and run on TradingView. **Waiting on the operator:** paste it (⋯ → Copy RVol +
-  delta script) on a 1-minute chart and say how it reads. **Not measured:** the diamonds and the net as an entry; the
-  helper's 5-second candles could measure them.
 - **12-09 (14:10 Tashkent): the cards' buttons moved into the head row** (the operator, with the morning's bigger
   buttons on screen: "maybe we remove the label from buttons and place them before the minutes", "leave QuickOrder
   button as-is"). A card is two lines again: "Buy" and "≥ 2.22" (Sell / Chase / Cancel for the alert's own order) stand
@@ -95,6 +83,22 @@ on the paper account through the TWS bridge. What matters now, newest first:
   long ticker, an off-Momentum card). The quick order and the Orders tab are unchanged. Checked on a static copy of the
   layout in headless Chrome, **not in the app**: ask how it looks. The first LINE alerts were on screen in the same
   screenshot (1m rows, "line 2.32 (+10% away) · push +12% on 27×"), so the stage works end to end.
+- **12-09 (11:00 Tashkent): the operator created the two v60 alerts, for trading by hand on 1-minute candles**: "mVWAP-BB
+  1 min" (everything on 1-minute candles) and "mVWAP-BB 5 min" (BRK + LINE, POP and TAP off; created on 5-minute
+  candles with band 20 and edited in place an hour later to **10-minute candles, band 10**, their chart; the name stayed);
+  the 1-minute alert's two timeframes were set from "Chart" to 1 in the same edit; both on a 970-symbol watchlist. The
+  3-minute alert is gone. Read through TradingView's MCP (`mcp-tv-list-alerts` / `get-alerts`: inputs come as `in_0` …
+  `in_52` in the script's input order). While the timeframes stood on "Chart" (an empty string) the setups ran and the
+  `candle` piece arrived empty: the server reads that as the alert's `tf` since that morning. An alert can be edited in
+  place (interval and inputs), so "recreate" is not the only way to change a setting.
+- **12-09: script v60, LINE, the heads-up before a BRK** (the operator: "I need to receive an alert when bb white label
+  appeares, not only when brk"; `docs/vwap-setup.md` §24.6). Stage `line`: sent inside the candle the moment a BRK's
+  pullback is in and the push's high becomes the level; weak by the BRK's push and gain tests (a weak line is drawn
+  gray, sent quietly); its own ⚙ switch (on), `ln_cap` 3, slug `tv_line`; in the sidebar it sits in the BRK's thread.
+  Pasted and live the same day. Found while building: the alert that ran on 12-08 sent BRKs of 3-minute candles with
+  band 20 (385 that day, 36 strong), not the 10-minute / band 10 lines of the operator's chart, because an alert keeps
+  the settings it was created with and BRK runs only on a chart of its own timeframe. About twice as many LINEs as
+  BRKs. Not an entry: bought at the line the lines lost (`line10_study.py`).
 - **12-09: the operator stopped trading with the automation and trades by hand** ("it seems like automation won't help
   us for now … turn it off or switch to WatchOnly mode, and, handle trades manually"; Watch only was recommended, since
   it keeps the decisions and the candles coming; which they chose: read `auto_mode` in the day's log). For that the
@@ -136,6 +140,11 @@ on the paper account through the TWS bridge. What matters now, newest first:
   not yet seen on a real TWS. **Known, inherited:**
   a restart while a sell of the watch is resting leaves that sell orphaned in TWS (nothing re-prices it, and its
   stop may have been taken out for it): do not restart while a position reads "selling at the bid".
+- **12-07: "kept past the take-profit" seen on a real TWS for the first time** (paper, VEEA): the take-profit moved
+  to +100% was accepted (`target_moved`, no refusal), the first target traded, `auto_run kept`, the stop moved to +10%;
+  a restart 12 s later picked the trade up as kept; three minutes on, a 3-minute close under the band sold it at the
+  bid through the take-profit order (`band_exit`), the stop cancelled by TWS, flat: every step of the rule is seen
+  (checklist item 43). On that one trade it made +11.3% where the plain +20% target would have made +18.8%.
 - **12-07: the helper's delta watch, watching only** (`auto.deltaWatch`, on in the operator's file; README "The delta
   watch", checklist item 45): for every held position the volume delta of each 3-minute candle from TWS's 5-second
   candles, an `auto_delta` line a candle, a "would sell" line at the first divergence the research sold on
@@ -150,6 +159,16 @@ on the paper account through the TWS bridge. What matters now, newest first:
   candles before the POP candle only when they are of the same day (MXCT 12-07: yesterday's closing candles made the
   morning's first print yellow; measured free on five days, research `pop_first_candle_study.py`). Not a version of
   its own: fold it into the next script change, with `pinesim` and `verify-tv-setups.ts`.
+- **12-06: the helper keeps a POP's trade past +20% while it runs over the Bollinger band** (bridge README "Kept past the
+  take-profit"; research `pop_run_exit_study.py`; the operator's "lets build it with +10%"). `auto.runOverBand` (on in
+  their file, with `runStopPct` 10): the exit watch reads TWS's 3-minute candles after each candle, moves the take-profit
+  out of the way (+100%) while its price stands over the band's upper line and the bid is at +10% or better, raises the
+  stop to +10% when +20% trades, and sells at the first 3-minute close under the upper line (`band_exit`). An independent
+  review before the merge found a sell that could go out beside the live raised stop, and four ways the take-profit could
+  be left at the far price (lost quotes, a part fill, a closed Terminal window, a kept trade with no stop at its level
+  yet): all fixed. **Not proven on a real TWS yet.** Owed on paper: does TWS take the far take-profit (`target_moved`
+  with no `change_refused`); do the `auto_band` lines agree with the chart's band; README checklist item 43. On five
+  replica days the rule made +$596 against +$268; small numbers.
 - **12-06: an Orders tab in the 📐 sidebar** (while the TWS bridge is on in that browser): every order of the helper that
   is waiting or holds shares, the automation's (tagged auto) and the clicked ones, with the same Cancel / Chase / Sell as
   on its card (`bridgeActiveOrders`, `TvSetupsSidebar.tsx`). Built and type-checked; not yet seen with real orders.
