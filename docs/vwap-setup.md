@@ -1721,6 +1721,48 @@ operator saw a delta of −127K under a candle that had traded 27K). v2's last i
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
 Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
+### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v1, 2026-12-09)
+
+The operator, trading by hand on 1-minute candles, with both panes under a chart of JYD (the price fell 25% in three
+minutes while the RVol pane stayed green and then gold: RVol does not know the direction, the delta pane did): first
+"how does our Rvol indicator work? Can I use them to identify price changes?", then **"could we improve it and combine
+those into one?"** `rvol-delta.pine` ("pnldash RVol + delta", short title RVD) is `rvol.pine` v2 and
+`volume-delta-seconds.pine` v2 on one scale. The two older ones stay as they are.
+
+**The unit** is the RVol pane's: percent of a normal candle, a normal candle being the stock's average regular-hours day
+(the chart's own last 20 sessions) cut to the chart's candle (÷ 390 on a 1-minute chart). 100% = an ordinary minute.
+
+| Mark | What |
+|---|---|
+| the dim column | the candle's whole volume in that unit; it points **up when the candle's delta is positive, down when it is negative** |
+| the candle on it | the candle's net volume (the delta) in the same unit: zero → the delta, wicks = the running delta's extremes inside the candle (VD-S's candle). Green up, red down; faint under 1,000% of whole volume, solid from 1,000%, bright from 10,000%. Solid nearly as tall as the dim column = one side did almost all of it; a small candle in a tall dim column = heavy volume both ways. A white border = VD-S's bright candle (a red delta at least 2 times the average of the ten before) |
+| the line | the net of the last 5 minutes, in percent of a normal 5 minutes: who has been ahead lately. Faint while the 5-minute volume is under 1,000% |
+| triangle (bottom) | a burst, `rvol.pine`'s (RVol 1m ≥ 4,000% and 5m ≥ 5,000%), green when buyers are ahead over the 5 minutes, red when sellers are, orange with no delta to read |
+| circle (top) | drying up, `rvol.pine`'s |
+| diamond | the lead changed hands on hot volume (RVol 5m ≥ 3,000%): red at the top when the 5-minute net, last clearly on the buyers' side, reaches 20% of the 5-minute volume on the sellers'; green at the bottom the other way. The lead is kept from candle to candle and starts over each day |
+
+**The scale.** Values run from tens to millions of percent on both sides of zero and a logarithmic scale cannot show
+negatives, so the pane is compressed by default: `sign(x) × log10(1 + |x| / 100)`, each step ten times more (1 = 1,000%,
+2 = 10,000%, 3 = 100,000%; the same downward for selling), with dotted lines at 1,000% and 10,000% on both sides, named
+at the right edge. The real numbers are four plots shown in the status line and the data window only (RVol 1m, RVol 5m,
+the candle's net, the 5-minute net) and the table (those, each net's share of its volume, who is ahead, RVol Day, the
+average day). "Scale: Percent" draws the plain numbers.
+
+**Limits.** The delta is VD-S's: slices of seconds (1S by default here), each counted whole as bought or sold by its own
+close against its open; it does not know which side of the bid and ask a trade hit. TradingView reads a limited number
+of slices, so only the last day or two of candles have a delta (older ones show the dim column alone, pointing up). A
+mark on the candle that is still open can change until it closes. The line and the markers need a chart that divides 5
+minutes; RVol 1m a chart of a minute or less.
+
+**Measured and not.** RVol alone is direction-blind, a burst is a live move, drying up is an exit tell (§15); a
+divergence of the delta was level with the band exit on 25 trades (`research/ema-vwap/pop_cvd_study.py`). The diamonds
+and the net as an entry are **not measured**: a way to read the tape, not a tested signal. The helper's own 5-second
+candles (`logs/candles-5s/`, `logs/delta/`) are what a measurement would use.
+
+Compiled and run on TradingView through its MCP (NASDAQ:JYD, 1 minute: e.g. a minute at RVol 1m 2,800% with a net of
+−2,780%, drawn at −1.46). No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
+diamonds) are there for a TradingView alert made by hand. The 📐 sidebar's ⋯ menu has **Copy RVol + delta script**.
+
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)
 
 ### 16.1 The operator's definition

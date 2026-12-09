@@ -1,0 +1,232 @@
+//@version=6
+// pnldash RVol + delta — how unusual the volume is AND which side it is on, in one pane. Script version: v1 (2026-12-09).
+// Docs: docs/vwap-setup.md §15.6. The operator, with the RVol pane and the seconds' volume delta under a 1-minute
+// chart of JYD (the price fell 25% while RVol stayed green and gold: RVol does not know the direction, the delta
+// does): "could we improve it and combine those into one?"
+// It is rvol.pine (v2) and volume-delta-seconds.pine (v2) on one scale. Both stay as they are.
+//
+// THE UNIT is rvol.pine's: percent of a normal candle. A normal candle is the stock's average regular-hours day
+// (the chart's own last 20 sessions, as rvol.pine v2 reads it) cut to the chart's candle: on a 1-minute chart,
+// the average day ÷ 390. 100% = an ordinary minute, 1,000% = ten of them traded in this one.
+//
+// WHAT IT DRAWS, one mark a chart candle:
+//   the dim column    the candle's whole volume, in that unit. It points up when the candle's delta is positive
+//                     (more bought than sold) and down when it is negative.
+//   the candle on it  the candle's NET volume, the delta, in the same unit: from zero to the delta, its wicks the
+//                     highest and lowest the running delta stood inside the candle (as VD-S draws it). Green up,
+//                     red down; faint under 1,000% of whole volume, solid from 1,000%, bright from 10,000%.
+//                     Solid nearly as tall as the dim column = one side did almost all of it. A small solid
+//                     candle inside a tall dim column = heavy volume both ways (nobody is winning yet).
+//                     A white border: a red delta at least `big` times the average size of the ten before it
+//                     (VD-S's bright candle, the watch candle of research/ema-vwap/pop_cvd_study.py).
+//   the line          the net of the last 5 minutes, in percent of a normal 5 minutes: who has been ahead lately.
+//                     Green over zero, red under it; faint while the 5-minute volume is under 1,000%.
+//   markers           a triangle at the bottom: a burst (RVol 1m and 5m both hot, rvol.pine's), green when buyers
+//                     are ahead over the 5 minutes, red when sellers are, orange with no delta to read.
+//                     A circle at the top: drying up (on a hot name the last minute is under half of the 5).
+//                     A diamond: the lead changed hands on hot volume. Red at the top = sellers took over (the
+//                     5-minute net went from buyers' to at least 20% of the 5-minute volume on the sellers'
+//                     side), green at the bottom = buyers took over.
+//
+// THE SCALE. The values run from tens to millions of percent on both sides of zero, and a logarithmic scale cannot
+// show negatives, so by default the pane is compressed: each step is ten times more. 1 = 1,000% (ten normal
+// candles), 2 = 10,000%, 3 = 100,000%, and the same downward for selling. The dotted lines mark 1,000% and
+// 10,000% on both sides. The real numbers are in the status line (RVol 1m, RVol 5m, the candle's net, the
+// 5-minute net, all in %) and in the table. "Scale: Percent" draws the plain numbers instead.
+//
+// THE DELTA is VD-S's: each slice of seconds inside the candle counts whole as bought when it closed over its open
+// and as sold when it closed under it (a flat one goes by its close against the slice before). It does not know
+// which side of the bid and ask a trade hit. TradingView reads a limited number of slices, so only the last day
+// or two of candles have a delta; older candles show the dim column alone, pointing up.
+//
+// WHAT IS MEASURED AND WHAT IS NOT. Measured on our data: RVol alone is direction-blind (hot volume makes the
+// move bigger both ways); a burst is a live move; drying up is an exit tell (36% went on against 48%); a
+// divergence of the delta was level with the band exit on 25 trades. NOT measured: the diamonds, and reading
+// the net as an entry. They are a way to see the tape, not a tested signal.
+// A mark on the candle that is still open can change until the candle closes.
+// Works on a 1-minute chart and on seconds charts above the slice (10S, 30S with 1S slices). On larger charts
+// the columns and candles work; the line and the markers need a chart that divides 5 minutes.
+// Nothing is sent to the server from it.
+indicator("pnldash RVol + delta", shorttitle = "RVD", overlay = false, precision = 0)
+
+baseDays  = input.int(20,       "Average day: the chart's own last N sessions", minval = 3, maxval = 60)
+advLen    = input.int(63,       "Fallback while too few sessions are loaded: daily bars, last N sessions", minval = 5)
+sliceTf   = input.timeframe("1S", "Delta: each candle of this timeframe counts whole as bought or sold (1S is the finest; finer = fewer chart candles covered)")
+scaleMode = input.string("Compressed", "Scale", options = ["Compressed", "Percent"])
+burst1    = input.float(4000,   "Burst: RVol 1m at least %", minval = 0, group = "Markers")
+burst5    = input.float(5000,   "Burst: …and RVol 5m at least %", minval = 0, group = "Markers")
+hotMin    = input.float(3000,   "Drying up and the diamonds: only while RVol 5m is at least %", minval = 0, group = "Markers")
+dryRatio  = input.float(0.5,    "Drying up: RVol 1m under this share of RVol 5m", minval = 0.05, maxval = 1, group = "Markers")
+flipShare = input.float(20,     "Diamond: the 5-minute net reaches this % of the 5-minute volume on the other side", minval = 1, maxval = 100, group = "Markers")
+bigX      = input.float(2.0,    "White border: a red delta at least this many times the average size of the 10 before it (0 = none)", minval = 0, step = 0.5, group = "Markers")
+soFar     = input.bool(true,    "Count the slices only up to the candle's own volume so far (so that Bar Replay shows what stood at that moment)")
+showTable = input.bool(true,    "Values table (top right)")
+
+chartSec = timeframe.in_seconds()
+if chartSec <= timeframe.in_seconds(sliceTf)
+    runtime.error("The chart's timeframe must be larger than the delta's slice: lower the slice, or open a larger chart.")
+
+// ── the average day (rvol.pine v2) ────────────────────────────────────────────
+dSym = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+[advDaily, prevDayVol, prevClose] = request.security(dSym, "D", [ta.sma(volume, advLen)[1], volume[1], close[1]], lookahead = barmerge.lookahead_on)
+var sessVols = array.new<float>()
+var float rthVol = 0.0
+var int   daysSeen = 0
+bool newDay = timeframe.change("D")
+if newDay
+    if daysSeen >= 2 and rthVol > 0
+        array.push(sessVols, rthVol)
+        if array.size(sessVols) > baseDays
+            array.shift(sessVols)
+    daysSeen := daysSeen + 1
+    rthVol := 0.0
+if session.ismarket
+    rthVol := rthVol + volume
+bool  fromChart = timeframe.isintraday and array.size(sessVols) >= 3
+float adv  = fromChart ? array.avg(sessVols) : advDaily
+float feed = array.size(sessVols) > 0 and prevDayVol > 0 ? array.get(sessVols, array.size(sessVols) - 1) / prevDayVol : na
+
+// ── the delta of the candle (volume-delta-seconds.pine v2) ────────────────────
+[sO, sC, sV] = request.security_lower_tf(syminfo.tickerid, sliceTf, [open, close, volume])
+var float prevC = na
+var int   prevS = 0
+float delta = 0.0
+float top   = 0.0
+float bot   = 0.0
+float cum   = 0.0
+int   n     = array.size(sC)
+if n > 0
+    for i = 0 to n - 1
+        if soFar and not na(volume) and cum >= volume
+            break
+        float o = array.get(sO, i)
+        float c = array.get(sC, i)
+        float v = nz(array.get(sV, i))
+        int   s = c > o ? 1 : c < o ? -1 : 0
+        if s == 0
+            s := not na(prevC) and c > prevC ? 1 : not na(prevC) and c < prevC ? -1 : prevS
+        delta += s * v
+        cum   += v
+        top   := math.max(top, delta)
+        bot   := math.min(bot, delta)
+        prevC := c
+        prevS := s
+bool  has   = n > 0
+float avg10 = ta.sma(math.abs(delta), 10)[1]
+bool  big   = bigX > 0 and has and delta < 0 and not na(avg10) and avg10 > 0 and math.abs(delta) >= bigX * avg10
+
+// ── in percent of a normal candle ─────────────────────────────────────────────
+float norm   = adv > 0 ? adv / 390 * (chartSec / 60.0) : na          // a normal candle of this chart
+float rvBar  = norm > 0 ? volume / norm * 100 : na                    // the candle's whole volume
+float netBar = has and norm > 0 ? delta / norm * 100 : na             // its net
+float topBar = has and norm > 0 ? top / norm * 100 : na
+float botBar = has and norm > 0 ? bot / norm * 100 : na
+
+// RVol 1m and 5m over the trailing minute and 5 minutes, as rvol.pine reads them (the live candle blended).
+ok1 = timeframe.isintraday and chartSec <= 60 and 60 % chartSec == 0
+ok5 = timeframe.isintraday and chartSec <= 300 and 300 % chartSec == 0
+int n1 = ok1 ? int(60 / chartSec) : 1
+int n5 = ok5 ? int(300 / chartSec) : 1
+float frac = barstate.isrealtime and time_close > time ? math.max(0.0, math.min(1.0, float(timenow - time) / float(time_close - time))) : 1.0
+float vol1 = math.sum(volume, n1) + nz(volume[n1]) * (1 - frac)
+float vol5 = math.sum(volume, n5) + nz(volume[n5]) * (1 - frac)
+float rv1 = ok1 and adv > 0 ? vol1 / (adv / 390) * 100 : na
+float rv5 = ok5 and adv > 0 ? vol5 / (adv / 78) * 100 : na
+// The net of the last 5 minutes, only where every candle of them has a delta.
+float sumD5  = math.sum(delta, n5)
+float sumH5  = math.sum(has ? 1 : 0, n5)
+float net5   = ok5 and adv > 0 and sumH5 == n5 ? sumD5 / (adv / 78) * 100 : na
+
+var float dayVol = 0.0
+if newDay
+    dayVol := 0.0
+dayVol := dayVol + volume
+float rvDay = adv > 0 ? dayVol / adv : na
+
+// ── who has been ahead, and when the lead changed hands ───────────────────────
+bool hot5 = not na(rv5) and rv5 >= hotMin
+var int lead = 0          // 1 = buyers, -1 = sellers, as of the last hot reading that was clear enough
+if newDay
+    lead := 0
+int leadWas = lead
+if hot5 and not na(net5)
+    if net5 >= flipShare / 100 * rv5
+        lead := 1
+    else if net5 <= -flipShare / 100 * rv5
+        lead := -1
+bool toSell = lead == -1 and leadWas == 1
+bool toBuy  = lead == 1 and leadWas == -1
+bool burst  = not na(rv1) and not na(rv5) and rv1 >= burst1 and rv5 >= burst5
+bool dry    = not na(rv1) and not na(rv5) and rv5 >= hotMin and rv1 < dryRatio * rv5
+
+// ── the scale ─────────────────────────────────────────────────────────────────
+bool squeeze = scaleMode == "Compressed"
+f(float x) => na(x) ? na : squeeze ? math.sign(x) * math.log10(1 + math.abs(x) / 100) : x
+float lvl1 = squeeze ? math.log10(11.0) : 1000.0       // 1,000%
+float lvl2 = squeeze ? math.log10(101.0) : 10000.0     // 10,000%
+
+color GREEN = #52c41a
+color RED   = #ff4d4f
+int   side  = not has or delta >= 0 ? 1 : -1
+color colNet = not has ? na : delta >= 0
+     ? (rvBar >= 10000 ? color.new(#95de64, 0) : rvBar >= 1000 ? color.new(GREEN, 10) : color.new(GREEN, 65))
+     : (rvBar >= 10000 ? color.new(#ff7875, 0) : rvBar >= 1000 ? color.new(RED, 10) : color.new(RED, 65))
+color col5 = na(net5) ? na : net5 >= 0 ? color.new(GREEN, rv5 >= 1000 ? 0 : 60) : color.new(RED, rv5 >= 1000 ? 0 : 60)
+
+plot(f(rvBar * side), "Volume of the candle (dim column)", color.new(color.gray, 72), style = plot.style_columns, display = display.pane)
+plotcandle(has ? 0.0 : na, f(topBar), f(botBar), f(netBar), "Net of the candle (the delta)", colNet, wickcolor = colNet, bordercolor = big ? color.white : colNet, display = display.pane)
+plot(f(net5), "Net of the last 5 minutes (line)", col5, linewidth = 2, display = display.pane)
+hline(0, "Zero", color.new(color.gray, 55))
+hline(lvl1,  "1,000% bought", color.new(GREEN, 55), hline.style_dotted)
+hline(lvl2,  "10,000% bought", color.new(#faad14, 55), hline.style_dotted)
+hline(-lvl1, "1,000% sold", color.new(RED, 55), hline.style_dotted)
+hline(-lvl2, "10,000% sold", color.new(#faad14, 55), hline.style_dotted)
+
+// The real numbers, for the status line and the data window (the pane's own marks are on the scale above).
+color heat1 = rv1 >= 15000 ? #faad14 : rv1 >= 1000 ? GREEN : color.gray
+color heat5 = rv5 >= 10000 ? #faad14 : rv5 >= 1000 ? GREEN : color.gray
+plot(rv1,    "RVol 1m, %", heat1, display = display.status_line + display.data_window)
+plot(rv5,    "RVol 5m, %", heat5, display = display.status_line + display.data_window)
+plot(netBar, "Net of the candle, %", netBar >= 0 ? GREEN : RED, display = display.status_line + display.data_window)
+plot(net5,   "Net of the last 5 minutes, %", net5 >= 0 ? GREEN : RED, display = display.status_line + display.data_window)
+
+plotshape(burst and not burst[1], "Burst (RVol 1m and 5m hot): green = buyers ahead, red = sellers, orange = no delta", shape.triangleup, location.bottom, na(net5) ? #faad14 : net5 >= 0 ? GREEN : RED, size = size.tiny)
+plotshape(dry and not dry[1], "Drying up (the last minute under half of the 5 on a hot name)", shape.circle, location.top, #fa8c16, size = size.tiny)
+plotshape(toSell, "Sellers took over (the 5-minute net changed sides on hot volume)", shape.diamond, location.top, RED, size = size.tiny)
+plotshape(toBuy, "Buyers took over (the 5-minute net changed sides on hot volume)", shape.diamond, location.bottom, GREEN, size = size.tiny)
+alertcondition(burst and not burst[1], "RVol burst", "RVol burst {{ticker}} {{close}}: 1m and 5m hot")
+alertcondition(dry and not dry[1], "RVol drying up", "RVol drying up {{ticker}} {{close}}: 1m under half of 5m")
+alertcondition(toSell, "Sellers took over", "Sellers took over {{ticker}} {{close}}: the 5-minute net turned negative on hot volume")
+alertcondition(toBuy, "Buyers took over", "Buyers took over {{ticker}} {{close}}: the 5-minute net turned positive on hot volume")
+
+// The two levels, named at the right edge (the compressed scale's own numbers are steps of ten).
+var label l1 = label.new(na, na, "1,000%", style = label.style_none, textcolor = color.new(GREEN, 30), size = size.tiny)
+var label l2 = label.new(na, na, "10,000%", style = label.style_none, textcolor = color.new(#faad14, 30), size = size.tiny)
+var label l3 = label.new(na, na, "1,000% sold", style = label.style_none, textcolor = color.new(RED, 30), size = size.tiny)
+var label l4 = label.new(na, na, "10,000% sold", style = label.style_none, textcolor = color.new(#faad14, 30), size = size.tiny)
+if barstate.islast
+    label.set_xy(l1, bar_index + 3, lvl1)
+    label.set_xy(l2, bar_index + 3, lvl2)
+    label.set_xy(l3, bar_index + 3, -lvl1)
+    label.set_xy(l4, bar_index + 3, -lvl2)
+
+pct(float v) => na(v) ? "—" : str.tostring(math.round(v)) + "%"
+signed(float v) => na(v) ? "—" : (v >= 0 ? "+" : "") + str.tostring(math.round(v)) + "%"
+var table tb = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 25), border_width = 1)
+if showTable and barstate.islast
+    float share1 = has and volume > 0 ? delta / volume * 100 : na
+    float share5 = not na(net5) and rv5 > 0 ? net5 / rv5 * 100 : na
+    table.cell(tb, 0, 0, "RVol 1m", text_color = color.gray, text_size = size.small)
+    table.cell(tb, 1, 0, pct(rv1), text_color = heat1, text_size = size.small)
+    table.cell(tb, 0, 1, "RVol 5m", text_color = color.gray, text_size = size.small)
+    table.cell(tb, 1, 1, pct(rv5), text_color = heat5, text_size = size.small)
+    table.cell(tb, 0, 2, "Net, candle", text_color = color.gray, text_size = size.small)
+    table.cell(tb, 1, 2, signed(netBar) + (na(share1) ? "" : " (" + signed(share1) + " of its volume)"), text_color = na(netBar) ? color.silver : netBar >= 0 ? GREEN : RED, text_size = size.small)
+    table.cell(tb, 0, 3, "Net, 5 min", text_color = color.gray, text_size = size.small)
+    table.cell(tb, 1, 3, signed(net5) + (na(share5) ? "" : " (" + signed(share5) + " of its volume)"), text_color = na(net5) ? color.silver : net5 >= 0 ? GREEN : RED, text_size = size.small)
+    table.cell(tb, 0, 4, "Ahead", text_color = color.gray, text_size = size.small)
+    table.cell(tb, 1, 4, lead == 1 ? "buyers" : lead == -1 ? "sellers" : "—", text_color = lead == 1 ? GREEN : lead == -1 ? RED : color.silver, text_size = size.small)
+    table.cell(tb, 0, 5, "RVol Day", text_color = color.gray, text_size = size.small)
+    table.cell(tb, 1, 5, na(rvDay) ? "—" : str.tostring(rvDay, "#.##") + "x", text_color = color.silver, text_size = size.small)
+    table.cell(tb, 0, 6, "Avg day vol", text_color = color.gray, text_size = size.small)
+    table.cell(tb, 1, 6, na(adv) ? "—" : str.tostring(adv, format.volume) + (fromChart ? " (chart, " + str.tostring(array.size(sessVols)) + "d)" : " (daily bars)") + (not na(feed) and feed < 0.8 ? ", partial feed" : ""), text_color = color.silver, text_size = size.small)
