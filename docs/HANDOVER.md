@@ -48,6 +48,10 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`meta->>'stage' = 'line'`, `candle_tf` 1 and 5); (2) the helper on Watch only now hears 1-minute POPs, so its logged
   decisions from 12-09 on do not compare with the 3-minute days; (3) fold "write `timeframe.period` for an empty
   timeframe input" into the next script version.
+- **12-09 (16:05 Tashkent): `rvol-delta.pine` v3**: v2 on the operator's NIVF chart drew large red candles under a
+  rising price: the net was compressed by itself, so 2% of the volume stood half as tall as the column. v3: the column
+  is always up, the candle is the net's SHARE of it (green inside, red hanging under zero), the line the same for 5
+  minutes; the status line shows the two shares. **Waiting on the operator:** paste v3 over v2 and say how it reads.
 - **12-09 (15:45 Tashkent): `rvol-delta.pine` v2**: with v1 on the operator's JYD chart no diamond had come at the turn
   (v1 needed the 5-minute net clearly on one side, then the other: lagging, and the buyers never held 20%). v2 marks the
   candle itself: a candle of 1,000%+ sold (bought) by 30% of its own volume against the side that led the 5 minutes

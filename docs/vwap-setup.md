@@ -1721,7 +1721,7 @@ operator saw a delta of −127K under a candle that had traded 27K). v2's last i
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
 Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
-### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v2, 2026-12-09)
+### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v3, 2026-12-09)
 
 The operator, trading by hand on 1-minute candles, with both panes under a chart of JYD (the price fell 25% in three
 minutes while the RVol pane stayed green and then gold: RVol does not know the direction, the delta pane did): first
@@ -1734,19 +1734,20 @@ those into one?"** `rvol-delta.pine` ("pnldash RVol + delta", short title RVD) i
 
 | Mark | What |
 |---|---|
-| the dim column | the candle's whole volume in that unit; it points **up when the candle's delta is positive, down when it is negative** |
-| the candle on it | the candle's net volume (the delta) in the same unit: zero → the delta, wicks = the running delta's extremes inside the candle (VD-S's candle). Green up, red down; faint under 1,000% of whole volume, solid from 1,000%, bright from 10,000%. Solid nearly as tall as the dim column = one side did almost all of it; a small candle in a tall dim column = heavy volume both ways. A white border = VD-S's bright candle (a red delta at least 2 times the average of the ten before), since v2 only on a candle of 1,000% or more |
-| the line | the net of the last 5 minutes, in percent of a normal 5 minutes: who has been ahead lately. Faint while the 5-minute volume is under 1,000% |
+| the gray column | the candle's whole volume in that unit, always upward: how unusual this minute is |
+| the candle on it | how much of that volume was one-sided, **as a share of the column's own height** (v3): green and upward, inside the column, when more was bought; red and **downward, under zero**, when more was sold. A green candle filling a third of its column = a third of the volume was net buying; a red one reaching as far under zero as half the column stands over it = half was net selling; a sliver = heavy volume both ways. Wicks = the running delta's extremes inside the candle. Faint under 1,000% of whole volume, solid from 1,000%, bright from 10,000%. A white border = VD-S's bright candle (a red delta at least 2 times the average of the ten before), since v2 only on a candle of 1,000% or more |
+| the line | the same for the last 5 minutes: the net's share of the 5 minutes' volume, on the 5 minutes' own height. Green over zero, red under it |
 | triangle (bottom) | a burst, `rvol.pine`'s (RVol 1m ≥ 4,000% and 5m ≥ 5,000%), green when buyers are ahead over the 5 minutes, red when sellers are, orange with no delta to read |
 | circle (top) | drying up, `rvol.pine`'s |
 | diamond | the turn, on hot volume (RVol 5m ≥ 3,000%): red at the top = the first candle of 1,000% or more whose net is **sold by at least 30% of its own volume while the 5 minutes before it were net bought**; green at the bottom = the mirror. One a turn: the next one the same way needs the 5-minute net to have gone over to that side and come back (or 10 minutes, if it never went over); the day starts it over |
 
-**The scale.** Values run from tens to millions of percent on both sides of zero and a logarithmic scale cannot show
-negatives, so the pane is compressed by default: `sign(x) × log10(1 + |x| / 100)`, each step ten times more (1 = 1,000%,
-2 = 10,000%, 3 = 100,000%; the same downward for selling), with dotted lines at 1,000% and 10,000% on both sides, named
-at the right edge. The real numbers are four plots shown in the status line and the data window only (RVol 1m, RVol 5m,
-the candle's net, the 5-minute net) and the table (those, each net's share of its volume, who is ahead, RVol Day, the
-average day). "Scale: Percent" draws the plain numbers.
+**The scale.** Volume runs from tens to millions of percent, so the columns are compressed by default:
+`log10(1 + x / 100)`, each step ten times more (1 = 1,000%, 2 = 10,000%, 3 = 100,000%), with dotted lines at 1,000% and
+10,000%, named at the right edge. The candle and the line are shares of that height (`delta ÷ volume × the column`), so
+under zero the scale's numbers mean nothing by themselves: a red candle is read against its own gray column. The real
+numbers are four plots shown in the status line and the data window only (RVol 1m, RVol 5m, the candle's net as a share
+of its volume, the 5 minutes' net as a share of theirs) and the table (those, each net in percent of a normal candle,
+who is ahead, RVol Day, the average day). "Scale: Percent" draws plain percent (the candle is then the net itself).
 
 **Limits.** The delta is VD-S's: slices of seconds (1S by default here), each counted whole as bought or sold by its own
 close against its open; it does not know which side of the bid and ask a trade hit. TradingView reads a limited number
@@ -1767,8 +1768,15 @@ about half of its volume, against 15% for the pullback candle of the pop that we
 in the table). And v1 drew the white border on quiet candles too (three of them before the pop, on a few hundred
 shares). On JYD's regular session of 12-08 (400 candles, 10 of them hot) v2 draws one red and one green diamond.
 
-Compiled and run on TradingView through its MCP (NASDAQ:JYD, 1 minute: e.g. a minute at RVol 1m 2,800% with a net of
-−2,780%, drawn at −1.46). No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
+**v3 (the same day, v2 on a chart of NIVF).** v1 and v2 compressed the net by itself and pointed the column down on any
+net selling. On a compressed scale a net of 2% of the volume stands half as tall as the column (log10 of 1,900% against
+log10 of 79,000%): NIVF's run from 0.40 to 0.75 showed four large red candles under a price that was still rising, on
+volume that was in fact balanced. v3 draws the column always up and the candle as a share of it, a sold candle hanging
+under zero, so the eye reads the same measure the diamond uses. The status line shows the two shares, and the markers'
+zeros are out of it.
+
+Compiled and run on TradingView through its MCP (NASDAQ:JYD, 1 minute: e.g. a minute at RVol 1m 2,800% of which 99% net
+sold: the column at 1.46, the candle down to −1.45). No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
 diamonds) are there for a TradingView alert made by hand. The 📐 sidebar's ⋯ menu has **Copy RVol + delta script**.
 
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)
