@@ -817,7 +817,8 @@ export function bridgeQuick(
   const buyLabel = offered ? `${word} ${bridgeQuickNumbers(orderSettings)}` : null;
   const stopNumbers = offered ? bridgeQuickStopNumbers(orderSettings) : null;
   const stopLabel = stopNumbers != null ? `${word} ${stopNumbers}` : null;
-  const named = (t: BridgeButtonText | null): BridgeButtonText | null => (t == null ? null : { main: `${word} ${t.main}`, detail: t.detail });
+  const named = (t: BridgeButtonText | null): BridgeButtonText | null => (t == null ? null
+    : { main: `${word} ${t.main}`, detail: t.detail, short: t.short === '' ? word : tws.view.live ? `LIVE ${t.short}` : t.short });
   const buyText = offered ? named(bridgeQuickText(orderSettings)) : null;
   const stopText = offered ? named(bridgeQuickStopText(orderSettings)) : null;
   const error = click?.phase === 'unknown' ? click.text
@@ -882,7 +883,10 @@ export function bridgeCard(
   const buyLabel = offered ? `${buyWord} ${bridgeBuyNumbers(orderSettings, price)}` : null;
   const stopNumbers = offered ? bridgeStopNumbers(orderSettings, price) : null;
   const stopLabel = stopNumbers != null ? `${buyWord} ${stopNumbers}` : null;
-  const named = (t: BridgeButtonText | null): BridgeButtonText | null => (t == null ? null : { main: `${buyWord} ${t.main}`, detail: t.detail });
+  // `short` (a card's button in its head row): the word alone for the plain buy ("Buy", "Buy LIVE"), the trigger for the
+  // stop entry ("≥ 1.40", "LIVE ≥ 1.40")
+  const named = (t: BridgeButtonText | null): BridgeButtonText | null => (t == null ? null
+    : { main: `${buyWord} ${t.main}`, detail: t.detail, short: t.short === '' ? buyWord : tws.view.live ? `LIVE ${t.short}` : t.short });
   const buyText = offered ? named(bridgeBuyText(orderSettings, price)) : null;
   const stopText = offered ? named(bridgeStopText(orderSettings, price)) : null;
   // Other alerts' orders on this ticker. One that is working or holds shares is always in view,

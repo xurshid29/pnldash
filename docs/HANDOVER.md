@@ -48,6 +48,13 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`meta->>'stage' = 'line'`, `candle_tf` 1 and 5); (2) the helper on Watch only now hears 1-minute POPs, so its logged
   decisions from 12-09 on do not compare with the 3-minute days; (3) fold "write `timeframe.period` for an empty
   timeframe input" into the next script version.
+- **12-09 (14:10 Tashkent): the cards' buttons moved into the head row** (the operator, with the morning's bigger
+  buttons on screen: "maybe we remove the label from buttons and place them before the minutes", "leave QuickOrder
+  button as-is"). A card is two lines again: "Buy" and "≥ 2.22" (Sell / Chase / Cancel for the alert's own order) stand
+  before the alert's age, 26 px, nothing under them; they wrap under the row where it is too full (a BREAKOUT tag with a
+  long ticker, an off-Momentum card). The quick order and the Orders tab are unchanged. Checked on a static copy of the
+  layout in headless Chrome, **not in the app**: ask how it looks. The first LINE alerts were on screen in the same
+  screenshot (1m rows, "line 2.32 (+10% away) · push +12% on 27×"), so the stage works end to end.
 - **12-09: the operator stopped trading with the automation and trades by hand** ("it seems like automation won't help
   us for now … turn it off or switch to WatchOnly mode, and, handle trades manually"; Watch only was recommended, since
   it keeps the decisions and the candles coming; which they chose: read `auto_mode` in the day's log). For that the

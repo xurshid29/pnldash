@@ -795,28 +795,31 @@ export function bridgeStopTrigger(order: Pick<BridgeOrderSettings, 'entryStopPct
 // 2026-12-09, the operator going back to trading by hand ("I think we should improve buy/sell buttons": bigger,
 // on a row of their own, shorter labels): a button's two texts, what stands on it and the small line under it.
 // "Buy $400" over "ask +1%"; "Buy if ≥ 1.40" over "$400 · +5% over the alert".
-export interface BridgeButtonText { main: string; detail: string }
+// The same afternoon ("maybe we remove the label from buttons and place them before the minutes"): `short`, what stands
+// on a card's button now that it sits in the card's head row with no line under it: "Buy", "≥ 1.40". Here it is the
+// part after the word ("" for the plain buy); the hook puts the word before it.
+export interface BridgeButtonText { main: string; detail: string; short: string }
 function bridgeSize(order: BridgeOrderSettings): string {
   return order.amountUsd != null && order.amountUsd > 0 ? bridgeUsd(order.amountUsd) : String(order.qty);
 }
 export function bridgeBuyText(order: BridgeOrderSettings, alertPrice: number): BridgeButtonText {
   const usd = order.amountUsd != null && order.amountUsd > 0 ? order.amountUsd : null;
-  if (order.priceFrom === 'ask') return { main: bridgeSize(order), detail: `ask +${order.limitOffsetPct}%` };
+  if (order.priceFrom === 'ask') return { main: bridgeSize(order), detail: `ask +${order.limitOffsetPct}%`, short: '' };
   const limit = bridgeLimit(alertPrice, order.limitOffsetPct);
-  return { main: bridgeSize(order), detail: usd != null ? `≈ ${bridgeSharesFor(usd, limit)} @ ${bridgePx(limit)}` : `@ ${bridgePx(limit)}` };
+  return { main: bridgeSize(order), detail: usd != null ? `≈ ${bridgeSharesFor(usd, limit)} @ ${bridgePx(limit)}` : `@ ${bridgePx(limit)}`, short: '' };
 }
 export function bridgeStopText(order: BridgeOrderSettings, alertPrice: number): BridgeButtonText | null {
   const trigger = bridgeStopTrigger(order, alertPrice);
   if (trigger == null) return null;
-  return { main: `if ≥ ${bridgePx(trigger)}`, detail: `${bridgeSize(order)} · +${order.entryStopPct ?? 0}% over the alert` };
+  return { main: `if ≥ ${bridgePx(trigger)}`, detail: `${bridgeSize(order)} · +${order.entryStopPct ?? 0}% over the alert`, short: `≥ ${bridgePx(trigger)}` };
 }
 export function bridgeQuickText(order: BridgeOrderSettings): BridgeButtonText {
-  return { main: bridgeSize(order), detail: `ask +${order.limitOffsetPct}%` };
+  return { main: bridgeSize(order), detail: `ask +${order.limitOffsetPct}%`, short: '' };
 }
 export function bridgeQuickStopText(order: BridgeOrderSettings): BridgeButtonText | null {
   const pct = order.entryStopPct;
   if (typeof pct !== 'number' || !Number.isFinite(pct) || pct <= 0) return null;
-  return { main: `if ≥ ask +${pct}%`, detail: bridgeSize(order) };
+  return { main: `if ≥ ask +${pct}%`, detail: bridgeSize(order), short: `≥ ask +${pct}%` };
 }
 
 export function bridgeStopNumbers(order: BridgeOrderSettings, alertPrice: number): string | null {

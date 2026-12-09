@@ -51,6 +51,15 @@ const BUY_BTN = { height: 28, padding: '0 8px', fontSize: 12, lineHeight: '26px'
 const ORDER_BTN = { height: 28, padding: '0 8px', fontSize: 12, lineHeight: '26px', borderRadius: 4, width: '100%', overflow: 'hidden' } as const;
 const SELL_BTN = { ...ORDER_BTN, fontWeight: 600 } as const;
 const BTN_NOTE = { fontSize: 10, lineHeight: '13px', color: '#8c8c8c', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 1 } as const;
+// The same afternoon, with those buttons on screen (five cards filled half the sidebar): "maybe we remove the label
+// from buttons and place them before the minutes", and "leave QuickOrder button as-is". On a card the buttons now
+// stand in its head row, before the alert's age, with a short word on each ("Buy", "≥ 2.22"; "Sell …" where Buy
+// stood once the alert's order holds shares) and nothing under them. What a click sends is spelled out on the
+// quick order's two buttons at the top, which use the same settings. The quick order and the Orders tab keep the
+// row of two columns with the small text.
+const HEAD_BTNS = { marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0, cursor: 'default' } as const;
+const HEAD_BTN = { height: 26, padding: '0 9px', fontSize: 12, lineHeight: '24px', fontWeight: 600, minWidth: 46 } as const;
+const HEAD_ORDER_BTN = { ...HEAD_BTN, fontWeight: 400, borderRadius: 4, minWidth: 0 } as const;
 // `loose_exit` on an order: the one way this setup could go short, so it is said in so many words.
 const LOOSE_EXIT = 'an exit order is still working in TWS on a closed position: the bridge is cancelling it; check TWS';
 // 2026-11-28: the small tag before the line of an order the bridge's automation placed by itself.
@@ -565,7 +574,61 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       </div>
     );
   };
-  // The two Buy buttons of an alert or of the quick order: Buy on the left, the stop entry (outlined) on the
+  // A card's buttons for one order, small and with nothing under them: in the card's head row for the alert's own
+  // order (Sell where Buy stood), at the end of its line for another order of the ticker. Null when it has none.
+  const headOrder = (b: BridgeOrderBlock, ticker: string, scope = '') => {
+    if (b.sell == null && !b.chase && b.cancel == null) return null;
+    return (
+      <>
+        {b.sell != null && (
+          <span ref={holdRef(`${scope}sell:${b.order_id}:${b.sell.lower ? 'lower' : 'first'}`)} style={{ display: 'inline-flex' }}>
+            <Button type="primary" danger disabled={b.busy != null} onClick={() => sellOrder(b, ticker, scope)} style={HEAD_BTN}>
+              {b.busy === 'sell' ? 'selling…' : b.sell.label}
+            </Button>
+          </span>
+        )}
+        {b.chase && (
+          <span ref={holdRef(`${scope}chase:${b.order_id}`)} style={{ display: 'inline-flex' }}>
+            <Button disabled={b.busy != null} onClick={() => chaseOrder(b, ticker, scope)} style={HEAD_ORDER_BTN}>
+              {b.busy === 'chase' ? 'moving…' : 'Chase'}
+            </Button>
+          </span>
+        )}
+        {b.cancel != null && (
+          <Button disabled={b.busy != null} onClick={() => tws.cancel(b.order_id, ticker)} style={HEAD_ORDER_BTN}>
+            {b.busy === 'cancel' ? 'cancelling…' : b.cancel}
+          </Button>
+        )}
+      </>
+    );
+  };
+  // …and an alert's two Buy buttons there: "Buy", then the stop entry (outlined) as its trigger, "≥ 2.22". While
+  // either's call is in flight both take no click and that one reads "…" (its width stays, so nothing slides).
+  const headBuy = (
+    keys: { buy: string; stop: string }, buy: BridgeButtonText | null, stop: BridgeButtonText | null,
+    sending: BridgeEntry | null, click: (entry: BridgeEntry) => void,
+  ) => {
+    if (buy == null && stop == null) return null;
+    return (
+      <>
+        {buy != null && (
+          <span ref={holdRef(keys.buy)} style={{ display: 'inline-flex' }}>
+            <Button type="primary" danger={tws.view.live} disabled={sending != null} onClick={() => click('now')} style={HEAD_BTN}>
+              {sending === 'now' ? '…' : buy.short}
+            </Button>
+          </span>
+        )}
+        {stop != null && (
+          <span ref={holdRef(keys.stop)} style={{ display: 'inline-flex' }}>
+            <Button type="primary" ghost danger={tws.view.live} disabled={sending != null} onClick={() => click('stop')} style={HEAD_BTN}>
+              {sending === 'stop' ? '…' : stop.short}
+            </Button>
+          </span>
+        )}
+      </>
+    );
+  };
+  // The two Buy buttons of the quick order: Buy on the left, the stop entry (outlined) on the
   // right, each with its details under it. While either's call is in flight both take no click.
   const buyPair = (
     keys: { buy: string; stop: string }, buy: BridgeButtonText | null, stop: BridgeButtonText | null,
@@ -598,17 +661,23 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   // order that is still working takes no button away. An order the bridge's automation placed
   // (11-28) is the same line with a small "auto" tag before it, and while its exit watch is
   // selling at the bid the line says so.
-  const orderBlock = (b: BridgeOrderBlock, ticker: string, lead: string | null, scope = '') => (
-    <div key={b.order_id} style={{ color: ORDER_TONE[b.tone], width: '100%' }}>
-      {lead}{b.auto && <span style={AUTO_TAG}>auto</span>}{b.text}
-      {b.watch && <span style={{ color: WATCH_TONE }}> · {b.watch.text}</span>}
-      {b.watch?.error && <span style={{ color: '#ff7875' }}> · {b.watch.error}</span>}
-      {b.note && <span style={{ color: '#8c8c8c' }}> · {b.note}</span>}
-      {b.error && <span style={{ color: '#ff7875' }}> · {b.error}</span>}
-      {b.loose && <span style={{ color: '#faad14' }}> · {LOOSE_EXIT}</span>}
-      {orderButtons(b, ticker, scope)}
-    </div>
-  );
+  // `buttons`: 'row' = the row of two columns with the small text (the quick order, the Orders tab); 'end' = small
+  // ones at the end of the block (another order of a card's ticker); 'none' = the card's head row has them.
+  const orderBlock = (b: BridgeOrderBlock, ticker: string, lead: string | null, scope = '', buttons: 'row' | 'end' | 'none' = 'row') => {
+    const small = buttons === 'end' ? headOrder(b, ticker, scope) : null;
+    return (
+      <div key={b.order_id} style={{ color: ORDER_TONE[b.tone], width: '100%' }}>
+        {lead}{b.auto && <span style={AUTO_TAG}>auto</span>}{b.text}
+        {b.watch && <span style={{ color: WATCH_TONE }}> · {b.watch.text}</span>}
+        {b.watch?.error && <span style={{ color: '#ff7875' }}> · {b.watch.error}</span>}
+        {b.note && <span style={{ color: '#8c8c8c' }}> · {b.note}</span>}
+        {b.error && <span style={{ color: '#ff7875' }}> · {b.error}</span>}
+        {b.loose && <span style={{ color: '#faad14' }}> · {LOOSE_EXIT}</span>}
+        {buttons === 'row' && orderButtons(b, ticker, scope)}
+        {small != null && <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4, marginTop: 2 }}>{small}</div>}
+      </div>
+    );
+  };
 
   // The quick-order strip (12-07): the click's bracket for the ticker selected on the page, priced
   // by the bridge from TWS's live ask, with no alert behind it. Two buttons while no order of the
@@ -723,6 +792,14 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       : s.stage === 'retest' || s.stage === 'bounce' || s.stage === 'turn' || s.stage === 'back' ? retestStopText(s, e.price) : null;
     // TWS bridge: the Buy button of a fresh alert, the order it made, a refusal's text.
     const t = twsOn ? bridgeCard(tws, { ticker: c.ticker, ids: e.ids, at: e.at, price: e.price, over: setupOver(c) }, now) : null;
+    // The card's buttons, in its head row before the age: the alert's own order's while it works or holds shares
+    // (Sell where Buy stood), else the two Buy buttons of an alert up to 10 minutes old.
+    const ownOrder = t != null && t.order != null && !t.orderEnded ? t.order : null;
+    const headBtns = t == null ? null
+      : ownOrder != null ? headOrder(ownOrder, c.ticker)
+      : headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}` }, t.buyText, t.stopText, t.sending, (entry) => buyRow(c, entry));
+    // …and under the card's two lines, only what has words: an order's line, an error, a note.
+    const hasLines = t != null && (t.order != null || t.error != null || t.others.length > 0 || t.note != null);
     return (
       <div
         key={c.ticker}
@@ -734,7 +811,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           opacity: dim ? (full ? 0.7 : 0.45) : full ? 1 : 0.7,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, ...(headBtns != null ? { flexWrap: 'wrap', rowGap: 3 } : {}) }}>
           {expanded ? <CaretDownOutlined style={{ fontSize: 9, color: '#8c8c8c' }} /> : <CaretRightOutlined style={{ fontSize: 9, color: '#595959' }} />}
           <TickerLinks ticker={c.ticker} />
           <TickerLink ticker={c.ticker} onSelect={setSelected} stopPropagation style={{ color: '#fff', fontWeight: 600 }} />
@@ -749,7 +826,9 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               {c.outcome.stage === 'held' ? '✓ held' : '✗ broke'} {hhmm(c.outcome.at)}
             </span>
           )}
-          <Text type="secondary" style={{ fontSize: 10, marginLeft: 'auto', whiteSpace: 'nowrap' }}>{age(now - e.at)}</Text>
+          {/* The buttons take the row's free end; where the row is too full for them they wrap under it, still at the right. */}
+          {headBtns != null && <span onClick={(ev) => ev.stopPropagation()} style={HEAD_BTNS}>{headBtns}</span>}
+          <Text type="secondary" style={{ fontSize: 10, marginLeft: headBtns != null ? 0 : 'auto', whiteSpace: 'nowrap' }}>{age(now - e.at)}</Text>
         </div>
         <div style={{ fontSize: 11, color: '#8c8c8c', paddingLeft: 59, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center', gap: 5 }}>
           <span style={{ color: nowChg == null ? '#595959' : nowChg >= 0 ? '#52c41a' : '#ff4d4f', fontWeight: 700, fontSize: 12 }}>
@@ -768,10 +847,10 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             {e.tfs.length > 0 && <> · {[...e.tfs].sort(byTf).map(fmtTf).join('+')}</>}
           </span>
         </div>
-        {/* TWS bridge: a third block only when there is something to put in it — the Buy buttons of
-            an alert up to 10 minutes old, the order that came of it, or an error. 12-09: it starts under
-            the card's icons (not under its text), so the two buttons have the card's width to share. */}
-        {t && t.any && (
+        {/* TWS bridge: a third block only when there is something to say in it — the order that came of the
+            alert, another order of the ticker, or an error. 12-09: it starts under the card's icons (not
+            under its text); the buttons themselves are in the head row since that afternoon. */}
+        {t && hasLines && (
           <div
             onClick={(ev) => ev.stopPropagation()}
             style={{ paddingLeft: 15, paddingTop: 3, fontSize: 11, display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 6px', cursor: 'default' }}
@@ -785,16 +864,12 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 {t.order.error && <span style={{ color: '#ff7875' }}> · {t.order.error}</span>}
               </span>
             )}
-            {/* Buy, and beside it the stop entry (11-27: a buy that waits above the alert's price,
-                outlined so the two are told apart at a glance; red on a live account, as Buy is).
-                While either's call is in flight both take no click. They wrap rather than overflow. */}
-            {buyPair({ buy: `buy:${e.id}`, stop: `stop:${e.id}` }, t.buyText, t.stopText, t.sending, (entry) => buyRow(c, entry))}
-            {/* The alert's order while it works or holds shares, with its buttons. */}
-            {t.order != null && !t.orderEnded && orderBlock(t.order, c.ticker, null)}
+            {/* The alert's order while it works or holds shares: its line (its buttons are in the head row). */}
+            {ownOrder != null && orderBlock(ownOrder, c.ticker, null, '', 'none')}
             {t.error && <span style={{ color: '#ff7875' }}>{t.error}</span>}
             {/* Other alerts' orders on this ticker that are working or hold shares (and, beside a
                 Buy button, the last one that filled): each keeps its Cancel and its Sell here. */}
-            {t.others.map((b) => orderBlock(b, c.ticker, `earlier order ${hhmm(Date.parse(b.placed_at))}: `))}
+            {t.others.map((b) => orderBlock(b, c.ticker, `earlier order ${hhmm(Date.parse(b.placed_at))}: `, '', 'end'))}
             {t.note && <span style={{ color: '#ff7875' }}>{t.note}</span>}
           </div>
         )}
