@@ -4258,8 +4258,11 @@ by hand and made two alerts under v60 (`pine_version` 60.0, 53 inputs each, webh
 
 | Alert | Interval | What it sends | Settings that differ from the defaults |
 |---|---|---|---|
-| "mVWAP-BB 1 min" | 1 | POP, BACK, TAP, BRK, LINE on 1-minute candles | the POP's and the BRK's timeframes on **"Chart"** (an empty string), alert window 0000-2359 |
-| "mVWAP-BB 5 min" | 5 | BRK and LINE on 5-minute candles (band 20) | `ppOn` and `tpOn` off, BRK timeframe 5, alert window 0000-2359 |
+| "mVWAP-BB 1 min" | 1 | POP, BACK, TAP, BRK, LINE on 1-minute candles | the POP's and the BRK's timeframes 1 (first created on **"Chart"**, an empty string; set to 1 an hour later), alert window 0000-2359 |
+| "mVWAP-BB 5 min" (the name it was created with) | **10** | BRK and LINE on 10-minute candles, band 10: the operator's chart | `ppOn` and `tpOn` off, BRK timeframe 10 and length 10 (created as 5 minutes / 20, edited in place an hour later), alert window 0000-2359 |
+
+Both run on a watchlist of 970 symbols. An alert can be edited in place (its interval and its inputs changed, the same
+alert id): the second read showed the new values, so "recreate" is not the only way to change a setting.
 
 **A timeframe input on "Chart".** TradingView's "Chart" choice is the empty string. The setups run (checked on
 TradingView: `timeframe.in_seconds("")` is the chart's, 60 on a 1-minute chart), but the script writes the input's

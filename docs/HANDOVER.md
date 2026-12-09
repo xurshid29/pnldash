@@ -38,7 +38,9 @@ on the paper account through the TWS bridge. What matters now, newest first:
   created with and BRK runs only on a chart of its own timeframe; their lines need an alert on a 10-minute chart.
   Expect about twice as many LINEs as BRKs. Not an entry: bought at the line the lines lost (`line10_study.py`).
 - **12-09 (11:00 Tashkent): the operator created the two v60 alerts, for trading by hand on 1-minute candles**: "mVWAP-BB
-  1 min" (everything on 1-minute candles) and "mVWAP-BB 5 min" (BRK + LINE on 5-minute candles, POP and TAP off); the
+  1 min" (everything on 1-minute candles) and "mVWAP-BB 5 min" (BRK + LINE, POP and TAP off; created on 5-minute
+  candles with band 20 and edited in place an hour later to **10-minute candles, band 10**, their chart; the name stayed);
+  the 1-minute alert's two timeframes were set from "Chart" to 1 in the same edit; both on a 970-symbol watchlist. The
   3-minute alert is gone. Read through TradingView's MCP (`mcp-tv-list-alerts` / `get-alerts`: inputs come as `in_0` …
   `in_52` in the script's input order). The 1-minute alert has the POP's and the BRK's timeframes on "Chart" (an empty
   string): the setups run, the `candle` piece arrives empty, and the server now reads that as the alert's `tf`. **Open:**
