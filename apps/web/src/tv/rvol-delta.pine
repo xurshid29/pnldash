@@ -1,5 +1,5 @@
 //@version=6
-// pnldash RVol + delta — how unusual the volume is AND which side it is on, in one pane. Script version: v3 (2026-12-09).
+// pnldash RVol + delta — how unusual the volume is AND which side it is on, in one pane. Script version: v4 (2026-12-09).
 // Docs: docs/vwap-setup.md §15.6. The operator, with the RVol pane and the seconds' volume delta under a 1-minute
 // chart of JYD (the price fell 25% while RVol stayed green and gold: RVol does not know the direction, the delta
 // does): "could we improve it and combine those into one?"
@@ -39,8 +39,9 @@
 // RVol 5m, the candle's net share, the 5 minutes' net share) and in the table. "Scale: Percent" draws plain
 // percent instead (the candle is then the net itself, in percent of a normal candle).
 //
-// THE DELTA is VD-S's: each slice of seconds inside the candle counts whole as bought when it closed over its open
-// and as sold when it closed under it (a flat one goes by its close against the slice before). It does not know
+// THE DELTA: each slice of seconds inside the candle counts whole as bought or as sold. Since v4 by its close
+// against the close of the slice before it (a flat one by its own close against its open); VD-S's and TradingView's
+// own rule, the slice's close against its own open, is the other choice of the last input. It does not know
 // which side of the bid and ask a trade hit. TradingView reads a limited number of slices, so only the last day
 // or two of candles have a delta; older candles show the gray column alone.
 //
@@ -63,6 +64,15 @@
 // balanced. And the column pointed down on any net selling at all. Now the column is always up, a sold candle
 // hangs under zero, and its length against its column is the share that was one-sided (the diamond's own
 // measure). The status line shows the two shares; the markers' zeros are out of it.
+// v4 (the same day; the operator, of a minute in which NIVF rose 12% on its heaviest volume and the candle was a
+// sliver: "is it ok that green column is too small against the big grey column?"): a slice is judged against the
+// slice before it. Judged by its own open and close, a slice that opens on a jump and then gives a little back
+// counts as sold, and the jump between two slices counts for nothing. Measured on the helper's 5-second candles
+// (research/ema-vwap/delta_rule_study.py, 3,465 minutes around 65 POPs): among busy minutes that rose 5% or more
+// the old rule shows under 10% of the volume as net in 12% of them and the right side in 90%; the new one 8% and
+// 92%, and over the four groups of rising and falling minutes it is on the right side as often or more often
+// (the share's correlation with the minute's move 0.56 against 0.51). A modest gain: a minute that dips on
+// volume and then runs, as that one did, still nets small.
 indicator("pnldash RVol + delta", shorttitle = "RVD", overlay = false, precision = 0)
 
 baseDays  = input.int(20,       "Average day: the chart's own last N sessions", minval = 3, maxval = 60)
@@ -77,6 +87,7 @@ flipShare = input.float(30,     "Diamond: a hot candle's net is at least this % 
 bigX      = input.float(2.0,    "White border: on a candle of 1,000% or more, a red delta at least this many times the average size of the 10 before it (0 = none)", minval = 0, step = 0.5, group = "Markers")
 soFar     = input.bool(true,    "Count the slices only up to the candle's own volume so far (so that Bar Replay shows what stood at that moment)")
 showTable = input.bool(true,    "Values table (top right)")
+sliceBy   = input.string("Its close against the slice before", "Delta: a slice counts as bought or sold by (v4)", options = ["Its close against the slice before", "Its close against its own open"])
 
 chartSec = timeframe.in_seconds()
 if chartSec <= timeframe.in_seconds(sliceTf)
@@ -104,6 +115,7 @@ float feed = array.size(sessVols) > 0 and prevDayVol > 0 ? array.get(sessVols, a
 
 // ── the delta of the candle (volume-delta-seconds.pine v2) ────────────────────
 [sO, sC, sV] = request.security_lower_tf(syminfo.tickerid, sliceTf, [open, close, volume])
+bool byPrev = sliceBy == "Its close against the slice before"
 var float prevC = na
 var int   prevS = 0
 float delta = 0.0
@@ -118,9 +130,11 @@ if n > 0
         float o = array.get(sO, i)
         float c = array.get(sC, i)
         float v = nz(array.get(sV, i))
-        int   s = c > o ? 1 : c < o ? -1 : 0
+        int   vsPrev = not na(prevC) and c > prevC ? 1 : not na(prevC) and c < prevC ? -1 : 0
+        int   vsOpen = c > o ? 1 : c < o ? -1 : 0
+        int   s = byPrev ? (vsPrev != 0 ? vsPrev : vsOpen) : (vsOpen != 0 ? vsOpen : vsPrev)
         if s == 0
-            s := not na(prevC) and c > prevC ? 1 : not na(prevC) and c < prevC ? -1 : prevS
+            s := prevS
         delta += s * v
         cum   += v
         top   := math.max(top, delta)

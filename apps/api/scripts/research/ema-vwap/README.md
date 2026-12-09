@@ -3616,3 +3616,36 @@ file are given on the command line (`--off 7 --half 10 --lock 10 --portion 0.25 
 "04:00-05:00,07:00-09:30,09:30-16:00"`). On the one session there is (11-27) the groups have
 four or five trades each and say nothing yet. What it asks for is more days of true candles: the study can be run again as they
 accumulate, the cached weeks staying in `data/yahoo1m/`.
+
+## How a slice of seconds is counted as bought or sold (`delta_rule_study.py`, 2026-12-09)
+
+The operator, of `rvol-delta.pine`'s pane under a 1-minute chart of NIVF, where a minute that rose 12% on its heaviest
+volume was drawn as a sliver (a net of about 2% of the volume): "is it ok that green column is too small against the
+big grey column?" The indicator cannot see which side of the bid and ask a trade hit: it counts each slice of seconds
+whole as bought or as sold. Three rules on the helper's saved 5-second candles (`logs/candles-5s/`, an hour around 65
+POPs, 3,465 one-minute candles; "busy" = the top fifth of a file's minutes by volume, 718 of them, median 12 slices
+and 137 trades a minute). Each cell: the median share of the minute's volume on the side the minute moved to / how
+often the share is on that side / how often it is under 10% either way.
+
+| the busy minute moved | n | own open (TradingView's CVD, v1–v3) | slice before (v4) | split by the slice's range |
+|---|---|---|---|---|
+| up 5% or more | 105 | +37% / 90% / 12% | **+40% / 92% / 8%** | +25% / 85% / 26% |
+| up 2% to 5% | 94 | +29% / 86% / 18% | +33% / 86% / 14% | +25% / 81% / 26% |
+| within 0.5% | 89 | −4% / 48% / 20% | −8% / 42% / 20% | 0% / 51% / 24% |
+| down 2% to 5% | 110 | +27% / 77% / 12% | +27% / 85% / 8% | +28% / 84% / 14% |
+| down 5% or more | 100 | +32% / 83% / 14% | +37% / 86% / 15% | +28% / 80% / 23% |
+
+The share's correlation with the minute's move (clipped at ±10%): 0.51, **0.56**, 0.47.
+
+- **A sliver on a strong minute is a known face of the method, not a fault of the drawing.** By TradingView's rule
+  about one busy minute in eight that rose 5% or more nets under 10% of its volume. A minute that dips on volume and
+  then runs (NIVF's had a lower wick, and the running delta stood a sixth of the volume on the sold side before it
+  came back) nets small by any rule.
+- **Judging a slice against the slice before it is a little better** and is `rvol-delta.pine`'s rule since v4: a slice
+  that opens on a jump and gives a little back counts as bought, where its own open and close call it sold. Fewer
+  slivers on rising minutes (8% against 12%), the right side as often or more often in all four groups, a higher
+  correlation. Splitting each slice by its range is worse than both.
+- **Limits.** There is no true side in this data, so this grades agreement with the price, which the second rule has
+  partly by construction; the slices are 5 seconds, the indicator's 1 second, where more slices hold a single trade and
+  the two rules agree on those. The minutes are around POPs only.
+

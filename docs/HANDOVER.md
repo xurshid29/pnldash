@@ -48,6 +48,11 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`meta->>'stage' = 'line'`, `candle_tf` 1 and 5); (2) the helper on Watch only now hears 1-minute POPs, so its logged
   decisions from 12-09 on do not compare with the 3-minute days; (3) fold "write `timeframe.period` for an empty
   timeframe input" into the next script version.
+- **12-09 (16:30 Tashkent): `rvol-delta.pine` v4**: the operator asked whether a sliver on a minute that rose 12% was
+  right. It is what the count gives (about one busy minute in eight that rose 5%+ nets under 10% of its volume by
+  TradingView's rule); judging each slice against the slice before it is a little better (8%, and a higher correlation:
+  `research/ema-vwap/delta_rule_study.py`, the helper's 5-second candles) and is the default since v4, the old rule the
+  last input's other choice. **Waiting on the operator:** paste v4.
 - **12-09 (16:05 Tashkent): `rvol-delta.pine` v3**: v2 on the operator's NIVF chart drew large red candles under a
   rising price: the net was compressed by itself, so 2% of the volume stood half as tall as the column. v3: the column
   is always up, the candle is the net's SHARE of it (green inside, red hanging under zero), the line the same for 5

@@ -1721,7 +1721,7 @@ operator saw a delta of −127K under a candle that had traded 27K). v2's last i
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
 Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
-### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v3, 2026-12-09)
+### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v4, 2026-12-09)
 
 The operator, trading by hand on 1-minute candles, with both panes under a chart of JYD (the price fell 25% in three
 minutes while the RVol pane stayed green and then gold: RVol does not know the direction, the delta pane did): first
@@ -1749,8 +1749,8 @@ numbers are four plots shown in the status line and the data window only (RVol 1
 of its volume, the 5 minutes' net as a share of theirs) and the table (those, each net in percent of a normal candle,
 who is ahead, RVol Day, the average day). "Scale: Percent" draws plain percent (the candle is then the net itself).
 
-**Limits.** The delta is VD-S's: slices of seconds (1S by default here), each counted whole as bought or sold by its own
-close against its open; it does not know which side of the bid and ask a trade hit. TradingView reads a limited number
+**Limits.** The delta is counted from slices of seconds (1S by default here), each whole as bought or sold (since v4 by
+its close against the slice before it; VD-S's rule, its close against its own open, is the last input's other choice); it does not know which side of the bid and ask a trade hit. TradingView reads a limited number
 of slices, so only the last day or two of candles have a delta (older ones show the dim column alone, pointing up). A
 mark on the candle that is still open can change until it closes. The line and the markers need a chart that divides 5
 minutes; RVol 1m a chart of a minute or less.
@@ -1775,8 +1775,19 @@ volume that was in fact balanced. v3 draws the column always up and the candle a
 under zero, so the eye reads the same measure the diamond uses. The status line shows the two shares, and the markers'
 zeros are out of it.
 
+**v4 (the same day): a slice is judged against the slice before it.** The operator, of a minute in which NIVF rose 12%
+on its heaviest volume and the candle was a sliver: "is it ok that green column is too small against the big grey
+column?" It is what the count gives: that minute dipped on volume before it ran (a lower wick on the price candle; the
+running delta a sixth of the volume on the sold side), and by TradingView's rule about one busy minute in eight that
+rose 5% or more nets under 10% of its volume. Measured on the helper's 5-second candles
+(`research/ema-vwap/delta_rule_study.py`): judging each slice by its close against the slice before it, not against its
+own open, gives 8% such minutes against 12%, the right side as often or more often in every group of rising and falling
+minutes, and a correlation with the minute's move of 0.56 against 0.51. v4's last input chooses the rule ("Its close
+against the slice before", the default; "Its close against its own open" is VD-S's and TradingView's). A modest gain,
+and `volume-delta-seconds.pine` keeps the old rule.
+
 Compiled and run on TradingView through its MCP (NASDAQ:JYD, 1 minute: e.g. a minute at RVol 1m 2,800% of which 99% net
-sold: the column at 1.46, the candle down to −1.45). No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
+sold: the column at 1.46, the candle down to −1.45); v4 compiled there (valid, no warnings). No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
 diamonds) are there for a TradingView alert made by hand. The 📐 sidebar's ⋯ menu has **Copy RVol + delta script**.
 
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)
