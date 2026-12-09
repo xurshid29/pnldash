@@ -48,13 +48,15 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`meta->>'stage' = 'line'`, `candle_tf` 1 and 5); (2) the helper on Watch only now hears 1-minute POPs, so its logged
   decisions from 12-09 on do not compare with the 3-minute days; (3) fold "write `timeframe.period` for an empty
   timeframe input" into the next script version.
+- **12-09 (17:30 Tashkent): `rvol-delta.pine` v5**: the diamonds removed at the operator's "ok, remove", and it now
+  reads properly on 5-, 10-minute and larger charts (the line = the last 5 candles there; the unit is that chart's own
+  normal candle). Compiled and run on TradingView on a 5-minute chart. **Waiting on the operator:** paste v5, then
+  Settings → Defaults → Reset settings once (an input left the middle).
 - **12-09 (17:10 Tashkent): the delta pane measured as a forecast: it is not one** (`research/ema-vwap/delta_turn_study.py`,
   66 hours of the helper's 5-second candles). On NIVF a red diamond came 8 minutes before a 30% fall; across the hours,
   after a red diamond the price fell less than after an ordinary hot candle (−2.5% against −4.9% in 10 minutes), after
   a green one more, and net-bought hot candles were followed by the largest falls. About 7 hot candles in 10 around a
-  POP are lower ten minutes later whatever the tape says. Told the operator; **open:** whether to take the diamonds out
-  of `rvol-delta.pine` (recommended; they can untick them in the Style tab meanwhile). The script's header still says
-  "not measured".
+  POP are lower ten minutes later whatever the tape says. Told the operator; the diamonds went out in v5.
 - **12-09 (16:30 Tashkent): `rvol-delta.pine` v4**: the operator asked whether a sliver on a minute that rose 12% was
   right. It is what the count gives (about one busy minute in eight that rose 5%+ nets under 10% of its volume by
   TradingView's rule); judging each slice against the slice before it is a little better (8%, and a higher correlation:

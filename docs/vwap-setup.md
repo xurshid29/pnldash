@@ -1721,7 +1721,7 @@ operator saw a delta of −127K under a candle that had traded 27K). v2's last i
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
 Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
-### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v4, 2026-12-09)
+### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v5, 2026-12-09)
 
 The operator, trading by hand on 1-minute candles, with both panes under a chart of JYD (the price fell 25% in three
 minutes while the RVol pane stayed green and then gold: RVol does not know the direction, the delta pane did): first
@@ -1739,7 +1739,7 @@ those into one?"** `rvol-delta.pine` ("pnldash RVol + delta", short title RVD) i
 | the line | the same for the last 5 minutes: the net's share of the 5 minutes' volume, on the 5 minutes' own height. Green over zero, red under it |
 | triangle (bottom) | a burst, `rvol.pine`'s (RVol 1m ≥ 4,000% and 5m ≥ 5,000%), green when buyers are ahead over the 5 minutes, red when sellers are, orange with no delta to read |
 | circle (top) | drying up, `rvol.pine`'s |
-| diamond | the turn, on hot volume (RVol 5m ≥ 3,000%): red at the top = the first candle of 1,000% or more whose net is **sold by at least 30% of its own volume while the 5 minutes before it were net bought**; green at the bottom = the mirror. One a turn: the next one the same way needs the 5-minute net to have gone over to that side and come back (or 10 minutes, if it never went over); the day starts it over |
+| ~~diamond~~ | removed in v5 (below): v1–v4 marked a hot candle sold or bought by 30% of its own volume against the side that led the 5 minutes before |
 
 **The scale.** Volume runs from tens to millions of percent, so the columns are compressed by default:
 `log10(1 + x / 100)`, each step ten times more (1 = 1,000%, 2 = 10,000%, 3 = 100,000%), with dotted lines at 1,000% and
@@ -1791,8 +1791,19 @@ minutes, and a correlation with the minute's move of 0.56 against 0.51. v4's las
 against the slice before", the default; "Its close against its own open" is VD-S's and TradingView's). A modest gain,
 and `volume-delta-seconds.pine` keeps the old rule.
 
+**v5 (the same day): the diamonds are gone, and larger charts.** The operator, told what the measurement above found:
+"ok, remove". The diamonds, their input and their two `alertcondition`s are out (the input left the middle of the list:
+**Reset settings once** after the paste). And to "can I use it 5min, 10min, etc charts?": yes. The unit is the chart's
+own normal candle (the average day ÷ 78 on a 5-minute chart, ÷ 39 on a 10-minute one), so the column and the candle read
+the same way on any intraday chart above the slice. v5 makes the rest follow: the line is the last 5 candles on a chart
+over a minute (it was blank on a 10-minute chart), and the status line and the table name the candle's and the 5
+candles' RVol there. RVol 1m, RVol 5m and the burst and drying-up markers stay a 1-minute (or seconds) chart's. On a
+large chart TradingView's limit on slices reaches fewer candles back (with 1-second slices about 330 candles of 5 minutes
+or 165 of 10; 5S slices reach five times as far).
+
 Compiled and run on TradingView through its MCP (NASDAQ:JYD, 1 minute: e.g. a minute at RVol 1m 2,800% of which 99% net
-sold: the column at 1.46, the candle down to −1.45); v4 compiled there (valid, no warnings). No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
+sold: the column at 1.46, the candle down to −1.45); v5 run there on a 5-minute chart (a candle at 700% of a normal
+5 minutes, 77% of it net sold: the same five minutes the 1-minute run read as RVol 5m 700%, net −77%). No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
 diamonds) are there for a TradingView alert made by hand. The 📐 sidebar's ⋯ menu has **Copy RVol + delta script**.
 
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)
