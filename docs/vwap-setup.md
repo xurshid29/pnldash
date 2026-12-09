@@ -1755,10 +1755,15 @@ of slices, so only the last day or two of candles have a delta (older ones show 
 mark on the candle that is still open can change until it closes. The line and the markers need a chart that divides 5
 minutes; RVol 1m a chart of a minute or less.
 
-**Measured and not.** RVol alone is direction-blind, a burst is a live move, drying up is an exit tell (§15); a
-divergence of the delta was level with the band exit on 25 trades (`research/ema-vwap/pop_cvd_study.py`). The diamonds
-and the net as an entry are **not measured**: a way to read the tape, not a tested signal. The helper's own 5-second
-candles (`logs/candles-5s/`, `logs/delta/`) are what a measurement would use.
+**Measured (the same day, `research/ema-vwap/delta_turn_study.py`): the pane is a picture of the minute, not a
+forecast.** RVol alone is direction-blind, a burst is a live move, drying up is an exit tell (§15); a divergence of the
+delta was level with the band exit on 25 trades (`pop_cvd_study.py`). The diamonds and the net's side were asked of 66
+hours of the helper's 5-second candles around POPs, after NIVF fell 30% eight minutes after a red diamond: after a red
+diamond the price fell **less** than after an ordinary hot candle in the same place (10 minutes on: −2.5% against
+−4.9%), after a green one **more** (−4.3% against −1.6%); hot candles that were net bought were followed by the largest
+falls and net-sold ones by the smallest. In those hours about 7 hot candles in 10 are lower ten minutes later whatever
+the tape says: net buying on hot volume is the push, and the push is what fades. So the diamonds' names claim more than
+the data gives, and nothing in the pane should be read as "about to fall" or "safe to buy".
 
 **v2 (the same day, with v1 on the operator's chart of JYD).** v1's diamond asked the 5-minute net to have been clearly
 the buyers' (20% of the 5-minute volume) and then clearly the sellers'. On JYD the buyers never held 20% of five

@@ -3649,3 +3649,48 @@ The share's correlation with the minute's move (clipped at ±10%): 0.51, **0.56*
   partly by construction; the slices are 5 seconds, the indicator's 1 second, where more slices hold a single trade and
   the two rules agree on those. The minutes are around POPs only.
 
+## Does the delta pane say where the price goes next? (`delta_turn_study.py`, 2026-12-09)
+
+The operator had asked of the RVol pane "Can I use them to identify price changes?", and `rvol-delta.pine` then showed,
+on NIVF, a red diamond at 15:31 with the price at 0.65, the 5-minute line red from there on, and from 15:39 a fall to
+0.45. One chart. The same rule on every hour of 5-second candles the helper has saved (66 hours around POPs it bought or
+would have bought; "hot" = the top fifth of the file's minutes by volume and of its 5-minute sums; the v4 slice rule).
+The close of the candle → the close 5 and 10 minutes later: median / share that went down.
+
+| | n | after 5 min | after 10 min |
+|---|---|---|---|
+| **red diamond** (a hot candle sold by 30%+ of its volume after 5 minutes of net buying) | 58 | −1.0% / 59% | −2.5% / 61% |
+| other hot candles after 5 minutes of net buying | 212 | −2.9% / 70% | −4.9% / 77% |
+| **green diamond** (the mirror) | 31 | −2.3% / 74% | −4.3% / 73% |
+| other hot candles after 5 minutes of net selling | 139 | −1.7% / 64% | −1.6% / 62% |
+
+| every hot candle, by its own net share | n | after 5 min | after 10 min |
+|---|---|---|---|
+| sold 30%+ | 124 | −0.8% / 55% | −1.2% / 58% |
+| sold 10–30% | 91 | −2.6% / 63% | −3.4% / 70% |
+| within 10% | 72 | −3.2% / 71% | −4.7% / 76% |
+| bought 10–30% | 76 | −2.9% / 74% | −5.1% / 78% |
+| bought 30%+ | 97 | −2.3% / 73% | −3.8% / 74% |
+
+| every hot candle, by the 5 minutes' net share up to it (the line) | n | after 5 min | after 10 min |
+|---|---|---|---|
+| sold 30%+ | 39 | −1.5% / 63% | −0.5% / 53% |
+| sold 10–30% | 93 | −1.0% / 55% | −1.2% / 60% |
+| within 10% | 150 | −2.0% / 66% | −3.9% / 71% |
+| bought 10–30% | 125 | −3.2% / 76% | −5.5% / 84% |
+| bought 30%+ | 53 | −1.3% / 63% | −1.6% / 62% |
+
+- **No: the pane does not say where the price goes next, and read as a signal it points the wrong way.** After a red
+  diamond the price fell less than after an ordinary hot candle in the same place; after a green one it fell more.
+  Hot candles that were net sold were followed by the smallest falls, hot candles that were net bought by the largest.
+  With 50% in the 30%'s place the picture is the same (39 red: −1.6% after 10 minutes; 19 green: −3.7%).
+- **Why.** In the hour around a POP these stocks mostly fall whatever the tape says: about 7 hot candles in 10 are lower
+  ten minutes later. The delta shows what has just been done. Net buying on hot volume is the push itself, and the push
+  is what fades (the same finding as "buying the pop's own candle loses"); net selling is a dip that has already
+  happened.
+- **So** the indicator is a picture of the minute, not a forecast. NIVF's fall after its red diamond is one case of the
+  61%. The diamonds, named "sellers took over" and "buyers took over", claim more than the data gives.
+- **Limits.** Hours around POPs only (5 minutes before the alert to 55 after), which is a fading sample by its nature;
+  66 hours, overlapping windows inside each; 5-second slices and a relative "hot". It says nothing of a quiet stock or
+  of the first minutes of a move the helper never saw.
+
