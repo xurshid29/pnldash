@@ -48,6 +48,9 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`meta->>'stage' = 'line'`, `candle_tf` 1 and 5); (2) the helper on Watch only now hears 1-minute POPs, so its logged
   decisions from 12-09 on do not compare with the 3-minute days; (3) fold "write `timeframe.period` for an empty
   timeframe input" into the next script version.
+- **12-09 (18:00 Tashkent): `rvol-delta.pine` v7**: the 10,000% line only where the volume has come near it (the
+  operator's "ok" to the offer), so a quiet stock's pane is not half empty; the 1,000% line stays as the reference.
+  Compiled on TradingView. **Waiting on the operator:** paste v7 (no reset needed).
 - **12-09 (17:45 Tashkent): `rvol-delta.pine` v6**: the pane's scale printed "2, 2, 1, 1" (no decimals); it has one
   decimal now, the status line's numbers stay whole. The operator had v5 on with the settings reset (seen in a
   screenshot). **Waiting on the operator:** paste v6 (no reset needed).

@@ -1721,7 +1721,7 @@ operator saw a delta of −127K under a candle that had traded 27K). v2's last i
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
 Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
-### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v6, 2026-12-09)
+### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v7, 2026-12-09)
 
 The operator, trading by hand on 1-minute candles, with both panes under a chart of JYD (the price fell 25% in three
 minutes while the RVol pane stayed green and then gold: RVol does not know the direction, the delta pane did): first
@@ -1805,8 +1805,11 @@ Compiled and run on TradingView through its MCP (NASDAQ:JYD, 1 minute: e.g. a mi
 sold: the column at 1.46, the candle down to −1.45); v5 run there on a 5-minute chart (a candle at 700% of a normal
 5 minutes, 77% of it net sold: the same five minutes the 1-minute run read as RVol 5m 700%, net −77%). v6 (the same day): the scale's own numbers have a
 decimal (with none, its steps 0.5, 1, 1.5, 2 were printed "1, 1, 2, 2"); the status line's numbers stay whole percents
-(`precision = 0` on those four plots); no input changed. On a quiet stock the pane is nearly flat under the 1,000% line:
-that is the reading (the lines keep the same height on every stock), not a fault. No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
+(`precision = 0` on those four plots); no input changed. v7 (the same day, at the operator's "ok"): the 10,000% line is
+a plot drawn only where a candle of 3,000% or more stands among the last 60 (the script's last plot, so no older plot
+changes its place in the Style tab); always drawn, it kept the scale twice as tall as a quiet stock needs and an
+ordinary hour's columns lay in the pane's bottom tenth. The 1,000% line stays everywhere, the same reference on every
+stock, so a quiet stock's pane is still low under it: that is the reading, not a fault. No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
 diamonds) are there for a TradingView alert made by hand. The 📐 sidebar's ⋯ menu has **Copy RVol + delta script**.
 
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)

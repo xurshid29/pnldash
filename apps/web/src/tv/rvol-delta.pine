@@ -1,5 +1,5 @@
 //@version=6
-// pnldash RVol + delta — how unusual the volume is AND which side it is on, in one pane. Script version: v6 (2026-12-09).
+// pnldash RVol + delta — how unusual the volume is AND which side it is on, in one pane. Script version: v7 (2026-12-09).
 // Docs: docs/vwap-setup.md §15.6. The operator, with the RVol pane and the seconds' volume delta under a 1-minute
 // chart of JYD (the price fell 25% while RVol stayed green and gold: RVol does not know the direction, the delta
 // does): "could we improve it and combine those into one?"
@@ -31,8 +31,8 @@
 //                     is under half of the 5).
 //
 // THE SCALE. Volume runs from tens to millions of percent, so by default the columns are compressed: each step is
-// ten times more. 1 = 1,000% (ten normal candles), 2 = 10,000%, 3 = 100,000%; the dotted lines mark 1,000% and
-// 10,000%. The candle and the line are shares of that height, so under zero the scale's numbers mean nothing by
+// ten times more. 1 = 1,000% (ten normal candles), 2 = 10,000%, 3 = 100,000%; the dotted lines mark 1,000%
+// (always) and 10,000% (where the volume has come near it). The candle and the line are shares of that height, so under zero the scale's numbers mean nothing by
 // themselves: read a red candle against its own gray column. The real numbers are in the status line (the RVol
 // of the candle and of the last 5 candles, which on a 1-minute chart are RVol 1m and RVol 5m; the candle's net
 // share; the 5 candles' net share) and in the table. "Scale: Percent" draws plain percent instead (the candle is
@@ -86,6 +86,10 @@
 // and the 5 candles' RVol there, and the header says what a large chart shows.
 // v6 (the same day): the scale's own numbers have a decimal. With none, the steps 0.5, 1, 1.5, 2 were printed
 // "1, 1, 2, 2" beside the pane. The status line's four numbers stay whole percents. No input changed.
+// v7 (the same day): the 10,000% line is drawn only where the volume has come near it (a candle of 3,000% or more
+// among the last 60). Always drawn, it kept the scale twice as tall as a quiet stock needs, and the columns of an
+// ordinary hour lay in the pane's bottom tenth. The 1,000% line stays everywhere: the same reference on every
+// stock. No input changed.
 indicator("pnldash RVol + delta", shorttitle = "RVD", overlay = false, precision = 1)
 
 baseDays  = input.int(20,       "Average day: the chart's own last N sessions", minval = 3, maxval = 60)
@@ -222,7 +226,8 @@ plotcandle(has ? 0.0 : na, yTop, yBot, yNet, "Net of the candle, as a share of i
 plot(yL, "Net of the last 5 candles, as a share of their volume (line)", colL, linewidth = 2, display = display.pane)
 hline(0, "Zero", color.new(color.gray, 55))
 hline(lvl1,  "1,000% of a normal candle", color.new(GREEN, 55), hline.style_dotted)
-hline(lvl2,  "10,000% of a normal candle", color.new(#faad14, 55), hline.style_dotted)
+// v7: the upper level only where the volume has been near it, so that a quiet stock's pane is not half empty.
+bool near2 = ta.highest(rvBar, 60) >= 3000
 
 // The real numbers, for the status line and the data window (the pane's own marks are on the scale above).
 color heat1 = rvA >= 15000 ? #faad14 : rvA >= 1000 ? GREEN : color.gray
@@ -234,6 +239,8 @@ plot(shareL,   "Net of the last 5 candles, % of their volume", shareL >= 0 ? GRE
 
 plotshape(burst and not burst[1], "Burst (RVol 1m and 5m hot): green = buyers ahead, red = sellers, orange = no delta", shape.triangleup, location.bottom, na(shareL) ? #faad14 : shareL >= 0 ? GREEN : RED, size = size.tiny, display = display.pane)
 plotshape(dry and not dry[1], "Drying up (the last minute under half of the 5 on a hot name)", shape.circle, location.top, #fa8c16, size = size.tiny, display = display.pane)
+// The upper level (v7), the script's last plot so that no older plot changes its place in the Style tab.
+plot(near2 ? lvl2 : na, "10,000% of a normal candle (where the volume has come near it)", color.new(#faad14, 55), style = plot.style_linebr, linestyle = plot.linestyle_dotted, display = display.pane)
 alertcondition(burst and not burst[1], "RVol burst", "RVol burst {{ticker}} {{close}}: 1m and 5m hot")
 alertcondition(dry and not dry[1], "RVol drying up", "RVol drying up {{ticker}} {{close}}: 1m under half of 5m")
 
@@ -242,7 +249,8 @@ var label l1 = label.new(na, na, "1,000%", style = label.style_none, textcolor =
 var label l2 = label.new(na, na, "10,000%", style = label.style_none, textcolor = color.new(#faad14, 30), size = size.tiny)
 if barstate.islast
     label.set_xy(l1, bar_index + 3, lvl1)
-    label.set_xy(l2, bar_index + 3, lvl2)
+    label.set_xy(l2, bar_index + 3, near2 ? lvl2 : lvl1)
+    label.set_text(l2, near2 ? "10,000%" : "")
 
 pct(float v) => na(v) ? "—" : str.tostring(math.round(v)) + "%"
 signed(float v) => na(v) ? "—" : (v >= 0 ? "+" : "") + str.tostring(math.round(v)) + "%"
