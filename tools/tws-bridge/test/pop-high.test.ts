@@ -69,3 +69,23 @@ test("pop high: with entryFrom close (the default) the high is read and nothing 
   assert.deepEqual([withHigh?.plan?.trigger, withHigh?.pop_high], [before?.plan?.trigger, 2.7]);
   assert.doesNotMatch(String(withHigh?.text), /POP candle's high/);
 });
+
+test("pop high: maxTriggerGapPct skips huge-wick POPs whose trigger sits too far above the alert close", async (t) => {
+  const a = await autoRig(t, {
+    mode: "watch",
+    config: (config) => {
+      config.auto.entryFrom = "high";
+      config.auto.entryOverHighPct = 1;
+      config.auto.maxTriggerGapPct = 5;
+      config.auto.entryValidSec = 900;
+    },
+  });
+  assert.equal(a.auto.status().rule.max_trigger_gap_pct, 5);
+  // price 2.50, high 2.70 → trigger 2.727 (+9.1% over close) > 5% → skipped
+  const wide = await a.send(popH(W0, 2.7, { ticker: "WIDE" }));
+  assert.deepEqual(DEC(wide), ["skipped", "wide_trigger_gap"]);
+  assert.match(String(wide?.text), /9\.1% above the alert's price 2\.50 \(the limit is 5%\)/);
+  // price 2.50, high 2.58 → trigger 2.6058 (+4.2% over close) <= 5% → allowed
+  const tight = await a.send(popH(W0, 2.58, { ticker: "TITE" }));
+  assert.deepEqual(DEC(tight), ["would_place", "would_place"]);
+});

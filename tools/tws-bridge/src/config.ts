@@ -189,6 +189,11 @@ export interface AutoConfig {
   entryFrom: "close" | "high";
   /** With `entryFrom` "high": the trigger this many percent over the POP candle's high. */
   entryOverHighPct: number;
+  /**
+   * With `entryFrom` "high": skip a POP whose buy trigger sits more than this many percent above
+   * the alert's price (a huge upper wick on the POP candle). 0 = no such rule (the default).
+   */
+  maxTriggerGapPct: number;
   /** The exits, measured from the trigger. */
   takeProfitPct: number;
   stopPct: number;
@@ -421,6 +426,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   entryUnfilledSec: 0,
   entryFrom: "close",
   entryOverHighPct: 1,
+  maxTriggerGapPct: 0,
   takeProfitPct: 20.0,
   stopPct: 10.0,
   stopLimitOffsetPct: 3.0,
@@ -835,6 +841,7 @@ export function validateConfig(raw: unknown): Config {
   if (entryFromRaw !== "close" && entryFromRaw !== "high") c.problems.push('auto.entryFrom must be "close" or "high"');
   const autoEntryFrom: "close" | "high" = entryFromRaw === "high" ? "high" : "close";
   const autoEntryOverHighPct = c.number(auto, "auto", "entryOverHighPct", { min: 0, max: 20 }, D.entryOverHighPct);
+  const autoMaxTriggerGapPct = c.number(auto, "auto", "maxTriggerGapPct", { min: 0, max: 100 }, D.maxTriggerGapPct);
   // The automation never places a buy without both exits.
   const autoTakeProfitPct = c.number(auto, "auto", "takeProfitPct", { above: 0 }, D.takeProfitPct);
   const autoStopPct = c.number(auto, "auto", "stopPct", { above: 0, below: 100 }, D.stopPct);
@@ -953,6 +960,7 @@ export function validateConfig(raw: unknown): Config {
       entryUnfilledSec: autoEntryUnfilledSec,
       entryFrom: autoEntryFrom,
       entryOverHighPct: autoEntryOverHighPct,
+      maxTriggerGapPct: autoMaxTriggerGapPct,
       takeProfitPct: autoTakeProfitPct,
       stopPct: autoStopPct,
       stopLimitOffsetPct: autoStopLimitOffsetPct,

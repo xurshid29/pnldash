@@ -155,6 +155,8 @@ export interface AutoStatus {
     /** Where the buy's trigger is measured from: "close" (`entry_stop_pct` over the alert's price) or "high" (`entry_over_high_pct` over the POP candle's high). */
     entry_from: "close" | "high";
     entry_over_high_pct: number;
+    /** With `entry_from` "high": max percent the buy trigger may sit above the alert's price; 0 = no limit. */
+    max_trigger_gap_pct: number;
     take_profit_pct: number;
     stop_pct: number;
     stop_limit_offset_pct: number;
@@ -636,6 +638,7 @@ export class AutoTrader {
         entry_unfilled_sec: auto.entryUnfilledSec,
         entry_from: auto.entryFrom,
         entry_over_high_pct: auto.entryOverHighPct,
+        max_trigger_gap_pct: auto.maxTriggerGapPct,
         take_profit_pct: auto.takeProfitPct,
         stop_pct: auto.stopPct,
         stop_limit_offset_pct: auto.stopLimitOffsetPct,
@@ -1368,6 +1371,12 @@ export class AutoTrader {
       }
       const level = Math.max(high, price) * (1 + auto.entryOverHighPct / 100);
       entryStopPct = (level / price - 1) * 100;
+      if (auto.maxTriggerGapPct > 0 && entryStopPct > auto.maxTriggerGapPct + 1e-9) {
+        return skip(
+          "wide_trigger_gap",
+          `the trigger ${formatPrice(level)} is ${Math.round(entryStopPct * 10) / 10}% above the alert's price ${formatPrice(price)} (the limit is ${auto.maxTriggerGapPct}%)`,
+        );
+      }
       highWords = ` (${auto.entryOverHighPct}% over its POP candle's high ${formatPrice(high)})`;
     }
 

@@ -362,6 +362,7 @@ const AUTO_RULE: AutoConfig = {
   entryUnfilledSec: 0,
   entryFrom: "close",
   entryOverHighPct: 1,
+  maxTriggerGapPct: 0,
   takeProfitPct: 20,
   stopPct: 10,
   stopLimitOffsetPct: 3,
@@ -468,6 +469,7 @@ test("auto: each of its keys may be there without the others", () => {
     entryUnfilledSec: 15,
     entryFrom: "high",
     entryOverHighPct: 0.5,
+    maxTriggerGapPct: 5,
     takeProfitPct: 15,
     stopPct: 8,
     stopLimitOffsetPct: 2,
@@ -905,4 +907,11 @@ test("auto.backTrailSteps: the BKs' own trail; without it a BK trails as a POP; 
   assert.match(String(read([{ fromPct: 30, trailPct: 15 }, { fromPct: 10, trailPct: 20 }])), /auto\.backTrailSteps\[1\]\.fromPct \(10\) must be above the step before it \(30\)/);
   assert.match(String(read("15")), /auto\.backTrailSteps must be a list of up to 5 steps/);
   assert.match(String(read([{ fromPct: 10, trailPct: 2 }])), /auto\.backTrailSteps\[0\]\.trailPct/);
+});
+
+test("auto.maxTriggerGapPct: defaults to 0 (off) and validates 0..100", () => {
+  assert.equal(validateConfig(withChange(() => undefined)).auto.maxTriggerGapPct, 0);
+  assert.equal(validateConfig(withChange((c) => (c.auto = { maxTriggerGapPct: 5 }))).auto.maxTriggerGapPct, 5);
+  assert.match(problemsOf(withChange((c) => (c.auto = { maxTriggerGapPct: -1 }))).join(" | "), /auto\.maxTriggerGapPct must be at least 0/);
+  assert.match(problemsOf(withChange((c) => (c.auto = { maxTriggerGapPct: 101 }))).join(" | "), /auto\.maxTriggerGapPct must be at most 100/);
 });
