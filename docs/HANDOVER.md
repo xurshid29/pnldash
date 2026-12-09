@@ -48,6 +48,11 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`meta->>'stage' = 'line'`, `candle_tf` 1 and 5); (2) the helper on Watch only now hears 1-minute POPs, so its logged
   decisions from 12-09 on do not compare with the 3-minute days; (3) fold "write `timeframe.period` for an empty
   timeframe input" into the next script version.
+- **12-09 (15:45 Tashkent): `rvol-delta.pine` v2**: with v1 on the operator's JYD chart no diamond had come at the turn
+  (v1 needed the 5-minute net clearly on one side, then the other: lagging, and the buyers never held 20%). v2 marks the
+  candle itself: a candle of 1,000%+ sold (bought) by 30% of its own volume against the side that led the 5 minutes
+  before; and the white border only on hot candles. One red and one green diamond on JYD's 12-08 session. Still
+  unmeasured as a signal. **Waiting on the operator:** paste v2 over v1.
 - **12-09 (15:30 Tashkent): `rvol-delta.pine` v1, RVol and the seconds' delta in one pane** (the operator, after JYD
   fell 25% under a green RVol pane: "could we improve it and combine those into one?"; `docs/vwap-setup.md` §15c). A
   dim column for the candle's volume in percent of a normal candle, up when net bought and down when net sold, the net

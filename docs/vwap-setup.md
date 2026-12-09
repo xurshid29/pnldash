@@ -1721,7 +1721,7 @@ operator saw a delta of −127K under a candle that had traded 27K). v2's last i
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
 Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
-### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v1, 2026-12-09)
+### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v2, 2026-12-09)
 
 The operator, trading by hand on 1-minute candles, with both panes under a chart of JYD (the price fell 25% in three
 minutes while the RVol pane stayed green and then gold: RVol does not know the direction, the delta pane did): first
@@ -1735,11 +1735,11 @@ those into one?"** `rvol-delta.pine` ("pnldash RVol + delta", short title RVD) i
 | Mark | What |
 |---|---|
 | the dim column | the candle's whole volume in that unit; it points **up when the candle's delta is positive, down when it is negative** |
-| the candle on it | the candle's net volume (the delta) in the same unit: zero → the delta, wicks = the running delta's extremes inside the candle (VD-S's candle). Green up, red down; faint under 1,000% of whole volume, solid from 1,000%, bright from 10,000%. Solid nearly as tall as the dim column = one side did almost all of it; a small candle in a tall dim column = heavy volume both ways. A white border = VD-S's bright candle (a red delta at least 2 times the average of the ten before) |
+| the candle on it | the candle's net volume (the delta) in the same unit: zero → the delta, wicks = the running delta's extremes inside the candle (VD-S's candle). Green up, red down; faint under 1,000% of whole volume, solid from 1,000%, bright from 10,000%. Solid nearly as tall as the dim column = one side did almost all of it; a small candle in a tall dim column = heavy volume both ways. A white border = VD-S's bright candle (a red delta at least 2 times the average of the ten before), since v2 only on a candle of 1,000% or more |
 | the line | the net of the last 5 minutes, in percent of a normal 5 minutes: who has been ahead lately. Faint while the 5-minute volume is under 1,000% |
 | triangle (bottom) | a burst, `rvol.pine`'s (RVol 1m ≥ 4,000% and 5m ≥ 5,000%), green when buyers are ahead over the 5 minutes, red when sellers are, orange with no delta to read |
 | circle (top) | drying up, `rvol.pine`'s |
-| diamond | the lead changed hands on hot volume (RVol 5m ≥ 3,000%): red at the top when the 5-minute net, last clearly on the buyers' side, reaches 20% of the 5-minute volume on the sellers'; green at the bottom the other way. The lead is kept from candle to candle and starts over each day |
+| diamond | the turn, on hot volume (RVol 5m ≥ 3,000%): red at the top = the first candle of 1,000% or more whose net is **sold by at least 30% of its own volume while the 5 minutes before it were net bought**; green at the bottom = the mirror. One a turn: the next one the same way needs the 5-minute net to have gone over to that side and come back (or 10 minutes, if it never went over); the day starts it over |
 
 **The scale.** Values run from tens to millions of percent on both sides of zero and a logarithmic scale cannot show
 negatives, so the pane is compressed by default: `sign(x) × log10(1 + |x| / 100)`, each step ten times more (1 = 1,000%,
@@ -1758,6 +1758,14 @@ minutes; RVol 1m a chart of a minute or less.
 divergence of the delta was level with the band exit on 25 trades (`research/ema-vwap/pop_cvd_study.py`). The diamonds
 and the net as an entry are **not measured**: a way to read the tape, not a tested signal. The helper's own 5-second
 candles (`logs/candles-5s/`, `logs/delta/`) are what a measurement would use.
+
+**v2 (the same day, with v1 on the operator's chart of JYD).** v1's diamond asked the 5-minute net to have been clearly
+the buyers' (20% of the 5-minute volume) and then clearly the sellers'. On JYD the buyers never held 20% of five
+minutes' volume, so no diamond came at all, and the sellers reached 20% only three minutes into a 25% fall: a lagging
+measure, and a rule that could not fire from "nobody clearly ahead". The candle that began the fall was itself sold by
+about half of its volume, against 15% for the pullback candle of the pop that went on up: v2 marks that candle (the rule
+in the table). And v1 drew the white border on quiet candles too (three of them before the pop, on a few hundred
+shares). On JYD's regular session of 12-08 (400 candles, 10 of them hot) v2 draws one red and one green diamond.
 
 Compiled and run on TradingView through its MCP (NASDAQ:JYD, 1 minute: e.g. a minute at RVol 1m 2,800% with a net of
 −2,780%, drawn at −1.46). No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
