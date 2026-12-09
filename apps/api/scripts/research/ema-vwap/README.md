@@ -3694,3 +3694,34 @@ The close of the candle → the close 5 and 10 minutes later: median / share tha
   66 hours, overlapping windows inside each; 5-second slices and a relative "hot". It says nothing of a quiet stock or
   of the first minutes of a move the helper never saw.
 
+## One day of the plan from the helper's log (`pop_day_replay.py`, 2026-12-09)
+
+The operator, trading by hand with the helper on Watch only (a paper day of −$16 on five stocks at 19:44 Tashkent):
+"Let's simulate today's POP trading by helper logs". `pop_day_replay.py <logs> --day <day>` reads the day's
+`auto_decision` lines (the POPs the helper passed, with the alert's second and the POP candle's high), plays the plan's
+buy **by the seconds** on the 5-second candles the helper keeps around every POP it passes (the stop triggers at the
+first trade at or over its price, fills at the first trade inside its limit, and is cancelled when none comes within
+15 seconds: `auto.entryUnfilledSec`), and the exit as set on the one-minute candles (all at +20%, stop −10%, kept over
+the 2-minute band). A stock with no candles saved yet is listed as not known. One-minute candles alone get the buy
+wrong where a minute opens over the limit and the price comes back into it seconds later (GOVX below read "never
+bought" by the minute).
+
+12-09 as of 19:50 Tashkent (the pre-market; the alert is on **1-minute candles** since that morning, the rule's numbers
+were chosen on 3-minute alerts):
+
+| | |
+|---|---|
+| POP alerts the helper judged | 40 |
+| skipped | 13 under $0.50, 10 the pop under 12%, 5 list RVol 1m under 12,000%, 2 spread over 5% |
+| passed | 10 |
+| …never bought (the price did not trade 1% over the POP candle's high in 15 minutes) | 5: JTAI, GMEX, WETO, DPU, CHSN |
+| …bought | 2: OMSW 14:03:50 at 2.272, stop 14:05, −$35; GOVX 16:27:20 at 3.785, stop 18:12, −$35 |
+| …not known yet (no candles saved) | 3: HUBC 19:16, MYSE 19:22, DTSS 19:46 |
+| the plan so far | 2 trades, 0 in profit, **−$69** |
+
+Against the operator's own trades of the same hours (−$16: AUID −42, FFAI +9, MOBX +21, NIVF +37, OMSW −41): their
+three winners were stocks the helper's rules skip (NIVF and FFAI under $0.50, MOBX under the RVol floor), their loser
+AUID was skipped too (RVol), and OMSW lost for both. On 1-minute alerts the POP candle's high is mostly a spike well
+over its close (JTAI 1.18 against 0.90), so the buy 1% over it rarely triggers: 5 of 7 did not. One morning; rerun
+after the close for the day.
+
