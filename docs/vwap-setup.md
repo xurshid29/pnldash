@@ -4252,3 +4252,18 @@ BREAKOUT)", the history table's filter, a toast and the bright sound. Replicated
    the 3-minute alert, and on the 10-minute one TAP's switch can be turned off so that it is not sent twice).
 2. *The strength tests.* A gray line is a weak one and stays quiet. To hear every line, set the three tests (the push's
    size, its volume, the day's gain) to 0 before creating the alert; to hear fewer, raise them.
+
+**The alerts as created (2026-12-09, read through TradingView's MCP).** The operator went to 1-minute candles for trading
+by hand and made two alerts under v60 (`pine_version` 60.0, 53 inputs each, webhook set):
+
+| Alert | Interval | What it sends | Settings that differ from the defaults |
+|---|---|---|---|
+| "mVWAP-BB 1 min" | 1 | POP, BACK, TAP, BRK, LINE on 1-minute candles | the POP's and the BRK's timeframes on **"Chart"** (an empty string), alert window 0000-2359 |
+| "mVWAP-BB 5 min" | 5 | BRK and LINE on 5-minute candles (band 20) | `ppOn` and `tpOn` off, BRK timeframe 5, alert window 0000-2359 |
+
+**A timeframe input on "Chart".** TradingView's "Chart" choice is the empty string. The setups run (checked on
+TradingView: `timeframe.in_seconds("")` is the chart's, 60 on a 1-minute chart), but the script writes the input's
+string into the message, so the piece arrives as `| candle  |` with nothing in it. Since 2026-12-09 `parseTvMessage`
+reads an empty `candle` piece as the alert's own `tf` (the candles are the chart's); a message with no `candle` piece
+keeps none. Without that the texts read "? candles" and rows carried no timeframe. The script-side fix (write
+`timeframe.period` when the input is empty) is for the next script version; it needs no step from the operator.

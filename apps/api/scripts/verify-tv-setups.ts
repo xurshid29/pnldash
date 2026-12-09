@@ -4048,6 +4048,36 @@ console.log('LINE: the BRK\'s heads-up, the pullback is in and the push\'s high 
       && side.includes("if (s.stage === 'brk' || s.stage === 'line') return `br:${s.candle_tf ?? ''}`;") && side.includes('brk: 15, line: 30 } as const;'));
 }
 
+// A timeframe input left on "Chart" (2026-12-09): the script holds an empty string for it, so `| candle ` arrives with
+// nothing after it. The operator's 1-minute alert of v60 was created with the POP's and the BRK's timeframes on "Chart".
+// The candles are then the chart's own, the alert's `tf`.
+console.log('A timeframe input on "Chart": an empty `candle` piece is the alert\'s own timeframe (2026-12-09)');
+{
+  const POP_CHART = 'POP SVRE 2.3 | sVWAP 1.7 (+35.3%) | mVWAP 1.41 (+63.1%) | sma 15 1.95 (+17.9%) | ran 18.4% | vol 27.6x | rvol1 48210 | rvol5 11975 | bbw 5.4 | bbo 1.8 | body 8.97 | high 2.35 | candle  | pop 1 | day high +45% | vwap 30s | tf 1';
+  const LINE_CHART = 'LINE TWG 1.71 | sVWAP 1.7 (+0.6%) | top 1.9 | push 20.3% | pvol 11.5x | pull 11.8% | off basis | gain +127.0% | candle  | lines 1 | day high +131% | vwap 30s | tf 1';
+  const BRK_CHART = 'BRK TWG 1.93 | sVWAP 1.71 (+12.9%) | top 1.9 | push 20.3% | pvol 11.5x | pull 14.2% | bars 31 | off basis | gain +127.0% | candle  | brk 1 | day high +131% | vwap 30s | tf 1';
+  const p = parseTvMessage(POP_CHART);
+  const l = parseTvMessage(LINE_CHART);
+  const b = parseTvMessage(BRK_CHART);
+  check('an empty `candle` piece reads as the alert\'s `tf` on a POP, a LINE and a BRK, and every piece after it is still read (the day\'s number, the day high, the VWAP source)',
+    p?.stage === 'pop' && p.candle_tf === '1' && p.tf === '1' && p.pop_n === 1 && p.pop_high === 2.35 && p.day_gain === 45 && p.vwap_src === '30s'
+      && l?.stage === 'line' && l.candle_tf === '1' && l.line_n === 1 && l.day_gain === 131
+      && b?.stage === 'brk' && b.candle_tf === '1' && b.brk_n === 1 && b.base_n === 31, JSON.stringify([p?.candle_tf, l?.candle_tf, b?.candle_tf]));
+  check('…on any alert timeframe, seconds too; the piece at the message\'s end; a BACK and a TAP the same',
+    parseTvMessage(LINE_CHART.replace('tf 1', 'tf 10'))?.candle_tf === '10' && parseTvMessage(LINE_CHART.replace('tf 1', 'tf 30S'))?.candle_tf === '30S'
+      && parseTvMessage('BRK TWG 1.93 | top 1.9 | off basis | brk 1 | tf 5 | candle ')?.candle_tf === '5'
+      && parseTvMessage('BACK SVRE 2.01 | sma 15 1.98 (+1.5%) | ran 18.4% | candle  | back 1 | since 4 | green 1 | touched 1.98 | at close | tf 1')?.candle_tf === '1'
+      && parseTvMessage('TAP EVRL 1.45 | sVWAP 1.5 (-3.3%) | line session | mid 1.43 (+1.4%) | drop 4.1% | gain +45.0% | usd 35.2K | candle  | tap 1 | since 3 | tf 1')?.candle_tf === '1');
+  check('…a named timeframe is read as sent, whatever the alert\'s; a message with no `candle` piece keeps none; with no `tf` either there is nothing to read',
+    parseTvMessage(LINE_CHART.replace('candle ', 'candle 3'))?.candle_tf === '3' && parseTvMessage(LINE_CHART.replace('candle ', 'candle 10').replace('tf 1', 'tf 3'))?.candle_tf === '10'
+      && parseTvMessage('PULLBACK SAIQ 6.2 | sVWAP 6.16 (+0.7%) | mVWAP 4.1 (+51.2%) | line session | touch 2 | peak +17% | day high +336% | tf 1')?.candle_tf === null
+      && parseTvMessage('LINE TWG 1.71 | top 1.9 | off basis | candle  | lines 1')?.candle_tf === null);
+  check('…so its texts name the candles ("1m candles", not "? candles") and the gate\'s key carries them',
+    formatTvSetupAlert(l!, 'NASDAQ:TWG', null).includes('(1m candles)') && formatTvSetupAlert(b!, 'NASDAQ:TWG', null).includes('(1m candles)')
+      && formatTvSetupAlert(p!, 'NASDAQ:SVRE', null).includes('above its 1m basis (SMA 15)') && !formatTvSetupAlert(p!, 'NASDAQ:SVRE', null).includes('? basis')
+      && (() => { const k = new TvSetupGate(); return k.admit(l!, 1_800_000_000, false, false) === 'notify' && k.admit({ ...l!, candle_tf: '5', tf: '5' }, 1_800_000_001, false, false) === 'notify'; })());
+}
+
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed`);
   process.exit(1);

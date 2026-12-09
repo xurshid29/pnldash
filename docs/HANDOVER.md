@@ -37,6 +37,15 @@ on the paper account through the TWS bridge. What matters now, newest first:
   strong), not the 10-minute / band 10 lines of the operator's chart, because an alert keeps the settings it was
   created with and BRK runs only on a chart of its own timeframe; their lines need an alert on a 10-minute chart.
   Expect about twice as many LINEs as BRKs. Not an entry: bought at the line the lines lost (`line10_study.py`).
+- **12-09 (11:00 Tashkent): the operator created the two v60 alerts, for trading by hand on 1-minute candles**: "mVWAP-BB
+  1 min" (everything on 1-minute candles) and "mVWAP-BB 5 min" (BRK + LINE on 5-minute candles, POP and TAP off); the
+  3-minute alert is gone. Read through TradingView's MCP (`mcp-tv-list-alerts` / `get-alerts`: inputs come as `in_0` …
+  `in_52` in the script's input order). The 1-minute alert has the POP's and the BRK's timeframes on "Chart" (an empty
+  string): the setups run, the `candle` piece arrives empty, and the server now reads that as the alert's `tf`. **Open:**
+  (1) no real LINE has arrived yet (created outside market hours): look at the first ones after 04:00 New York
+  (`meta->>'stage' = 'line'`, `candle_tf` 1 and 5); (2) the helper on Watch only now hears 1-minute POPs, so its logged
+  decisions from 12-09 on do not compare with the 3-minute days; (3) fold "write `timeframe.period` for an empty
+  timeframe input" into the next script version.
 - **12-09: the operator stopped trading with the automation and trades by hand** ("it seems like automation won't help
   us for now … turn it off or switch to WatchOnly mode, and, handle trades manually"; Watch only was recommended, since
   it keeps the decisions and the candles coming; which they chose: read `auto_mode` in the day's log). For that the

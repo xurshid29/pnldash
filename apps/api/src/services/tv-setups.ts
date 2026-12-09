@@ -979,6 +979,12 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
   const stop = /\bstop\s+\$?(\d*\.?\d+)/i.exec(text);
   // v21 fields, read after a "|" so a ticker can't pass for one (BB, OPEN).
   const candle = /\|\s*candle\s+([0-9]+[A-Za-z]?|[DWM])\b/i.exec(text);
+  // 2026-12-09: a timeframe input left on "Chart" is an empty string in the script, so the piece arrives as
+  // "| candle  |" with nothing in it. Those candles are the chart's, which is the alert's own `tf` (checked on
+  // TradingView: timeframe.in_seconds("") is the chart's). The operator's 1-minute alert of v60 was created that
+  // way (the POP's and the BRK's timeframes on "Chart"). Read only when the piece is there and empty: a message
+  // with no `candle` piece keeps null.
+  const candleOfChart = /\|\s*candle\s*(?=\||$)/i.test(text);
   const bbTf = /\|\s*bb\s+([0-9]+[A-Za-z]?|[DWM])\b/i.exec(text);
   // v41, a band cross: "| mid 8.05 (+0.5%)" — the band's middle line and the price against it
   const bbMid = /\|\s*mid\s+\$?(\d*\.?\d+)\s*\(\s*([-+]?\d*\.?\d+)\s*%\s*\)/i.exec(text);
@@ -1072,7 +1078,7 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     fails: toNum(fails?.[1]),
     upper: toNum(up?.[1]),
     upper_pct: toNum(up?.[2]),
-    candle_tf: toTf(candle?.[1]),
+    candle_tf: toTf(candle?.[1]) ?? (candleOfChart ? toTf(tf?.[1]) : null),
     bb_tf: toTf(bbTf?.[1]),
     bb_mid: toNum(bbMid?.[1]),
     bb_mid_pct: toNum(bbMid?.[2]),
