@@ -800,6 +800,10 @@ export class Bridge {
   private readonly groupTrail = new Map<number, { raw: string; focusSeq: number }>();
   /** Contract ids the console named only by number, to be named once TWS says what they are. */
   private readonly unnamedOnConsole = new Set<number>();
+  /** When the current `syncOrders()` began (orders placed after it are never reconciled against its snapshot). */
+  private syncStartedMs: number | null = null;
+  /** Open order ids from a completed sync waiting for TWS to report managed accounts before reading positions. */
+  private pendingReconcileOpenIds: Set<number> | null = null;
 
   constructor(options: BridgeOptions) {
     this.config = options.config;
@@ -830,6 +834,8 @@ export class Bridge {
       onUp: ({ accounts, nextValidId }) => this.onUp(accounts, nextValidId),
       onAccounts: (accounts) => this.onAccounts(accounts),
       onDown: (reason) => this.onDown(reason),
+      onServerLinkBack: () => this.onServerLinkBack(),
+      onSyncEnd: (openOrderIds) => void this.onSyncEnd(openOrderIds),
       onOrderStatus: (event) => this.onOrderStatus(event),
       onExecution: (event) => this.onExecution(event),
       onOrderMessage: (event) => this.onOrderMessage(event),
@@ -3518,18 +3524,108 @@ export class Bridge {
     this.journal.write("tws_up", { accounts: accounts.map(maskAccount), paper: isPaper(accounts), next_order_id: nextValidId });
     this.say(`TWS connected on port ${this.config.tws.port}${this.describeAccounts(accounts)}`);
     // Catch up on orders placed earlier today: reads only, nothing is ever sent again.
-    if (this.book.countOn(nyDate(this.clock())) > 0) {
-      try {
-        this.link.syncOrders();
-      } catch {
-        // Dropped again already.
-      }
-    }
+    this.syncOrdersIfAny();
     // An order that holds nothing with a sell order of its own still working, by the book as it
     // was rebuilt from the log or left by the last connection: TWS gets the grace period to say
     // otherwise (its open orders and today's fills are on their way), then that order is cancelled.
     this.watchAllFlat();
     this.tell("the connection listener", () => this.onLinkUp?.());
+  }
+
+  /** TWS got its IBKR server connection back (1101 / 1102, e.g. after laptop sleep or Wi-Fi drop). */
+  private onServerLinkBack(): void {
+    this.syncOrdersIfAny();
+  }
+
+  private syncOrdersIfAny(): void {
+    if (this.book.countOn(nyDate(this.clock())) > 0) {
+      this.syncStartedMs = this.clock();
+      this.pendingReconcileOpenIds = null;
+      try {
+        this.link.syncOrders();
+      } catch {
+        this.syncStartedMs = null;
+        // Dropped again already.
+      }
+    }
+  }
+
+  /**
+   * After a sync's `openOrderEnd` and `execDetailsEnd`: any holding order whose buy is done and
+   * none of whose legs are open in TWS is checked against live TWS positions. If every account
+   * reports 0 shares for that contract, the order is reconciled closed so it clears from the UI
+   * (e.g. a take-profit that filled while the laptop slept and TWS omitted from `reqExecutions`).
+   */
+  private async onSyncEnd(openOrderIds: Set<number>): Promise<void> {
+    if (this.closed || !this.link.isReady() || this.link.isServerLinkLost()) return;
+    const syncMs = this.syncStartedMs;
+    const candidates = this.reconcileCandidates(openOrderIds, syncMs);
+    if (candidates.length === 0) return;
+
+    const accounts = this.link.getAccounts();
+    if (accounts.length === 0) {
+      this.pendingReconcileOpenIds = openOrderIds;
+      return;
+    }
+
+    let rows: PositionRow[];
+    try {
+      rows = await this.link.positions(this.positionTimeoutMs);
+    } catch {
+      // Timed out or dropped: leave the book alone rather than guessing.
+      return;
+    }
+    if (this.closed || !this.link.isReady() || this.link.isServerLinkLost()) return;
+    const freshAccounts = this.link.getAccounts();
+    if (freshAccounts.length === 0) return;
+
+    for (const record of candidates) {
+      // Re-check after the await: a late fill or new order may have arrived meanwhile.
+      if (record.held_qty <= 0) continue;
+      if (this.maxPositionForConid(rows, freshAccounts, record.conid) !== 0) continue;
+      const heldWas = record.held_qty;
+      const reconciled = this.book.reconcileClosed(record.order_id, "closed in TWS (no open exits, position 0)");
+      if (reconciled === null) continue;
+      this.journal.write("order_reconciled", {
+        order_id: reconciled.order_id,
+        ticker: reconciled.ticker,
+        held_was: heldWas,
+        note: reconciled.note,
+      });
+      this.say(`reconciled ${reconciled.ticker} order ${reconciled.order_id}: closed in TWS (position 0)`);
+      this.stateChanged();
+      this.changed(reconciled);
+    }
+  }
+
+  private reconcileCandidates(openOrderIds: Set<number>, syncMs: number | null): OrderRecord[] {
+    return this.book.all().filter((record) => {
+      if (record.held_qty <= 0) return false;
+      if (!(isDone(record.status) || record.filled_qty >= record.sent.qty)) return false;
+      if (syncMs !== null && Date.parse(record.placed_at) > syncMs) return false;
+      const ids = [record.order_id, ...this.book.sellOrders(record.order_id).map((s) => s.state.order_id)];
+      return !ids.some((id) => openOrderIds.has(id));
+    });
+  }
+
+  /**
+   * The largest share count any account holds for `conid`, or null if any row for `conid` is
+   * unreadable (NaN). Conservative for reconciliation: an order is only marked flat when every
+   * account reports 0 (or <= 0) shares.
+   */
+  private maxPositionForConid(rows: PositionRow[], accounts: string[], conid: number): number | null {
+    const byAccount = new Map<string, number>();
+    for (const account of accounts) byAccount.set(account, 0);
+    for (const row of rows) {
+      if (row.conid !== conid) continue;
+      if (!Number.isFinite(row.position)) return null;
+      byAccount.set(row.account, row.position);
+    }
+    let maxHeld = 0;
+    for (const held of byAccount.values()) {
+      if (held > maxHeld) maxHeld = held;
+    }
+    return maxHeld;
   }
 
   /** Calls a listener of the automation's; what it throws is logged and goes no further. */
@@ -3563,6 +3659,11 @@ export class Bridge {
     if (!this.link.isReady()) return;
     this.journal.write("tws_accounts", { accounts: accounts.map(maskAccount), paper: isPaper(accounts) });
     this.say(`TWS account${this.describeAccounts(accounts)}`);
+    if (accounts.length > 0 && this.pendingReconcileOpenIds !== null) {
+      const openIds = this.pendingReconcileOpenIds;
+      this.pendingReconcileOpenIds = null;
+      void this.onSyncEnd(openIds);
+    }
   }
 
   private describeAccounts(accounts: string[]): string {
@@ -3579,6 +3680,8 @@ export class Bridge {
     this.lastFocus.clear();
     this.groupTrail.clear();
     this.unnamedOnConsole.clear();
+    this.syncStartedMs = null;
+    this.pendingReconcileOpenIds = null;
     // What TWS made of a change sent just before the drop is not known. Nothing waits for its
     // answer any more; TWS's own report of the orders after the reconnect sets the book right.
     this.sentChanges.clear();

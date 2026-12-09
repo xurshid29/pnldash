@@ -223,6 +223,8 @@ interface Tracked {
   cancelAsked: boolean;
   /** A stop entry that IB cancelled at its time with nothing filled: its note says so. */
   expired: boolean;
+  /** Reconciled flat against TWS (no open exit legs and 0 shares held in TWS, when TWS missed/omitted the fill). */
+  reconciledFlat: boolean;
 }
 
 export interface LegRef {
@@ -266,6 +268,7 @@ export class OrderBook {
       tallies: new Map(),
       cancelAsked: false,
       expired: false,
+      reconciledFlat: false,
     };
     this.byParent.set(record.order_id, tracked);
     const ids = record.sent.order_ids;
@@ -334,6 +337,25 @@ export class OrderBook {
 
   isExpired(parentId: number): boolean {
     return this.byParent.get(parentId)?.expired === true;
+  }
+
+  /**
+   * Marks a holding order closed when TWS reports no open legs for it and 0 shares held (e.g., an
+   * exit filled while the laptop was asleep and TWS omitted the execution on reconnect). Sets
+   * `held_qty` to 0 and marks unfinished exit legs `Inactive` so it clears from active orders.
+   */
+  reconcileClosed(parentId: number, note: string): OrderRecord | null {
+    const tracked = this.byParent.get(parentId);
+    if (tracked === undefined || tracked.record.held_qty <= 0) return null;
+    tracked.reconciledFlat = true;
+    const { record } = tracked;
+    for (const { state } of this.sellOrders(parentId)) {
+      if (!isDone(state.status)) state.status = "Inactive";
+    }
+    record.loose_exit = false;
+    record.note = note;
+    this.refresh(tracked);
+    return record;
   }
 
   /** The highest TWS order id of any leg on the book, or 0. */
@@ -577,6 +599,12 @@ export class OrderBook {
           }
           break;
         }
+        case "order_reconciled": {
+          const parent = event["order_id"];
+          const note = str(event["note"]) ?? "closed in TWS (no open exits, position 0)";
+          if (typeof parent === "number") this.reconcileClosed(parent, note);
+          break;
+        }
         default:
           if (typeof type === "string" && STATE_LINES.has(type)) this.restoreState(event);
           break;
@@ -642,7 +670,7 @@ export class OrderBook {
 
     let sold = (record.legs.take_profit?.filled_qty ?? 0) + (record.legs.stop?.filled_qty ?? 0);
     for (const exit of tracked.exits.values()) sold += exit.filled_qty;
-    record.held_qty = Math.max(0, parent.filled_qty - sold);
+    record.held_qty = tracked.reconciledFlat ? 0 : Math.max(0, parent.filled_qty - sold);
 
     const exit = record.exit;
     if (exit === null) return;

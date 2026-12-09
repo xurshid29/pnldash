@@ -311,7 +311,7 @@ test("restart: today's orders come back from the log; the daily count and the du
 
   // On connecting it asks TWS where its orders stand, and sends none.
   assert.equal(b.world.current.callsOf("reqOpenOrders").length, 1);
-  assert.deepEqual(b.world.current.callsOf("reqExecutions")[0]?.args[1], { clientId: "77" });
+  assert.deepEqual(b.world.current.callsOf("reqExecutions")[0]?.args[1], {});
   assert.deepEqual(b.world.allPlaced(), []);
 
   // A fill TWS reports again after the restart is not counted twice.
@@ -410,4 +410,99 @@ test("halt persistence: the switch is in config.json and holds after a restart",
 
   b.bridge.halt({ halted: false });
   assert.equal(loadOrCreateConfig(file).config.halted, false);
+});
+
+// ------------------------------------------ sleep/wake sync & reconciliation
+
+test("sleep/wake (1100 -> 1102): re-syncs orders and catches up a missed take-profit fill", async (t) => {
+  const r = await rig(t);
+  await r.bridge.order(buy());
+  fill(r.world.current, 1000, "e-buy", 100, 2.52, 100, 2.52);
+  r.world.current.emit("orderStatus", 1001, "Submitted", 0, 100, 0);
+  r.world.current.emit("orderStatus", 1002, "PreSubmitted", 0, 100, 0);
+  assert.equal(r.bridge.orders()[0]?.held_qty, 100);
+  assert.equal(r.world.current.callsOf("reqOpenOrders").length, 0);
+
+  // Laptop sleeps: TWS loses IBKR server link (1100), then recovers (1102) on wake.
+  r.world.current.emit("info", "Connectivity lost", 1100);
+  r.world.current.emit("info", "Connectivity restored", 1102);
+  assert.equal(r.world.current.callsOf("reqOpenOrders").length, 1);
+  assert.deepEqual(r.world.current.callsOf("reqExecutions")[0]?.args[1], {});
+
+  // TWS reports the take-profit fill that happened while asleep.
+  fill(r.world.current, 1001, "e-tp", 100, 2.78, 100, 2.78);
+  assert.equal(r.bridge.orders()[0]?.held_qty, 0);
+  assert.equal(r.bridge.orders()[0]?.legs.take_profit?.status, "Filled");
+});
+
+test("reconcile: when TWS omits an exit fill after sleep/restart, no open exits + position 0 closes the order and persists", async (t) => {
+  const dir = tempDir(t);
+  const a = await rig(t, { journal: new FileJournal(dir, () => T0, [TOKEN]), now: T0 });
+  await a.bridge.order(buy());
+  fill(a.world.current, 1000, "e-buy", 100, 2.52, 100, 2.52);
+  a.world.current.emit("orderStatus", 1001, "Submitted", 0, 100, 0);
+  a.world.current.emit("orderStatus", 1002, "PreSubmitted", 0, 100, 0);
+  a.link.stop();
+
+  // Restart: TWS has 0 shares of ABCD (conId 111) and returns no open orders and no sell executions.
+  const b = await rig(t, {
+    journal: new FileJournal(dir, () => T0 + 5000, [TOKEN]),
+    now: T0 + 5000,
+    world: (w) => {
+      w.nextValidId = 1000;
+      w.positions.set(111, 0);
+    },
+  });
+  assert.equal(b.bridge.orders()[0]?.held_qty, 100);
+  const execReqId = b.world.current.callsOf("reqExecutions")[0]?.args[0] as number;
+  b.world.current.emit("openOrderEnd");
+  b.world.current.emit("execDetailsEnd", execReqId);
+
+  await until(() => b.bridge.orders()[0]?.held_qty === 0, "order reconciled flat");
+  const rec = b.bridge.orders()[0]!;
+  assert.equal(rec.held_qty, 0);
+  assert.equal(rec.loose_exit, false);
+  assert.equal(rec.legs.take_profit?.status, "Inactive");
+  assert.equal(rec.legs.stop?.status, "Inactive");
+  assert.match(String(rec.note), /closed in TWS/);
+  b.link.stop();
+
+  // Another restart replays `order_reconciled` from disk: still closed.
+  const c = await rig(t, {
+    journal: new FileJournal(dir, () => T0 + 10_000, [TOKEN]),
+    now: T0 + 10_000,
+    world: (w) => (w.nextValidId = 1000),
+  });
+  assert.equal(c.bridge.orders()[0]?.held_qty, 0);
+  assert.equal(c.bridge.orders()[0]?.legs.take_profit?.status, "Inactive");
+});
+
+test("reconcile: does not close an order if an exit leg is still open OR TWS still holds shares", async (t) => {
+  // Case 1: exit leg 1001 is still open in TWS (even if position reports 0).
+  const r1 = await rig(t, { world: (w) => w.positions.set(111, 0) });
+  await r1.bridge.order(buy());
+  fill(r1.world.current, 1000, "e-buy", 100, 2.52, 100, 2.52);
+  r1.world.current.emit("orderStatus", 1001, "Submitted", 0, 100, 0);
+  r1.world.current.emit("info", "lost", 1100);
+  r1.world.current.emit("info", "back", 1102);
+  const req1 = r1.world.current.callsOf("reqExecutions")[0]?.args[0] as number;
+  r1.world.current.reports(1001); // take-profit leg still open in TWS
+  r1.world.current.emit("openOrderEnd");
+  r1.world.current.emit("execDetailsEnd", req1);
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(r1.bridge.orders()[0]?.held_qty, 100);
+  assert.equal(r1.world.current.callsOf("reqPositions").length, 0);
+
+  // Case 2: no open exits in TWS, but TWS still holds 100 shares of ABCD (conId 111).
+  const r2 = await rig(t, { world: (w) => w.positions.set(111, 100) });
+  await r2.bridge.order(buy());
+  fill(r2.world.current, 1000, "e-buy", 100, 2.52, 100, 2.52);
+  r2.world.current.emit("info", "lost", 1100);
+  r2.world.current.emit("info", "back", 1102);
+  const req2 = r2.world.current.callsOf("reqExecutions")[0]?.args[0] as number;
+  r2.world.current.emit("openOrderEnd");
+  r2.world.current.emit("execDetailsEnd", req2);
+  await until(() => r2.world.current.callsOf("reqPositions").length === 1, "positions checked");
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(r2.bridge.orders()[0]?.held_qty, 100);
 });

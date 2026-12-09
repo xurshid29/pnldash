@@ -121,6 +121,10 @@ export interface LinkHandlers {
   onUp?(info: { accounts: string[]; nextValidId: number }): void;
   onAccounts?(accounts: string[]): void;
   onDown?(reason: string): void;
+  /** TWS got its own connection to IB's servers back (1101 / 1102) after losing it (sleep/wake, Wi-Fi drop). */
+  onServerLinkBack?(): void;
+  /** Both `openOrderEnd` and `execDetailsEnd` have arrived for a `syncOrders()` call; carries this client's open order ids. */
+  onSyncEnd?(openOrderIds: Set<number>): void;
   onOrderStatus?(event: OrderStatusEvent): void;
   onExecution?(event: ExecutionEvent): void;
   onOrderMessage?(event: OrderMessageEvent): void;
@@ -272,6 +276,8 @@ export class TwsLink {
   /** Request id → an open quote stream. Only streams of the current connection are ever in here. */
   private readonly streams = new Map<number, QuoteStream>();
   private positionsRead: PositionsRead | null = null;
+  /** In-flight `syncOrders()` state: tracks open order ids and waits for both `openOrderEnd` and `execDetailsEnd`. */
+  private sync: { execReqId: number; openIds: Set<number>; openDone: boolean; execDone: boolean } | null = null;
   /** What the bridge sends for itself, waiting its turn: see {@link inBackground}. */
   private backgroundQueue: Array<() => void> = [];
   private backgroundTimer: NodeJS.Timeout | null = null;
@@ -453,8 +459,12 @@ export class TwsLink {
   /** Asks TWS again for this client's open orders and today's fills. Reads only. */
   syncOrders(): void {
     const api = this.requireApi();
+    const execReqId = this.takeRequestId();
+    this.sync = { execReqId, openIds: new Set(), openDone: false, execDone: false };
     api.reqOpenOrders();
-    api.reqExecutions(this.takeRequestId(), { clientId: String(this.clientId) });
+    // No clientId filter: fills on orders modified in TWS (or recovered after sleep/wake) can arrive
+    // without our clientId, and Bridge.onExecution ignores any orderId not on its book.
+    api.reqExecutions(execReqId, {});
   }
 
   /** All contracts TWS knows for this description; rejects on a TWS error or after `timeoutMs`. */
@@ -703,11 +713,16 @@ export class TwsLink {
     });
 
     on(EventName.info, (message: string, code: number) => {
+      let back = false;
       if (CODE_SERVER_LINK_LOST.includes(code)) {
         this.serverLinkLost = true;
         this.serverOutageCount += 1;
-      } else if (CODE_SERVER_LINK_BACK.includes(code)) this.serverLinkLost = false;
+      } else if (CODE_SERVER_LINK_BACK.includes(code)) {
+        back = this.serverLinkLost;
+        this.serverLinkLost = false;
+      }
       if (!QUIET_INFO_CODES.has(code)) this.handlers.onNote?.("tws_notice", { code, message });
+      if (back && this.ready) this.handlers.onServerLinkBack?.();
     });
 
     on(EventName.contractDetails, (reqId: number, details: ContractDetails) => {
@@ -803,10 +818,17 @@ export class TwsLink {
       });
     });
 
+    on(EventName.execDetailsEnd, (reqId: number) => {
+      if (this.sync === null || this.sync.execReqId !== reqId) return;
+      this.sync.execDone = true;
+      this.finishSyncIfDone();
+    });
+
     on(EventName.openOrder, (orderId: number, _contract: Contract, order: Order) => {
       if (!Number.isInteger(orderId) || orderId < 1) return;
       // An order of another API client (or one typed into TWS) can carry any id: not ours.
       if (order?.clientId !== undefined && order.clientId !== this.clientId) return;
+      if (this.sync !== null) this.sync.openIds.add(orderId);
       this.handlers.onOpenOrder?.({
         orderId,
         action: typeof order?.action === "string" ? order.action : null,
@@ -814,6 +836,12 @@ export class TwsLink {
         lmtPrice: finiteOrNull(order?.lmtPrice),
         auxPrice: finiteOrNull(order?.auxPrice),
       });
+    });
+
+    on(EventName.openOrderEnd, () => {
+      if (this.sync === null) return;
+      this.sync.openDone = true;
+      this.finishSyncIfDone();
     });
 
     on(EventName.position, (account: string, contract: Contract, pos: number) => {
@@ -868,6 +896,13 @@ export class TwsLink {
       // Under an id that is no subscription of this connection: said, so the log can show it.
       this.handlers.onNote?.("display_group_unknown", { request_id: reqId, contract_info: String(contractInfo).slice(0, 256) });
     });
+  }
+
+  private finishSyncIfDone(): void {
+    if (this.sync === null || !this.sync.openDone || !this.sync.execDone) return;
+    const openIds = this.sync.openIds;
+    this.sync = null;
+    this.handlers.onSyncEnd?.(openIds);
   }
 
   private onError(err: Error, code: number, reqId: number): void {
@@ -959,6 +994,7 @@ export class TwsLink {
     // TWS ends a connection's streams with it. Their listeners are not told: whoever wants the
     // quotes again asks once the link is up (see watchQuotes).
     this.streams.clear();
+    this.sync = null;
     const read = this.positionsRead;
     if (read !== null) {
       this.positionsRead = null;
