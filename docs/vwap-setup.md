@@ -1721,7 +1721,7 @@ operator saw a delta of −127K under a candle that had traded 27K). v2's last i
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
 Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
-### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v7, 2026-12-09)
+### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v8, 2026-12-09)
 
 The operator, trading by hand on 1-minute candles, with both panes under a chart of JYD (the price fell 25% in three
 minutes while the RVol pane stayed green and then gold: RVol does not know the direction, the delta pane did): first
@@ -1809,7 +1809,18 @@ decimal (with none, its steps 0.5, 1, 1.5, 2 were printed "1, 1, 2, 2"); the sta
 a plot drawn only where a candle of 3,000% or more stands among the last 60 (the script's last plot, so no older plot
 changes its place in the Style tab); always drawn, it kept the scale twice as tall as a quiet stock needs and an
 ordinary hour's columns lay in the pane's bottom tenth. The 1,000% line stays everywhere, the same reference on every
-stock, so a quiet stock's pane is still low under it: that is the reading, not a fault. No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
+stock, so a quiet stock's pane is still low under it: that is the reading, not a fault.
+
+**v8 (the same day): a cross counts for neither side.** The operator, of CODX on a 2-minute chart: "the chart candle
+closed red, but it's showing full size green candle?" Read through TradingView's MCP, second by second: no trade from
+09:33 to 09:37 New York (a 5-minute volatility halt after a fall from 2.53 to 2.03 in a minute), then one print of
+91,696 shares in a single second, 2.18 down to 2.12 inside it (so the chart's candle is red) and over the 2.03 that
+traded last before the halt (so v4's rule called all of it bought; the rule before v4 would have called all of it
+sold). It was the auction that reopened the stock: nobody hit a bid or lifted an offer. Since v8 a single slice that
+carries more than half of a hot candle's volume (1,000% or more) is such a cross (an auction, a reopening, a block): it
+adds to the candle's volume and to neither side, the later slices are still judged against its price, and the column
+is drawn lighter. On a quiet candle the rule does not apply (there one trade is often the whole candle, and it is drawn
+faint anyway). Run on TradingView: that minute now reads a net of 0 on 14,815% of a normal minute. No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
 diamonds) are there for a TradingView alert made by hand. The 📐 sidebar's ⋯ menu has **Copy RVol + delta script**.
 
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)

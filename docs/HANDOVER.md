@@ -48,6 +48,10 @@ on the paper account through the TWS bridge. What matters now, newest first:
   (`meta->>'stage' = 'line'`, `candle_tf` 1 and 5); (2) the helper on Watch only now hears 1-minute POPs, so its logged
   decisions from 12-09 on do not compare with the 3-minute days; (3) fold "write `timeframe.period` for an empty
   timeframe input" into the next script version.
+- **12-09 (20:40 Tashkent): `rvol-delta.pine` v8**: the operator saw a red chart candle under a full green one (CODX,
+  2-minute chart). It was the single print that reopened the stock after a 5-minute halt (91,696 shares in one
+  second, read through TradingView's MCP). A single slice with more than half of a hot candle's volume now counts for
+  neither side and its column is drawn lighter. **Waiting on the operator:** paste v8 (no reset needed).
 - **12-09 (18:00 Tashkent): `rvol-delta.pine` v7**: the 10,000% line only where the volume has come near it (the
   operator's "ok" to the offer), so a quiet stock's pane is not half empty; the 1,000% line stays as the reference.
   Compiled on TradingView. **Waiting on the operator:** paste v7 (no reset needed).
