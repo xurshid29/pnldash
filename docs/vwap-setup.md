@@ -1721,7 +1721,7 @@ operator saw a delta of −127K under a candle that had traded 27K). v2's last i
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
 Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
-### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v5, 2026-12-09)
+### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v6, 2026-12-09)
 
 The operator, trading by hand on 1-minute candles, with both panes under a chart of JYD (the price fell 25% in three
 minutes while the RVol pane stayed green and then gold: RVol does not know the direction, the delta pane did): first
@@ -1803,7 +1803,10 @@ or 165 of 10; 5S slices reach five times as far).
 
 Compiled and run on TradingView through its MCP (NASDAQ:JYD, 1 minute: e.g. a minute at RVol 1m 2,800% of which 99% net
 sold: the column at 1.46, the candle down to −1.45); v5 run there on a 5-minute chart (a candle at 700% of a normal
-5 minutes, 77% of it net sold: the same five minutes the 1-minute run read as RVol 5m 700%, net −77%). No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
+5 minutes, 77% of it net sold: the same five minutes the 1-minute run read as RVol 5m 700%, net −77%). v6 (the same day): the scale's own numbers have a
+decimal (with none, its steps 0.5, 1, 1.5, 2 were printed "1, 1, 2, 2"); the status line's numbers stay whole percents
+(`precision = 0` on those four plots); no input changed. On a quiet stock the pane is nearly flat under the 1,000% line:
+that is the reading (the lines keep the same height on every stock), not a fault. No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
 diamonds) are there for a TradingView alert made by hand. The 📐 sidebar's ⋯ menu has **Copy RVol + delta script**.
 
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)

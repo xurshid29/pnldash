@@ -1,5 +1,5 @@
 //@version=6
-// pnldash RVol + delta — how unusual the volume is AND which side it is on, in one pane. Script version: v5 (2026-12-09).
+// pnldash RVol + delta — how unusual the volume is AND which side it is on, in one pane. Script version: v6 (2026-12-09).
 // Docs: docs/vwap-setup.md §15.6. The operator, with the RVol pane and the seconds' volume delta under a 1-minute
 // chart of JYD (the price fell 25% while RVol stayed green and gold: RVol does not know the direction, the delta
 // does): "could we improve it and combine those into one?"
@@ -84,7 +84,9 @@
 // settings once after the paste. And, to the operator's "can I use it 5min, 10min, etc charts?": the line is the
 // last 5 candles on a chart over a minute (it was blank there), the status line and the table name the candle's
 // and the 5 candles' RVol there, and the header says what a large chart shows.
-indicator("pnldash RVol + delta", shorttitle = "RVD", overlay = false, precision = 0)
+// v6 (the same day): the scale's own numbers have a decimal. With none, the steps 0.5, 1, 1.5, 2 were printed
+// "1, 1, 2, 2" beside the pane. The status line's four numbers stay whole percents. No input changed.
+indicator("pnldash RVol + delta", shorttitle = "RVD", overlay = false, precision = 1)
 
 baseDays  = input.int(20,       "Average day: the chart's own last N sessions", minval = 3, maxval = 60)
 advLen    = input.int(63,       "Fallback while too few sessions are loaded: daily bars, last N sessions", minval = 5)
@@ -225,10 +227,10 @@ hline(lvl2,  "10,000% of a normal candle", color.new(#faad14, 55), hline.style_d
 // The real numbers, for the status line and the data window (the pane's own marks are on the scale above).
 color heat1 = rvA >= 15000 ? #faad14 : rvA >= 1000 ? GREEN : color.gray
 color heat5 = rvB >= 10000 ? #faad14 : rvB >= 1000 ? GREEN : color.gray
-plot(rvA,    "RVol of the candle, % (RVol 1m on a 1-minute chart)", heat1, display = display.status_line + display.data_window)
-plot(rvB,    "RVol of the last 5 candles, % (RVol 5m on a 1-minute chart)", heat5, display = display.status_line + display.data_window)
-plot(shareBar, "Net of the candle, % of its volume", shareBar >= 0 ? GREEN : RED, display = display.status_line + display.data_window)
-plot(shareL,   "Net of the last 5 candles, % of their volume", shareL >= 0 ? GREEN : RED, display = display.status_line + display.data_window)
+plot(rvA,    "RVol of the candle, % (RVol 1m on a 1-minute chart)", heat1, display = display.status_line + display.data_window, precision = 0)
+plot(rvB,    "RVol of the last 5 candles, % (RVol 5m on a 1-minute chart)", heat5, display = display.status_line + display.data_window, precision = 0)
+plot(shareBar, "Net of the candle, % of its volume", shareBar >= 0 ? GREEN : RED, display = display.status_line + display.data_window, precision = 0)
+plot(shareL,   "Net of the last 5 candles, % of their volume", shareL >= 0 ? GREEN : RED, display = display.status_line + display.data_window, precision = 0)
 
 plotshape(burst and not burst[1], "Burst (RVol 1m and 5m hot): green = buyers ahead, red = sellers, orange = no delta", shape.triangleup, location.bottom, na(shareL) ? #faad14 : shareL >= 0 ? GREEN : RED, size = size.tiny, display = display.pane)
 plotshape(dry and not dry[1], "Drying up (the last minute under half of the 5 on a hot name)", shape.circle, location.top, #fa8c16, size = size.tiny, display = display.pane)
