@@ -331,6 +331,20 @@ export interface AutoConfig {
    */
   popCandleMinutes: number;
   /**
+   * The delta entry watch (src/delta-entry.ts, 2026-12-11; the operator's rule for the 1-minute POP,
+   * "Let's do it" as a channel that watches first): with this on, every yellow POP of the 1-minute
+   * candle (which the automation must not itself trade: `popCandleMinutes` names
+   * another; the watch is built for the 1-minute alert's candle and no other) has its seconds read from TWS and its net worked out as the chart's delta pane does.
+   * At `deltaEntryCutPct` or more of its volume it is written down as "would buy" the plan's way;
+   * under it the stock is followed for `deltaEntryWaitMin` minutes for the first green candle with
+   * a net at the cut or more that closes over the POP candle's high: "would buy at its close".
+   * `auto_delta_entry` log lines and the seconds read, in `logs/delta-entry/`. It places, changes
+   * and cancels nothing in any mode. Off by default.
+   */
+  deltaEntryWatch: boolean;
+  deltaEntryCutPct: number;
+  deltaEntryWaitMin: number;
+  /**
    * The delta watch (the operator, 2026-12-07, asked what the helper should do with live 5-second
    * candles for the delta they watch on the chart: "Watch only"). With this on, for every order of
    * the book that holds shares, a few seconds after each 3-minute candle's end, the hour of TWS's
@@ -462,6 +476,9 @@ export const AUTO_DEFAULTS: AutoConfig = {
   saveCandles: false,
   saveFineCandles: false,
   popCandleMinutes: 0,
+  deltaEntryWatch: false,
+  deltaEntryCutPct: 20,
+  deltaEntryWaitMin: 15,
   deltaWatch: false,
   backWatch: false,
   backMaxCandles: 10,
@@ -931,6 +948,13 @@ export function validateConfig(raw: unknown): Config {
   const autoSaveCandles = "saveCandles" in auto ? c.boolean(auto, "auto", "saveCandles") : D.saveCandles;
   const autoSaveFineCandles = "saveFineCandles" in auto ? c.boolean(auto, "auto", "saveFineCandles") : D.saveFineCandles;
   const autoPopCandleMinutes = c.number(auto, "auto", "popCandleMinutes", { integer: true, min: 0, max: 240 }, D.popCandleMinutes);
+  const autoDeltaEntryWatch = "deltaEntryWatch" in auto ? c.boolean(auto, "auto", "deltaEntryWatch") : D.deltaEntryWatch;
+  const autoDeltaEntryCutPct = c.number(auto, "auto", "deltaEntryCutPct", { min: -100, max: 100 }, D.deltaEntryCutPct);
+  const autoDeltaEntryWaitMin = c.number(auto, "auto", "deltaEntryWaitMin", { integer: true, min: 1, max: 60 }, D.deltaEntryWaitMin);
+  // The watch hears only the POPs the automation writes down and does not trade.
+  if (autoDeltaEntryWatch && (autoPopCandleMinutes === 0 || autoPopCandleMinutes === 1)) {
+    c.problems.push("auto.deltaEntryWatch needs auto.popCandleMinutes to name another candle than the 1-minute one: the watch judges the 1-minute POPs, which the automation must not trade");
+  }
   const autoDeltaWatch = "deltaWatch" in auto ? c.boolean(auto, "auto", "deltaWatch") : D.deltaWatch;
   const autoBackWatch = "backWatch" in auto ? c.boolean(auto, "auto", "backWatch") : D.backWatch;
   const autoBackMaxCandles = c.number(auto, "auto", "backMaxCandles", { integer: true, min: 1, max: 100 }, D.backMaxCandles);
@@ -998,6 +1022,9 @@ export function validateConfig(raw: unknown): Config {
       saveCandles: autoSaveCandles,
       saveFineCandles: autoSaveFineCandles,
       popCandleMinutes: autoPopCandleMinutes,
+      deltaEntryWatch: autoDeltaEntryWatch,
+      deltaEntryCutPct: autoDeltaEntryCutPct,
+      deltaEntryWaitMin: autoDeltaEntryWaitMin,
       deltaWatch: autoDeltaWatch,
       backWatch: autoBackWatch,
       backMaxCandles: autoBackMaxCandles,

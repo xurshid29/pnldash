@@ -9,6 +9,7 @@ import type { GroupContent, GroupReading } from "./groups.js";
 import type { Journal } from "./journal.js";
 import { NotConnectedError, TwsRequestError, TwsTimeoutError } from "./link.js";
 import type {
+  AccountValue,
   Candle,
   DisplayGroupEvent,
   ExecutionEvent,
@@ -17,7 +18,7 @@ import type {
   OrderMessageEvent,
   OrderStatusEvent,
   PositionRow,
-  AccountValue,
+  QuoteListener,
   TwsLink,
 } from "./link.js";
 import {
@@ -385,6 +386,8 @@ const QUOTE_SETTLE_MS = 1500;
 const CANDLES_TIMEOUT_MS = 30_000;
 /** What a candle file holds, in TWS's words: the day of the POP and the trading day before it. */
 export const CANDLES_SPAN = "2 D";
+/** A few minutes of 1-second candles are a few hundred rows; the watch that asks decides nothing an order waits for. */
+const SECOND_CANDLES_TIMEOUT_MS = 10_000;
 /** What the fine candle saver asks for in one request: an hour of 5-second candles (the most TWS gives of them at once). */
 export const FINE_CANDLES_SPAN = "3600 S";
 /**
@@ -1226,6 +1229,45 @@ export class Bridge {
       if (err instanceof TwsRequestError) throw new BridgeError(502, "tws_error", `TWS gave no 5-second candles for ${symbol}: ${err.message} (code ${err.code})`);
       throw this.linkError(err, symbol);
     }
+  }
+
+  /**
+   * A stock's 1-second candles (trades, every session) of the `seconds` up to `endMs`, oldest first,
+   * for the delta entry watch (`auto.deltaEntryWatch`): the seconds of one candle and of the minutes
+   * before it. A read of TWS's price history, as `autoCandles`: no order, no market-data line.
+   */
+  async autoSecondCandles(ticker: string, endMs: number, seconds: number): Promise<Candle[]> {
+    if (!this.link.isReady()) throw new BridgeError(503, "tws_down", `TWS is not connected: no candles for ${ticker}`);
+    const symbol = ticker.toUpperCase();
+    const contract = this.ibContract(await this.resolveContract(symbol));
+    try {
+      const bars = await this.link.candles(contract, endMs, `${Math.max(1, Math.round(seconds))} S`, SECOND_CANDLES_TIMEOUT_MS, BarSizeSetting.SECONDS_ONE);
+      return bars.filter((bar) => bar.t * 1000 < endMs);
+    } catch (err) {
+      if (err instanceof TwsRequestError) throw new BridgeError(502, "tws_error", `TWS gave no 1-second candles for ${symbol}: ${err.message} (code ${err.code})`);
+      throw this.linkError(err, symbol);
+    }
+  }
+
+  /**
+   * What names TWS's connection as it stands: the instant it came up, null while there is none. A
+   * quote stream lives and dies with its connection; the delta entry watch reads this to know
+   * whether a stream it opened is still that connection's.
+   */
+  linkSession(): number | null {
+    return this.link.isReady() ? this.upSinceMs : null;
+  }
+
+  /**
+   * A live stream of a stock's bid, ask and last trade for the delta entry watch, which follows a
+   * stock for a few minutes after a POP; resolves with what ends the stream. A plain quote stream
+   * (one market-data line while it runs): never a snapshot that costs money, and no order comes of it.
+   */
+  async autoWatchQuotes(ticker: string, listener: QuoteListener): Promise<() => void> {
+    if (!this.link.isReady()) throw new BridgeError(503, "tws_down", `TWS is not connected: no quotes for ${ticker}`);
+    const contract = this.ibContract(await this.resolveContract(ticker.toUpperCase()));
+    const id = this.link.watchQuotes(contract, listener);
+    return () => this.link.unwatchQuotes(id);
   }
 
   /**

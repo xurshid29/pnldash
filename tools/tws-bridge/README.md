@@ -139,6 +139,9 @@ Read once, at the start: after an edit, restart the bridge. A missing or unknown
 | `auto.saveCandles` | `false` | For the data alone: the one-minute candles (trades, every session) of every stock that had a yellow POP, a BK decision or (since 2026-12-02, for the 3-minute alert, where most POPs are gray) a gray POP, for its day and the trading day before it, are read from TWS three hours after its last POP and kept in `logs/candles/<New York date>/<TICKER>.json`. The day before is there so that a band or an average of the chart can be worked out for the day's first minutes too. A read and a file: no order, no market-data line, nothing waits for it. It needs TWS connected when a stock's three hours are up (or later: what was missed is fetched after the next start, for today and yesterday). |
 | `auto.saveFineCandles` | `false` | For the data alone: TWS's 5-second candles (trades, every session) of the hour around every yellow POP the automation bought or would have bought, from five minutes before its alert to 55 after, read once that hour is over into `logs/candles-5s/<New York date>/<TICKER>-<the alert's New York time, hhmmss>.json` (one request a POP: an hour is the most TWS gives of 5-second candles at once; two requests a minute at most; a failed one is tried three times). Kept to learn what a tighter first stop would have done in the seconds after a buy, which one-minute candles do not show (`apps/api/scripts/research/ema-vwap/pop_early_exit_study.py`). A read: no order, no market-data line. |
 | `auto.popCandleMinutes` | `0` | The one candle whose alerts the automation trades, in minutes (`3` for the 3-minute alert). A POP or BACK alert of another candle (its `candle_tf`; one minute when the alert names none) is never decided on, in any mode: a POP is written down as an `auto_recorded` line and, a yellow one, has its stock's one-minute candles (`saveCandles`) and the 5-second candles of its hour (`saveFineCandles`) kept; a BACK is passed over. It places nothing and uses up no trade, range, money or count. `0` = alerts of every candle are traded, as before. See "A second alert for the data". |
+| `auto.deltaEntryWatch` | `false` | The delta entry watch: every yellow POP of the 1-minute alert (a candle the automation must not trade itself: `popCandleMinutes` must name another) is judged by its candle's delta from TWS's 1-second candles, and what the operator's rule would buy is written down as `auto_delta_entry` lines; the seconds read are kept in `logs/delta-entry/`. It places, changes and cancels nothing in any mode. See "The delta entry watch". |
+| `auto.deltaEntryCutPct` | `20` | The net of a candle, in percent of its volume, from which it counts as bought. |
+| `auto.deltaEntryWaitMin` | `15` | How many minutes a stock is followed after a POP whose own candle was under the cut. |
 | `auto.deltaWatch` | `false` | The delta watch (below): for every order that holds shares, the volume delta of each 3-minute candle since the buy from TWS's 5-second candles, written down, with a line when a divergence the research sold on appears. It reads and writes; it places, changes and cancels nothing. |
 | `auto.backWatch` | `false` | The BK channel: with it on, every BACK alert that follows a yellow POP is judged by the BK's own rule beside the POPs and written down as an `auto_back` line (what it bought, would buy, or why not), and shown in the panel's list with "BK:" in front. It has no hand on a POP's buy, budget or one trade a ticker. It buys only with `auto.backBuy` as well. See "The BK channel" below. |
 | `auto.backMaxCandles` | `10` | A BK counts only within this many candles of its POP (the alert's `since`). |
@@ -451,6 +454,58 @@ The order of things matters: the helper must be running with this setting **befo
 TradingView. Without it (`0`, the default) every yellow POP in a range is bought, whichever alert sent it.
 
 
+### The delta entry watch (2026-12-11)
+
+The operator trades the 1-minute chart by hand with the seconds' delta under it (`apps/web/src/tv/rvol-delta.pine`) and
+put a rule to the automation's POP: "when yellow POP closes we check it's green delta and if it's greater than 20% we
+try to enter as we do now, otherwise we wait for the green candle to get a green +20% delta but above the pop price and
+enter there", the second candle one that "must break out the alert candle (above the wick)". On a replica of five days
+with the chart's own numbers it came out a little ahead of the plan when the second candle is bought at its close
+(`research/ema-vwap/pop_delta_entry_study.py`: +$530 against +$438 on 14 and 15 trades), which is too few to switch the
+automation on. So it is a second channel that watches first ("Let's do it"), beside the plan, which goes on untouched.
+
+With `"deltaEntryWatch": true` in `auto` (and `popCandleMinutes` naming the candle the automation trades, so that the
+1-minute alert's POPs are written down and not bought), for every yellow POP of the 1-minute alert between 04:00 and
+16:00 New York that passes the plan's own floors (`minPrice`, `minRanPct`, `minRvol1` on the list):
+
+1. **The POP candle's seconds are read from TWS** (1-second candles of trades, every session: the candle and two
+   minutes before it) and its net is worked out as the chart's pane counts it: each second that traded counts whole as
+   bought or sold by its close against the traded second before it (by its own open when the two are equal, by the side
+   before when that says nothing either), and the net is taken as a share of the candle's volume. On a hot candle (the
+   alert's `rvol1` at 1,000% or more) a single second with over half of the volume counts for neither side, as in the
+   pane. A second without a trade is no slice, but TWS writes it flat at the last trade's price, which is what the first
+   traded second after it is set against, as the pane sets it against the last trade however long ago. A candle of TWS
+   that closed more than 1% from the alert's price is not the alert's candle (an alert heard a minute late) and is not
+   judged.
+2. **At `deltaEntryCutPct` (20) or more: "would buy" as the plan does**: the trigger `entryOverHighPct` over the POP
+   candle's high, with the plan's `maxTriggerGapPct` and `maxSpreadPct` (one quote read). A line, and no more: whether
+   that buy would have triggered and filled is for the replay of the saved candles to say.
+3. **Under it the stock is followed** for `deltaEntryWaitMin` (15) minutes, and not past 16:00 New York, on a plain quote
+   stream. Two seconds after each minute's end, a minute that traded, whose last trade stands over the POP candle's high
+   and that is not plainly red by the stream's own prices has its seconds read;
+   the first one that is green, has a net at the cut or more and closed over that high is **"would buy at its close"**
+   (its close, a limit 1% over it, and the ask as it stood). A wide spread there is no buy and the following goes on.
+   No such candle by the end: `no_breakout`.
+
+Every step is an `auto_delta_entry` log line and a line on the helper's console ("delta entry ABCD …"); the seconds read
+are kept in `logs/delta-entry/<New York date>/<TICKER>-<the POP candle's end, hhmmss>.json`. A stock has one buy at a
+close a day; a "would buy as now" does not use the stock up (it may never have filled), and a later POP of a followed
+stock is read too.
+
+**What it costs TWS.** One history request a POP judged and one a candle read, no more than 15 in any ten minutes, five
+of them kept for POPs (IB allows 60 for everything; past that the POP or the candle is written down as `busy`, and a
+following that ends with a candle unread says so: `no_breakout` / `unread`); one market-data line a stock followed, five
+at most at once (`too_many` past that). When TWS's connection drops, its quote streams are gone: every following ends
+with an `error` / `no_stream` line and is not taken up again. **What it does not do:** it places, changes and cancels nothing in
+any mode; it has no hand on the automation's counts, ranges or money; a restart forgets the stocks it was following
+(their POPs get no last line) and remembers the day's judged alerts and buys at a close from the log.
+
+**To check on the first days.** TWS's delta is not TradingView's by construction (another feed): the measured rule used
+the chart's numbers. Set the `share` of the first days' lines against the pane (`research/ema-vwap/pane_delta_probe.pine`
+reads it for a given minute) before trusting either branch. Whether a buy at a candle's close fills near that close is
+what `ask` and `ask_within_limit` are written down for.
+
+
 ### The delta watch (2026-12-07)
 
 The operator, with the seconds' volume delta under the chart (`apps/web/src/tv/volume-delta-seconds.pine`), watching
@@ -664,6 +719,7 @@ The automation's lines:
 - `auto_candles` (with `auto.saveCandles`): a stock's candles were saved, or could not be: `day`, `ticker`, `from` / `to` (the first candle TWS gave, a trading day back, and the window's end: three hours after the stock's last POP, 20:00 New York at the latest), `candles` (how many) and `file`, or `error` with `attempt` and `gave_up` (a request is tried three times, five minutes apart). The file is JSON: `ticker`, `day`, `from`, `to`, `span` ("2 trading days"; a file without it is of the first build, 2026-11-30, which began at 04:00 of the day, and is fetched again), `saved_at`, `source`, `columns` (`t o h l c v n`: the candle's start in epoch seconds, open, high, low, close, shares, trades) and `candles`, one row a minute that traded. Two requests a minute at most, so a busy morning's files arrive over some minutes.
 - `auto_fine_candles` (with `auto.saveFineCandles`): one POP's hour of 5-second candles was saved: `day`, `ticker`, `alert_at`, `from` (the first candle kept), `to` (the window's end, 55 minutes after the alert), `candles` (how many) and `file` (under `logs/candles-5s/`); or `candles: null` with TWS's `error`, the `attempt` and `gave_up` after the third.
 - `auto_recorded` (with `auto.popCandleMinutes`): a POP of another candle than the automation trades, written down and not decided on: `alert_id`, `ticker`, `alert_at`, `candle_tf`, `weak`, `price` and the alert's readings as a decision carries them (`vol_x`, `rvol1`, `rvol5`, `ran_pct`, `on_list`, `list_rvol1`, `bb_w`, `bb_over`, `body_pct`, `pop_high`). No order comes of it.
+- `auto_delta_entry` (with `auto.deltaEntryWatch`): one step of the delta entry watch on a POP it does not trade: `alert_id`, `ticker`, `alert_at`, `candle_end` (the POP candle's end), `action`, `reason`, `text`, and what was read. `action` `would_buy` with `reason` `at_once` (the POP candle at the cut or more: `share`, `trigger`, `trigger_gap_pct`, `spread_pct`) or `at_close` (the breakout candle after a thin POP: `share`, `buy_price` = its close, `limit`, `ask`, `ask_within_limit`, `minutes_after`, `candles_read`); `following` (a thin POP: `share`, `level` = the POP candle's high, `until`); `candle` (a minute read while following that was not the candle: `not_green`, `under_level`, `under_cut`, `wide_spread`, `no_seconds`, or the read failed); `no_breakout` (the wait ended; with `reason` `unread` some candle over the level could not be read, `candles_unread`, so it is not a clean "no"); `skipped` (not judged, or no buy by the plan's own rules: `under_min_price`, `small_pop`, `low_rvol`, `no_high`, `outside_hours`, `late`, `other_candle`, `no_seconds`, `wide_trigger_gap`, `wide_spread`, `ticker_done`, `ticker_followed`, `too_many`); `error` (`tws_down`, `tws_error`, `busy`, `no_stream`, `file`). `share` is the candle's net in percent of its volume, `share_without_big` the same without its biggest second where that second holds over half of the volume, `cross` whether `share` leaves it out, `no_before` that the read held nothing before the candle's first traded second (it was set against its own open). No order comes of any of them.
 - `auto_back` (with `auto.backWatch`): one per BACK alert the BK channel judged (none for the BACK of a gray POP): the fields of an `auto_decision` line (`price` is the BACK's own; `vol_x`, `rvol1`, `rvol5`, `ran_pct`, `bb_w`, `bb_over` and `body_pct` are its POP's readings as the BACK's message repeats them), with `stage: "back"`, `since_n` (candles after its POP), `touched` (the level it touched, when the script fires at the touch), `at_close` (true for a BACK sent at its candle's close above the basis, script v55), `pop_price` and `pop_at` (the POP the bridge measured it against, yellow, or gray with `auto.backAnyPop`; null when it heard none). `action` is `placed`, `would_place`, `skipped` or `failed`; `reason` is one of `outside_hours`, `late`, `no_time`, `no_price`, `under_min_price`, `no_since`, `not_at_close`, `far`, `no_pop`, `above_pop`, `wide_band`, `not_green`, `ticker_done`, `ticker_busy`, `day_full`, `window_closing`, `chase`, a blocker's code (`halted`, `tws_down`, …) or a refusal's (`too_expensive`, `too_many_shares`, `duplicate`, …); `text` starts with "BK: "; `order_id` is the buy's when placed; `plan` holds `trigger` (the price the buy was worked out from: the line, or the ask or the alert's price under it), `limit`, `qty`, `take_profit`, `stop` and `good_until`. A placed BK's order is an `order_placed` line like a POP's, with `asked.stage: "back"`, `entry: "now"` and a `good_till_date`.
 - `order_placed` of an automation order has `source: "auto"` (a click's has `"click"`).
 - `auto_watch`: the exit watch on one order: `what` is `watching` (it holds shares; a quote stream was asked for), `tp_crossed` or `stop_due` (with the `level`, the `last` price and the `bid`), `cleared` (the wait ended and nothing was sent: the bid was back above the stop, or back under cost for a take-profit, or the exit was gone), `flat` (it holds nothing any more, after one of those), `no_quotes` / `quotes_silent` (no live prices for it from TWS), `gave_up` (a sell that cannot go through: the account does not hold the shares).

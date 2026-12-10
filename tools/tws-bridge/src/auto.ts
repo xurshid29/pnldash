@@ -2,6 +2,7 @@ import { isDone } from "./book.js";
 import type { OrderRecord } from "./book.js";
 import type { AutoBackBuy, AutoBlocker, AutoBuy, AutoQuote, SettledCash } from "./bridge.js";
 import { minutesOfDay, windowTrades } from "./config.js";
+import type { RecordedPop } from "./delta-entry.js";
 import type { AutoConfig, AutoWindow, Config } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
 import type { FeedSetup, FeedStatus } from "./feed.js";
@@ -343,7 +344,7 @@ export interface AutoOptions {
    * once it is written down: its stock and its alert's time. The two candle savers listen: the data
    * is what such a POP is for. What it throws is dropped.
    */
-  onRecordedPop?: (ticker: string, alertAt: string) => void;
+  onRecordedPop?: (ticker: string, alertAt: string, pop: RecordedPop) => void;
 }
 
 /** One range of the day as instants, with today's count of the automation's buys placed in it. */
@@ -548,7 +549,7 @@ export class AutoTrader {
   private readonly spreadReads = new Map<string, Promise<{ quote: AutoQuote | null; error: unknown }>>();
   private readonly onDecided: (decision: AutoDecision) => void;
   private readonly onGrayPop: (ticker: string, alertAt: string) => void;
-  private readonly onRecordedPop: (ticker: string, alertAt: string) => void;
+  private readonly onRecordedPop: (ticker: string, alertAt: string, pop: RecordedPop) => void;
   /** Today's POPs of another candle (`auto.popCandleMinutes`), written down and never decided on. */
   private recordedPops = 0;
   private closed = false;
@@ -926,30 +927,42 @@ export class AutoTrader {
     const weak = setup.setup["weak"] === true;
     const tf = setup.setup["candle_tf"];
     this.recordedPops += 1;
-    this.journal.write("auto_recorded", {
+    const pop: RecordedPop = {
       alert_id: setup.id,
       ticker,
       alert_at: setup.at,
       candle_tf: typeof tf === "string" ? tf : null,
-      weak,
       price: setup.price,
-      vol_x: finite(setup.setup["vol_x"]),
-      rvol1: finite(setup.setup["tv_rv1"]),
-      rvol5: finite(setup.setup["tv_rv5"]),
+      pop_high: finite(setup.setup["pop_high"]),
       ran_pct: finite(setup.setup["ran_pct"]),
+      rvol1: finite(setup.setup["tv_rv1"]),
       on_list: typeof setup.setup["on_screen"] === "boolean" ? setup.setup["on_screen"] : null,
       list_rvol1: finite(setup.setup["rv1"]),
+    };
+    this.journal.write("auto_recorded", {
+      alert_id: pop.alert_id,
+      ticker,
+      alert_at: pop.alert_at,
+      candle_tf: pop.candle_tf,
+      weak,
+      price: pop.price,
+      vol_x: finite(setup.setup["vol_x"]),
+      rvol1: pop.rvol1,
+      rvol5: finite(setup.setup["tv_rv5"]),
+      ran_pct: pop.ran_pct,
+      on_list: pop.on_list,
+      list_rvol1: pop.list_rvol1,
       bb_w: finite(setup.setup["bb_w"]),
       bb_over: finite(setup.setup["bb_over"]),
       body_pct: finite(setup.setup["body_pct"]),
-      pop_high: finite(setup.setup["pop_high"]),
+      pop_high: pop.pop_high,
     });
     if (this.recordedPops === 1) {
       this.say(`automation: POPs of another candle than ${this.auto.popCandleMinutes} min are written down for the data and never bought (first today: ${ticker})`);
     }
     if (weak) return;
     try {
-      this.onRecordedPop(ticker, setup.at);
+      this.onRecordedPop(ticker, setup.at, pop);
     } catch (err) {
       console.error("tws-bridge: error in a listener of the automation's recorded POPs:", err);
     }

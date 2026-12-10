@@ -4,6 +4,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { AutoTrader } from "../src/auto.js";
 import type { AutoDecision, FeedLike } from "../src/auto.js";
+import type { RecordedPop } from "../src/delta-entry.js";
 import type { OrderRecord } from "../src/book.js";
 import type { AutoBuy } from "../src/bridge.js";
 import type { FeedSetup, FeedStatus } from "../src/feed.js";
@@ -210,7 +211,7 @@ export interface AutoRigOptions extends RigOptions {
   /** Told of every decision once it is written down, as the candle saver is. */
   onDecided?: (decision: AutoDecision) => void;
   /** Told of every yellow POP of another candle once it is written down (`auto.popCandleMinutes`). */
-  onRecordedPop?: (ticker: string, alertAt: string) => void;
+  onRecordedPop?: (ticker: string, alertAt: string, pop: RecordedPop) => void;
 }
 
 export interface AutoRig extends Rig {

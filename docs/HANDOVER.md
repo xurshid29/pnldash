@@ -40,6 +40,22 @@ snapshot further down describes v31; the dated bullets under this block have eac
 5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
 
 **The steps since the snapshot, newest first**
+- **12-11 (night, Tashkent): the delta entry watch, a second channel that watches only**
+  - The operator, after the delta rule measured a little ahead of the plan on the replica (+$530 against +$438, the
+    entry below): "why not to use this new rule with 1min from now on … our goal is to polish our automation", and, told
+    that the helper cannot see the delta and that fourteen replica trades decide nothing, "Let's do it" to a channel
+    that watches first beside the plan (the plan is not touched: the 2-week run goes on).
+  - **Built** (`tools/tws-bridge/src/delta-entry.ts`, README "The delta entry watch"; `auto.deltaEntryWatch`, on in the
+    operator's file, with `deltaEntryCutPct` 20, `deltaEntryWaitMin` 15): for every yellow
+    POP of the 1-minute alert, 04:00–16:00 New York, over the plan's floors: the POP candle's net from TWS's 1-second
+    candles, the pane's way; at 20% or more a "would buy as now" line; under it the stock is followed 15 minutes on a
+    quote stream and the first green candle with 20% or more that closes over the POP candle's high is "would buy at
+    its close". `auto_delta_entry` log lines, the seconds kept in `logs/delta-entry/`. It places nothing in any mode.
+  - **It needs the helper restarted** (the setting is in the file; the running helper is the old code).
+  - **To do with its lines:** (1) on the first days set its `share` against the pane's own number
+    (`research/ema-vwap/pane_delta_probe.pine` through the TradingView MCP, 50 runs a day): TWS's delta is another
+    feed's and the measured rule used the chart's; (2) after about five trading days, replay the "would buy" lines on
+    the saved candles and set them beside the plan's real fills; (3) only then talk of switching it on.
 - **12-10 (afternoon, Tashkent): the new plan's first morning, and the delta filter idea measured**
   - **The log of 12-10** (04:00–07:00 New York, mode On): 16 yellow POPs judged, **none bought**: 12 under $1 (9 of them
     under $0.50; of the three between, PMAX and JTAI had pops under 12% and PDC a trigger 6.9% over its close), MOBX

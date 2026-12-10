@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AutoTrader } from "./auto.js";
 import { CandleSaver } from "./candles.js";
+import { DeltaEntryWatch } from "./delta-entry.js";
 import { DeltaWatch } from "./delta-watch.js";
 import { EntryGuard } from "./entry-guard.js";
 import { FineCandleSaver } from "./fine-candles.js";
@@ -97,6 +98,8 @@ async function main(): Promise<void> {
   const fineCandles = config.auto.saveFineCandles ? new FineCandleSaver({ bridge, journal, dir: path.join(logsDir, "candles-5s") }) : null;
   // …and, watching only, the volume delta of every held position's 3-minute candles from the same 5-second candles (auto.deltaWatch).
   const deltaWatch = config.auto.deltaWatch ? new DeltaWatch({ bridge, journal, dir: path.join(logsDir, "delta"), say }) : null;
+  // …and, watching only, the 1-minute POPs judged by their candle's delta (auto.deltaEntryWatch): what it would buy, written down.
+  const deltaEntry = config.auto.deltaEntryWatch ? new DeltaEntryWatch({ auto: config.auto, bridge, journal, dir: path.join(logsDir, "delta-entry"), say }) : null;
   const auto = new AutoTrader({
     config,
     bridge,
@@ -112,9 +115,10 @@ async function main(): Promise<void> {
     // 2026-12-02: a gray POP's stock too (on the 3-minute alert most POPs are gray)
     onGrayPop: (ticker, alertAt) => candles?.note(ticker, alertAt),
     // 2026-12-10: a yellow POP of another candle than the automation trades (auto.popCandleMinutes): the data is all it is for
-    onRecordedPop: (ticker, alertAt) => {
+    onRecordedPop: (ticker, alertAt, pop) => {
       candles?.note(ticker, alertAt);
       fineCandles?.note(ticker, alertAt);
+      deltaEntry?.note(pop);
     },
   });
   const server = createBridgeServer({
@@ -209,6 +213,7 @@ async function main(): Promise<void> {
       }` +
       `${a.logQuotes || a.saveCandles || a.saveFineCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock (gray POPs too) and BK stock" : "", a.saveFineCandles ? "5-second candles of the hour around each POP it buys or would buy" : ""].filter(Boolean).join(", ")}` : ""}` +
       `${a.deltaWatch ? "; the delta of every held position's 3-minute candles is watched and written down (5-second candles; nothing is sold by it)" : ""}` +
+      `${a.deltaEntryWatch ? `; the 1-minute POPs are judged by their candle's delta and written down (at ${a.deltaEntryCutPct}% or more: would buy as now; under it: followed ${a.deltaEntryWaitMin} min for a bought candle closing over the POP's high; 1-second candles; nothing is bought by it)` : ""}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );
   journal.write("start", {
@@ -229,6 +234,7 @@ async function main(): Promise<void> {
   candles?.start();
   fineCandles?.start();
   deltaWatch?.start();
+  deltaEntry?.start();
 
   let stopping = false;
   const shutdown = (signal: string): void => {
@@ -241,6 +247,7 @@ async function main(): Promise<void> {
     candles?.stop();
     fineCandles?.stop();
     deltaWatch?.stop();
+    deltaEntry?.close();
     const finish = (): void => {
       watch.close();
       bridge.close();

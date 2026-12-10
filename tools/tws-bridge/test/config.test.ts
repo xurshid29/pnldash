@@ -396,6 +396,10 @@ const AUTO_RULE: AutoConfig = {
   saveFineCandles: false,
   // every candle's alerts are traded until a candle is named (2026-12-10)
   popCandleMinutes: 0,
+  // the delta entry watch of 2026-12-11: off unless config.json switches it on; its numbers are the operator's rule
+  deltaEntryWatch: false,
+  deltaEntryCutPct: 20,
+  deltaEntryWaitMin: 15,
   // the delta watch of 2026-12-07: off unless config.json switches it on
   deltaWatch: false,
   // The BK channel of 2026-12-01: off unless config.json switches it on; its rule's numbers are the operator's.
@@ -501,6 +505,10 @@ test("auto: each of its keys may be there without the others", () => {
     saveCandles: true,
     saveFineCandles: true,
     popCandleMinutes: 3,
+    // the delta entry watch is switched on only beside a popCandleMinutes that names another candle (its own test, below)
+    deltaEntryWatch: false,
+    deltaEntryCutPct: 25,
+    deltaEntryWaitMin: 10,
     deltaWatch: true,
     backWatch: true,
     backMaxCandles: 6,
@@ -919,6 +927,23 @@ test("auto.popCandleMinutes: defaults to 0 (every candle) and takes whole minute
   assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: 241 }))).join(" | "), /auto\.popCandleMinutes must be at most 240/);
   assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: 1.5 }))).join(" | "), /auto\.popCandleMinutes/);
   assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: "3" }))).join(" | "), /auto\.popCandleMinutes/);
+});
+
+test("auto.deltaEntryWatch: off by default; on only when the automation trades another candle than the 1-minute one it judges; its numbers are checked", () => {
+  const auto = validateConfig(withChange(() => undefined)).auto;
+  assert.deepEqual([auto.deltaEntryWatch, auto.deltaEntryCutPct, auto.deltaEntryWaitMin], [false, 20, 15]);
+  const on = validateConfig(withChange((c) => (c.auto = { popCandleMinutes: 3, deltaEntryWatch: true }))).auto;
+  assert.deepEqual([on.deltaEntryWatch, on.popCandleMinutes], [true, 3]);
+  // every candle traded, or the 1-minute one: the watch would hear nothing, or the plan would buy its POPs
+  const needs = /auto\.deltaEntryWatch needs auto\.popCandleMinutes to name another candle than the 1-minute one/;
+  assert.match(problemsOf(withChange((c) => (c.auto = { deltaEntryWatch: true }))).join(" | "), needs);
+  assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: 1, deltaEntryWatch: true }))).join(" | "), needs);
+  assert.match(problemsOf(withChange((c) => (c.auto = { deltaEntryWatch: "yes" }))).join(" | "), /auto\.deltaEntryWatch/);
+  // the candle it judges is not a setting: the watch is built for the 1-minute one
+  assertRefused(withChange((c) => (c.auto = { deltaEntryCandleMinutes: 1 })), /^auto\.deltaEntryCandleMinutes is not a known setting$/);
+  assert.match(problemsOf(withChange((c) => (c.auto = { deltaEntryCutPct: 101 }))).join(" | "), /auto\.deltaEntryCutPct must be at most 100/);
+  assert.match(problemsOf(withChange((c) => (c.auto = { deltaEntryWaitMin: 0 }))).join(" | "), /auto\.deltaEntryWaitMin must be at least 1/);
+  assert.match(problemsOf(withChange((c) => (c.auto = { deltaEntryWaitMin: 61 }))).join(" | "), /auto\.deltaEntryWaitMin must be at most 60/);
 });
 
 test("auto.maxTriggerGapPct: defaults to 0 (off) and validates 0..100", () => {
