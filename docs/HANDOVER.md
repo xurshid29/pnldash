@@ -63,18 +63,24 @@ snapshot further down describes v31; the dated bullets under this block have eac
     candles accumulate.
   - **The operator's 1-minute entry by the delta, measured** (`research/ema-vwap/pop_delta_entry_study.py`, README): a
     yellow 1-minute POP whose candle has a net of 20% or more is bought as now, otherwise the buy waits for a green
-    candle with 20% over the POP's price. On a replica (36 one-minute POPs at $1 or more inside the saved 5-second
-    hours, five days): the plan 10 trades +$220, the rule 12 trades +$260, skipping the thin ones 8 trades +$181. The
-    rule changes two trades (QXL +$98, MYSE −$58): the buy over the high and the 5% trigger rule already leave out 12
-    of the 14 thin POPs. Not built; no real 1-minute POPs are being collected (the 1-minute alert sends none since
-    12-09's evening).
+    candle with 20% over the POP's price. On a replica (37 one-minute POPs at $1 or more inside the saved 5-second
+    hours, five days): the plan 13 trades +$416, the rule 15 trades +$302, skipping the thin ones 10 trades +$279.
+    Three trades make the gap (LICN 12-03: the plan +$97 at 1.737, the rule −$56 after waiting to 2.737; QXL +$98,
+    MYSE −$58); the buy over the high and the 5% trigger rule already leave out 10 of the 13 thin POPs. Not built.
+    **The replica was corrected the same evening**: TWS's minute candles include the empty minutes (71% of them), a
+    chart has none, and with them in the script's volume test turns gray POPs yellow (the operator found SAIQ 12-03
+    gray on the chart). `traded()` in the study drops them; the earlier replica studies on the helper's candles
+    (`bk_tf_study.load`) have the fault and are not rerun (README).
   - **Collecting real 1-minute POPs (the operator's "yes, let's do that", `2518e18`).** The helper has
     `auto.popCandleMinutes` (README "A second alert for the data"; 0 = every candle, the default; **3 in the operator's
     file**): an alert of another candle than that is never decided on or bought. A POP is written down
     (`auto_recorded`), a yellow one gets its stock's minutes and the 5-second candles of its hour kept, a BACK is passed
     over. 765 tests pass. **It needs the helper restarted, and only then a 1-minute POP alert created in TradingView**
     (TradingView has one alert now, "mVWAP-BB 3 min"; without the setting loaded the automation would buy the 1-minute
-    POPs too). After a week or two: `pop_delta_entry_study.py <logs> --real`.
+    POPs too). After a week or two: `pop_delta_entry_study.py <logs> --real`. **Done 12-10 20:02 / 20:07 Tashkent**:
+    the helper restarted with the setting, then "mVWAP-BB 1 min" created (POP and BACK on 1-minute candles, TAP and BRK
+    off, v60); the first lines came within minutes (JZ: its 1-minute POP `auto_recorded` at 20:11, its 3-minute POP an
+    `auto_decision` at 20:12).
   - agy (`gemini-4-neon-*`) can be launched from here (`agy -p`), at the operator's word for coding or research tasks;
     `rvol-delta.pine` v9 was compiled on TradingView (valid). The helper's suite: 757 tests pass on `9fdba97`.
 - **12-09 late evening → 12-10 early morning (`5d53ee0`, `9fdba97`): POP automation overhaul, SEC dilution check, and sleep/wake order reconciliation**

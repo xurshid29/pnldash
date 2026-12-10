@@ -8,7 +8,8 @@ current rules".
 THE DATA. The delta needs trades finer than the candle, and the only such data are the helper's 5-second candles: an
 hour around every POP it passed (12-03 → 12-08 around 3-minute POPs, 12-09 around 1-minute ones). So the 1-minute POPs
 are a replica: the script's POP rule (pinesim.simulate_pop, the 1-minute alert's settings) on TWS's own 1-minute candles
-of the stock's day, kept where the POP candle and the half hour after it lie inside a saved hour. `--check` counts how
+of the stock's day that traded (`traded`: a chart has no candle for an empty minute), kept where the POP candle and the
+half hour after it lie inside a saved hour. `--check` counts how
 many of 12-09's real 1-minute alerts the replica finds at the same minute.
 
 THE RULES, each on the same POPs (yellow, 04:00–16:00 New York, the price at or over the floor, the pop 12% or more):
@@ -67,6 +68,14 @@ def hours(logs):
                 ticks[key][t] = (t, o, h, l, c, v)
         spans[key].append((d['candles'][0][0], d['candles'][-1][0] + 5))
     return {k: [v[t] for t in sorted(v)] for k, v in ticks.items()}, spans
+
+
+def traded(rows):
+    """TWS gives a candle for every minute, the ones nothing traded in too (volume 0: 71% of the saved candles). A chart
+    has no candle for such a minute, so the script's basis and its volume test (the 20 candles before the pop) run over
+    the minutes that traded. Left in, the empty ones pull the average volume down and turn gray POPs yellow: the operator
+    found SAIQ 12-03 14:04 gray on the chart where the first run of this study had it yellow (2026-12-10)."""
+    return [r for r in rows if r['v'] > 0]
 
 
 def minutes_of(ticks):
@@ -146,7 +155,7 @@ def main():
                     found[(e['ticker'], at.date())].append((int(at.timestamp()) // 60 * 60 - 60, e['price'], e['pop_high'], e.get('ran_pct')))
     else:
         for key in ticks_by:
-            for a in simulate_pop(data[key], p=POP, back_at='touch_close', band=True, body=True, high=True) if key in data else []:
+            for a in simulate_pop(traded(data[key]), p=POP, back_at='touch_close', band=True, body=True, high=True) if key in data else []:
                 if a['kind'] == 'pop' and not a['weak'] and a['t'].date() == key[1]:
                     found[key].append((int(a['t'].timestamp()), a['close'], a['pop_high'], a['ran_pct']))
     no_fine = sum(1 for key in found if key not in ticks_by)
@@ -310,7 +319,7 @@ def main():
         with_rows = {k: v for k, v in real.items() if k in data}
         found = total = extra = 0
         for key, times in with_rows.items():
-            mine = {int(a['t'].timestamp()) + 60 for a in simulate_pop(data[key], p=POP, back_at='touch_close', band=True, body=True, high=True)
+            mine = {int(a['t'].timestamp()) + 60 for a in simulate_pop(traded(data[key]), p=POP, back_at='touch_close', band=True, body=True, high=True)
                     if a['kind'] == 'pop' and not a['weak'] and a['t'].date() == key[1]}
             total += len(times)
             found += sum(1 for t in times if t in mine or t - 60 in mine)
