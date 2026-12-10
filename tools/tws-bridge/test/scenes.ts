@@ -209,6 +209,8 @@ export interface AutoRigOptions extends RigOptions {
   spreadWaitMs?: number;
   /** Told of every decision once it is written down, as the candle saver is. */
   onDecided?: (decision: AutoDecision) => void;
+  /** Told of every yellow POP of another candle once it is written down (`auto.popCandleMinutes`). */
+  onRecordedPop?: (ticker: string, alertAt: string) => void;
 }
 
 export interface AutoRig extends Rig {
@@ -242,6 +244,7 @@ export async function autoRig(t: TestContext, options: AutoRigOptions = {}): Pro
     ...(options.quoteWaitMs === undefined ? {} : { quoteWaitMs: options.quoteWaitMs }),
     ...(options.spreadWaitMs === undefined ? {} : { spreadWaitMs: options.spreadWaitMs }),
     ...(options.onDecided === undefined ? {} : { onDecided: options.onDecided }),
+    ...(options.onRecordedPop === undefined ? {} : { onRecordedPop: options.onRecordedPop }),
   });
   t.after(() => auto.close());
   const send = async (setup: FeedSetup): Promise<AutoDecision | undefined> => {

@@ -18,6 +18,11 @@ import type { Clock } from "./time.js";
 // `logs/candles-5s/<New York date>/<TICKER>-<the alert's New York time, hhmmss>.json`. One request
 // a POP: an hour is the most TWS gives of 5-second candles at once.
 //
+// Since 2026-12-10 also for every yellow POP of another candle than the automation trades
+// (`auto.popCandleMinutes`, the `auto_recorded` lines): the operator's 1-minute POP alert, kept
+// running beside the 3-minute one so that an entry by the POP candle's delta can be measured on
+// real alerts (research/ema-vwap/pop_delta_entry_study.py).
+//
 // It reads and writes files. It sends no order, holds no market-data line, and nothing of the
 // automation waits for it or is decided by it; whatever fails in it ends in its own log line.
 
@@ -174,7 +179,7 @@ export class FineCandleSaver {
     return path.join(this.dir, job.day, `${job.ticker.replaceAll(/[^A-Z0-9.]/g, "_")}-${time}.json`);
   }
 
-  /** The POPs the log already holds for today and yesterday that were bought or would have been: what a restart would otherwise forget. */
+  /** The POPs the log already holds for today and yesterday that were bought or would have been, and the yellow ones of another candle: what a restart would otherwise forget. */
   private restore(): void {
     const now = this.clock();
     for (const day of new Set([nyDate(now - 24 * 60 * MINUTE), nyDate(now)])) {
@@ -185,7 +190,10 @@ export class FineCandleSaver {
         // a day with no log
       }
       for (const line of lines) {
-        if (line["type"] !== "auto_decision" || (line["action"] !== "placed" && line["action"] !== "would_place")) continue;
+        const wanted =
+          (line["type"] === "auto_decision" && (line["action"] === "placed" || line["action"] === "would_place")) ||
+          (line["type"] === "auto_recorded" && line["weak"] !== true);
+        if (!wanted) continue;
         const ticker = line["ticker"];
         const at = line["alert_at"];
         if (typeof ticker === "string" && typeof at === "string") this.note(ticker, at);

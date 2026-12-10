@@ -147,15 +147,18 @@ test("fine candles: after a restart the log's bought and would-buy POPs are take
     { type: "auto_decision", ticker: "QQQQ", alert_at: iso(W0 + 2 * MIN), action: "skipped" },
     { type: "auto_alert", ticker: "PENY", alert_at: iso(W0), weak: true },
     { type: "auto_back", ticker: "EEEE", alert_at: iso(W0), action: "would_place" },
+    // POPs of another candle than the automation trades (auto.popCandleMinutes): the yellow one's hour is wanted
+    { type: "auto_recorded", ticker: "ONEM", alert_at: iso(W0 + 3 * MIN), candle_tf: "1", weak: false },
+    { type: "auto_recorded", ticker: "ONEG", alert_at: iso(W0 + 3 * MIN), candle_tf: "1", weak: true },
   ]);
   const dir = tempDir(t, "candles-5s");
   fs.mkdirSync(path.join(dir, DAY), { recursive: true });
   fs.writeFileSync(path.join(dir, DAY, "ABCD-043000.json"), "{}");
   const s = saver(t, { journal, dir, now: W0 + 90 * MIN });
-  assert.deepEqual(s.saver.pending().map((job) => job.ticker), ["WXYZ"]);
+  assert.deepEqual(s.saver.pending().map((job) => job.ticker), ["WXYZ", "ONEM"]);
   s.host.answers.set("WXYZ", [bar(W0 + MIN)]);
   await s.saver.sweep();
-  assert.deepEqual(s.host.asked.map((a) => a.ticker), ["WXYZ"]);
+  assert.deepEqual(s.host.asked.map((a) => a.ticker), ["WXYZ", "ONEM"]);
 });
 
 test("fine candles: the bridge asks TWS for an hour of 5-second candles of trades, every session, up to the instant", async (t) => {

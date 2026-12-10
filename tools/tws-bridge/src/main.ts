@@ -93,7 +93,7 @@ async function main(): Promise<void> {
   const entryGuard = new EntryGuard({ unfilledSec: config.auto.entryUnfilledSec, bridge, journal, say });
   // For the data alone: TWS's own candles of every stock that had a yellow POP (auto.saveCandles).
   const candles = config.auto.saveCandles ? new CandleSaver({ bridge, journal, dir: path.join(logsDir, "candles") }) : null;
-  // …and its 5-second candles of the hour around each POP it buys or would buy (auto.saveFineCandles).
+  // …and its 5-second candles of the hour around each POP it buys or would buy, and each yellow POP of another candle (auto.saveFineCandles).
   const fineCandles = config.auto.saveFineCandles ? new FineCandleSaver({ bridge, journal, dir: path.join(logsDir, "candles-5s") }) : null;
   // …and, watching only, the volume delta of every held position's 3-minute candles from the same 5-second candles (auto.deltaWatch).
   const deltaWatch = config.auto.deltaWatch ? new DeltaWatch({ bridge, journal, dir: path.join(logsDir, "delta"), say }) : null;
@@ -111,6 +111,11 @@ async function main(): Promise<void> {
     },
     // 2026-12-02: a gray POP's stock too (on the 3-minute alert most POPs are gray)
     onGrayPop: (ticker, alertAt) => candles?.note(ticker, alertAt),
+    // 2026-12-10: a yellow POP of another candle than the automation trades (auto.popCandleMinutes): the data is all it is for
+    onRecordedPop: (ticker, alertAt) => {
+      candles?.note(ticker, alertAt);
+      fineCandles?.note(ticker, alertAt);
+    },
   });
   const server = createBridgeServer({
     bridge,
@@ -179,6 +184,7 @@ async function main(): Promise<void> {
       `${a.minRvol1 > 0 ? `, list stocks from RVol 1m ${a.minRvol1.toLocaleString("en-US")}%` : ""}` +
       `${a.maxBandWidthPct > 0 ? `, the band no wider than ${a.maxBandWidthPct}% before the pop` : ""}` +
       `${a.needCloseOverBand ? ", the POP candle closed over the band" : ""}` +
+      `${a.popCandleMinutes > 0 ? `, only alerts of ${a.popCandleMinutes}-minute candles (a POP of another candle is written down${a.saveFineCandles ? ", its 5-second candles kept" : ""}, never bought)` : ""}` +
       `${a.entryFrom === "high" && a.maxTriggerGapPct > 0 ? `, trigger at most ${a.maxTriggerGapPct}% over the alert` : ""}` +
       `${a.maxSpreadPct > 0 ? `, bid and ask no further apart than ${a.maxSpreadPct}%` : ""}` +
       `${a.cashUsd > 0 ? `, at most ${formatUsd(a.cashUsd)} spent a day (POPs and BKs together, by the fills)` : ""}` +

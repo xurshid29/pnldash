@@ -175,6 +175,9 @@ test("candles: after a restart the log's POPs (gray ones too) and BKs of today a
     { type: "auto_decision", ticker: "WXYZ", alert_at: iso(W0 + MIN) },
     // a BK's line (the BK channel): its stock's candles are wanted like a POP's
     { type: "auto_back", ticker: "BACK", alert_at: iso(W0 + 2 * MIN), stage: "back" },
+    // POPs of another candle than the automation trades (auto.popCandleMinutes): the yellow one's stock is wanted, the gray one's not
+    { type: "auto_recorded", ticker: "ONEM", alert_at: iso(W0 + 3 * MIN), candle_tf: "1", weak: false },
+    { type: "auto_recorded", ticker: "ONEG", alert_at: iso(W0 + 3 * MIN), candle_tf: "1", weak: true },
   ]);
   journal.days.set("2026-11-24", [{ type: "auto_decision", ticker: "LATE", alert_at: "2026-11-24T20:30:00.000Z" }]);
   const s = saver(t, { journal, now: W0 + 4 * HOUR });
@@ -184,7 +187,7 @@ test("candles: after a restart the log's POPs (gray ones too) and BKs of today a
   // WXYZ's file is of the first build (the day from 04:00 only, no `span`): it does not count.
   fs.writeFileSync(path.join(s.dir, DAY, "WXYZ.json"), JSON.stringify({ ticker: "WXYZ", from: iso(DAY_OPEN), to: iso(W0 + MIN + 3 * HOUR), candles: [] }));
   // GRAY, a gray POP's stock, is wanted since 2026-12-02 (until then its line was passed over).
-  assert.deepEqual(s.saver.pending().map((job) => [job.day, job.ticker]), [["2026-11-24", "LATE"], [DAY, "GRAY"], [DAY, "WXYZ"], [DAY, "BACK"]]);
+  assert.deepEqual(s.saver.pending().map((job) => [job.day, job.ticker]), [["2026-11-24", "LATE"], [DAY, "GRAY"], [DAY, "WXYZ"], [DAY, "BACK"], [DAY, "ONEM"]]);
   await s.saver.sweep();
   assert.deepEqual(s.host.asked.map((ask) => ask.ticker), ["LATE", "GRAY"]);
   assert.equal(fs.existsSync(path.join(s.dir, "2026-11-24", "LATE.json")), true);

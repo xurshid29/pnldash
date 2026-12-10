@@ -321,6 +321,16 @@ export interface AutoConfig {
    */
   saveFineCandles: boolean;
   /**
+   * The candle the automation trades (the operator, 2026-12-10: a 1-minute POP alert running beside
+   * the 3-minute one, for the data alone, "yes, let's do that"). With a number of minutes here, a POP
+   * or BACK alert whose own candle (`candle_tf`; one minute when the alert names none) is another
+   * length is never decided on: a POP is written down (`auto_recorded`) and, a yellow one, has its
+   * stock's candles and the 5-second candles of its hour kept when those two savers are on; a BACK
+   * is passed over. No order comes of such an alert in any mode, and it counts for nothing.
+   * 0 = alerts of every candle are traded (the default, as before).
+   */
+  popCandleMinutes: number;
+  /**
    * The delta watch (the operator, 2026-12-07, asked what the helper should do with live 5-second
    * candles for the delta they watch on the chart: "Watch only"). With this on, for every order of
    * the book that holds shares, a few seconds after each 3-minute candle's end, the hour of TWS's
@@ -451,6 +461,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   logQuotes: false,
   saveCandles: false,
   saveFineCandles: false,
+  popCandleMinutes: 0,
   deltaWatch: false,
   backWatch: false,
   backMaxCandles: 10,
@@ -919,6 +930,7 @@ export function validateConfig(raw: unknown): Config {
   const autoLogQuotes = "logQuotes" in auto ? c.boolean(auto, "auto", "logQuotes") : D.logQuotes;
   const autoSaveCandles = "saveCandles" in auto ? c.boolean(auto, "auto", "saveCandles") : D.saveCandles;
   const autoSaveFineCandles = "saveFineCandles" in auto ? c.boolean(auto, "auto", "saveFineCandles") : D.saveFineCandles;
+  const autoPopCandleMinutes = c.number(auto, "auto", "popCandleMinutes", { integer: true, min: 0, max: 240 }, D.popCandleMinutes);
   const autoDeltaWatch = "deltaWatch" in auto ? c.boolean(auto, "auto", "deltaWatch") : D.deltaWatch;
   const autoBackWatch = "backWatch" in auto ? c.boolean(auto, "auto", "backWatch") : D.backWatch;
   const autoBackMaxCandles = c.number(auto, "auto", "backMaxCandles", { integer: true, min: 1, max: 100 }, D.backMaxCandles);
@@ -985,6 +997,7 @@ export function validateConfig(raw: unknown): Config {
       logQuotes: autoLogQuotes,
       saveCandles: autoSaveCandles,
       saveFineCandles: autoSaveFineCandles,
+      popCandleMinutes: autoPopCandleMinutes,
       deltaWatch: autoDeltaWatch,
       backWatch: autoBackWatch,
       backMaxCandles: autoBackMaxCandles,

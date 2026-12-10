@@ -157,6 +157,8 @@ export interface AutoStatus {
     entry_over_high_pct: number;
     /** With `entry_from` "high": max percent the buy trigger may sit above the alert's price; 0 = no limit. */
     max_trigger_gap_pct: number;
+    /** `auto.popCandleMinutes`: the one candle whose POPs and BACKs are traded; 0 = every candle. */
+    pop_candle_minutes: number;
     take_profit_pct: number;
     stop_pct: number;
     stop_limit_offset_pct: number;
@@ -336,6 +338,12 @@ export interface AutoOptions {
    * and their stocks' candles are wanted for the studies too). What it throws is dropped.
    */
   onGrayPop?: (ticker: string, alertAt: string) => void;
+  /**
+   * Told of every yellow POP of another candle than the automation trades (`auto.popCandleMinutes`)
+   * once it is written down: its stock and its alert's time. The two candle savers listen: the data
+   * is what such a POP is for. What it throws is dropped.
+   */
+  onRecordedPop?: (ticker: string, alertAt: string) => void;
 }
 
 /** One range of the day as instants, with today's count of the automation's buys placed in it. */
@@ -540,6 +548,9 @@ export class AutoTrader {
   private readonly spreadReads = new Map<string, Promise<{ quote: AutoQuote | null; error: unknown }>>();
   private readonly onDecided: (decision: AutoDecision) => void;
   private readonly onGrayPop: (ticker: string, alertAt: string) => void;
+  private readonly onRecordedPop: (ticker: string, alertAt: string) => void;
+  /** Today's POPs of another candle (`auto.popCandleMinutes`), written down and never decided on. */
+  private recordedPops = 0;
   private closed = false;
 
   constructor(options: AutoOptions) {
@@ -555,6 +566,7 @@ export class AutoTrader {
     this.spreadWaitMs = options.spreadWaitMs ?? SPREAD_WAIT_MS;
     this.onDecided = options.onDecided ?? (() => undefined);
     this.onGrayPop = options.onGrayPop ?? (() => undefined);
+    this.onRecordedPop = options.onRecordedPop ?? (() => undefined);
     this.day = nyDate(this.clock());
     this.restore();
     this.unlisten = this.bridge.addOrderListener((record) => this.onOrderChanged(record));
@@ -639,6 +651,7 @@ export class AutoTrader {
         entry_from: auto.entryFrom,
         entry_over_high_pct: auto.entryOverHighPct,
         max_trigger_gap_pct: auto.maxTriggerGapPct,
+        pop_candle_minutes: auto.popCandleMinutes,
         take_profit_pct: auto.takeProfitPct,
         stop_pct: auto.stopPct,
         stop_limit_offset_pct: auto.stopLimitOffsetPct,
@@ -808,7 +821,7 @@ export class AutoTrader {
   /** One alert from the feed. Decided in its turn; nothing here throws. */
   onSetup(setup: FeedSetup): void {
     // The spread rule's quote is asked for at once: it is there, or nearly, when the alert's turn comes.
-    if (!this.closed && this.mode !== "off" && this.auto.maxSpreadPct > 0 && setup.stage === "pop" && setup.setup["weak"] !== true && !this.seen.has(setup.id)) {
+    if (!this.closed && this.mode !== "off" && this.auto.maxSpreadPct > 0 && setup.stage === "pop" && setup.setup["weak"] !== true && !this.seen.has(setup.id) && !this.otherCandle(setup)) {
       void this.spreadRead(setup);
     }
     this.queue = this.queue
@@ -822,6 +835,8 @@ export class AutoTrader {
   private async handle(setup: FeedSetup): Promise<void> {
     if (this.closed || this.mode === "off") return;
     if (setup.stage === "back") {
+      // a BACK of another candle than the automation trades is not the BK channel's
+      if (this.otherCandle(setup)) return;
       await this.handleBack(setup);
       return;
     }
@@ -830,6 +845,13 @@ export class AutoTrader {
     this.rollDay(now);
     if (this.seen.has(setup.id)) return;
     this.seen.add(setup.id);
+
+    // A POP of another candle than the automation trades (`auto.popCandleMinutes`): written down for
+    // the data and left at that. It is not decided on, counted, remembered for a BK or bought.
+    if (this.otherCandle(setup)) {
+      this.record(setup);
+      return;
+    }
 
     // A gray POP (it failed the script's volume test) is counted and left alone; with
     // `auto.backAnyPop` the BK channel remembers it, for the BACK that may follow it.
@@ -884,6 +906,52 @@ export class AutoTrader {
     if (decision.reason !== "outside_hours") {
       const price = decision.price === null ? "" : ` ${formatPrice(decision.price)}`;
       this.say(`auto ${decision.ticker} POP${price}: ${decision.text}`);
+    }
+  }
+
+  /** An alert of another candle than the one the automation trades (`auto.popCandleMinutes`; never with 0). */
+  private otherCandle(setup: FeedSetup): boolean {
+    const minutes = this.auto.popCandleMinutes;
+    return minutes > 0 && candleMsOf(setup.setup) !== minutes * 60_000;
+  }
+
+  /**
+   * A POP of another candle, for the data alone (the operator, 2026-12-10: a 1-minute POP alert
+   * beside the 3-minute one the automation trades, to measure an entry by the candle's delta on real
+   * alerts): one log line with the alert's own readings, and for a yellow one the candle savers are
+   * told. Nothing is asked of TWS here and no order can come of it.
+   */
+  private record(setup: FeedSetup): void {
+    const ticker = setup.ticker.toUpperCase();
+    const weak = setup.setup["weak"] === true;
+    const tf = setup.setup["candle_tf"];
+    this.recordedPops += 1;
+    this.journal.write("auto_recorded", {
+      alert_id: setup.id,
+      ticker,
+      alert_at: setup.at,
+      candle_tf: typeof tf === "string" ? tf : null,
+      weak,
+      price: setup.price,
+      vol_x: finite(setup.setup["vol_x"]),
+      rvol1: finite(setup.setup["tv_rv1"]),
+      rvol5: finite(setup.setup["tv_rv5"]),
+      ran_pct: finite(setup.setup["ran_pct"]),
+      on_list: typeof setup.setup["on_screen"] === "boolean" ? setup.setup["on_screen"] : null,
+      list_rvol1: finite(setup.setup["rv1"]),
+      bb_w: finite(setup.setup["bb_w"]),
+      bb_over: finite(setup.setup["bb_over"]),
+      body_pct: finite(setup.setup["body_pct"]),
+      pop_high: finite(setup.setup["pop_high"]),
+    });
+    if (this.recordedPops === 1) {
+      this.say(`automation: POPs of another candle than ${this.auto.popCandleMinutes} min are written down for the data and never bought (first today: ${ticker})`);
+    }
+    if (weak) return;
+    try {
+      this.onRecordedPop(ticker, setup.at);
+    } catch (err) {
+      console.error("tws-bridge: error in a listener of the automation's recorded POPs:", err);
     }
   }
 
@@ -1734,6 +1802,7 @@ export class AutoTrader {
     this.decisions = [];
     this.strongPops = 0;
     this.weakPops = 0;
+    this.recordedPops = 0;
     this.imagined = [];
     this.wouldPlaced = 0;
     this.carried = new Map();
@@ -1762,6 +1831,12 @@ export class AutoTrader {
             this.rememberPop(ticker.toUpperCase(), finite(event["price"]), at);
           }
         }
+      } else if (event["type"] === "auto_recorded") {
+        // a POP of another candle: only that it was heard, so a replay is not written down twice
+        const id = text(event["alert_id"]);
+        if (id === null || this.seen.has(id)) continue;
+        this.seen.add(id);
+        this.recordedPops += 1;
       } else if (event["type"] === "auto_decision") {
         const decision = decisionFromJournal(event);
         if (decision === null || this.seen.has(decision.alert_id)) continue;

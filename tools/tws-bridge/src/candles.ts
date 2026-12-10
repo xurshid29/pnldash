@@ -212,7 +212,9 @@ export class CandleSaver {
       for (const line of lines) {
         // a POP's decision, a BK's (the BK channel), or a gray POP (since 2026-12-02): each stock's candles are wanted
         const gray = line["type"] === "auto_alert" && line["weak"] === true;
-        if (line["type"] !== "auto_decision" && line["type"] !== "auto_back" && !gray) continue;
+        // …or a yellow POP of another candle than the automation trades (auto.popCandleMinutes, 2026-12-10)
+        const recorded = line["type"] === "auto_recorded" && line["weak"] !== true;
+        if (line["type"] !== "auto_decision" && line["type"] !== "auto_back" && !gray && !recorded) continue;
         const ticker = line["ticker"];
         const at = line["alert_at"];
         if (typeof ticker === "string" && typeof at === "string") this.note(ticker, at);

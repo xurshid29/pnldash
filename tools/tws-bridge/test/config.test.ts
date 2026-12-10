@@ -394,6 +394,8 @@ const AUTO_RULE: AutoConfig = {
   logQuotes: false,
   saveCandles: false,
   saveFineCandles: false,
+  // every candle's alerts are traded until a candle is named (2026-12-10)
+  popCandleMinutes: 0,
   // the delta watch of 2026-12-07: off unless config.json switches it on
   deltaWatch: false,
   // The BK channel of 2026-12-01: off unless config.json switches it on; its rule's numbers are the operator's.
@@ -498,6 +500,7 @@ test("auto: each of its keys may be there without the others", () => {
     logQuotes: true,
     saveCandles: true,
     saveFineCandles: true,
+    popCandleMinutes: 3,
     deltaWatch: true,
     backWatch: true,
     backMaxCandles: 6,
@@ -907,6 +910,15 @@ test("auto.backTrailSteps: the BKs' own trail; without it a BK trails as a POP; 
   assert.match(String(read([{ fromPct: 30, trailPct: 15 }, { fromPct: 10, trailPct: 20 }])), /auto\.backTrailSteps\[1\]\.fromPct \(10\) must be above the step before it \(30\)/);
   assert.match(String(read("15")), /auto\.backTrailSteps must be a list of up to 5 steps/);
   assert.match(String(read([{ fromPct: 10, trailPct: 2 }])), /auto\.backTrailSteps\[0\]\.trailPct/);
+});
+
+test("auto.popCandleMinutes: defaults to 0 (every candle) and takes whole minutes from 0 to 240", () => {
+  assert.equal(validateConfig(withChange(() => undefined)).auto.popCandleMinutes, 0);
+  assert.equal(validateConfig(withChange((c) => (c.auto = { popCandleMinutes: 3 }))).auto.popCandleMinutes, 3);
+  assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: -1 }))).join(" | "), /auto\.popCandleMinutes must be at least 0/);
+  assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: 241 }))).join(" | "), /auto\.popCandleMinutes must be at most 240/);
+  assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: 1.5 }))).join(" | "), /auto\.popCandleMinutes/);
+  assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: "3" }))).join(" | "), /auto\.popCandleMinutes/);
 });
 
 test("auto.maxTriggerGapPct: defaults to 0 (off) and validates 0..100", () => {
