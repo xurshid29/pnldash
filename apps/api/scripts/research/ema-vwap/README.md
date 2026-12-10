@@ -3808,3 +3808,52 @@ A looser breakout (`--back`): over the highs of the 5 candles before, 40 candles
   is counted from there. Nothing is built on it: the helper keeps saving these candles, so the table is rerun as they
   accumulate.
 
+## A 1-minute POP entered by its candle's delta (`pop_delta_entry_study.py`, 2026-12-10)
+
+The operator's rule, after the breakout-candle table: "1 min tf chart, when yellow POP closes we check it's green delta
+and if it's greater than 20% we try to enter as we do now, otherwise we wait for the green candle to get a green +20%
+delta but above the pop price and enter there with the current rules".
+
+**The data.** The delta needs the helper's 5-second candles, which exist for the hour around the POPs it passed (12-03 →
+12-08 around 3-minute POPs, 12-09 around 1-minute ones). So the 1-minute POPs are a replica, the script's POP rule on
+TWS's own 1-minute candles, kept where the POP candle and the half hour after it lie in a saved hour: 63 yellow POPs
+(52 more of those stock-days lie outside a saved hour), 36 of them at $1 or more with a pop of 12% or more, on five
+days. Against 12-09's real 1-minute alerts the replica finds 48 of 56 at the same minute and marks 13 more.
+
+**The rules**, on the same POPs: *the plan* (buy stop 1% over the POP candle's high for 15 minutes, cancelled when
+triggered and unfilled for 15 s, no buy when the trigger is over 5% from the alert's price; +20% / −10%; $500, net);
+*by the delta* (the POP candle's net at 20% or more: the plan's buy; under it: the first green candle of the next 15
+minutes that closes over the POP's price with a net of 20% or more, and the plan's buy over that candle's high);
+*skip* (under 20%: nothing). One trade a stock a day; the buy by the seconds, the exit by the seconds to the hour's end
+and on the minutes after it.
+
+| 36 POPs at $1 or more | trades | won | net | 12-03 | 12-04 | 12-07 | 12-08 | 12-09 |
+|---|---|---|---|---|---|---|---|---|
+| the plan | 10 | 60% | **+$220** | +119 | 0 | +61 | −59 | +98 |
+| by the delta | 12 | 58% | **+$260** | +217 | 0 | +61 | −59 | +40 |
+| skip under 20% | 8 | 62% | **+$181** | +178 | 0 | −37 | −59 | +98 |
+| the plan, first four fills a day | 9 | 56% | +$124 | | | | | |
+| by the delta, first four fills a day | 10 | 60% | +$220 | | | | | |
+| 04:00–07:00 New York (12 POPs): all three rules the same | 3 | 67% | +$137 | | | | | |
+
+With the floor at $0.50 (48 POPs): the plan 12 trades +$240, by the delta 15 trades +$221, skip 10 trades +$201.
+
+- **The rule changes two trades.** Of the 14 POPs under 20% the plan bought two anyway (APUS −$59, VEEA +$98) and the
+  rule bought the same two a little later with the same results; the wait added QXL (+11% on its POP candle, bought ten
+  minutes on, +$98) and MYSE (−2%, bought fourteen minutes on, −$58). Everything else is one list. So +$40 for the
+  rule at $1 and −$19 at $0.50: no difference that can be read.
+- **Why so little: the plan's buy already leaves most thin POPs out.** A 1-minute POP candle with a small net is mostly
+  one that closed off its high, and the trigger over its high then stands more than 5% from the alert's price: of the
+  14 under 20%, eight fall to the 5% rule, three never trigger, one triggers and is cancelled, two fill. (Of the 22 at
+  20% or more: eight to the 5% rule, five never, one cancelled, eight fill.)
+- **Skipping without the wait costs a little** (VEEA's target against APUS's stop), again on two trades.
+- **The POP candle's own delta does not sort the plan's trades here either**: at 20% or more 8 trades, 62%, +$181; under
+  it 2 trades, one each way.
+- Other settings: a cut of 30% or 40% +$290, a wait of 10 minutes +$318, of 30 minutes +$203; all the same dozen trades
+  give or take one.
+- **Limits.** Ten to twelve trades. A replica on TWS's minutes, inside hours chosen because a POP the helper passed
+  stood there (stocks that did move), so the level flatters every row and only the comparison counts. Five-second
+  slices, a median 10 a candle, where the pane counts seconds: a POP read here at +19% may read over 20% on the chart.
+  No list-RVol and no spread test. The 1-minute alert sends no POPs since 12-09's evening, so no real 1-minute POPs
+  are being collected; a real answer needs 5-second candles kept around every yellow 1-minute POP for a week or two.
+

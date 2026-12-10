@@ -61,6 +61,13 @@ snapshot further down describes v31; the dated bullets under this block have eac
     7 were back under the level, at 20% or more 5 of 14 and 5 of 14. A "no", not a "yes" (two in three of the bought
     ones are lower too); small numbers; for their hand trading, nothing in the helper. Rerun it as the 5-second
     candles accumulate.
+  - **The operator's 1-minute entry by the delta, measured** (`research/ema-vwap/pop_delta_entry_study.py`, README): a
+    yellow 1-minute POP whose candle has a net of 20% or more is bought as now, otherwise the buy waits for a green
+    candle with 20% over the POP's price. On a replica (36 one-minute POPs at $1 or more inside the saved 5-second
+    hours, five days): the plan 10 trades +$220, the rule 12 trades +$260, skipping the thin ones 8 trades +$181. The
+    rule changes two trades (QXL +$98, MYSE −$58): the buy over the high and the 5% trigger rule already leave out 12
+    of the 14 thin POPs. Not built; no real 1-minute POPs are being collected (the 1-minute alert sends none since
+    12-09's evening).
   - agy (`gemini-4-neon-*`) can be launched from here (`agy -p`), at the operator's word for coding or research tasks;
     `rvol-delta.pine` v9 was compiled on TradingView (valid). The helper's suite: 757 tests pass on `9fdba97`.
 - **12-09 late evening → 12-10 early morning (`5d53ee0`, `9fdba97`): POP automation overhaul, SEC dilution check, and sleep/wake order reconciliation**
