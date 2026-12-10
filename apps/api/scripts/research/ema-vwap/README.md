@@ -3725,3 +3725,33 @@ AUID was skipped too (RVol), and OMSW lost for both. On 1-minute alerts the POP 
 over its close (JTAI 1.18 against 0.90), so the buy 1% over it rarely triggers: 5 of 7 did not. One morning; rerun
 after the close for the day.
 
+## The POP candle's own delta as a filter (`pop_delta_share_study.py`, 2026-12-10)
+
+The operator, with `rvol-delta.pine` under 3-minute charts of NIVF (+25% on its POP candle, ran on), MYND (+100%, ran
+on) and CODX (+2% on its BRK candle, fell back): "any breakout whose delta percentage is less than 20%, mostly fails".
+Asked of every POP the helper passed that it kept 5-second candles for (12-03 → 12-09, 72 POPs; 61 on 3-minute candles,
+11 on 12-09's 1-minute ones). The POP candle's net as a share of its volume, by the indicator's rules (v4's slice rule,
+v8's cross) on 5-second slices where the indicator has 1-second ones.
+
+| 3-minute POPs | n | next 15 min: high / low / where it stood | +10% first | −10% first | the plan: bought, won, net |
+|---|---|---|---|---|---|
+| the candle's net **under 20%** | 27 | +6.4% / −8.5% / −5.1% | 33% | 37% | 7, 57%, **+$72** |
+| **20% or more** | 34 | +5.4% / −7.6% / −3.9% | 24% | 29% | 16, 38%, **−$5** |
+| sold (under 0%) | 11 | +7.5% / −8.7% / −3.0% | 36% | 27% | 3, 67%, +$77 |
+| 0% to 20% | 16 | +5.6% / −8.4% / −6.3% | 31% | 44% | 4, 50%, −$5 |
+| 20% to 40% | 16 | +4.9% / −5.9% / −4.1% | 25% | 25% | 6, 50%, +$88 |
+| 40% to 70% | 10 | +6.3% / −6.6% / −0.8% | 20% | 20% | 6, 33%, −$46 |
+| 70% or more | 8 | +5.9% / −10.3% / −5.9% | 25% | 50% | 4, 25%, −$47 |
+
+(the plan: the buy 1% over the POP candle's high played by the seconds, all at +20%, stop −10%, $300, net.)
+
+- **The line does not hold on the helper's POPs.** The POPs under 20% did no worse in the next 15 minutes and a little
+  better under the plan; the most one-sided candles (70% or more) did worst. By day it flips: 12-03 under +$69 / over
+  −$145, 12-07 under −$36 / over +$171. The runs it would have cut: LICN (−43%, then +91%), QXL (−9%, +80%), DPU (+5%,
+  +58%), IZM (−23%, target); the failures it would have kept: PAVS +71%, GP +68%, EZGO +76%, JZ +86%, FGL +56%, all
+  stopped.
+- It agrees with `delta_turn_study.py`: a candle bought hard on hot volume is the push itself, not a promise.
+- **Limits.** 61 POPs and 23 trades over four days; 5-second slices, so the number is close to the pane's and not the
+  same; only POPs the helper passed ($0.50 or more, a pop of 12%, the RVol floor), so NIVF and the BRK marks of the
+  operator's three charts are not among them. A BRK's candle is not measured here.
+

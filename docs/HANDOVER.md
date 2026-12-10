@@ -40,6 +40,22 @@ snapshot further down describes v31; the dated bullets under this block have eac
 5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
 
 **The steps since the snapshot, newest first**
+- **12-10 (afternoon, Tashkent): the new plan's first morning, and the delta filter idea measured**
+  - **The log of 12-10** (04:00–07:00 New York, mode On): 16 yellow POPs judged, **none bought**: 12 under $1 (9 of them
+    under $0.50; of the three between, PMAX and JTAI had pops under 12% and PDC a trigger 6.9% over its close), MOBX
+    under the RVol floor, YMAT a pop of 11.1%, SBC a 24% spread, APUS a trigger 17.7% over its close. The six whose
+    candles were saved by 17:10 would not have been bought anyway (the price never came within reach of the trigger)
+    and stood 4–13% lower three hours on; the other ten were not saved yet (PDC and APUS are the two the 12-08 rules
+    would have tried). The 15-second cancel and the trigger-gap rule have still not met a real order. One clicked quick
+    order failed: MIRA 15:13:24, "no ask … within 800 ms" (the first in 25 clicks; `askTimeoutMs` is a constructor
+    option, 800, not in `config.json`). The helper had been restarted at 13:47 after TWS closed its connection at 11:06.
+  - **"Any breakout whose delta percentage is less than 20%, mostly fails"** (the operator, from 3-minute charts of NIVF,
+    MYND and CODX with `rvol-delta.pine`): measured on the 61 three-minute POPs the helper passed and kept 5-second
+    candles for (`research/ema-vwap/pop_delta_share_study.py`, README). It does not hold there: under 20% the plan made
+    +$72 on 7 trades (57%), at 20% or more −$5 on 16 (38%); the next 15 minutes look the same on both sides and the
+    days flip. Not built. BRK candles and stocks the helper skips are not in that data.
+  - agy (`gemini-4-neon-*`) can be launched from here (`agy -p`), at the operator's word for coding or research tasks;
+    `rvol-delta.pine` v9 was compiled on TradingView (valid). The helper's suite: 757 tests pass on `9fdba97`.
 - **12-09 late evening → 12-10 early morning (`5d53ee0`, `9fdba97`): POP automation overhaul, SEC dilution check, and sleep/wake order reconciliation**
   - **Paper audit (12-03 → 12-08, 20 real auto fills, −$210 est. net):** identified why live paper trailed the 3m replay (+$394): (1) `07:00–09:30 NY` lost −$186 across 9 fills (and 12-03 missed `04:00–07:00`); (2) `$0.50–$1` stocks lost all 5 days in replay (−$271) and paid ~2% round-trip IBKR commissions ($27 on 6 real fills); (3) `runOverBand` cut both live paper winners (`VEEA` +20% → +11.3%, `RIME` +20% → +9.1%, costing −$52) and 12-09's `HUBC` (+20% → +8.9%, −$33); (4) 7 IBKR `Inactive` refusals (3 winners: `FOFO`, `SXTC`, `DPU`), resting stop-limit fills (`GP`, `EZGO`), and bracket stop slippage (−11% to −13.7%).
   - **Built `auto.maxTriggerGapPct` (`5d53ee0`):** skips `entryFrom: "high"` POPs whose trigger sits more than `maxTriggerGapPct`% above alert close (`wide_trigger_gap`). Set to `5` in `config.json` (on 12-02 → 12-08, triggers >5% over close went 31% win / −$165; on 12-09 it skipped losers `OMSW` and `MYSE`).
