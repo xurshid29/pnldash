@@ -3893,6 +3893,14 @@ plan's buy stop 1% over that candle's high with the 5% rule.
   close is only good on a bought candle: without the delta asked it wins 43% (+$46; with the floor at $0.50, 22 fills,
   36%, −$131), which is the operator's point about the delta from the other side. Fourteen candles, five of them the
   rule's own.
+- **The close is for the breakout candle, not for the POP candle itself (`--popenter close`; the operator: "how is 'at
+  the close' entry compared to our current POP rule?").** The rule as stated (a POP at 20% or more bought the plan's
+  way, a thin one by its breakout candle's close) against the plan: 14 trades, 64%, +$530 against 15 trades, 60%,
+  +$438; first four fills a day +$588 against +$457; 04:00–07:00 New York +$374 on 7 against +$299 on 8; by day ahead
+  on 12-04 (+$111 against 0), behind on 12-03 (+$179 against +$199), level on the other three. But with the POPs at 20%
+  or more also bought at their own close in place of the stop over their high: 25 trades, 32%, **−$233** (those POPs
+  alone: 20 trades, 20%, −$580). A POP candle's close is the top of the push more often than not, whatever its delta;
+  the stop over its high is what leaves those out, and stays.
 - **Collecting real ones.** The helper has `auto.popCandleMinutes` (3 in the operator's file): a POP of another candle
   than the automation trades is written down (`auto_recorded`) and never bought, and a yellow one has its 5-second hour
   and its stock's minutes kept; the operator's "mVWAP-BB 1 min" alert has sent POPs again since 12-10 20:07 Tashkent.

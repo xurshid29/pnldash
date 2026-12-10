@@ -163,6 +163,8 @@ def main():
     ap.add_argument('--floor', type=float, default=1.0)
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--check', action='store_true')
+    ap.add_argument('--popenter', choices=('over', 'close'), default='over',
+                    help="a POP at the cut or more: the plan's buy over its high (the rule as stated), or a buy at the POP candle's own close")
     ap.add_argument('--entries', action='store_true', help='the two entries side by side on the same breakout candles')
     ap.add_argument('--pane', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pane_delta_1m_*.json'),
                     help="the pane's own net shares read on TradingView (1-second slices; pane_delta_read.py), every file that matches; 'none' = the 5-second stand-in")
@@ -355,7 +357,7 @@ def main():
             print(f"TARGET {p['tk']} {p['t0'] * 1000} {datetime.datetime.fromtimestamp(p['t0'], TASH):%m-%d %H:%M} {p['price']} {p['high']} {p['share']:+.0f}")
         return
 
-    BASE = dict(cut=args.cut, wait=args.wait, brk=args.brk, enter=args.enter, cross=args.cross)
+    BASE = dict(cut=args.cut, wait=args.wait, brk=args.brk, enter=args.enter, cross=args.cross, popenter=args.popenter)
 
     def confirm(p, **o):
         """The candle waited for after a POP whose own net is under the cut: the first green one of the next `wait` minutes with a
@@ -378,6 +380,8 @@ def main():
         """→ (what, t, price, how it was entered)."""
         o = dict(BASE, **o)
         own = share_at(p, p['t0'], o['cross']) if p.get('pane') else p['share']
+        if rule != 'plan' and own >= o['cut'] and o['popenter'] == 'close':
+            return attempt_close(p['price'], p['close'], p['ticks']) + ('at once',)
         if rule == 'plan' or own >= o['cut']:
             return attempt(p['high'], p['price'], p['close'], p['ticks']) + ('at once',)
         if rule == 'skip':
