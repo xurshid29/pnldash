@@ -3755,3 +3755,56 @@ v8's cross) on 5-second slices where the indicator has 1-second ones.
   same; only POPs the helper passed ($0.50 or more, a pop of 12%, the RVol floor), so NIVF and the BRK marks of the
   operator's three charts are not among them. A BRK's candle is not measured here.
 
+### The candle the buy filled in, and every breakout candle (the same day)
+
+The operator, shown that table, with a 3-minute chart of NXL whose push candles were net sold and fell back: "but, its
+somehow helping to filter weak enters". The first table asked the question of the POP candle, which is over by the time
+anything is bought; a hand trader reads the pane on the candle they enter in, and their word was "any breakout". Two
+more readings from the same script.
+
+**1. The candle the buy filled in** (its net as it stood at the fill's own slice, and for the finished candle):
+
+| | n | won | net |
+|---|---|---|---|
+| the plan's replayed buys, at the fill: under 20% | 5 | 60% | +$56 |
+| … 20% or more | 18 | 39% | +$11 |
+| … the finished candle: under 20% | 14 | 36% | −$62 |
+| … 20% or more | 9 | 56% | +$129 |
+| the paper account's 20 real buys (before commissions), at the fill: under 20% | 10 | 20% | −$137 |
+| … 20% or more | 10 | 40% | +$6 |
+| … the finished candle: under 20% | 15 | 33% | −$100 |
+| … 20% or more | 5 | 20% | −$31 |
+
+Mixed: the real buys at the fill and the replay's finished candle lean the operator's way, the other two do not, and
+one trade moves any row. A buy stop fills on an uptick in the candle's first seconds, so "at the fill" is often one or
+two slices (±100%).
+
+**2. Every breakout candle of the saved hours**: a green 3-minute candle (six slices or more) that closes over every
+high before it in its hour, by its own net; from its close.
+
+| the breakout candle's net | n | next 15 min: high / low / where it stood | higher 15 min on | back under the level it broke | +5% first | −5% first |
+|---|---|---|---|---|---|---|
+| **under 20%** | 9 | +2.0% / −11.2% / −5.8% | **0%** | **78%** | 22% | 67% |
+| **20% or more** | 14 | +4.3% / −5.3% / −2.0% | **36%** | **36%** | 57% | 36% |
+| sold (under 0%) | 4 | +1.8% / −10.2% / −7.0% | 0% | 100% | 0% | 75% |
+| 0% to 20% | 5 | +6.2% / −11.2% / −4.8% | 0% | 60% | 40% | 60% |
+| 20% to 40% | 6 | +5.3% / −9.0% / −2.7% | 33% | 33% | 67% | 33% |
+| 40% or more | 8 | +3.8% / −4.1% / −1.7% | 38% | 38% | 50% | 38% |
+
+A looser breakout (`--back`): over the highs of the 5 candles before, 40 candles: under 20% 15 candles, 13% higher,
+60% back under, −5% first in 60%; 20% or more 25 candles, 36% / 36% / 32%. Over the 3 candles before, 61 candles:
+27% against 34% higher, 54% against 40% back under, and 12-08 turns the other way.
+
+- **On breakout candles the operator's line holds in direction**: not one of the nine under 20% stood higher fifteen
+  minutes on and seven were back under the level; of the fourteen at 20% or more five stood higher and five were back
+  under. The clearer the breakout, the wider the gap; on any small new high it mostly closes.
+- **It reads as a "no", not as a "yes"**: a breakout candle bought by 20% or more still stood lower fifteen minutes on
+  in about two cases of three (median −2%), which is `delta_turn_study.py`'s finding again. A low number is a reason to
+  skip; a high one is not a reason to buy.
+- **Why the first table missed it**: the POP candle is the push off a quiet base and its side says little; the candles
+  the operator points at are later pushes to a new high, where a thin net means the high was made without buyers.
+- **Limits.** 23 candles (40, 61) from 16 (26, 33) stock-days over four days, all in hours around a POP the helper
+  passed; 5-second slices; the number is the finished candle's, so it is known at the candle's close and the outcome
+  is counted from there. Nothing is built on it: the helper keeps saving these candles, so the table is rerun as they
+  accumulate.
+

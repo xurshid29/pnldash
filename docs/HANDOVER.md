@@ -53,7 +53,14 @@ snapshot further down describes v31; the dated bullets under this block have eac
     MYND and CODX with `rvol-delta.pine`): measured on the 61 three-minute POPs the helper passed and kept 5-second
     candles for (`research/ema-vwap/pop_delta_share_study.py`, README). It does not hold there: under 20% the plan made
     +$72 on 7 trades (57%), at 20% or more −$5 on 16 (38%); the next 15 minutes look the same on both sides and the
-    days flip. Not built. BRK candles and stocks the helper skips are not in that data.
+    days flip. Not built. BRK candles and stocks the helper skips are not in that data. **At their "but, its somehow
+    helping to filter weak enters" the same script got two more readings** (README, the sub-section after it): the
+    candle a buy filled in is mixed (the 20 real buys at the fill: under 20% 2 of 10 won, −$137; 20% or more 4 of 10,
+    +$6; the replay disagrees), but **every breakout candle** of the saved hours (a green 3-minute candle closing over
+    every high before it in its hour, 23 candles) leans their way: under 20% none of 9 stood higher 15 minutes on and
+    7 were back under the level, at 20% or more 5 of 14 and 5 of 14. A "no", not a "yes" (two in three of the bought
+    ones are lower too); small numbers; for their hand trading, nothing in the helper. Rerun it as the 5-second
+    candles accumulate.
   - agy (`gemini-4-neon-*`) can be launched from here (`agy -p`), at the operator's word for coding or research tasks;
     `rvol-delta.pine` v9 was compiled on TradingView (valid). The helper's suite: 757 tests pass on `9fdba97`.
 - **12-09 late evening → 12-10 early morning (`5d53ee0`, `9fdba97`): POP automation overhaul, SEC dilution check, and sleep/wake order reconciliation**
