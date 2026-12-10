@@ -3856,4 +3856,10 @@ With the floor at $0.50 (48 POPs): the plan 12 trades +$240, by the delta 15 tra
   slices, a median 10 a candle, where the pane counts seconds: a POP read here at +19% may read over 20% on the chart.
   No list-RVol and no spread test. The 1-minute alert sends no POPs since 12-09's evening, so no real 1-minute POPs
   are being collected; a real answer needs 5-second candles kept around every yellow 1-minute POP for a week or two.
+- **Collecting them (the operator's "yes, let's do that", the same evening).** The helper has `auto.popCandleMinutes`
+  (3 in the operator's file): a POP of another candle than the automation trades is written down (`auto_recorded`) and
+  never bought, and a yellow one has its 5-second hour and its stock's minutes kept. With a 1-minute POP alert running
+  again in TradingView, `--real` runs this study on those alerts (their own price and high, no replica), and
+  `--examples` prints every POP on a line for checking on a chart. On 12-09's real alerts alone it has six POPs and two
+  or three trades, which says nothing yet.
 

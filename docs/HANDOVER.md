@@ -68,6 +68,13 @@ snapshot further down describes v31; the dated bullets under this block have eac
     rule changes two trades (QXL +$98, MYSE −$58): the buy over the high and the 5% trigger rule already leave out 12
     of the 14 thin POPs. Not built; no real 1-minute POPs are being collected (the 1-minute alert sends none since
     12-09's evening).
+  - **Collecting real 1-minute POPs (the operator's "yes, let's do that", `2518e18`).** The helper has
+    `auto.popCandleMinutes` (README "A second alert for the data"; 0 = every candle, the default; **3 in the operator's
+    file**): an alert of another candle than that is never decided on or bought. A POP is written down
+    (`auto_recorded`), a yellow one gets its stock's minutes and the 5-second candles of its hour kept, a BACK is passed
+    over. 765 tests pass. **It needs the helper restarted, and only then a 1-minute POP alert created in TradingView**
+    (TradingView has one alert now, "mVWAP-BB 3 min"; without the setting loaded the automation would buy the 1-minute
+    POPs too). After a week or two: `pop_delta_entry_study.py <logs> --real`.
   - agy (`gemini-4-neon-*`) can be launched from here (`agy -p`), at the operator's word for coding or research tasks;
     `rvol-delta.pine` v9 was compiled on TradingView (valid). The helper's suite: 757 tests pass on `9fdba97`.
 - **12-09 late evening → 12-10 early morning (`5d53ee0`, `9fdba97`): POP automation overhaul, SEC dilution check, and sleep/wake order reconciliation**

@@ -23,7 +23,12 @@ THE RULES, each on the same POPs (yellow, 04:00–16:00 New York, the price at o
 One trade a stock a day: the first buy that fills. The buy is played by the seconds (pop_day_replay.buy_by_seconds),
 the exit by the seconds to the end of the saved hour and on TWS's minutes after it.
 
-Usage: python3 -I -B pop_delta_entry_study.py <the helper's logs folder> [--cut 20] [--wait 15] [--floor 1] [--list] [--check]
+REAL ALERTS (`--real`). Since 2026-12-10 the helper writes down every POP of the 1-minute alert without trading it
+(`auto.popCandleMinutes` 3, its `auto_recorded` lines) and keeps the 5-second candles around each yellow one. `--real`
+takes those alerts (and 12-09's, the one day the automation's own alert was the 1-minute one) with the alert's own price
+and high in place of the replica: the run to make once a week or two of them exist.
+
+Usage: python3 -I -B pop_delta_entry_study.py <the helper's logs folder> [--cut 20] [--wait 15] [--floor 1] [--real] [--list] [--examples] [--check]
 """
 import argparse
 import collections
@@ -115,10 +120,36 @@ def main():
     ap.add_argument('--floor', type=float, default=1.0)
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--check', action='store_true')
+    ap.add_argument('--real', action='store_true', help='the real 1-minute alerts of the log (auto_recorded lines, and 12-09) in place of the replica')
+    ap.add_argument('--examples', action='store_true', help='every POP on one line, for checking on a chart')
     args = ap.parse_args()
     ticks_by, spans = hours(args.logs)
     data = load(os.path.join(args.logs, 'candles'))
-    pops, replica, no_minutes, outside = [], collections.defaultdict(list), 0, 0
+    pops, no_minutes, outside = [], 0, 0
+    found = collections.defaultdict(list)                       # (ticker, day) → [(the POP candle's first second, price, high, ran %)]
+    if args.real:
+        # the alerts themselves: the helper's `auto_recorded` lines (a yellow POP of the 1-minute alert, written down and
+        # not traded, from 2026-12-10) and 12-09's decisions, the one day the automation's own alert was the 1-minute one
+        for f in sorted(glob.glob(os.path.join(args.logs, '2026-*.jsonl'))):
+            for ln in open(f):
+                if '"auto_recorded"' not in ln and '"auto_decision"' not in ln:
+                    continue
+                e = json.loads(ln)
+                if not e.get('alert_at') or not e.get('price') or not e.get('pop_high'):
+                    continue
+                at = ps.when(e['alert_at'])
+                if e.get('type') == 'auto_recorded':
+                    ok = e.get('weak') is not True and e.get('candle_tf') == '1'
+                else:
+                    ok = e.get('type') == 'auto_decision' and e.get('stage', 'pop') != 'back' and at.date() == datetime.date(2026, 12, 9) and at < dsh.THREE_AGAIN
+                if ok:
+                    found[(e['ticker'], at.date())].append((int(at.timestamp()) // 60 * 60 - 60, e['price'], e['pop_high'], e.get('ran_pct')))
+    else:
+        for key in ticks_by:
+            for a in simulate_pop(data[key], p=POP, back_at='touch_close', band=True, body=True, high=True) if key in data else []:
+                if a['kind'] == 'pop' and not a['weak'] and a['t'].date() == key[1]:
+                    found[key].append((int(a['t'].timestamp()), a['close'], a['pop_high'], a['ran_pct']))
+    no_fine = sum(1 for key in found if key not in ticks_by)
     for key in sorted(ticks_by, key=lambda k: (k[1], k[0])):
         tk, day = key
         rows = data.get(key)
@@ -126,12 +157,9 @@ def main():
             no_minutes += 1
             continue
         ticks, one, mins = ticks_by[key], [r for r in rows if r['t'].date() == day], minutes_of(ticks_by[key])
-        for a in simulate_pop(rows, p=POP, back_at='touch_close', band=True, body=True, high=True):
-            if a['kind'] != 'pop' or a['weak'] or a['t'].date() != day:
-                continue
-            t0 = int(a['t'].timestamp())
-            replica[key].append(t0 + 60)
-            minute = a['t'].hour * 60 + a['t'].minute + 1
+        for t0, price, high, ran in sorted(set(found.get(key, []))):
+            at = datetime.datetime.fromtimestamp(t0, ET)
+            minute = at.hour * 60 + at.minute + 1
             span = next((s for s in spans[key] if s[0] <= t0 and s[1] >= t0 + 60 + NEED * 60), None)
             if span is None:
                 outside += 1
@@ -139,13 +167,16 @@ def main():
             sh, vol, n = dsh.share(ticks, t0, t0 + 60)
             if sh is None or not (240 <= minute < 960):
                 continue
-            pops.append(dict(tk=tk, day=day, t0=t0, close=t0 + 60, price=a['close'], high=a['pop_high'], ran=a['ran_pct'], share=sh, n=n, minute=minute,
-                             ticks=ticks, one=one, mins=mins, span=span, pop_n=a['pop_n']))
+            pops.append(dict(tk=tk, day=day, t0=t0, close=t0 + 60, price=price, high=high, ran=ran, share=sh, n=n, minute=minute,
+                             ticks=ticks, one=one, mins=mins, span=span))
     judged = [p for p in pops if p['price'] >= args.floor and p['ran'] is not None and p['ran'] >= RAN]
     days = sorted({p['day'] for p in judged})
-    print(f"{len(ticks_by)} stock-days with 5-second hours ({no_minutes} without TWS minutes); the replica's yellow 1-minute POPs inside them with {NEED} minutes after: "
-          f"{len(pops)} ({outside} more lie outside a saved hour); at ${args.floor:g} or more with a pop of {RAN:g}% or more: {len(judged)} on {len(days)} days "
-          f"({', '.join(f'{d:%m-%d}' for d in days)})")
+    print(f"{len(ticks_by)} stock-days with 5-second hours ({no_minutes} without TWS minutes); "
+          + (f"the log's real yellow 1-minute POPs ({no_fine} stock-days of them without 5-second candles)" if args.real else "the replica's yellow 1-minute POPs")
+          + f" inside them with {NEED} minutes after: {len(pops)} ({outside} more lie outside a saved hour); at ${args.floor:g} or more with a pop of {RAN:g}% or more: "
+          f"{len(judged)} on {len(days)} days ({', '.join(f'{d:%m-%d}' for d in days)})")
+    if not judged:
+        return
     print(f"  the POP candle's net: median {statistics.median(p['share'] for p in judged):+.0f}%, {sum(p['share'] >= args.cut for p in judged)} at {args.cut:g}% or more, "
           f"{sum(p['share'] < args.cut for p in judged)} under; slices in the candle: median {statistics.median(p['n'] for p in judged):.0f} of 12")
 
@@ -240,6 +271,29 @@ def main():
                 p = t['p']
                 print(f"    {datetime.datetime.fromtimestamp(p['close'], TASH):%m-%d %H:%M} {p['tk']:<6} {p['price']:>7.3f} {p['share']:>+5.0f}% ({p['n']:>2} sl) | "
                       f"{datetime.datetime.fromtimestamp(t['t'], TASH):%H:%M:%S} at {t['px']:.3f} {t['how']:<13} | {t['end']:<6} {t['pct']:>+6.1f}% {t['net']:>+6.0f}$")
+
+    if args.examples:
+        clock = lambda t: datetime.datetime.fromtimestamp(t, TASH)
+        mine = {rule: {(t['p']['tk'], t['p']['t0']) for t in trs} for rule, trs in (('plan', plan), ('delta', delta))}
+
+        def told(p, rule):
+            what, t, px, how = tries(p, rule, args.cut, args.wait)
+            if what != 'bought':
+                return {'never': 'not triggered in 15 min', 'cancelled': 'triggered, not filled, cancelled', 'gap': f'no buy: the trigger over {GAP:g}% away',
+                        'no_candle': f'no such candle in {args.wait} min', 'skipped': 'skipped'}[what]
+            pct, end = exit_of(px, t, p['ticks'], p['one'], p['span'][1])
+            return f"bought {clock(t):%H:%M:%S} at {px:.3f}, {end} {pct:+.1f}% {net_of(px, pct, end):+.0f}$" + ('' if (p['tk'], p['t0']) in mine[rule] else ' (not the stock\'s first fill)')
+
+        print(f"\n  every POP, by the POP candle's own minute as a chart shows it (Tashkent): stock, the alert's price, the POP candle's high, its net")
+        for p in sorted(judged, key=lambda p: p['t0']):
+            print(f"\n    {clock(p['t0']):%m-%d %H:%M} {p['tk']:<6} {p['price']:.3f}  high {p['high']:.3f}  net {p['share']:+.0f}% ({p['n']} slices)")
+            print(f"        the plan: {told(p, 'plan')}")
+            if p['share'] < args.cut:
+                c = confirm(p, args.cut, args.wait)
+                if c is None:
+                    print(f"        the wait: no green candle at {args.cut:g}% or more over {p['price']:.3f} in {args.wait} min")
+                else:
+                    print(f"        the wait: the {clock(c[0] - 60):%H:%M} candle (net {dsh.share(p['ticks'], c[0] - 60, c[0])[0]:+.0f}%, high {c[1]:.3f}, close {c[2]:.3f}): {told(p, 'delta')}")
 
     if args.check:
         real = collections.defaultdict(set)
