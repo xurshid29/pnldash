@@ -1,0 +1,61 @@
+//@version=6
+// The pane's own number for a minute and the 19 after it, read without a chart: rvol-delta.pine's net share of a
+// 1-minute candle (1-second slices, each counted whole by its close against the slice before), from the extended-hours
+// 1-second series. Run through TradingView's MCP (mcp-tv-run-pine-indicator, timeframe 1m, return_bars 1, inputs
+// {"in_0": <the candle's first millisecond>}); the runner's own chart is regular session only, which is why the script
+// asks for the 1-second extended series itself. Each of a0..a4 packs four minutes (11 bits each: 0 = no trade, else
+// 1 + (share + 100) * 10); b0..b4 the same share without the minute's biggest slice, only where that slice holds over
+// half of the minute's volume (the pane leaves such a slice out on a hot candle). pane_delta_read.py unpacks them.
+// 2026-12-10: it gave -8.6 for APUS 12-03 17:45 and +30.6 for MYSE 12-09 19:21 where the operator's pane showed -9 and +31.
+indicator("dp", overlay = false)
+tgt = input.time(0, "t")
+f(int t0) =>
+    var float prevC = na
+    var int prevS = 0
+    var dl = array.new_float(20, 0.0)
+    var vl = array.new_float(20, 0.0)
+    var mx = array.new_float(20, 0.0)
+    var ms = array.new_float(20, 0.0)
+    var float h0 = na
+    var float c0 = na
+    int vsPrev = not na(prevC) and close > prevC ? 1 : not na(prevC) and close < prevC ? -1 : 0
+    int vsOpen = close > open ? 1 : close < open ? -1 : 0
+    int s = vsPrev != 0 ? vsPrev : vsOpen
+    if s == 0
+        s := prevS
+    prevC := close
+    prevS := s
+    int k = int((time - t0) / 60000)
+    if time >= t0 and k < 20
+        float v = nz(volume)
+        array.set(dl, k, array.get(dl, k) + s * v)
+        array.set(vl, k, array.get(vl, k) + v)
+        if v > array.get(mx, k)
+            array.set(mx, k, v)
+            array.set(ms, k, s * v)
+        if k == 0
+            h0 := na(h0) ? high : math.max(h0, high)
+            c0 := close
+    pk = array.new_float(10, 0.0)
+    for i = 0 to 19
+        float vv = array.get(vl, i)
+        float a = vv > 0 ? 1 + math.round((array.get(dl, i) / vv * 100 + 100) * 10) : 0
+        float b = vv > 0 and array.get(mx, i) > 0.5 * vv ? 1 + math.round(((array.get(dl, i) - array.get(ms, i)) / vv * 100 + 100) * 10) : 0
+        int j = int(i / 4)
+        array.set(pk, j, array.get(pk, j) * 2048 + a)
+        array.set(pk, 5 + j, array.get(pk, 5 + j) * 2048 + b)
+    [h0, c0, array.get(pk, 0), array.get(pk, 1), array.get(pk, 2), array.get(pk, 3), array.get(pk, 4), array.get(pk, 5), array.get(pk, 6), array.get(pk, 7), array.get(pk, 8), array.get(pk, 9)]
+ext = ticker.modify(syminfo.tickerid, session = session.extended)
+[h0, c0, a0, a1, a2, a3, a4, b0, b1, b2, b3, b4] = request.security(ext, "1S", f(tgt))
+plot(h0, "h0")
+plot(c0, "c0")
+plot(a0, "a0")
+plot(a1, "a1")
+plot(a2, "a2")
+plot(a3, "a3")
+plot(a4, "a4")
+plot(b0, "b0")
+plot(b1, "b1")
+plot(b2, "b2")
+plot(b3, "b3")
+plot(b4, "b4")

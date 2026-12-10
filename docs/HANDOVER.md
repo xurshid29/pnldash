@@ -61,16 +61,17 @@ snapshot further down describes v31; the dated bullets under this block have eac
     7 were back under the level, at 20% or more 5 of 14 and 5 of 14. A "no", not a "yes" (two in three of the bought
     ones are lower too); small numbers; for their hand trading, nothing in the helper. Rerun it as the 5-second
     candles accumulate.
-  - **The operator's 1-minute entry by the delta, measured** (`research/ema-vwap/pop_delta_entry_study.py`, README): a
-    yellow 1-minute POP whose candle has a net of 20% or more is bought as now, otherwise the buy waits for a green
-    candle with 20% over the POP's price. On a replica (37 one-minute POPs at $1 or more inside the saved 5-second
-    hours, five days): the plan 13 trades +$416, the rule 15 trades +$302, skipping the thin ones 10 trades +$279.
-    Three trades make the gap (LICN 12-03: the plan +$97 at 1.737, the rule −$56 after waiting to 2.737; QXL +$98,
-    MYSE −$58); the buy over the high and the 5% trigger rule already leave out 10 of the 13 thin POPs. Not built.
-    **The replica was corrected the same evening**: TWS's minute candles include the empty minutes (71% of them), a
-    chart has none, and with them in the script's volume test turns gray POPs yellow (the operator found SAIQ 12-03
-    gray on the chart). `traded()` in the study drops them; the earlier replica studies on the helper's candles
-    (`bk_tf_study.load`) have the fault and are not rerun (README).
+  - **The operator's 1-minute entry by the delta, measured** (`research/ema-vwap/pop_delta_entry_study.py`, README;
+    three runs, each corrected by the operator on the chart). The rule: a yellow 1-minute POP whose candle has a net of
+    20% or more is bought as now; otherwise wait for a green candle with 20% or more that closes over the POP candle's
+    high ("above the wick") and enter there. On a replica (39 one-minute POPs at $1 or more in the saved 5-second hours,
+    five days), **with the pane's own numbers read on TradingView** (`pane_delta_probe.pine`,
+    `pane_delta_1m_2026-12-10.json`: 5-second slices put 11 of 39 POPs on the wrong side of 20%): the plan 15 trades
+    +$438; the rule bought at the breakout candle's close 14 trades +$530 (two stops avoided, FOFO added, GP lost); the
+    rule as a buy stop over that candle's high 11 trades +$224; skipping the thin POPs 9 trades +$184. Not built.
+    **Two faults found on the way:** TWS's minute candles include the empty minutes (71%), which turn gray POPs yellow
+    in a replica (`traded()`; the earlier replica studies on the helper's candles have it and are not rerun, README),
+    and the 5-second delta is not the pane's.
   - **Collecting real 1-minute POPs (the operator's "yes, let's do that", `2518e18`).** The helper has
     `auto.popCandleMinutes` (README "A second alert for the data"; 0 = every candle, the default; **3 in the operator's
     file**): an alert of another candle than that is never decided on or bought. A POP is written down
@@ -81,6 +82,8 @@ snapshot further down describes v31; the dated bullets under this block have eac
     the helper restarted with the setting, then "mVWAP-BB 1 min" created (POP and BACK on 1-minute candles, TAP and BRK
     off, v60); the first lines came within minutes (JZ: its 1-minute POP `auto_recorded` at 20:11, its 3-minute POP an
     `auto_decision` at 20:12).
+    The saved 5-second candles serve for prices only: for the delta each recorded POP needs a probe run on TradingView
+    (50 a day; one-second data reached a week back on 12-10), so read the week's POPs in batches before `--real`.
   - agy (`gemini-4-neon-*`) can be launched from here (`agy -p`), at the operator's word for coding or research tasks;
     `rvol-delta.pine` v9 was compiled on TradingView (valid). The helper's suite: 757 tests pass on `9fdba97`.
 - **12-09 late evening → 12-10 early morning (`5d53ee0`, `9fdba97`): POP automation overhaul, SEC dilution check, and sleep/wake order reconciliation**

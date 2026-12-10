@@ -46,7 +46,7 @@ import pop_real_scan as ps  # noqa: E402
 import pop_day_replay as dr  # noqa: E402
 import live_start_study as ls  # noqa: E402
 import pop_delta_share_study as dsh  # noqa: E402
-from bk_tf_study import load, ET  # noqa: E402
+from bk_tf_study import ET  # noqa: E402
 from pinesim import simulate_pop  # noqa: E402
 
 UTC = datetime.timezone.utc
@@ -78,6 +78,24 @@ def traded(rows):
     return [r for r in rows if r['v'] > 0]
 
 
+def load_all(folder):
+    """(ticker, New York day) → every saved 1-minute candle of the stock up to that day's end, from all its files (a file
+    holds two trading days; `bk_tf_study.load` keeps one file a stock-day, which can be the one without the day before)."""
+    by = collections.defaultdict(dict)
+    for f in sorted(glob.glob(os.path.join(folder, '*', '*.json'))):
+        d = json.load(open(f))
+        if not d.get('candles') or d.get('span') is None:
+            continue
+        for c in d['candles']:
+            by[d['ticker']][c[0]] = c
+    out = {}
+    for tk, cs in by.items():
+        rows = [dict(t=datetime.datetime.fromtimestamp(c[0], ET), o=c[1], h=c[2], l=c[3], c=c[4], v=float(c[5])) for c in (cs[k] for k in sorted(cs))]
+        for day in sorted({r['t'].date() for r in rows}):
+            out[(tk, day)] = [r for r in rows if r['t'].date() <= day]
+    return out
+
+
 def minutes_of(ticks):
     out = {}
     for t, o, h, l, c, v in ticks:
@@ -93,6 +111,22 @@ def attempt(high, price, close_ts, ticks):
     if (high * 1.01 / price - 1) * 100 > GAP + 1e-9:
         return 'gap', None, None
     return dr.buy_by_seconds(dict(high=high, at=datetime.datetime.fromtimestamp(close_ts, UTC)), ticks, guard=15, wait=15)
+
+
+def attempt_close(close, close_ts, ticks, guard=15):
+    """A buy at a candle's close: a limit 1% over it, filled by the first trade inside it within `guard` seconds, and
+    never under the close itself (a print under it right after the close is the bid's; a buy pays the ask)."""
+    limit = close * 1.01
+    for t, o, h, l, c, v in ticks:
+        if t < close_ts:
+            continue
+        if t >= close_ts + guard:
+            break
+        if o <= limit:
+            return 'bought', t, max(o, close)
+        if l <= limit:
+            return 'bought', t, limit
+    return 'cancelled', None, None
 
 
 def exit_of(px, t_fill, ticks, one, span_end):
@@ -129,11 +163,19 @@ def main():
     ap.add_argument('--floor', type=float, default=1.0)
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--check', action='store_true')
+    ap.add_argument('--pane', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pane_delta_1m_*.json'),
+                    help="the pane's own net shares read on TradingView (1-second slices; pane_delta_read.py), every file that matches; 'none' = the 5-second stand-in")
+    ap.add_argument('--brk', choices=('close', 'high', 'price'), default='close',
+                    help="the candle waited for: closes over the POP candle's high (the operator's rule), trades over it, or only closes over the POP's price")
+    ap.add_argument('--enter', choices=('over', 'close'), default='over', help="after the wait: the plan's buy over that candle's high, or a buy at its close")
+    ap.add_argument('--cross', choices=('hot', 'never', 'always'), default='hot',
+                    help="a slice with over half of a candle's volume: left out on a hot candle as the pane does (hot by TWS's volume, an estimate), always counted, or always left out")
+    ap.add_argument('--targets', action='store_true', help='the judged POPs as ticker and the POP candle\'s first millisecond, for a look-up elsewhere')
     ap.add_argument('--real', action='store_true', help='the real 1-minute alerts of the log (auto_recorded lines, and 12-09) in place of the replica')
     ap.add_argument('--examples', action='store_true', help='every POP on one line, for checking on a chart')
     args = ap.parse_args()
     ticks_by, spans = hours(args.logs)
-    data = load(os.path.join(args.logs, 'candles'))
+    data = load_all(os.path.join(args.logs, 'candles'))
     pops, no_minutes, outside = [], 0, 0
     found = collections.defaultdict(list)                       # (ticker, day) → [(the POP candle's first second, price, high, ran %)]
     if args.real:
@@ -166,6 +208,12 @@ def main():
             no_minutes += 1
             continue
         ticks, one, mins = ticks_by[key], [r for r in rows if r['t'].date() == day], minutes_of(ticks_by[key])
+        # a normal minute of the stock, as the pane counts it: the average regular-hours day of the sessions before, over 390
+        rth = collections.Counter()
+        for r in rows:
+            if r['t'].date() < day and 570 <= r['t'].hour * 60 + r['t'].minute < 960:
+                rth[r['t'].date()] += r['v']
+        norm = sum(rth.values()) / len(rth) / 390 if rth else None
         for t0, price, high, ran in sorted(set(found.get(key, []))):
             at = datetime.datetime.fromtimestamp(t0, ET)
             minute = at.hour * 60 + at.minute + 1
@@ -177,8 +225,44 @@ def main():
             if sh is None or not (240 <= minute < 960):
                 continue
             pops.append(dict(tk=tk, day=day, t0=t0, close=t0 + 60, price=price, high=high, ran=ran, share=sh, n=n, minute=minute,
-                             ticks=ticks, one=one, mins=mins, span=span))
+                             ticks=ticks, one=one, mins=mins, span=span, norm=norm))
+    pane = collections.defaultdict(list)
+    for f in sorted(glob.glob(args.pane)) if args.pane != 'none' else []:
+        for key, v in json.load(open(f))['pops'].items():
+            pane[key.split('|')[0]].append((int(key.split('|')[1]) // 1000, v))
+
+    def share_at(p, m0, cross=args.cross):
+        """The net share of the candle that starts at second m0: the pane's own reading where there is one, else from the 5-second candles."""
+        if p.get('pane'):
+            sh, sx, k0 = p['pane']
+            k = k0 + (m0 - p['t0']) // 60
+            if not 0 <= k < len(sh):
+                return None
+            if sx[k] is None or cross == 'never':
+                return sh[k]
+            if cross == 'hot':
+                # the pane leaves the slice out on a hot candle only (1,000% of a normal one or more): by TWS's volume, an estimate
+                m = p['mins'].get(m0)
+                if not (m and p['norm'] and m[4] / p['norm'] * 100 >= 1000):
+                    return sh[k]
+            return sx[k]
+        return dsh.share(p['ticks'], m0, m0 + 60)[0]
+
+    no_pane = 0
+    if pane:
+        for p in pops:
+            hit = next(((t, v) for t, v in pane[p['tk']] if 0 <= p['t0'] - t < 5 * 60), None)
+            if hit is None:
+                p['share5'] = None
+                continue
+            p['share5'], p['pane'] = p['share'], (hit[1]['share'], hit[1]['share_without_biggest_slice'], (p['t0'] - hit[0]) // 60)
+            p['share'] = share_at(p, p['t0'])
+            if p['t0'] == hit[0]:
+                p['high'] = hit[1]['high']                     # the chart's own high: what the alert would carry
     judged = [p for p in pops if p['price'] >= args.floor and p['ran'] is not None and p['ran'] >= RAN]
+    if pane:
+        no_pane = sum(1 for p in judged if not p.get('pane') or p['share'] is None)
+        judged = [p for p in judged if p.get('pane') and p['share'] is not None]
     days = sorted({p['day'] for p in judged})
     print(f"{len(ticks_by)} stock-days with 5-second hours ({no_minutes} without TWS minutes); "
           + (f"the log's real yellow 1-minute POPs ({no_fine} stock-days of them without 5-second candles)" if args.real else "the replica's yellow 1-minute POPs")
@@ -186,6 +270,13 @@ def main():
           f"{len(judged)} on {len(days)} days ({', '.join(f'{d:%m-%d}' for d in days)})")
     if not judged:
         return
+    if pane:
+        off = [abs(p['share'] - p['share5']) for p in judged]
+        print(f"  the net shares are the pane's own (TradingView, 1-second slices; {no_pane} POPs without a reading left out); against the 5-second stand-in they differ by a "
+              f"median {statistics.median(off):.0f} points, and {sum((p['share'] >= args.cut) != (p['share5'] >= args.cut) for p in judged)} of {len(judged)} POPs change sides of {args.cut:g}%")
+    print(f"  the candle waited for: green, a net of {args.cut:g}% or more, "
+          + {'close': "closing over the POP candle's high", 'high': "trading over the POP candle's high", 'price': "closing over the POP's price"}[args.brk]
+          + f"; then {'the buy 1% over its high' if args.enter == 'over' else 'a buy at its close'}")
     print(f"  the POP candle's net: median {statistics.median(p['share'] for p in judged):+.0f}%, {sum(p['share'] >= args.cut for p in judged)} at {args.cut:g}% or more, "
           f"{sum(p['share'] < args.cut for p in judged)} under; slices in the candle: median {statistics.median(p['n'] for p in judged):.0f} of 12")
 
@@ -194,33 +285,48 @@ def main():
         print(f"  the plan's buy on the POPs {name} ({len(g)}): filled {c['bought']}, never triggered {c['never']}, triggered and cancelled {c['cancelled']}, "
               f"the trigger over {GAP:g}% away {c['gap']}")
 
-    def confirm(p, cut, wait):
-        """The first green candle after the POP's with a net at the cut or more, closing over the POP's price → (its close's second, high, close) or None."""
-        for m0 in range(p['close'], p['close'] + wait * 60, 60):
+    if args.targets:
+        for p in sorted(judged, key=lambda p: (p['tk'], p['t0'])):
+            print(f"TARGET {p['tk']} {p['t0'] * 1000} {datetime.datetime.fromtimestamp(p['t0'], TASH):%m-%d %H:%M} {p['price']} {p['high']} {p['share']:+.0f}")
+        return
+
+    BASE = dict(cut=args.cut, wait=args.wait, brk=args.brk, enter=args.enter, cross=args.cross)
+
+    def confirm(p, **o):
+        """The candle waited for after a POP whose own net is under the cut: the first green one of the next `wait` minutes with a
+        net at the cut or more that breaks the POP candle (`brk`) → (its close's second, high, close, net) or None."""
+        o = dict(BASE, **o)
+        level = p['price'] if o['brk'] == 'price' else max(p['high'], p['price'])
+        for m0 in range(p['close'], p['close'] + o['wait'] * 60, 60):
             m = p['mins'].get(m0)
-            if not m or not (m[3] > m[0] and m[3] > p['price']):
+            if not m or not (m[3] > m[0] and (m[1] if o['brk'] == 'high' else m[3]) > level):
                 continue
-            s = dsh.share(p['ticks'], m0, m0 + 60)[0]
-            if s is None or s < cut or (max(m[1], m[3]) * 1.01 / m[3] - 1) * 100 > GAP + 1e-9:
+            sv = share_at(p, m0, o['cross'])
+            if sv is None or sv < o['cut']:
                 continue
-            return m0 + 60, m[1], m[3]
+            if o['enter'] == 'over' and (max(m[1], m[3]) * 1.01 / m[3] - 1) * 100 > GAP + 1e-9:
+                continue
+            return m0 + 60, m[1], m[3], sv
         return None
 
-    def tries(p, rule, cut, wait):
+    def tries(p, rule, **o):
         """→ (what, t, price, how it was entered)."""
-        if rule == 'plan' or p['share'] >= cut:
+        o = dict(BASE, **o)
+        own = share_at(p, p['t0'], o['cross']) if p.get('pane') else p['share']
+        if rule == 'plan' or own >= o['cut']:
             return attempt(p['high'], p['price'], p['close'], p['ticks']) + ('at once',)
         if rule == 'skip':
             return 'skipped', None, None, 'skipped'
-        c = confirm(p, cut, wait)
+        c = confirm(p, **o)
         if c is None:
             return 'no_candle', None, None, 'waited'
-        return attempt(c[1], c[2], c[0], p['ticks']) + (f"waited {(c[0] - p['close']) // 60} min",)
+        got = attempt(c[1], c[2], c[0], p['ticks']) if o['enter'] == 'over' else attempt_close(c[2], c[0], p['ticks'])
+        return got + (f"waited {(c[0] - p['close']) // 60} min",)
 
-    def trades(group, rule, cut=args.cut, wait=args.wait, per_day=None):
+    def trades(group, rule, per_day=None, **o):
         fills = []
         for p in group:
-            what, t, px, how = tries(p, rule, cut, wait)
+            what, t, px, how = tries(p, rule, **o)
             if what == 'bought':
                 fills.append((t, p, px, how))
         fills.sort(key=lambda x: x[0])
@@ -255,10 +361,10 @@ def main():
     line(f'the POP candle at {args.cut:g}% or more', [t for t in plan if t['p']['share'] >= args.cut])
     line(f'the POP candle under {args.cut:g}%', [t for t in plan if t['p']['share'] < args.cut])
     low = [p for p in judged if p['share'] < args.cut]
-    got = [p for p in low if confirm(p, args.cut, args.wait)]
-    print(f"\n  the POPs under {args.cut:g}% ({len(low)}): a green candle at {args.cut:g}% or more over the POP's price came within {args.wait} minutes for {len(got)}"
-          + (f", after a median {statistics.median((confirm(p, args.cut, args.wait)[0] - p['close']) // 60 for p in got):.0f} minutes, "
-             f"a median {statistics.median((confirm(p, args.cut, args.wait)[2] / p['price'] - 1) * 100 for p in got):+.1f}% over the POP's price" if got else ''))
+    got = [p for p in low if confirm(p)]
+    print(f"\n  the POPs under {args.cut:g}% ({len(low)}): the candle waited for came within {args.wait} minutes for {len(got)}"
+          + (f", after a median {statistics.median((confirm(p)[0] - p['close']) // 60 for p in got):.0f} minutes, "
+             f"a median {statistics.median((confirm(p)[2] / p['price'] - 1) * 100 for p in got):+.1f}% over the POP's price" if got else ''))
     print(f"\n  the trades the wait made (entered after a wait)\n{head}")
     line('entered after the wait', [t for t in delta if t['how'] != 'at once'])
     same = {(t['p']['tk'], t['p']['day']) for t in delta if t['how'] != 'at once'}
@@ -272,6 +378,14 @@ def main():
         line(f'by the delta: cut {args.cut:g}%, wait {wait} min', trades(judged, 'delta', wait=wait))
     for cut in (0, 10, 30, 40):
         line(f'skip: only POPs at {cut}% or more', trades(judged, 'skip', cut=cut))
+    print(f"\n  the same rule read other ways (every stock)\n{head}")
+    line("the candle only trades over the POP's high", trades(judged, 'delta', brk='high'))
+    line("the candle only closes over the POP's price", trades(judged, 'delta', brk='price'))
+    line("…closes over the high; bought at its close", trades(judged, 'delta', brk='close', enter='close'))
+    line("…trades over the high; bought at its close", trades(judged, 'delta', brk='high', enter='close'))
+    if pane:
+        line('a slice with half the volume: always counted', trades(judged, 'delta', cross='never'))
+        line('a slice with half the volume: never counted', trades(judged, 'delta', cross='always'))
 
     if args.list:
         for name, trs in (('the plan', plan), ('by the delta', delta)):
@@ -286,7 +400,7 @@ def main():
         mine = {rule: {(t['p']['tk'], t['p']['t0']) for t in trs} for rule, trs in (('plan', plan), ('delta', delta))}
 
         def told(p, rule):
-            what, t, px, how = tries(p, rule, args.cut, args.wait)
+            what, t, px, how = tries(p, rule)
             if what != 'bought':
                 return {'never': 'not triggered in 15 min', 'cancelled': 'triggered, not filled, cancelled', 'gap': f'no buy: the trigger over {GAP:g}% away',
                         'no_candle': f'no such candle in {args.wait} min', 'skipped': 'skipped'}[what]
@@ -295,14 +409,20 @@ def main():
 
         print(f"\n  every POP, by the POP candle's own minute as a chart shows it (Tashkent): stock, the alert's price, the POP candle's high, its net")
         for p in sorted(judged, key=lambda p: p['t0']):
-            print(f"\n    {clock(p['t0']):%m-%d %H:%M} {p['tk']:<6} {p['price']:.3f}  high {p['high']:.3f}  net {p['share']:+.0f}% ({p['n']} slices)")
+            print(f"\n    {clock(p['t0']):%m-%d %H:%M} {p['tk']:<6} {p['price']:.3f}  high {p['high']:.3f}  net {p['share']:+.1f}%"
+                  + (f" (by 5-second slices {p['share5']:+.0f}%)" if p.get('share5') is not None else f" ({p['n']} slices)"))
+            if p.get('pane') and p['pane'][1][p['pane'][2]] is not None:
+                m = p['mins'].get(p['t0'])
+                rv = m[4] / p['norm'] * 100 if m and p['norm'] else None
+                print(f"        one print holds over half of this candle's volume: with it {p['pane'][0][p['pane'][2]]:+.1f}%, without it {p['pane'][1][p['pane'][2]]:+.1f}% "
+                      f"(the pane leaves it out on a hot candle; RVol by TWS's volume about {rv:,.0f}%)" if rv is not None else "        one print holds over half of this candle's volume")
             print(f"        the plan: {told(p, 'plan')}")
             if p['share'] < args.cut:
-                c = confirm(p, args.cut, args.wait)
+                c = confirm(p)
                 if c is None:
-                    print(f"        the wait: no green candle at {args.cut:g}% or more over {p['price']:.3f} in {args.wait} min")
+                    print(f"        the wait: no such candle over {max(p['high'], p['price']) if args.brk != 'price' else p['price']:.3f} in {args.wait} min")
                 else:
-                    print(f"        the wait: the {clock(c[0] - 60):%H:%M} candle (net {dsh.share(p['ticks'], c[0] - 60, c[0])[0]:+.0f}%, high {c[1]:.3f}, close {c[2]:.3f}): {told(p, 'delta')}")
+                    print(f"        the wait: the {clock(c[0] - 60):%H:%M} candle (net {c[3]:+.0f}%, high {c[1]:.3f}, close {c[2]:.3f}): {told(p, 'delta')}")
 
     if args.check:
         real = collections.defaultdict(set)
