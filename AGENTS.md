@@ -7,7 +7,7 @@ The web service runs a singleton `PollerService` that does the same Finviz + Yah
 **Continuing a session? Start with the top `START HERE` block of [`docs/HANDOVER.md`](docs/HANDOVER.md)** — the live "where we are + what's open" layer (current state, live alerts, active TWS bridge automation rules, and open items). Do not assume external memory files exist; keep durable facts in `docs/HANDOVER.md` and this file.
 
 **Reference docs:**
-- [`docs/vwap-setup.md`](docs/vwap-setup.md) — **read before touching** the TradingView Pine scripts (`apps/web/src/tv/mvwap-bb-setup.pine` v60, `rvol-delta.pine` v8), `routes/tv.ts`, `services/tv-setups.ts`, or the 📐 setups sidebar.
+- [`docs/vwap-setup.md`](docs/vwap-setup.md) — **read before touching** the TradingView Pine scripts (`apps/web/src/tv/mvwap-bb-setup.pine` v60, `rvol-delta.pine` v9), `routes/tv.ts`, `services/tv-setups.ts`, or the 📐 setups sidebar.
 - [`tools/tws-bridge/README.md`](tools/tws-bridge/README.md) — **read before touching** the local IBKR TWS helper (`tools/tws-bridge/`).
 - [`docs/web-dashboard.md`](docs/web-dashboard.md) — feature history, decisions, and roadmap.
 - [`docs/detection-layers.md`](docs/detection-layers.md) — early-detection chain (📰/🤫/📈/👀/🛰️) and `tier_events`.

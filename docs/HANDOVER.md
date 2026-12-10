@@ -6,7 +6,7 @@ A running handover so a fresh session (Claude Code or `agy`) can continue withou
 "where we are right now + what's open" layer on top of it.
 **`docs/detection-layers.md` is the systematic reference for the early-
 detection chain** (📰/🤫/📈/👀/🛰️ — how each layer works, knobs, grading SQL).
-**`docs/vwap-setup.md` documents the TradingView Pine setups (`mvwap-bb-setup.pine` v60, `rvol-delta.pine` v8).**
+**`docs/vwap-setup.md` documents the TradingView Pine setups (`mvwap-bb-setup.pine` v60, `rvol-delta.pine` v9).**
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
@@ -25,10 +25,10 @@ snapshot further down describes v31; the dated bullets under this block have eac
 - **TradingView alerts (script v60):**
   - **3-minute POP alert is restored** and confirmed streaming `:tv_setup:pop:3` to the bridge (since `21:52` Tashkent on 12-09; earlier on 12-09, 56 of 60 POPs were 1-minute alerts).
   - Operator also continues manual trading (e.g. `XHG` +$96 on 12-09 evening; manual second-leg `LINE`/`BRK` trades via Quick Order).
-- **`rvol-delta.pine` v8** ("pnldash RVol + delta", `docs/vwap-setup.md` §15c): descriptive chart indicator built on 12-09 for manual trading (not predictive).
+- **`rvol-delta.pine` v9** ("pnldash RVol + delta", `docs/vwap-setup.md` §15c): descriptive chart indicator built on 12-09 (updated to v9 on 12-10: 3m+ live pace blending & burst/drying-up markers, `soFar`+`crossAt` replay fix, `na`-safe `avg10`, right-aligned level labels; no input changes).
 
 **Waiting on the operator**
-- to paste `rvol-delta.pine` v8 over v7 (if not done yet; no Reset settings);
+- to paste `rvol-delta.pine` v9 over v8 (no Reset settings needed);
 - to say how the cards' head-row buttons look in the app;
 - offered earlier and unanswered: alert entries for the 5-candle net line color change in `rvol-delta.pine`; extending candle-saver to EOD / 5 days back.
 

@@ -1721,7 +1721,7 @@ operator saw a delta of −127K under a candle that had traded 27K). v2's last i
 only until their volume reaches the chart candle's own volume so far; live and finished candles are unchanged.
 Compiled on TradingView; the operator pasted it the same evening and confirmed that in Replay the delta now starts from zero.
 
-### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v8, 2026-12-09)
+### 15c. Companion: RVol and the delta in one pane (`apps/web/src/tv/rvol-delta.pine`, v9, 2026-12-10)
 
 The operator, trading by hand on 1-minute candles, with both panes under a chart of JYD (the price fell 25% in three
 minutes while the RVol pane stayed green and then gold: RVol does not know the direction, the delta pane did): first
@@ -1737,8 +1737,8 @@ those into one?"** `rvol-delta.pine` ("pnldash RVol + delta", short title RVD) i
 | the gray column | the candle's whole volume in that unit, always upward: how unusual this minute is |
 | the candle on it | how much of that volume was one-sided, **as a share of the column's own height** (v3): green and upward, inside the column, when more was bought; red and **downward, under zero**, when more was sold. A green candle filling a third of its column = a third of the volume was net buying; a red one reaching as far under zero as half the column stands over it = half was net selling; a sliver = heavy volume both ways. Wicks = the running delta's extremes inside the candle. Faint under 1,000% of whole volume, solid from 1,000%, bright from 10,000%. A white border = VD-S's bright candle (a red delta at least 2 times the average of the ten before), since v2 only on a candle of 1,000% or more |
 | the line | the same for the last 5 minutes: the net's share of the 5 minutes' volume, on the 5 minutes' own height. Green over zero, red under it |
-| triangle (bottom) | a burst, `rvol.pine`'s (RVol 1m ≥ 4,000% and 5m ≥ 5,000%), green when buyers are ahead over the 5 minutes, red when sellers are, orange with no delta to read |
-| circle (top) | drying up, `rvol.pine`'s |
+| triangle (bottom) | a burst, `rvol.pine`'s (candle and 5-candle pace both hot; RVol 1m ≥ 4,000% and 5m ≥ 5,000% on ≤1m charts, and since v9 the same check on 3m/5m+ charts via `rvA`/`rvB`), green when buyers are ahead over the 5-candle window, red when sellers are, orange with no delta to read |
+| circle (top) | drying up, `rvol.pine`'s (since v9 on 3m/5m+ charts too) |
 | ~~diamond~~ | removed in v5 (below): v1–v4 marked a hot candle sold or bought by 30% of its own volume against the side that led the 5 minutes before |
 
 **The scale.** Volume runs from tens to millions of percent, so the columns are compressed by default:
@@ -1820,8 +1820,14 @@ sold). It was the auction that reopened the stock: nobody hit a bid or lifted an
 carries more than half of a hot candle's volume (1,000% or more) is such a cross (an auction, a reopening, a block): it
 adds to the candle's volume and to neither side, the later slices are still judged against its price, and the column
 is drawn lighter. On a quiet candle the rule does not apply (there one trade is often the whole candle, and it is drawn
-faint anyway). Run on TradingView: that minute now reads a net of 0 on 14,815% of a normal minute. No alert of ours, nothing on the server; its four `alertcondition`s (burst, drying up, the two
-diamonds) are there for a TradingView alert made by hand. The 📐 sidebar's ⋯ menu has **Copy RVol + delta script**.
+faint anyway). Run on TradingView: that minute now reads a net of 0 on 14,815% of a normal minute. No alert of ours, nothing on the server; its two `alertcondition`s (burst, drying up) are there for a TradingView alert made by hand. The 📐 sidebar's ⋯ menu has **Copy RVol + delta script**.
+
+**v9 (2026-12-10, after reviewing v8 on the operator's 3-minute chart of DTSS):** three bug fixes and 3m+ markers, with no input added or moved (no Reset settings needed):
+1. **Live-candle pace blending on >1m charts:** `rvA` and `rvB` now blend `(1 - frac)` of the aged-out candle on 3m/5m+ charts just as `rv1`/`rv5` already did on ≤1m charts, so RVol doesn't plunge at each bar open or flash false drying-up dots.
+2. **Burst & drying-up markers on 3m/5m+ charts:** switched `burst` and `dry` from `rv1`/`rv5` (which were `na` on 3m because `300 % 180 != 0`) to `rvA`/`rvB`.
+3. **Bar Replay (`soFar`) + `crossAt` look-ahead fix:** the v8 max-slice scan now stops at the `soFar` volume cutoff instead of calling `array.max(sV)` across future slices.
+4. **`na`-safe `avg10`:** bars without 1S data pass `na` instead of `0.0` into `ta.sma(..., 10)[1]`, preventing artificial white borders at the start of 1S coverage.
+5. **Right-edge labels:** `1,000%` / `10,000%` labels are right-aligned at `bar_index` with a transparent background so they stay visible without extra right chart margin.
 
 ## 16. The VWAP + BB cross (script v21, 2026-10-20)
 
