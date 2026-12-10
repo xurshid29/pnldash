@@ -4,9 +4,15 @@ Project: a real-time low-float momentum screener with a multi-panel web dashboar
 
 The web service runs a singleton `PollerService` that does the same Finviz + Yahoo + Benzinga work as the bash script (plus SEC EDGAR filings and Nasdaq trade halts), persists every cycle to Postgres, and pushes live deltas to the browser via SSE.
 
-**Continuing a session? Start with [`docs/HANDOVER.md`](docs/HANDOVER.md)** — the live "where we are + what's open" layer (most recent: the Ignition review, in progress). Then:
+**Continuing a session? Start with the top `START HERE` block of [`docs/HANDOVER.md`](docs/HANDOVER.md)** — the live "where we are + what's open" layer (current state, live alerts, active TWS bridge automation rules, and open items). Do not assume external memory files exist; keep durable facts in `docs/HANDOVER.md` and this file.
 
-**Status & roadmap:** what's built, recent work, and what's next live in [`docs/web-dashboard.md`](docs/web-dashboard.md). The low-float runner-detection strategy and its phased plan: [`docs/catching-runners.md`](docs/catching-runners.md); the Ignition screener spec: [`docs/ignition-screener-spec.md`](docs/ignition-screener-spec.md); the in-progress multi-day Swing screener spec: [`docs/swing-screener-spec.md`](docs/swing-screener-spec.md). **The early-detection chain (📰 news radar → 🤫 quiet accumulation → 📈 EMA cross → 👀/🛰️ tick watch/confirm → screens) is documented layer-by-layer in [`docs/detection-layers.md`](docs/detection-layers.md)** — read it before touching the tick feed, the poller's tier logic, or `tier_events`.
+**Reference docs:**
+- [`docs/vwap-setup.md`](docs/vwap-setup.md) — **read before touching** the TradingView Pine scripts (`apps/web/src/tv/mvwap-bb-setup.pine` v60, `rvol-delta.pine` v8), `routes/tv.ts`, `services/tv-setups.ts`, or the 📐 setups sidebar.
+- [`tools/tws-bridge/README.md`](tools/tws-bridge/README.md) — **read before touching** the local IBKR TWS helper (`tools/tws-bridge/`).
+- [`docs/web-dashboard.md`](docs/web-dashboard.md) — feature history, decisions, and roadmap.
+- [`docs/detection-layers.md`](docs/detection-layers.md) — early-detection chain (📰/🤫/📈/👀/🛰️) and `tier_events`.
+- [`apps/api/scripts/research/ema-vwap/README.md`](apps/api/scripts/research/ema-vwap/README.md) — empirical research log (check before proposing rules already tested and rejected).
+- [`docs/catching-runners.md`](docs/catching-runners.md), [`docs/ignition-screener-spec.md`](docs/ignition-screener-spec.md), [`docs/swing-screener-spec.md`](docs/swing-screener-spec.md) — preserved strategy specs.
 
 ## Environment Variables
 
@@ -22,11 +28,13 @@ JWT_EXPIRES_IN=7d
 REGISTRATION_OPEN=true                                   # public sign-up — closed unless exactly 'true'
 TELEGRAM_BOT_TOKEN=...                                   # optional — Telegram bot token for push alerts + commands
 TELEGRAM_CHAT_ID=...                                     # optional — destination chat id for alerts + command auth
-TELEGRAM_USER_ID=...                                     # optional — dashboard user uuid the bot acts as for /hidden + /unhide
-DATABENTO_API_KEY=db-...                                 # optional — Databento live (EQUS.MINI) for the tick-feed early-ignition detector
-TICKFEED_ENABLED=true                                    # optional — turn on the live tick feed (needs DATABENTO_API_KEY + a Standard/US-Equities subscription); off unless exactly 'true'
+TELEGRAM_USER_ID=...                                     # optional — dashboard user uuid the bot acts as for /hidden + /unhide; that user's hidden tickers (today) are skipped on the phone
+DATABENTO_API_KEY=db-...                                 # optional — Databento live (EQUS.MINI); Live Ticks PARKED 2026-10-01
+TICKFEED_ENABLED=true                                    # optional — turn on live tick feed; off unless exactly 'true'
 TICKFEED_PYTHON=python3                                  # optional — python interpreter for the sidecar (default python3)
-ALERTS_DISABLED=tick_watch,accum                         # optional — mute these components' TELEGRAM pushes only; detection, tier_events grading, and the dashboard keep running (slugs: momentum, ignition, new_ignition, fresh_burst, accum, tick_watch, tick_catch, radar, dual_signal, swing, ema_cross, ema_reclaim)
+ALERTS_DISABLED=tick_watch,accum                         # optional — mute these components' TELEGRAM pushes only (live opportunity alerts: grade_aplus, fast_move, news; 📐 TV setups: tv_setup or per-stage tv_pop/tv_back/tv_tap/tv_line/tv_brk/…)
+TV_WEBHOOK_SECRET=...                                    # optional — shared secret for POST /api/tv/webhook?key=… (TradingView alert webhook); unset = 503
+COMPONENTS_DISABLED=ignition,momo,setups,ema,swing,outcomes,continuation,edge,vwap,ticks # optional product gates; this lean set is the default. Empty = enable all; "faders" aliases "continuation"
 ```
 
 ## Database Schema
@@ -43,6 +51,8 @@ Postgres, migrations via `dbmate` in `db/migrations/`.
 | `user_filter_presets` | Per-user saved filters: `user_id`, `name`, `filter` (jsonb), `is_default` |
 | `user_panel_layout` | Per-user panel sizing/visibility: `user_id`, `layout` (jsonb) |
 | `user_chart_prefs` | Per-user chart slots: `user_id`, `slot` (1..4), `ticker`, `interval` |
+| `screener_ticker_days` | One row per ticker per ET day on the Momentum screen: feeds the 📐 TradingView watchlist (`GET /api/tv/watchlist`) |
+| `app_settings` | Global key/value jsonb settings (`tv_alert_stages`, `tv_alert_rules`) |
 | `broker_imports` | Per-user uploaded broker statement (IBKR `.tlg`): `account`, `file_hash`, period, fill counts |
 | `trade_executions` | Per-user broker fills: `exec_id` (UNIQUE per user — idempotent re-import), `symbol`, `side`, signed `quantity`/`amount`, `commission`, `executed_at` (ET wall clock), `et_date`. Round-trip *trades* (flat-to-flat, P&L by exit date) are derived in `services/ibkr-tlg.ts`, not stored. Powers the `/journal` P&L calendar |
 
@@ -55,6 +65,24 @@ Postgres, migrations via `dbmate` in `db/migrations/`.
 - **Types:** Kysely `Database` interface in `apps/api/src/db/types.ts` mirrors migrations
 - **Imports:** ESM only (`type: module`); local imports keep the `.js` extension at runtime (`import x from './foo.js'`)
 - **Frontend state:** TanStack Query for server state; React Context only for cross-cutting concerns (auth)
+- **Displayed times:** operator's local clock, `Asia/Tashkent` (UTC+5); date pickers and server-side trading-day logic stay on **New York time (`America/New_York`, ET)**
+- **Pine script rules:** new inputs in `apps/web/src/tv/mvwap-bb-setup.pine` always go **last** (TradingView stores saved alert settings by input position). Keep message format in step with `parseTvMessage` (`npx tsx scripts/verify-tv-setups.ts`) and simulator `pinesim.py` (`python3 pinesim.py`).
+
+## Operating Profile & TradingView Setups
+
+- **Default lean profile (`COMPONENTS_DISABLED`):** Momentum (with `A+ … D` grades) + Momentum History + Opportunity Alerts + 📐 TradingView setups sidebar. Older experiments (`ignition,momo,setups,ema,swing,outcomes,continuation,edge,vwap,ticks`) are parked at the backend by default.
+- **TradingView webhooks (`POST /api/tv/webhook`):** `mvwap-bb-setup.pine` (v60) currently runs **POP + BACK**, **TAP**, and **BRK + LINE** (older setups are switched off in the script as constants). Stored in `tier_events` (`tier='alert'`, `event='tv_setup'`), broadcast to the dashboard over SSE, and streamed to the local TWS bridge via `GET /api/tv/feed` (scoped token via `POST /api/tv/feed-token`).
+
+## Local TWS Bridge (`tools/tws-bridge`) & Safety Rails
+
+Not part of the deployed server: a standalone Node/TypeScript service on the operator's Mac (own `package.json`, outside npm workspaces; `cd tools/tws-bridge && npm run typecheck && npm test`). Connects to local TWS socket API (`127.0.0.1:7497` paper / `7496` live) and serves a token-protected loopback API on `127.0.0.1:8765` for the dashboard's Buy / Quick Order / Chase / Sell / Cancel buttons and the **POP automation**.
+
+**Hard safety rules (ALWAYS FOLLOW):**
+- **Secrets:** `tools/tws-bridge/config.json`, `state.json`, and `logs/` are git-ignored. **NEVER read or print `config.json`'s `token` or `state.json`'s feed token into output, and NEVER commit those files.**
+- **No unauthorized orders or mode switches:** NEVER place orders, switch `auto` mode (`off` / `watch` / `on`), disable `paperOnly` / `auto.paperOnly`, or modify TWS settings yourself. Only edit automation rules/config when the operator asks.
+- **Live paper rails:** `paperOnly: true` and `auto.paperOnly: true` lock orders to paper accounts (`D…`) unless edited by hand. Automation orders are watched by `src/watch.ts` + `src/entry-guard.ts`; clicked orders are never touched by the exit watch.
+- **Sleep/wake sync:** `src/link.ts` re-syncs orders (`reqOpenOrders` + `reqExecutions({})`) on `tws_up` and `code 1101`/`1102` recovery, and `src/bridge.ts` conservatively reconciles holding orders closed (`order_reconciled`) when no exit legs are open in TWS and all accounts report `0` shares.
+- **Testing:** `npm run typecheck` and `npx tsx --test test/<file>.test.ts` run offline (note: tests binding loopback HTTP sockets like `feed.test.ts` / `server.test.ts` require network/port binding outside a strict sandbox).
 
 ## Polling architecture (how the web service replicates the bash script)
 

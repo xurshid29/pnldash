@@ -1,58 +1,52 @@
-# Session Handover — updated 2026-12-09
+# Session Handover — updated 2026-12-10
 
-A running handover so a fresh session can continue without re-deriving context.
-**Read START HERE below first** — it is the current state in one place.
+A running handover so a fresh session (Claude Code or `agy`) can continue without re-deriving context.
+**Read START HERE below first** — it is the current state in one place (do not depend on external `…/memory/` files; all active rules live here and in `AGENTS.md` / `tools/tws-bridge/README.md`).
 `docs/web-dashboard.md` is the longer feature/status doc; this file is the
 "where we are right now + what's open" layer on top of it.
 **`docs/detection-layers.md` is the systematic reference for the early-
 detection chain** (📰/🤫/📈/👀/🛰️ — how each layer works, knobs, grading SQL).
-Memory files under `…/memory/` also carry the durable facts.
+**`docs/vwap-setup.md` documents the TradingView Pine setups (`mvwap-bb-setup.pine` v60, `rvol-delta.pine` v8).**
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-09, 20:45 Tashkent (10:45 New York).** The
+**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-10, 08:05 Tashkent (12-09 22:05 New York), HEAD `9fdba97`.** The
 snapshot further down describes v31; the dated bullets under this block have each step since, newest first.
 
 **Where things stand**
-- **The operator trades by hand, on 1-minute charts**, on the paper account in TWS, since 12-09 ("it seems like automation
-  won't help us for now"). The helper's automation is on **Watch only**: it judges every POP and writes it down, and
-  places nothing (`auto_mode` `watch` in the 12-08 log, no change since; read the day's log before assuming). Its
-  settings are as on 12-08 (bridge README; `pop_automation_plan` in memory).
-- **Script v60** (LINE, the heads-up before a BRK) runs in two alerts, read through TradingView's MCP: "mVWAP-BB 1 min"
-  (POP, BACK, TAP, BRK, LINE on 1-minute candles) and one still named "mVWAP-BB 5 min" that runs BRK + LINE on
-  **10-minute candles, band 10** (POP and TAP off). The 3-minute alert is gone. Both were seen delivering on 12-09: by
-  14:15 Tashkent 32 LINEs (6 announced), 10 POPs, 2 BACKs and 5 BRKs from the first and 9 LINEs (3 announced) from the
-  second, none refused.
-- **Dashboard:** a card's Buy / Sell / Chase / Cancel in its head row before the alert's age; the quick order's box
-  under the tabs; the Orders tab. The operator has not said how the head-row buttons look, and I have not seen them in
-  a browser.
-- **`rvol-delta.pine` v8** ("pnldash RVol + delta", `docs/vwap-setup.md` §15c): the chart indicator built on 12-09 for
-  hand trading. **Measured the same day: it is a picture of the candle, not a forecast.**
-- **12-09's paper day by hand, at 19:44 Tashkent: −$16** (AUID −42, FFAI +9, MOBX +21, NIVF +37, OMSW −41). The plan on
-  the helper's log for the same hours: −$69 on two trades, three POPs not known yet (`pop_day_replay.py`).
+- **POP automation is BACK ON (paper account `DU…49` only)** starting with `2026-12-10`'s premarket (`14:00–17:00` Tashkent), after auditing the 4 real paper days (12-03 → 12-08: 20 fills, −$210 est. net) and fixing the biggest leaks.
+- **Active `tools/tws-bridge/config.json` automation plan (verified at `01:23:57` Tashkent restart on `2026-12-10`):**
+  - Window: **`04:00–07:00` New York** (`14:00–17:00` Tashkent) — cut `07:00–09:30` NY (−$186 in real paper fills, −$119 in 5d replay) and midday chop.
+  - Sizing: **`$500 × 4` trades/day** (`cashUsd: 2000`, `budgetUsd: 2000`, `amountUsd: 500`), `paperOnly: true`, `auto.paperOnly: true`.
+  - Filters: yellow POP (`vol >= 10x`), **`minPrice: 1.0`** (cut `$0.50–$1` bucket which lost all 5 days & paid ~2% IBKR commissions), `minRanPct: 12`, `minRvol1: 12000` (list stocks), `maxSpreadPct: 5`, **`maxTriggerGapPct: 5`** (new, commit `5d53ee0`: skips huge-wick POPs whose trigger sits >5% over alert close). **No SEC shelf filter** (measured 12-10 on all 82 tickers: 80–90% of POP runners have `active`/`effective` shelves, and skipping `active` destroyed the 5-day plan from +$417 → +$29).
+  - Entry: `entryFrom: "high"`, `entryOverHighPct: 1`, `entryStopLimitPct: 1`, `entryValidSec: 900` (15m), **`entryUnfilledSec: 15`** (cancels triggered-but-unfilled stop-limits after 15s; first live paper test starts `12-10`).
+  - Exit: **plain `+20%` TP / `−10%` stop for 100% of shares (`runOverBand: false`)** — `runOverBand` cut both live paper winners (`VEEA`, `RIME`) and 12-09's `HUBC` from `+20%` down to `+9–11%`. `earlyCut: "watch"`, `deltaWatch: true` (read-only), `logQuotes` / `saveCandles` / `saveFineCandles` on.
+  - Sleep/wake reliability (commit `9fdba97`): `tws-bridge` now re-syncs orders on `code 1101`/`1102` recovery (no `clientId` filter on `reqExecutions`) and conservatively reconciles holding orders closed (`order_reconciled`) when TWS reports no open exit legs AND `0` shares held across all accounts. Verified live on `XHG` order `232`.
+- **TradingView alerts (script v60):**
+  - **3-minute POP alert is restored** and confirmed streaming `:tv_setup:pop:3` to the bridge (since `21:52` Tashkent on 12-09; earlier on 12-09, 56 of 60 POPs were 1-minute alerts).
+  - Operator also continues manual trading (e.g. `XHG` +$96 on 12-09 evening; manual second-leg `LINE`/`BRK` trades via Quick Order).
+- **`rvol-delta.pine` v8** ("pnldash RVol + delta", `docs/vwap-setup.md` §15c): descriptive chart indicator built on 12-09 for manual trading (not predictive).
 
 **Waiting on the operator**
-- to paste `rvol-delta.pine` v8 over v7 (no Reset settings);
+- to paste `rvol-delta.pine` v8 over v7 (if not done yet; no Reset settings);
 - to say how the cards' head-row buttons look in the app;
-- offered and not answered: two ready-made alert entries for the line's change of colour in `rvol-delta.pine` (they can
-  set it by hand now: Crossing Up / Down, "Net of the last 5 candles, % of their volume", value 0, once per bar close);
-  the candle-saver change (to the day's end, five days back) that a study of late entries would need.
+- offered earlier and unanswered: alert entries for the 5-candle net line color change in `rvol-delta.pine`; extending candle-saver to EOD / 5 days back.
 
-**Open, in the order I would take them**
-1. Rerun `research/ema-vwap/pop_day_replay.py <logs> --day 2026-12-09` once the day's candles are saved (three POPs
-   had none at 19:50 Tashkent, and the plan runs to 16:00 New York). The operator may ask for it on later days too.
-2. The helper's decisions from 12-09 on are about **1-minute** POPs: do not pool them with the 3-minute days
-   (12-02 → 12-08) in any study of the plan.
-3. POP alerts arrive late: of 12-08's 263, half reached the server more than 15 s after their candle's close and 76
-   more than a minute after (`tier_events.at` against the 3-minute boundary). Not looked into; it matters more on
-   1-minute candles.
-4. For the next script version (none is planned): write `timeframe.period` where a timeframe input is left on "Chart"
-   (the server reads the empty `candle` piece as the alert's `tf` meanwhile), and the POP volume reading owed since
-   12-07 (below).
-5. Paused while the automation is on Watch only: grading the `auto_cut` `would_sell` lines, counting `auto_unfilled`,
-   seeing the entry guard on a real TWS.
+**Open — 2-week validation plan (starting `2026-12-10`)**
+1. **Run the updated 3m POP automation untouched on paper (`04:00–07:00` NY, `$500 × 4`, `>= $1`, `gap <= 5%`, plain `+20% / −10%`) for 10–15 trading days** (target 30–50 real TWS fills) — do NOT tweak parameters daily, and do NOT pool `12-09`'s 1-minute POPs with the 3-minute days.
+2. **Grade live execution mechanics as fills come in:** count `auto_unfilled` lines (`entryUnfilledSec: 15` on real TWS), check real fill slippage vs trigger, check IBKR `Inactive` refusals, and grade `auto_cut` `would_sell` lines.
+3. **At the end of Week 2, compare side-by-side on real logged data:** (a) real paper 3m POP fills, (b) real logged 3m purple `BRK` alerts with **long bases (`bars >= 10`)**, and (c) real logged green `TAP` alerts — then decide whether to keep/scale POP, add/replace with long-base `BRK`, or build a separate liquid-stock automated strategy.
+4. **POP alert latency:** on 12-08, half of 263 POP alerts arrived >15s after bar close (76 >1m late); still uninvestigated.
+5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
 
 **The steps since the snapshot, newest first**
+- **12-09 late evening → 12-10 early morning (`5d53ee0`, `9fdba97`): POP automation overhaul, SEC dilution check, and sleep/wake order reconciliation**
+  - **Paper audit (12-03 → 12-08, 20 real auto fills, −$210 est. net):** identified why live paper trailed the 3m replay (+$394): (1) `07:00–09:30 NY` lost −$186 across 9 fills (and 12-03 missed `04:00–07:00`); (2) `$0.50–$1` stocks lost all 5 days in replay (−$271) and paid ~2% round-trip IBKR commissions ($27 on 6 real fills); (3) `runOverBand` cut both live paper winners (`VEEA` +20% → +11.3%, `RIME` +20% → +9.1%, costing −$52) and 12-09's `HUBC` (+20% → +8.9%, −$33); (4) 7 IBKR `Inactive` refusals (3 winners: `FOFO`, `SXTC`, `DPU`), resting stop-limit fills (`GP`, `EZGO`), and bracket stop slippage (−11% to −13.7%).
+  - **Built `auto.maxTriggerGapPct` (`5d53ee0`):** skips `entryFrom: "high"` POPs whose trigger sits more than `maxTriggerGapPct`% above alert close (`wide_trigger_gap`). Set to `5` in `config.json` (on 12-02 → 12-08, triggers >5% over close went 31% win / −$165; on 12-09 it skipped losers `OMSW` and `MYSE`).
+  - **Updated `config.json` & restored 3m POP alert:** `04:00–07:00` NY, `$500 × 4` (`cashUsd: 2000`), `minPrice: 1`, `maxTriggerGapPct: 5`, `runOverBand: false`, `entryUnfilledSec: 15`, mode **`on` (paper)**. On 12-02 → 12-08 3m logs (`04:00–07:00 NY`, `>= $1`, `gap <= 5%`, plain `+20% / −10%`): 9 fills (1–4/day), 78% win, 5/5 green days (+$335 at $300; +$559 at $500 × 4). Partial-TP + trail variants tested and rejected (worse than plain +20% across full day due to extra commission + givebacks).
+  - **Full 12-09 replay (`pop_day_replay.py` + new-rules sim, 60 POPs, 56 of them 1m alerts):** old config −$22.07 (5 trades: `OMSW −35`, `GOVX −35`, `HUBC +24` kept, `MYSE −35`, `ERNA +58`); old config with `runOverBand: false` +$11.23; new config strict (`04:00–07:00`) 1 trade (`GOVX −35`, skipped `OMSW` via `gap <= 5%`); new config full day 2 trades (`GOVX −35`, `ERNA +58` = +$23.30).
+  - **Point-in-time SEC dilution check (all 82 POP tickers via SEC EDGAR submissions, `filingDate < alert_date`):** **do NOT filter POPs by SEC shelf.** 80–90% of premarket POP runners carry `active` or `effective` shelves; skipping `active` (424B ≤ 90d) dropped the 5-day 3m plan from +$417 → +$29 (and the new `04:00–07:00` plan from +$335 → +$45), throwing away `LICN`, `TWG`, `RETO`, `BIAF`, `SXTC`, `FOFO`.
+  - **Built sleep/wake sync & position reconciliation (`9fdba97`):** after `XHG` order `232` (TP edited in TWS `7.65 → 8.56`) filled while the Mac slept and TWS omitted its execution even after restart, removed `{ clientId }` filter from `reqExecutions`, triggered `syncOrders()` on `code 1101`/`1102` recovery, and added conservative `order_reconciled` cleanup after `openOrderEnd` + `execDetailsEnd` when no exit legs are open and TWS reports `0` shares across all accounts. Verified live on `XHG` order `232`.
 - **12-09 (19:50 Tashkent): one day of the plan from the helper's log** (`research/ema-vwap/pop_day_replay.py`, README;
   the operator, with −$16 by hand: "Let's simulate today's POP trading by helper logs"). The day's POPs the helper
   passed, the buy played **by the seconds** on its 5-second candles (the trigger, the fill inside the limit, the
