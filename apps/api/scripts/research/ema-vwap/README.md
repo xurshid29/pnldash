@@ -3869,6 +3869,30 @@ plan's buy stop 1% over that candle's high with the 5% rule.
   minutes inside hours chosen because a POP the helper passed stood there (stocks that did move), so the level flatters
   every row and only the comparison counts. No list-RVol and no spread test. A buy at a close is taken as filled at the
   close or the first print over it; a thin stock's ask can stand further off.
+- **The two entries side by side (`--entries`; the operator: "we need to compare both and choose the better one").** The
+  same breakout candle (green, a net of 20% or more, closing over the POP candle's high, the first after its POP, one a
+  stock a day) entered each way, the same exit:
+
+  | | candles | entry | filled | won | net | a candle |
+  |---|---|---|---|---|---|---|
+  | after a POP under 20% (the rule's own cases) | 5 | at the candle's close | 5 | 80% | +$346 | +$69 |
+  | | | stop 1% over its high, 5% rule | 2 | 50% | +$40 | +$8 |
+  | | | stop 1% over its high, no 5% rule | 3 | 67% | +$138 | +$28 |
+  | after any POP | 14 | at the candle's close | 14 | 57% | +$361 | +$26 |
+  | | | stop 1% over its high, 5% rule | 7 | 57% | +$128 | +$9 |
+  | | | stop 1% over its high, no 5% rule | 9 | 67% | +$323 | +$23 |
+  | after any POP, the delta not asked | 16 | at the candle's close | 14 | 43% | +$46 | +$3 |
+  | | | stop 1% over its high, 5% rule | 8 | 50% | +$71 | +$4 |
+  | | | stop 1% over its high, no 5% rule | 9 | 56% | +$169 | +$11 |
+
+  Where both fill it is the same trade with the same end, the stop's buy a median 1.5% higher (7 candles: +$135 at the
+  close, +$128 over the high). The difference is the candles only the close buys: seven, four of them winners, +$227
+  (LICN, FOFO, VEEA and ERNA taken; PARA, EHGO and GDHG lost). What costs the stop is the 5% rule, which a tall breakout
+  candle fails (LICN, VEEA, GDHG): without it the stop is level with the close (+$323 against +$361, fewer trades, a
+  higher share of winners). **So: the buy at the close, or the stop without the 5% rule; not the stop with it.** And the
+  close is only good on a bought candle: without the delta asked it wins 43% (+$46; with the floor at $0.50, 22 fills,
+  36%, −$131), which is the operator's point about the delta from the other side. Fourteen candles, five of them the
+  rule's own.
 - **Collecting real ones.** The helper has `auto.popCandleMinutes` (3 in the operator's file): a POP of another candle
   than the automation trades is written down (`auto_recorded`) and never bought, and a yellow one has its 5-second hour
   and its stock's minutes kept; the operator's "mVWAP-BB 1 min" alert has sent POPs again since 12-10 20:07 Tashkent.

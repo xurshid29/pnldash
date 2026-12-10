@@ -163,6 +163,7 @@ def main():
     ap.add_argument('--floor', type=float, default=1.0)
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--check', action='store_true')
+    ap.add_argument('--entries', action='store_true', help='the two entries side by side on the same breakout candles')
     ap.add_argument('--pane', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pane_delta_1m_*.json'),
                     help="the pane's own net shares read on TradingView (1-second slices; pane_delta_read.py), every file that matches; 'none' = the 5-second stand-in")
     ap.add_argument('--brk', choices=('close', 'high', 'price'), default='close',
@@ -260,6 +261,7 @@ def main():
             if p['t0'] == hit[0]:
                 p['high'] = hit[1]['high']                     # the chart's own high: what the alert would carry
     judged = [p for p in pops if p['price'] >= args.floor and p['ran'] is not None and p['ran'] >= RAN]
+    judged_all = list(judged)
     if pane:
         no_pane = sum(1 for p in judged if not p.get('pane') or p['share'] is None)
         judged = [p for p in judged if p.get('pane') and p['share'] is not None]
@@ -284,6 +286,69 @@ def main():
         c = collections.Counter(attempt(p['high'], p['price'], p['close'], p['ticks'])[0] for p in g)
         print(f"  the plan's buy on the POPs {name} ({len(g)}): filled {c['bought']}, never triggered {c['never']}, triggered and cancelled {c['cancelled']}, "
               f"the trigger over {GAP:g}% away {c['gap']}")
+
+    if args.entries:
+        clock = lambda t: datetime.datetime.fromtimestamp(t, TASH)
+        WAYS = (('close', "at its close"), ('over', f"stop 1% over its high, {GAP:g}% rule"), ('free', "stop 1% over its high, no 5% rule"))
+
+        def side_by_side(title, group, need_delta):
+            """The first breakout candle after each POP (one a stock a day), entered each way, the same exit."""
+            rows, seen = [], set()
+            for p in sorted(group, key=lambda p: p['t0']):
+                if (p['tk'], p['day']) in seen:
+                    continue
+                level, cand = max(p['high'], p['price']), None
+                for m0 in range(p['close'], p['close'] + args.wait * 60, 60):
+                    m = p['mins'].get(m0)
+                    if not m or not (m[3] > m[0] and m[3] > level):
+                        continue
+                    sv = share_at(p, m0) if need_delta else None
+                    if need_delta and (sv is None or sv < args.cut):
+                        continue
+                    cand = (m0 + 60, m[1], m[3], sv)
+                    break
+                if cand is None:
+                    continue
+                seen.add((p['tk'], p['day']))
+                ts, hi, cl, sv = cand
+                got = dict(close=attempt_close(cl, ts, p['ticks']), over=attempt(hi, cl, ts, p['ticks']),
+                           free=dr.buy_by_seconds(dict(high=max(hi, cl), at=datetime.datetime.fromtimestamp(ts, UTC)), p['ticks'], guard=15, wait=15))
+                res = {}
+                for way, (what, t, px) in got.items():
+                    if what == 'bought':
+                        pct, end = exit_of(px, t, p['ticks'], p['one'], p['span'][1])
+                        res[way] = dict(px=px, t=t, pct=pct, end=end, net=net_of(px, pct, end))
+                    else:
+                        res[way] = dict(what={'never': 'not triggered', 'cancelled': 'cancelled', 'gap': 'over 5% away'}[what])
+                rows.append((p, cand, res))
+            print(f"\n  {title}: {len(rows)} breakout candles")
+            print(f"  {'':<38}{'filled':>7} {'won':>5} {'net':>7} {'a fill':>8} {'a candle':>9} | {' '.join(f'{d:%m-%d}' for d in days)}")
+            for way, name in WAYS:
+                f = [(pp, r[way]) for pp, _, r in rows if 'net' in r[way]]
+                if not f:
+                    print(f"  {name:<38}{0:>7}")
+                    continue
+                per = ' '.join(f"{sum(x['net'] for pp, x in f if pp['day'] == d):>+5.0f}" for d in days)
+                tot = sum(x['net'] for _, x in f)
+                print(f"  {name:<38}{len(f):>7} {100 * sum(x['net'] > 0 for _, x in f) / len(f):>4.0f}% {tot:>+6.0f}$ {tot / len(f):>+7.1f}$ {tot / len(rows):>+8.1f}$ | {per}")
+            both = [(r['close'], r['over']) for _, _, r in rows if 'net' in r['close'] and 'net' in r['over']]
+            if both:
+                print(f"  where both filled ({len(both)}): at the close {sum(a['net'] for a, _ in both):+.0f}$, over the high {sum(b['net'] for _, b in both):+.0f}$; "
+                      f"the stop's buy a median {statistics.median((b['px'] / a['px'] - 1) * 100 for a, b in both):+.1f}% higher")
+            only = [r['close'] for _, _, r in rows if 'net' in r['close'] and 'net' not in r['over']]
+            if only:
+                print(f"  filled at the close only ({len(only)}): {sum(x['net'] for x in only):+.0f}$, {sum(x['net'] > 0 for x in only)} won")
+            if args.list:
+                for pp, (ts, hi, cl, sv), r in rows:
+                    cell = lambda x: f"{x['px']:.3f} {x['end']} {x['net']:+.0f}$" if 'net' in x else x['what']
+                    print(f"    {clock(pp['t0']):%m-%d %H:%M} {pp['tk']:<6} POP net {pp['share']:>+5.0f}% | the {clock(ts - 60):%H:%M} candle"
+                          + (f" net {sv:+.0f}%" if sv is not None else '') + f", close {cl:.3f}, high {hi:.3f} | close: {cell(r['close'])} | over: {cell(r['over'])} | no 5%: {cell(r['free'])}")
+
+        thin = [p for p in judged if p['share'] < args.cut]
+        side_by_side(f"after a POP under {args.cut:g}% (the rule's own cases): a green candle at {args.cut:g}% or more closing over the POP candle's high", thin, True)
+        side_by_side(f"after any POP: a green candle at {args.cut:g}% or more closing over the POP candle's high", judged, True)
+        side_by_side("after any POP, the delta not asked: a green candle closing over the POP candle's high", judged_all, False)
+        return
 
     if args.targets:
         for p in sorted(judged, key=lambda p: (p['tk'], p['t0'])):

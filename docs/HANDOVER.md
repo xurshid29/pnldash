@@ -69,6 +69,10 @@ snapshot further down describes v31; the dated bullets under this block have eac
     `pane_delta_1m_2026-12-10.json`: 5-second slices put 11 of 39 POPs on the wrong side of 20%): the plan 15 trades
     +$438; the rule bought at the breakout candle's close 14 trades +$530 (two stops avoided, FOFO added, GP lost); the
     rule as a buy stop over that candle's high 11 trades +$224; skipping the thin POPs 9 trades +$184. Not built.
+    The two entries on the same breakout candles (`--entries`, the operator's "compare both and choose the better
+    one"): after any POP, 14 bought breakout candles: at the close 14 fills +$361; the stop over the high with the 5%
+    rule 7 fills +$128, without it 9 fills +$323. The close (or the stop without the 5% rule) is the better one; the
+    close without the delta asked is not (43%, +$46). To be rerun on the recorded real alerts.
     **Two faults found on the way:** TWS's minute candles include the empty minutes (71%), which turn gray POPs yellow
     in a replica (`traded()`; the earlier replica studies on the helper's candles have it and are not rerun, README),
     and the 5-second delta is not the pane's.
