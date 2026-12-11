@@ -40,6 +40,15 @@ snapshot further down describes v31; the dated bullets under this block have eac
 5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
 
 **The steps since the snapshot, newest first**
+- **12-11 13:33 Tashkent: the helper is on the LIVE account, the automation on Watch only (the operator's decision)**
+  - "I decided the put automation to WatchOnly mode, and switch to my live account and trade manually with our helper
+    and collect data with automation." They edited `config.json` by hand: `tws.port` 7496, `paperOnly` false;
+    `auto.paperOnly` stays true (the automation can place nothing on a live account even if switched On). The helper's
+    log: `tws_up`, a live account, `auto_mode` watch. **So: every Buy / Sell / Chase click on the dashboard is real
+    money** ($400 a click, at most $1,000 an order, 20 orders a day in their file); the paper run with real automation
+    fills has stopped, and the plan and the delta entry watch are graded from their "would buy" lines and the saved
+    candles. Do not change `paperOnly`, `auto.paperOnly`, the mode or TWS settings; do not ask the helper for anything
+    but reads.
 - **12-11 (night, Tashkent): the delta entry watch, a second channel that watches only**
   - The operator, after the delta rule measured a little ahead of the plan on the replica (+$530 against +$438, the
     entry below): "why not to use this new rule with 1min from now on … our goal is to polish our automation", and, told
