@@ -40,6 +40,21 @@ snapshot further down describes v31; the dated bullets under this block have eac
 5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
 
 **The steps since the snapshot, newest first**
+- **12-11 (late evening, Tashkent): exits IB holds — the warning and the repair** (helper commits `cf5c371`, `a23e3ed`, `20eded6`)
+  - The operator, after two live trades (TRNR +$26, BRNX −$27) and four on paper: "The results are not so good so far".
+    Two of the paper trades (DRMA, XTLB) lost about 17% with the stop at 10%: IB had answered each bracket's take-profit
+    with "Order held while securities are located" (code 404) a moment after the buy filled in two parts, and the stop
+    never sold (XTLB's two exits were cancelled by IB three minutes on). Six paper orders have had the message (12-07
+    EVRL, 12-09 OMSW twice, 12-11 DRMA, PASW, XTLB); in all four where the price reached the stop it did not sell. Not
+    seen on the two live trades. Asked whether to warn only or also repair: "Warn and repair please".
+  - **Built** (`tools/tws-bridge`, README "Exits IB holds"; 832 tests): `NO WORKING STOP: …` on the order at once; for a
+    clicked order the two held exits are cancelled, confirmed, and a stop and a take-profit of the helper's own go in
+    as one OCA group for what is held. Two independent reviews found, first, ways the order could read "sent anew" with
+    no stop standing, then a sell the repair could have placed again after a Sell click: all fixed and tested. The
+    automation's orders get the warning only.
+  - **Not yet seen on a real TWS:** whether IB holds the new pair too, whether the OCA group behaves like a bracket's,
+    how fast IB confirms the cancel of a held exit. The first 404 after the operator's next restart is the test: read
+    the `exits_held` / `cancel` / `exits_repaired` / `exits_working` / `exits_repair_failed` lines with them.
 - **12-11 (evening, Tashkent): buying a stock that is running, by hand** (helper commit `e5b7946`)
   - The operator, back on the paper login after two live trades, with a screenshot of the quick-order box on OBAI
     ("the ask 0.3897 + 1% is 29.2% past the alert (the limit is 3%)"): "It's impossible to buy if stock is moving
