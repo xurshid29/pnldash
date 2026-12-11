@@ -13,6 +13,14 @@ detection chain** (📰/🤫/📈/👀/🛰️ — how each layer works, knobs, 
 **⚠ Newer than that snapshot. Read this block first: the state at 2026-12-10, 08:05 Tashkent (12-09 22:05 New York), HEAD `9fdba97`.** The
 snapshot further down describes v31; the dated bullets under this block have each step since, newest first.
 
+**⚠ Direction since 2026-12-11 (evening, Tashkent): the operator trades by hand; the helper is the tool, not the trader.**
+Their words: "anyways, I think it's not good idea to automate trading, instead I should trade manually, and our helper
+simplifies it". The automation has been on Watch only since 13:28 Tashkent that day (their own switch; `auto.paperOnly`
+true) and places nothing; whether it stays on Watch only for the data or goes Off is theirs to choose in the TWS panel.
+The "2-week validation plan" below is therefore not running: no automation fills are being collected, and its item 1 is
+void. Work goes to the click path (quick order, Buy / Sell / Chase, the warnings on an order, the row selection). Do
+not propose switching the automation On or building a new automatic entry unless they ask; the code stays as it is.
+
 **Where things stand**
 - **POP automation is BACK ON (paper account `DU…49` only)** starting with `2026-12-10`'s premarket (`14:00–17:00` Tashkent), after auditing the 4 real paper days (12-03 → 12-08: 20 fills, −$210 est. net) and fixing the biggest leaks.
 - **Active `tools/tws-bridge/config.json` automation plan (verified at `01:23:57` Tashkent restart on `2026-12-10`):**
