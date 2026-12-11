@@ -753,7 +753,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           )}
         </div>
         <div
-          onClick={(ev) => ev.stopPropagation()}
+          onClick={(ev) => { ev.stopPropagation(); setSelected(b.ticker); }}
           style={{ paddingTop: 3, fontSize: 11, display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 6px', cursor: 'default' }}
         >
           {orderBlock(b, b.ticker, null)}
@@ -834,7 +834,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             </span>
           )}
           {/* The buttons take the row's free end; where the row is too full for them they wrap under it, still at the right. */}
-          {headBtns != null && <span onClick={(ev) => ev.stopPropagation()} style={HEAD_BTNS}>{headBtns}</span>}
+          {headBtns != null && <span onClick={(ev) => { ev.stopPropagation(); setSelected(c.ticker); }} style={HEAD_BTNS}>{headBtns}</span>}
           <Text type="secondary" style={{ fontSize: 10, marginLeft: headBtns != null ? 0 : 'auto', whiteSpace: 'nowrap' }}>{age(now - e.at)}</Text>
         </div>
         <div style={{ fontSize: 11, color: '#8c8c8c', paddingLeft: 59, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -859,7 +859,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             under its text); the buttons themselves are in the head row since that afternoon. */}
         {t && hasLines && (
           <div
-            onClick={(ev) => ev.stopPropagation()}
+            onClick={(ev) => { ev.stopPropagation(); setSelected(c.ticker); }}
             style={{ paddingLeft: 15, paddingTop: 3, fontSize: 11, display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 6px', cursor: 'default' }}
           >
             {/* An order that ended with nothing filled (cancelled, refused, a stop entry that
@@ -881,7 +881,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           </div>
         )}
         {expanded && (
-          <div style={{ paddingLeft: 59, paddingTop: 4, fontSize: 11 }} onClick={(ev) => ev.stopPropagation()}>
+          <div style={{ paddingLeft: 59, paddingTop: 4, fontSize: 11 }} onClick={(ev) => { ev.stopPropagation(); setSelected(c.ticker); }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
               {c.events.map((x) => (
                 <span key={x.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>

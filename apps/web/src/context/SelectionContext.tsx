@@ -16,6 +16,11 @@ export function SelectionProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// The same, for a small shared piece that can also stand outside the provider: null there.
+export function useSelectionOptional() {
+  return useContext(SelectionContext) ?? null;
+}
+
 export function useSelection() {
   const ctx = useContext(SelectionContext);
   if (!ctx) throw new Error('useSelection must be used within SelectionProvider');

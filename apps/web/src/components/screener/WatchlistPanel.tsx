@@ -170,7 +170,7 @@ function WatchlistItem({
           {entry.news_title && (
             <Tooltip title={entry.news_title}>
               <span
-                onClick={(e) => { e.stopPropagation(); onOpenNews(); }}
+                onClick={(e) => { e.stopPropagation(); onSelect(entry.ticker); onOpenNews(); }}
                 style={{
                   fontSize: 10,
                   color: '#8c8c8c',
