@@ -452,30 +452,54 @@ What to know about it:
 
 IB sometimes answers the take-profit of a bracket, a moment after its buy has filled in more than one part, with **"Order
 held while securities are located"** (code 404): for an instant the exit was for more shares than the account held, IB
-took it for a short sale, and holds it. By what the log shows, neither exit works from then on. Six paper orders had
-the message by 2026-12-11; in every one of the four where the price then reached the stop, the stop did not sell (two
-that day were sold by hand 17% under the buy; in one of them IB cancelled both exits three minutes after the buy and
-the shares were held with no exit at all). The operator, asked whether the helper should only warn or also repair:
-"Warn and repair please".
+took it for a short sale, and holds it. Six paper orders had the message by 2026-12-11. In every one of the four where
+the price then reached the stop, the stop did not sell (two that day were sold by hand 17% under the buy; in one of them
+IB cancelled both exits three minutes after the buy and the shares were held with no exit at all). The held
+take-profit itself is a live order: on four of the six a Sell click moved it to the bid and it filled. The operator,
+asked whether the helper should only warn or also repair: "Warn and repair please".
 
 - **The warning.** The order's error reads `NO WORKING STOP: IB holds the exits of order N TICKER …` at once (the card's
-  order line shows it in red) and the same line is on the console; an `exits_held` log line.
+  order line shows it in red) and the same line is on the console; an `exits_held` log line. A second message about the
+  same bracket leaves the warning as it is.
 - **The repair, for an order placed by a click**, 1.5 s later and then every 2 s for a minute until it can be done: once
   the buy can add no more shares, the bracket's take-profit and stop are cancelled, TWS's word on both is waited for,
-  the account's position is read, and a stop and a take-profit **of the bridge's own** (no parent) go in for the shares
-  held, never more than the account holds, at the bracket's prices, as one one-cancels-all group of the "reduce" kind
-  (what one sells is taken off the other, as a bracket's exits behave). The order's line then says `IB held the
-  bracket's exits: sent anew for N, stop …, take-profit …`; an `exits_repaired` log line. A later Sell click moves that
-  take-profit as it would the bracket's.
-- **What it will not do.** Nothing while the buy can still fill; nothing beside a sell that is working or an exit that
-  has begun to sell; nothing when a cancel is not confirmed by TWS (an exit that may still be there gets no second one
-  beside it); nothing a second time (exits of its own that IB holds again are left, with `… again … Sell it by hand`).
-  When it cannot do it, the warning stays and says why (`exits_repair_failed`).
-- **An order of the automation** gets the warning only: its exit watch sells at the bid when a stop is due and has not
-  sold, which is what saved one such order on 12-07.
-- **Not yet seen against a real TWS:** that IB takes the new pair without holding it too, and that the group cuts one
-  order by the other's fills as a bracket does. The first held bracket after this change is the test; its log lines
-  say what happened.
+  the account's position is read, and a stop and a take-profit **of the bridge's own** (no parent) go in at the
+  bracket's prices, as one one-cancels-all group of the "reduce" kind (what one sells is taken off the other, as a
+  bracket's exits behave). They are for what the order still holds by the book (what a held exit sold while it was
+  being cancelled is off it), and never more than the account holds less what the stock's other orders hold. A held
+  exit that sold a part and was then cancelled stays on the book as a sell order that is over, so a fill of it that
+  TWS reports late still counts.
+- **"Sent anew" is said only of a stop TWS has reported working** (`Submitted` or `PreSubmitted`, within 5 s): the
+  order's line then reads `IB held the bracket's exits: sent anew for N, stop …, take-profit …`, with an
+  `exits_working` log line after the `exits_repaired` line that was written before the two orders went out. A later
+  Sell click moves that take-profit as it would the bracket's. If TWS refuses the new take-profit, the stop stands and
+  the order says it has no take-profit.
+- **From its first cancel on it ends in one of three ways**: a stop reported working; an order that holds nothing (the
+  warning comes off, `exits_settled`); or `NO WORKING STOP: … Sell it by hand`, with an `exits_repair_failed` line,
+  when TWS is silent about the new stop ("Check its stop in TWS"), refuses it, the account shows none of the shares, a
+  cancel answers "it has filled", or the tries run out. A cancel TWS never answers is asked again on every try (its
+  "no such order" settles it); if it still is not confirmed the warning says to sell **in TWS**, because the
+  helper's own Sell waits for that cancel.
+- **What it will not do.** Nothing while the buy can still fill. Nothing under a sell that is working or an exit that
+  has begun to sell: the order then says the exits were not sent anew and why. Nothing a second time: exits of its own
+  that IB holds again get `… again, after they were sent anew. Sell it by hand`, also when the message comes in the
+  same instant as TWS's word on the new stop, and also after a restart.
+- **Afterwards.** A stop of such an order that ends without having sold and without the bridge having asked for it
+  (IB cancels held exits itself) raises `NO WORKING STOP: the stop of order N TICKER is gone … Sell it by hand`, and so
+  does an error from TWS about the stop that was sent anew. When the order holds nothing any more the warning comes off.
+- **A restart resumes nothing.** The order comes back saying what is true then: "They were not sent anew before the
+  helper was restarted", or, if it stopped between sending the new exits and TWS's word, `NO WORKING STOP KNOWN: …
+  Check its stop in TWS`.
+- **An order of the automation** gets the warning only: while TWS keeps its stop, the exit watch sells at the bid when
+  that stop is due and has not sold, which is what saved one such order on 12-07. Once IB cancels the stop the watch
+  reads it as taken off by hand and does nothing, and the order says `NO WORKING STOP: the stop … is gone`.
+- **IB holding an exit is not a change refused.** The message can come a moment after a chase or a Sell's move of that
+  exit: the book keeps the price that was sent (TWS has it), where before it was put back.
+- **Not yet seen against a real TWS:** that IB takes the new pair without holding it too, that the group cuts one
+  order by the other's fills as a bracket does, and how quickly IB confirms the cancel of a held exit. The first held
+  bracket after this change is the test; its log lines say what happened. An independent review of the first version
+  found the ways an order could read "sent anew", or still promise it, with no stop standing; they are the points
+  above, each with a test in `test/repair-exits.test.ts`.
 
 
 ### A buy that triggers and does not fill (2026-12-08)
@@ -780,7 +804,7 @@ The automation's lines:
 - `auto_quote` (with `auto.logQuotes`): the stock's quote a moment after its POP (or BK) was decided: `alert_id`, `ticker`, `alert_at`, `price` (the alert's), `bid`, `ask`, `last` (the latest TWS sent within the read; null for what it did not send within 3 s), `spread_pct` (ask less bid, in percent of their middle; null when a side is missing), `first_bid` / `first_ask` (only when they differ from `bid` / `ask`: what TWS sent first, which on a stock read minutes before is the bid and ask it kept from that read; since 2026-12-01 evening the read listens 1.5 s before it takes the latest, after every BK of that day had logged its POP's old quote), `waited_ms`, and `error` with TWS's words when it ended the stream or does not know the stock. No line when TWS was not connected. It is how wide the market stood when a buy would have gone out: a POP on a stock 5% apart costs that much to get into, whatever its chart says.
 - `auto_candles` (with `auto.saveCandles`): a stock's candles were saved, or could not be: `day`, `ticker`, `from` / `to` (the first candle TWS gave, a trading day back, and the window's end: three hours after the stock's last POP, 20:00 New York at the latest), `candles` (how many) and `file`, or `error` with `attempt` and `gave_up` (a request is tried three times, five minutes apart). The file is JSON: `ticker`, `day`, `from`, `to`, `span` ("2 trading days"; a file without it is of the first build, 2026-11-30, which began at 04:00 of the day, and is fetched again), `saved_at`, `source`, `columns` (`t o h l c v n`: the candle's start in epoch seconds, open, high, low, close, shares, trades) and `candles`, one row a minute that traded. Two requests a minute at most, so a busy morning's files arrive over some minutes.
 - `auto_fine_candles` (with `auto.saveFineCandles`): one POP's hour of 5-second candles was saved: `day`, `ticker`, `alert_at`, `from` (the first candle kept), `to` (the window's end, 55 minutes after the alert), `candles` (how many) and `file` (under `logs/candles-5s/`); or `candles: null` with TWS's `error`, the `attempt` and `gave_up` after the third.
-- `exits_held`: IB answered an exit of a bracket with "Order held while securities are located" (code 404): `order_id`, `ticker`, `leg`, `source`, `repair` (whether the bridge will send the exits anew: a clicked order), `warning` (the text on the order). `again: true` when it is the bridge's own exits that are held. `exits_repaired`: the bridge cancelled the bracket's two exits and placed its own: `qty`, `held`, `position`, `oca` (the group's name), `stop` (`leg_order_id`, `replaces`, `stop`, `stop_limit`) and `take_profit` (`leg_order_id`, `replaces`, `price`). `exits_repair_failed`: it could not (`message`), and the order has no working stop.
+- `exits_held`: IB answered an exit of a bracket with "Order held while securities are located" (code 404): `order_id`, `ticker`, `leg`, `source`, `repair` (whether the bridge will send the exits anew: a clicked order), `warning` (the text on the order) and `after_restart` (the text a restart puts there instead: it resumes nothing). `again: true` when it is the bridge's own exits that are held. `exits_repaired`: the bracket's two exits are out and the bridge is about to place its own (written before they are sent): `qty`, `held`, `position`, `oca` (the group's name), `were` (what the old exits had come to), `stop` (`leg_order_id`, `replaces`, `stop`, `stop_limit`), `take_profit` (`leg_order_id`, `replaces`, `price`) and `after_restart`. `exits_working`: TWS reported the new stop working (`qty`, the `note` on the order, `error` when the take-profit was not taken). `exits_repair_failed`: the order has no stop that is known to work and the bridge does no more (`message`, `warning`). `exits_settled`: the order holds nothing any more and its warning came off.
 - `auto_recorded` (with `auto.popCandleMinutes`): a POP of another candle than the automation trades, written down and not decided on: `alert_id`, `ticker`, `alert_at`, `candle_tf`, `weak`, `price` and the alert's readings as a decision carries them (`vol_x`, `rvol1`, `rvol5`, `ran_pct`, `on_list`, `list_rvol1`, `bb_w`, `bb_over`, `body_pct`, `pop_high`). No order comes of it.
 - `auto_delta_entry` (with `auto.deltaEntryWatch`): one step of the delta entry watch on a POP it does not trade: `alert_id`, `ticker`, `alert_at`, `candle_end` (the POP candle's end), `action`, `reason`, `text`, and what was read. `action` `would_buy` with `reason` `at_once` (the POP candle at the cut or more: `share`, `trigger`, `trigger_gap_pct`, `spread_pct`) or `at_close` (the breakout candle after a thin POP: `share`, `buy_price` = its close, `limit`, `ask`, `ask_within_limit`, `minutes_after`, `candles_read`); `following` (a thin POP: `share`, `level` = the POP candle's high, `until`); `candle` (a minute read while following that was not the candle: `not_green`, `under_level`, `under_cut`, `wide_spread`, `no_seconds`, or the read failed); `no_breakout` (the wait ended; with `reason` `unread` some candle over the level could not be read, `candles_unread`, so it is not a clean "no"); `skipped` (not judged, or no buy by the plan's own rules: `under_min_price`, `small_pop`, `low_rvol`, `no_high`, `outside_hours`, `late`, `other_candle`, `no_seconds`, `wide_trigger_gap`, `wide_spread`, `ticker_done`, `ticker_followed`, `too_many`); `error` (`tws_down`, `tws_error`, `busy`, `no_stream`, `file`). `share` is the candle's net in percent of its volume, `share_without_big` the same without its biggest second where that second holds over half of the volume, `cross` whether `share` leaves it out, `no_before` that the read held nothing before the candle's first traded second (it was set against its own open). No order comes of any of them.
 - `auto_back` (with `auto.backWatch`): one per BACK alert the BK channel judged (none for the BACK of a gray POP): the fields of an `auto_decision` line (`price` is the BACK's own; `vol_x`, `rvol1`, `rvol5`, `ran_pct`, `bb_w`, `bb_over` and `body_pct` are its POP's readings as the BACK's message repeats them), with `stage: "back"`, `since_n` (candles after its POP), `touched` (the level it touched, when the script fires at the touch), `at_close` (true for a BACK sent at its candle's close above the basis, script v55), `pop_price` and `pop_at` (the POP the bridge measured it against, yellow, or gray with `auto.backAnyPop`; null when it heard none). `action` is `placed`, `would_place`, `skipped` or `failed`; `reason` is one of `outside_hours`, `late`, `no_time`, `no_price`, `under_min_price`, `no_since`, `not_at_close`, `far`, `no_pop`, `above_pop`, `wide_band`, `not_green`, `ticker_done`, `ticker_busy`, `day_full`, `window_closing`, `chase`, a blocker's code (`halted`, `tws_down`, …) or a refusal's (`too_expensive`, `too_many_shares`, `duplicate`, …); `text` starts with "BK: "; `order_id` is the buy's when placed; `plan` holds `trigger` (the price the buy was worked out from: the line, or the ask or the alert's price under it), `limit`, `qty`, `take_profit`, `stop` and `good_until`. A placed BK's order is an `order_placed` line like a POP's, with `asked.stage: "back"`, `entry: "now"` and a `good_till_date`.

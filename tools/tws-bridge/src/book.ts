@@ -476,13 +476,15 @@ export class OrderBook {
    * A stop order of its own takes the place of the bracket's stop, which is gone (ended with
    * nothing sold): from here on `orderId` is the bracket's stop leg, with these prices. The old
    * order is forgotten; it sold nothing, so nothing of what the bracket holds is lost with it.
+   * With `keepOld` (the repair of exits IB held) the old order stays on the book as a sell order
+   * of the bracket that is over: what it sold stays counted, and so does a fill of it that comes late.
    */
-  replaceStop(parentId: number, orderId: number, stop: number, stopLimit: number): void {
+  replaceStop(parentId: number, orderId: number, stop: number, stopLimit: number, keepOld = false): void {
     const tracked = this.byParent.get(parentId);
     if (tracked === undefined || this.byLeg.has(orderId)) return;
     const { record } = tracked;
     const old = record.sent.order_ids.stop;
-    if (old !== null) this.byLeg.delete(old);
+    if (old !== null) this.retire(tracked, old, record.legs.stop, keepOld);
     record.sent.order_ids.stop = orderId;
     record.sent.stop = stop;
     record.sent.stop_limit = stopLimit;
@@ -495,20 +497,40 @@ export class OrderBook {
   /**
    * A take-profit order of the bridge's own takes the place of the bracket's, which is gone (ended
    * with nothing sold): from here on `orderId` is the bracket's take-profit leg, for `qty` shares
-   * at the price the book has. The old order is forgotten; it sold nothing.
+   * at the price the book has. The old order is kept as a sell order of the bracket that is over
+   * (`keepOld`, as for the stop), or forgotten.
    */
-  replaceTakeProfit(parentId: number, orderId: number, qty: number): void {
+  replaceTakeProfit(parentId: number, orderId: number, qty: number, keepOld = false): void {
     const tracked = this.byParent.get(parentId);
     if (tracked === undefined || this.byLeg.has(orderId)) return;
     const { record } = tracked;
     const old = record.sent.order_ids.take_profit;
-    if (old !== null) this.byLeg.delete(old);
+    if (old !== null) this.retire(tracked, old, record.legs.take_profit, keepOld);
     record.sent.order_ids.take_profit = orderId;
     record.sent.take_profit_qty = qty;
     record.sent.take_profit_own = true;
     record.legs.take_profit = { order_id: orderId, status: "PendingSubmit", filled_qty: 0, avg_fill_price: null };
     this.byLeg.set(orderId, { parent: parentId, leg: "take_profit" });
     this.refresh(tracked);
+  }
+
+  /** An exit that another order takes the place of: forgotten, or kept among the bracket's sell orders with what it sold. */
+  private retire(tracked: Tracked, orderId: number, state: LegState | null, keep: boolean): void {
+    if (!keep || state === null) {
+      this.byLeg.delete(orderId);
+      return;
+    }
+    tracked.exits.set(orderId, state);
+    this.byLeg.set(orderId, { parent: tracked.record.order_id, leg: "exit" });
+  }
+
+  /** What the other orders of this contract hold by the book: shares of the account's position that are theirs. */
+  heldByOthers(conid: number, exceptParentId: number): number {
+    let held = 0;
+    for (const { record } of this.byParent.values()) {
+      if (record.order_id !== exceptParentId && record.conid === conid) held += record.held_qty;
+    }
+    return held;
   }
 
   /** The one-cancels-all group of the exits the bridge placed itself for this order; null: none. */
@@ -648,31 +670,52 @@ export class OrderBook {
           break;
         }
         case "exits_repaired": {
-          // The bridge put a stop and a take-profit of its own in the place of the bracket's, which IB had held.
+          // The bridge was about to put a stop and a take-profit of its own in the place of the
+          // bracket's, which IB had held. Whether they went in is the next line's to say
+          // (`exits_working`, `exits_repair_failed`): until one does, the order has no stop that is known.
           const parent = event["order_id"];
           if (typeof parent !== "number") break;
           const stopLeg = obj(event["stop"]);
           const stopId = stopLeg?.["leg_order_id"];
           const stop = num(stopLeg?.["stop"]);
           const stopLimit = num(stopLeg?.["stop_limit"]);
-          if (typeof stopId === "number" && stop !== null && stopLimit !== null) this.replaceStop(parent, stopId, stop, stopLimit);
+          if (typeof stopId === "number" && stop !== null && stopLimit !== null) this.replaceStop(parent, stopId, stop, stopLimit, true);
           const target = obj(event["take_profit"]);
           const targetId = target?.["leg_order_id"];
           const qty = num(event["qty"]);
-          if (typeof targetId === "number" && qty !== null) this.replaceTakeProfit(parent, targetId, qty);
+          if (typeof targetId === "number" && qty !== null) this.replaceTakeProfit(parent, targetId, qty, true);
           this.setExitOca(parent, str(event["oca"]));
           const repaired = this.get(parent);
-          if (repaired !== undefined) {
-            repaired.error = null;
-            repaired.note = "IB held the bracket's exits: sent anew";
+          const unknown = str(event["after_restart"]);
+          if (repaired !== undefined && unknown !== null) repaired.error = unknown;
+          break;
+        }
+        case "exits_working": {
+          // TWS reported the new stop as working: the warning is over.
+          const parent = event["order_id"];
+          const record = typeof parent === "number" ? this.get(parent) : undefined;
+          if (record !== undefined) {
+            record.error = str(event["error"]);
+            record.note = str(event["note"]) ?? "IB held the bracket's exits: sent anew";
+          }
+          break;
+        }
+        case "exits_settled": {
+          // The order holds nothing any more: the warning about its stop is over.
+          const parent = event["order_id"];
+          const record = typeof parent === "number" ? this.get(parent) : undefined;
+          if (record !== undefined) {
+            record.error = null;
+            record.note = str(event["note"]) ?? record.note;
           }
           break;
         }
         case "exits_held":
         case "exits_repair_failed": {
-          // The warning that an order has no working stop stays on it over a restart.
+          // The warning that an order has no working stop stays on it over a restart. A line that
+          // promised a repair carries what is true after one (`after_restart`): nothing is resumed.
           const parent = event["order_id"];
-          const warning = str(event["warning"]);
+          const warning = str(event["after_restart"]) ?? str(event["warning"]);
           const record = typeof parent === "number" ? this.get(parent) : undefined;
           if (record !== undefined && warning !== null) record.error = warning;
           break;

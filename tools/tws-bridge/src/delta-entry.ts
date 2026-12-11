@@ -388,7 +388,8 @@ export class DeltaEntryWatch {
     if (this.done.has(ticker)) return skip("ticker_done", `${ticker} already had its buy at a close today`);
 
     // The POP candle's own seconds, once TWS has the last of them.
-    const early = endMs + ENTRY_POP_READ_AFTER_MS - now;
+    // Never longer than that wait itself: an alert stamped in the future (a clock that is off) must not hold the queue.
+    const early = Math.min(endMs + ENTRY_POP_READ_AFTER_MS - now, ENTRY_POP_READ_AFTER_MS);
     if (early > 0) await this.pause(early);
     if (this.closed) return;
     const read = await this.seconds(ticker, endMs, "pop");

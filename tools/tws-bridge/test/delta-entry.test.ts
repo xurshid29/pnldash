@@ -228,6 +228,11 @@ test("delta entry: a POP heard at once is read only three seconds after its cand
   late.host.add("ABCD", ...boughtCandle(W0));
   await late.send(popAt(W0));
   assert.deepEqual(late.paused, []);
+  // an alert stamped ahead of this clock (one of the two is off) waits those three seconds and no longer
+  const ahead = watch(t, { now: W0 - 20_000 });
+  ahead.host.add("ABCD", ...boughtCandle(W0));
+  await ahead.send(popAt(W0, { alert_at: iso(W0 + 1200) }));
+  assert.deepEqual(ahead.paused, [3000]);
 });
 
 test("delta entry: the plan's own rules stand: a trigger too far from the alert's price, or a wide spread, is no 'would buy'", async (t) => {

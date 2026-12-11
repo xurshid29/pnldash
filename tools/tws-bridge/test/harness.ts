@@ -43,6 +43,8 @@ export interface RigOptions {
   repairDelayMs?: number;
   repairRetryMs?: number;
   repairTries?: number;
+  /** …and how long TWS has to report the new stop working (default here: 40 ms). */
+  repairConfirmMs?: number;
   /** How long the display-group report waits for the groups to answer (default here: 1 s). */
   groupReportMs?: number;
   /** How long a quote read goes on listening after TWS's first answer (default here: 0, the first answer is used). */
@@ -117,6 +119,7 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     repairDelayMs: options.repairDelayMs ?? 2,
     repairRetryMs: options.repairRetryMs ?? 2,
     repairTries: options.repairTries ?? 30,
+    repairConfirmMs: options.repairConfirmMs ?? 40,
     groupReportMs: options.groupReportMs ?? 1000,
     groupLookupTimeoutMs: options.groupLookupTimeoutMs ?? 1000,
   });
