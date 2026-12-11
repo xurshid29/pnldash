@@ -55,6 +55,24 @@ rules can be replayed offline, but a wider range in the file (theirs to decide) 
 5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
 
 **The steps since the snapshot, newest first**
+- **12-12 (night, Tashkent): one alert, the 1-minute one; the plan reads it, watching** (helper commits `d052df8`, `300f3ed`)
+  - The operator, with a chart of OLOX on 3- and 1-minute candles: "I like to trade with 1min timeframe … Can I remove
+    3min timeframe and alert, and use only 1min tf? Also, enable TAP and BRK for 1min tf and update 1min alert? Are 1min
+    alerts enough for future analysis?" Told yes (3-minute candles can be rebuilt from the saved 1-minute ones; what is
+    lost is TradingView's own 3-minute readings, and every number of the plan was chosen on 3-minute POPs), and that the
+    helper had to read the 1-minute alert first or the quotes, the gray POPs' candles and the BK lines would stop: "yes".
+  - **Helper:** every yellow POP the plan takes up is told to the 5-second saver and the delta entry watch
+    (`onYellowPop`); the check that refused `deltaEntryWatch` beside `popCandleMinutes` 1 is gone (it made their file
+    unloadable for a minute when I set the 1 first: put back at once, then fixed). 834 tests.
+  - **Their file:** `auto.popCandleMinutes` 1; the plan's range 04:00–16:00 New York (their "OK" to widening it for the
+    data; in Watch only nothing fills, so the range's four trades do not cap the "would buy" lines). Automation: Watch
+    only, `auto.paperOnly` true.
+  - **Theirs to do in TradingView** (the MCP cannot edit an alert that has a webhook): tick "TAP setup on" and "BRK
+    setup on" in "mVWAP-BB 1 min" (read 12-12: both off there; BRK's candle 1 and band length 10 already set; LINE comes
+    with BRK), then stop "mVWAP-BB 3 min". BRK on 1-minute candles is not measured.
+  - **Owed:** `pop_delta_entry_study.py --real` and `delta_entry_log.py` read `auto_recorded` for the real 1-minute
+    POPs; from the restart on those are `auto_decision` (yellow) and `auto_alert` with `weak` (gray): teach them both
+    before the next run. Check after the first session that `auto_delta_entry` and the 5-second files still come.
 - **12-11 (late evening, Tashkent): exits IB holds — the warning and the repair** (helper commits `cf5c371`, `a23e3ed`, `20eded6`)
   - The operator, after two live trades (TRNR +$26, BRNX −$27) and four on paper: "The results are not so good so far".
     Two of the paper trades (DRMA, XTLB) lost about 17% with the stop at 10%: IB had answered each bracket's take-profit
