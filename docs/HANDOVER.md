@@ -40,6 +40,23 @@ snapshot further down describes v31; the dated bullets under this block have eac
 5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
 
 **The steps since the snapshot, newest first**
+- **12-11 (evening, Tashkent): buying a stock that is running, by hand** (helper commit `e5b7946`)
+  - The operator, back on the paper login after two live trades, with a screenshot of the quick-order box on OBAI
+    ("the ask 0.3897 + 1% is 29.2% past the alert (the limit is 3%)"): "It's impossible to buy if stock is moving
+    quickly. Also, I couldn't buy it when I first switched the ticker, there was a block for 10s … I need to buy it if
+    I'm trying to do so". The helper's log of that minute had three causes: the second buy was priced from the ask of
+    16 s before (TWS answers a new quote request first with the price it kept: on the `auto_quote` lines 135 of 177
+    first asks differed from the settled one, 47 by over 3%); four clicks after a cancel were refused as duplicates;
+    25 Chase clicks were refused by the 3% cap against that old price.
+  - **Changed** (`tools/tws-bridge`, README "A quick order on a running stock"; 802 tests): a click's quote is the last
+    price heard within 0.35 s of TWS's first answer (`quote_read` log lines show both: tune the settle time from them);
+    a clicked order after one TWS confirmed cancelled with nothing filled goes through at once; a quick order's chase
+    follows the ask (its own offset `order.quickLimitOffsetPct`, default `limitOffsetPct`; held by `maxNotionalUsd`).
+    The dashboard's quick box reads the new offset. **Not yet seen on a real TWS.**
+  - "with manual trading, there shouldn't be such limit I think" (the status line read "daily limit reached (20 of
+    20)"): `limits.maxOrdersPerDay` is 1000 in their file. `auto.maxOrdersPerDay` (60) is untouched.
+  - Their click settings that day: $300 a buy, take-profit +20%, stop −10% from the buy's limit (`useAlertStop` false),
+    the stop's own limit 3% under it. `paperOnly` was still false while on the paper login (theirs to set back).
 - **12-11 13:33 Tashkent: the helper is on the LIVE account, the automation on Watch only (the operator's decision)**
   - "I decided the put automation to WatchOnly mode, and switch to my live account and trade manually with our helper
     and collect data with automation." They edited `config.json` by hand: `tws.port` 7496, `paperOnly` false;
