@@ -198,6 +198,8 @@ test("order: the bracket goes out as three orders, in order, on the resolved con
       stop: 2.42,
       stop_limit: 2.39,
       stop_own: false,
+      take_profit_own: false,
+      exit_oca: null,
       // The prices the bracket was placed with: these stay when a chase or a sell moves the others.
       first_limit: 2.53,
       first_take_profit: 2.78,

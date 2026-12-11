@@ -89,6 +89,8 @@ export interface DeltaEntryOptions {
   everyMs?: number;
   /** How long the spread's quote is waited for (tests shorten it). */
   spreadWaitMs?: number;
+  /** Waits this many milliseconds (default: a timer; a test moves its clock). */
+  pause?: (ms: number) => Promise<void>;
 }
 
 const MINUTE = 60_000;
@@ -98,6 +100,12 @@ export const ENTRY_CANDLE_MIN = 1;
 export const ENTRY_READ_SEC = 180;
 /** A minute is looked at this long after its end: TWS needs a moment to have its last second whole. */
 export const ENTRY_LAG_MS = 2_000;
+/**
+ * A POP candle's seconds are read no sooner than this after its end. On 2026-12-11 XTLB's alert came
+ * 1.2 s after its candle and TWS did not have the candle's last seconds yet: the read closed 3% off
+ * the alert's price and the POP went unjudged (`other_candle`).
+ */
+export const ENTRY_POP_READ_AFTER_MS = 3_000;
 /** A POP heard later than this after its candle's end is not judged: the rule starts at the close. */
 export const ENTRY_LATE_MS = 30_000;
 /** The most stocks followed at once (each holds one market-data line for the wait). */
@@ -248,6 +256,7 @@ export class DeltaEntryWatch {
   private readonly say: (message: string) => void;
   private readonly everyMs: number;
   private readonly spreadWaitMs: number;
+  private readonly pause: (ms: number) => Promise<void>;
   private readonly follows = new Map<string, Follow>();
   /** The stocks with a "would buy at its close" today: one a stock a day, as the plan has one trade. */
   private done = new Set<string>();
@@ -272,6 +281,7 @@ export class DeltaEntryWatch {
     this.say = options.say ?? (() => undefined);
     this.everyMs = options.everyMs ?? 1000;
     this.spreadWaitMs = options.spreadWaitMs ?? SPREAD_WAIT_MS;
+    this.pause = options.pause ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this.restore();
   }
 
@@ -377,7 +387,10 @@ export class DeltaEntryWatch {
     }
     if (this.done.has(ticker)) return skip("ticker_done", `${ticker} already had its buy at a close today`);
 
-    // The POP candle's own seconds.
+    // The POP candle's own seconds, once TWS has the last of them.
+    const early = endMs + ENTRY_POP_READ_AFTER_MS - now;
+    if (early > 0) await this.pause(early);
+    if (this.closed) return;
     const read = await this.seconds(ticker, endMs, "pop");
     if ("error" in read) {
       this.journal.write("auto_delta_entry", { ...base, action: "error", reason: read.reason, text: read.error });

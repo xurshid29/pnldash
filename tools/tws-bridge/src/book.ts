@@ -119,6 +119,18 @@ export interface OrderRecord {
      * `order_ids.stop` is then that order, and a change to it is sent as an order with no parent.
      */
     stop_own: boolean;
+    /**
+     * False while the take-profit is the bracket's own child. True once the bridge has put a
+     * take-profit order of its own in its place, after IB held the bracket's exits
+     * (`Bridge.repairExits`): a change to it is sent as an order with no parent.
+     */
+    take_profit_own: boolean;
+    /**
+     * The one-cancels-all group of the bridge's own take-profit and stop, when it placed the two
+     * together in the place of a bracket's held exits; null for a bracket's own (TWS links those
+     * itself) and for a stop of the exit watch's own.
+     */
+    exit_oca: string | null;
     first_limit: number;
     first_take_profit: number | null;
     first_stop: number | null;
@@ -480,6 +492,31 @@ export class OrderBook {
     this.refresh(tracked);
   }
 
+  /**
+   * A take-profit order of the bridge's own takes the place of the bracket's, which is gone (ended
+   * with nothing sold): from here on `orderId` is the bracket's take-profit leg, for `qty` shares
+   * at the price the book has. The old order is forgotten; it sold nothing.
+   */
+  replaceTakeProfit(parentId: number, orderId: number, qty: number): void {
+    const tracked = this.byParent.get(parentId);
+    if (tracked === undefined || this.byLeg.has(orderId)) return;
+    const { record } = tracked;
+    const old = record.sent.order_ids.take_profit;
+    if (old !== null) this.byLeg.delete(old);
+    record.sent.order_ids.take_profit = orderId;
+    record.sent.take_profit_qty = qty;
+    record.sent.take_profit_own = true;
+    record.legs.take_profit = { order_id: orderId, status: "PendingSubmit", filled_qty: 0, avg_fill_price: null };
+    this.byLeg.set(orderId, { parent: parentId, leg: "take_profit" });
+    this.refresh(tracked);
+  }
+
+  /** The one-cancels-all group of the exits the bridge placed itself for this order; null: none. */
+  setExitOca(parentId: number, group: string | null): void {
+    const tracked = this.byParent.get(parentId);
+    if (tracked !== undefined) tracked.record.sent.exit_oca = group;
+  }
+
   /** Applies a status report. Returns the leg when something changed, else null. */
   applyStatus(event: OrderStatusEvent): LegRef | null {
     const ref = this.findLeg(event.orderId);
@@ -608,6 +645,36 @@ export class OrderBook {
           if (typeof parent === "number" && typeof orderId === "number" && stop !== null && stopLimit !== null) {
             this.replaceStop(parent, orderId, stop, stopLimit);
           }
+          break;
+        }
+        case "exits_repaired": {
+          // The bridge put a stop and a take-profit of its own in the place of the bracket's, which IB had held.
+          const parent = event["order_id"];
+          if (typeof parent !== "number") break;
+          const stopLeg = obj(event["stop"]);
+          const stopId = stopLeg?.["leg_order_id"];
+          const stop = num(stopLeg?.["stop"]);
+          const stopLimit = num(stopLeg?.["stop_limit"]);
+          if (typeof stopId === "number" && stop !== null && stopLimit !== null) this.replaceStop(parent, stopId, stop, stopLimit);
+          const target = obj(event["take_profit"]);
+          const targetId = target?.["leg_order_id"];
+          const qty = num(event["qty"]);
+          if (typeof targetId === "number" && qty !== null) this.replaceTakeProfit(parent, targetId, qty);
+          this.setExitOca(parent, str(event["oca"]));
+          const repaired = this.get(parent);
+          if (repaired !== undefined) {
+            repaired.error = null;
+            repaired.note = "IB held the bracket's exits: sent anew";
+          }
+          break;
+        }
+        case "exits_held":
+        case "exits_repair_failed": {
+          // The warning that an order has no working stop stays on it over a restart.
+          const parent = event["order_id"];
+          const warning = str(event["warning"]);
+          const record = typeof parent === "number" ? this.get(parent) : undefined;
+          if (record !== undefined && warning !== null) record.error = warning;
           break;
         }
         case "order_reconciled": {
@@ -810,6 +877,9 @@ export function recordFromJournal(event: JournalFields): OrderRecord | null {
       // An order_placed line is the bracket as it went out: its stop is its own child. A stop the
       // exit watch placed later comes back with its `stop_placed` line.
       stop_own: false,
+      // …and so are the exits the bridge re-sent after IB held the bracket's: with their `exits_repaired` line.
+      take_profit_own: false,
+      exit_oca: null,
       first_limit: num(sent["first_limit"]) ?? limit,
       first_take_profit: num(sent["first_take_profit"]) ?? takeProfit,
       first_stop: num(sent["first_stop"]) ?? stop,

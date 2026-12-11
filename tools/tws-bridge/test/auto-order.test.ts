@@ -72,6 +72,8 @@ test("auto order: a BUY STP LMT 5% over the alert, its limit 1% over that, exits
     stop: 2.36,
     stop_limit: 2.28,
     stop_own: false,
+    take_profit_own: false,
+    exit_oca: null,
     first_limit: 2.66,
     first_take_profit: 3.16,
     first_stop: 2.36,

@@ -105,13 +105,18 @@ function watch(t: TestContext, options: { auto?: AutoConfig; host?: FakeHost; jo
   const clock = { now: options.now ?? W0 + 4 * SEC };
   const dir = options.dir ?? tempDir(t, "delta-entry");
   const said: string[] = [];
-  const made = new DeltaEntryWatch({ auto: options.auto ?? settings(), bridge: host, journal, dir, clock: () => clock.now, say: (m) => void said.push(m), everyMs: 0, spreadWaitMs: 5 });
+  const paused: number[] = [];
+  const pause = async (ms: number): Promise<void> => {
+    paused.push(ms);
+    clock.now += ms;
+  };
+  const made = new DeltaEntryWatch({ auto: options.auto ?? settings(), bridge: host, journal, dir, clock: () => clock.now, say: (m) => void said.push(m), everyMs: 0, spreadWaitMs: 5, pause });
   t.after(() => made.close());
   const send = async (p: RecordedPop): Promise<void> => {
     made.note(p);
     await made.idle();
   };
-  return { watch: made, host, journal, clock, dir, said, send, sweep: () => made.sweep() };
+  return { watch: made, host, journal, clock, dir, said, paused, send, sweep: () => made.sweep() };
 }
 
 let count = 0;
@@ -209,6 +214,20 @@ test("delta entry: a POP candle bought by 20% or more is written down as 'would 
   const kept = JSON.parse(fs.readFileSync(path.join(w.dir, DAY, "ABCD-043000.json"), "utf8")) as { reads: Array<{ what: string; candles: number[][] }>; source: string };
   assert.deepEqual([kept.reads.length, kept.reads[0]?.what, kept.reads[0]?.candles.length, kept.source], [1, "pop", 4, "TWS, 1 secs, trades, every session"]);
   assert.equal(w.said.length, 1);
+});
+
+test("delta entry: a POP heard at once is read only three seconds after its candle's end, when TWS has the candle's last seconds", async (t) => {
+  const w = watch(t, { now: W0 + 1200 });
+  w.host.add("ABCD", ...boughtCandle(W0));
+  await w.send(popAt(W0, { alert_at: iso(W0 + 1200) }));
+  assert.deepEqual(w.paused, [1800]);
+  assert.deepEqual(verdicts(w.journal), [["ABCD", "would_buy", "at_once"]]);
+  assert.equal(lines(w.journal)[0]?.["lag_ms"], 1200);
+  // one heard four seconds after is read at once
+  const late = watch(t);
+  late.host.add("ABCD", ...boughtCandle(W0));
+  await late.send(popAt(W0));
+  assert.deepEqual(late.paused, []);
 });
 
 test("delta entry: the plan's own rules stand: a trigger too far from the alert's price, or a wide spread, is no 'would buy'", async (t) => {

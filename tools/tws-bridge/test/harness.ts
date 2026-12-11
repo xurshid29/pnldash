@@ -39,6 +39,10 @@ export interface RigOptions {
   exitGraceMs?: number;
   /** The gap between the bridge's own background messages (default here: 1 ms). */
   backgroundGapMs?: number;
+  /** After IB holds a bracket's exits: how soon they are sent anew (default here: 2 ms), how often it is tried again (2 ms), how many times (default here: 30). */
+  repairDelayMs?: number;
+  repairRetryMs?: number;
+  repairTries?: number;
   /** How long the display-group report waits for the groups to answer (default here: 1 s). */
   groupReportMs?: number;
   /** How long a quote read goes on listening after TWS's first answer (default here: 0, the first answer is used). */
@@ -110,6 +114,9 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     exitsSettleMs: options.exitsSettleMs ?? 15,
     exitGraceMs: options.exitGraceMs ?? 60_000,
     quoteSettleMs: options.quoteSettleMs ?? 0,
+    repairDelayMs: options.repairDelayMs ?? 2,
+    repairRetryMs: options.repairRetryMs ?? 2,
+    repairTries: options.repairTries ?? 30,
     groupReportMs: options.groupReportMs ?? 1000,
     groupLookupTimeoutMs: options.groupLookupTimeoutMs ?? 1000,
   });

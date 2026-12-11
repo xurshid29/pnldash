@@ -298,6 +298,8 @@ test("stop entry: /order sends the bracket with a BUY STP LMT parent, and the bo
       stop: 2.45,
       stop_limit: 2.42,
       stop_own: false,
+      take_profit_own: false,
+      exit_oca: null,
       first_limit: 2.61,
       first_take_profit: 2.84,
       first_stop: 2.45,

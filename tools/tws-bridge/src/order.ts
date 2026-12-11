@@ -490,6 +490,18 @@ export function stopOrder(
   };
 }
 
+/** IB's one-cancels-all type "reduce on fill, without block": what one order of the group sells is taken off the others, as a bracket's own exits behave. */
+export const OCA_REDUCE = 3;
+
+/**
+ * The same order as one of a group that shares the shares it sells: the bridge's own take-profit
+ * and stop, placed in the place of a bracket's exits that IB held. TWS links a bracket's exits
+ * itself; two orders of the bridge's own are linked by naming the group.
+ */
+export function inOcaGroup(order: Order, group: string): Order {
+  return { ...order, ocaGroup: group, ocaType: OCA_REDUCE };
+}
+
 /** The order a `/sell` places when the bracket's exits are gone: a plain sell limit for the day. */
 export function sellOrder(qty: number, limit: number, outsideRth: boolean): Order {
   return {
