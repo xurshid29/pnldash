@@ -193,3 +193,53 @@ test("pop candle: after a restart a replayed 1-minute POP is not written down ag
   assert.equal(journalOf().readDay("2026-11-25").filter((line) => line["type"] === "auto_recorded").length, 2);
   assert.equal(b.said.filter((line) => /another candle/.test(line)).length, 0);
 });
+
+// 2026-12-12: the operator trades on the 1-minute chart and has the plan read the 1-minute alert
+// (`popCandleMinutes` 1). The collectors that follow a yellow POP whatever the plan decides (the
+// 5-second hour, the delta entry watch) were fed only by POPs of another candle: now by these too.
+
+test("pop candle: a yellow POP of the candle the plan trades is told to the collectors before it is decided, with its readings; a gray one and one of another candle are not", async (t) => {
+  const yellow: Array<[string, string, string | null, number | null, number | null]> = [];
+  const order: string[] = [];
+  const a = await rig(
+    t,
+    {
+      mode: "watch",
+      onYellowPop: (ticker, at, p) => {
+        yellow.push([ticker, at, p.candle_tf, p.price, p.pop_high]);
+        order.push("yellow");
+      },
+      onDecided: () => void order.push("decided"),
+    },
+    (config) => (config.auto.popCandleMinutes = 1),
+  );
+  const one = popOf("1", W0);
+  const decision = await a.send(one);
+  assert.equal(decision?.action, "would_place");
+  assert.deepEqual(yellow, [["ABCD", one.at, "1", one.price, 2.52]]);
+  assert.deepEqual(order, ["yellow", "decided"]);
+  assert.deepEqual(a.told, []); // not a POP of another candle
+
+  // a gray one: counted and left, as before
+  await a.send(popOf("1", W0 + 60_000, { ticker: "WXYZ" }, { weak: true }));
+  // the 3-minute alert's: another candle now, written down
+  const three = popOf("3", W0 + 120_000, { ticker: "EFGH" });
+  await a.send(three);
+  assert.equal(yellow.length, 1);
+  assert.deepEqual(a.told, [["EFGH", three.at]]);
+  assert.deepEqual(a.world.allPlaced(), []);
+});
+
+test("pop candle: a listener of the yellow POPs that throws does not stop the decision", async (t) => {
+  const a = await rig(
+    t,
+    {
+      mode: "watch",
+      onYellowPop: () => {
+        throw new Error("a collector failed");
+      },
+    },
+    (config) => (config.auto.popCandleMinutes = 0),
+  );
+  assert.equal((await a.send(popOf("1", W0)))?.action, "would_place");
+});

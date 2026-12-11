@@ -549,6 +549,20 @@ minutes after it). The console says so once a day, at the first such POP.
 The order of things matters: the helper must be running with this setting **before** the second alert is created in
 TradingView. Without it (`0`, the default) every yellow POP in a range is bought, whichever alert sent it.
 
+**The plan on the 1-minute alert (2026-12-12).** The operator trades by hand on the 1-minute chart and asked to drop the
+3-minute alert ("Can I remove 3min timeframe and alert, and use only 1min tf?"), with the automation kept on Watch only
+for the data. With the 3-minute alert gone and the setting still at 3, nothing would be decided any more: no quote read
+at an alert, no candles for a stock whose POPs were all gray, no BK lines. So their file has `"popCandleMinutes": 1`:
+the plan and the BK channel judge the 1-minute alert's POPs and BACKs (in Watch only they write down and place nothing).
+The collectors that follow a yellow POP whatever the plan decides had been fed only by POPs of another candle; since
+this change every yellow POP of the plan's own candle is told to them too, before it is decided (`onYellowPop`): the
+5-second candles of its hour and the delta entry watch, which takes 1-minute POPs only. What changes in the log: a
+1-minute POP is an `auto_decision` line (a gray one an `auto_alert` line with `weak: true`), no longer `auto_recorded`,
+so a reader of the real 1-minute POPs must take both kinds (`research/ema-vwap/pop_delta_entry_study.py --real` and
+`delta_entry_log.py` read `auto_recorded`). The plan's own numbers (the buy over the POP candle's high, the hours, the
+floors) were chosen on 3-minute POPs and are not measured on 1-minute ones: its "would buy" lines on this alert are
+data, not a tested rule.
+
 
 ### The delta entry watch (2026-12-11)
 

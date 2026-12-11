@@ -120,6 +120,12 @@ async function main(): Promise<void> {
       fineCandles?.note(ticker, alertAt);
       deltaEntry?.note(pop);
     },
+    // 2026-12-12: …and a yellow POP of the candle it does trade: the same two follow it, whatever the plan decides
+    // (its stock's one-minute candles come with the decision, above). The delta entry watch takes 1-minute POPs only.
+    onYellowPop: (ticker, alertAt, pop) => {
+      fineCandles?.note(ticker, alertAt);
+      deltaEntry?.note(pop);
+    },
   });
   const server = createBridgeServer({
     bridge,

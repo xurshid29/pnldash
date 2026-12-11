@@ -212,6 +212,8 @@ export interface AutoRigOptions extends RigOptions {
   onDecided?: (decision: AutoDecision) => void;
   /** Told of every yellow POP of another candle once it is written down (`auto.popCandleMinutes`). */
   onRecordedPop?: (ticker: string, alertAt: string, pop: RecordedPop) => void;
+  /** Told of every yellow POP of the candle the automation trades, before it is decided. */
+  onYellowPop?: (ticker: string, alertAt: string, pop: RecordedPop) => void;
 }
 
 export interface AutoRig extends Rig {
@@ -246,6 +248,7 @@ export async function autoRig(t: TestContext, options: AutoRigOptions = {}): Pro
     ...(options.spreadWaitMs === undefined ? {} : { spreadWaitMs: options.spreadWaitMs }),
     ...(options.onDecided === undefined ? {} : { onDecided: options.onDecided }),
     ...(options.onRecordedPop === undefined ? {} : { onRecordedPop: options.onRecordedPop }),
+    ...(options.onYellowPop === undefined ? {} : { onYellowPop: options.onYellowPop }),
   });
   t.after(() => auto.close());
   const send = async (setup: FeedSetup): Promise<AutoDecision | undefined> => {

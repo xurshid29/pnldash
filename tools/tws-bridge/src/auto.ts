@@ -345,6 +345,14 @@ export interface AutoOptions {
    * is what such a POP is for. What it throws is dropped.
    */
   onRecordedPop?: (ticker: string, alertAt: string, pop: RecordedPop) => void;
+  /**
+   * Told of every yellow POP of the candle the automation does trade, as it is taken up and before
+   * it is decided: what follows a POP whatever the plan makes of it (the 5-second candles of its
+   * hour, the delta entry watch). 2026-12-12: the operator trades on the 1-minute chart and has the
+   * plan read the 1-minute alert, and those collectors had been fed only by POPs the plan passed
+   * over (`onRecordedPop`). What it throws is dropped.
+   */
+  onYellowPop?: (ticker: string, alertAt: string, pop: RecordedPop) => void;
 }
 
 /** One range of the day as instants, with today's count of the automation's buys placed in it. */
@@ -550,6 +558,7 @@ export class AutoTrader {
   private readonly onDecided: (decision: AutoDecision) => void;
   private readonly onGrayPop: (ticker: string, alertAt: string) => void;
   private readonly onRecordedPop: (ticker: string, alertAt: string, pop: RecordedPop) => void;
+  private readonly onYellowPop: (ticker: string, alertAt: string, pop: RecordedPop) => void;
   /** Today's POPs of another candle (`auto.popCandleMinutes`), written down and never decided on. */
   private recordedPops = 0;
   private closed = false;
@@ -568,6 +577,7 @@ export class AutoTrader {
     this.onDecided = options.onDecided ?? (() => undefined);
     this.onGrayPop = options.onGrayPop ?? (() => undefined);
     this.onRecordedPop = options.onRecordedPop ?? (() => undefined);
+    this.onYellowPop = options.onYellowPop ?? (() => undefined);
     this.day = nyDate(this.clock());
     this.restore();
     this.unlisten = this.bridge.addOrderListener((record) => this.onOrderChanged(record));
@@ -868,6 +878,13 @@ export class AutoTrader {
       return;
     }
     this.strongPops += 1;
+    // The collectors that follow a yellow POP whatever is decided of it, told before the decision
+    // (which can wait for a quote): the delta entry watch reads the POP candle's own seconds.
+    try {
+      this.onYellowPop(setup.ticker.toUpperCase(), setup.at, this.popRead(setup));
+    } catch (err) {
+      console.error("tws-bridge: error in a listener of the automation's yellow POPs:", err);
+    }
 
     const mode = this.mode;
     const outcome = await this.decide(setup, now, mode);
@@ -922,14 +939,12 @@ export class AutoTrader {
    * alerts): one log line with the alert's own readings, and for a yellow one the candle savers are
    * told. Nothing is asked of TWS here and no order can come of it.
    */
-  private record(setup: FeedSetup): void {
-    const ticker = setup.ticker.toUpperCase();
-    const weak = setup.setup["weak"] === true;
+  /** A POP's readings as the collectors take them. */
+  private popRead(setup: FeedSetup): RecordedPop {
     const tf = setup.setup["candle_tf"];
-    this.recordedPops += 1;
-    const pop: RecordedPop = {
+    return {
       alert_id: setup.id,
-      ticker,
+      ticker: setup.ticker.toUpperCase(),
       alert_at: setup.at,
       candle_tf: typeof tf === "string" ? tf : null,
       price: setup.price,
@@ -939,6 +954,13 @@ export class AutoTrader {
       on_list: typeof setup.setup["on_screen"] === "boolean" ? setup.setup["on_screen"] : null,
       list_rvol1: finite(setup.setup["rv1"]),
     };
+  }
+
+  private record(setup: FeedSetup): void {
+    const ticker = setup.ticker.toUpperCase();
+    const weak = setup.setup["weak"] === true;
+    this.recordedPops += 1;
+    const pop = this.popRead(setup);
     this.journal.write("auto_recorded", {
       alert_id: pop.alert_id,
       ticker,
