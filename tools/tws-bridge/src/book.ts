@@ -705,7 +705,7 @@ export class OrderBook {
           const parent = event["order_id"];
           const record = typeof parent === "number" ? this.get(parent) : undefined;
           if (record !== undefined) {
-            record.error = null;
+            record.error = str(event["error"]);
             record.note = str(event["note"]) ?? record.note;
           }
           break;
@@ -795,7 +795,8 @@ export class OrderBook {
 
     const exit = record.exit;
     if (exit === null) return;
-    const selling = exit.via === "take_profit" ? record.legs.take_profit : tracked.exits.get(exit.order_id);
+    // A sell that went through the take-profit follows that order, also after another has taken its place as the leg.
+    const selling = exit.via === "take_profit" && record.legs.take_profit?.order_id === exit.order_id ? record.legs.take_profit : tracked.exits.get(exit.order_id);
     if (selling !== null && selling !== undefined) {
       exit.status = selling.status;
       exit.filled_qty = selling.filled_qty;

@@ -129,6 +129,10 @@ interface HeldExits {
   own: Set<number>;
   /** …and what TWS said against one of them. */
   ownTrouble: Map<number, string>;
+  /** The bracket's exits they took the place of. */
+  retired: Set<number>;
+  /** The new exits are out and TWS's word on the stop is waited for: what that wait needs. */
+  placed: { qty: number; stopId: number | null; targetId: number | null } | null;
 }
 
 /** "OrderId N that needs to be cancelled cannot be cancelled, state: <its state>." */
@@ -834,6 +838,8 @@ export class Bridge {
    * take-profit are in), or "left" (not its to repair, or it could not: the warning stands).
    */
   private readonly heldExits = new Map<number, HeldExits>();
+  /** Every order the bridge itself asked TWS to cancel, by TWS order id. */
+  private readonly askedCancel = new Set<number>();
   private readonly repairTimers = new Set<NodeJS.Timeout>();
   /** A `/chase` or `/sell` waiting for TWS's first word about the order it changed. */
   private readonly wordWaiters = new Map<number, () => void>();
@@ -902,6 +908,7 @@ export class Bridge {
     // Today's orders from the log: the daily count and the duplicate window survive a restart,
     // and their order ids are not handed out again even if TWS restarts its numbering.
     this.book.restore(this.journal.readDay(nyDate(this.clock())));
+    this.rebuildHeld();
     this.link.raiseOrderIdFloor(this.book.highestOrderId() + 1);
 
     this.link.handlers = {
@@ -2854,7 +2861,7 @@ export class Bridge {
   private cancelBuy(record: OrderRecord, forSell: boolean, why: string | null = null): void {
     const orderId = record.order_id;
     try {
-      this.link.cancelOrder(orderId);
+      this.cancelAtTws(orderId);
     } catch (err) {
       throw this.linkError(err, record.ticker);
     }
@@ -3097,7 +3104,7 @@ export class Bridge {
     if (leg === null) return;
     if (leg.status !== "PendingCancel") {
       try {
-        this.link.cancelOrder(leg.order_id);
+        this.cancelAtTws(leg.order_id);
       } catch (err) {
         throw this.linkError(err, record.ticker);
       }
@@ -3416,7 +3423,7 @@ export class Bridge {
     if (record.filled_qty > 0 || isDone(record.status)) return;
     this.cleanedUp.add(record.order_id);
     try {
-      this.link.cancelOrder(record.order_id);
+      this.cancelAtTws(record.order_id);
       this.book.markCancelAsked(record.order_id);
       this.journal.write("order_cleanup", { order_id: record.order_id, ticker: record.ticker });
     } catch {
@@ -3460,7 +3467,7 @@ export class Bridge {
     if (ref === undefined || isDone(ref.state.status)) return;
     this.cleanedUp.add(orderId);
     try {
-      this.link.cancelOrder(orderId);
+      this.cancelAtTws(orderId);
       this.journal.write("sell_cleanup", { order_id: record.order_id, ticker: record.ticker, leg_order_id: orderId });
     } catch {
       // Not connected: nothing can be cancelled now; the error stays on the record.
@@ -3477,7 +3484,7 @@ export class Bridge {
     if (ref === undefined || isDone(ref.state.status)) return;
     this.cleanedUp.add(orderId);
     try {
-      this.link.cancelOrder(orderId);
+      this.cancelAtTws(orderId);
     } catch {
       // Not connected: nothing can be cancelled now. It is not known to be gone, so it is not
       // given a final status either: the book goes by what TWS reports when it is back.
@@ -3520,9 +3527,33 @@ export class Bridge {
   // nothing ends in NO WORKING STOP; a stop of such an order that ends without the bridge having
   // asked for it raises the same; and a restart resumes nothing and says so.
 
+  /** Asks TWS to cancel an order, and remembers that it was the bridge that asked. */
+  private cancelAtTws(orderId: number): void {
+    this.link.cancelOrder(orderId);
+    this.askedCancel.add(orderId);
+  }
+
+  /**
+   * After a start: the orders that came back from the log with exits of the bridge's own, or with
+   * the warning, are known again as orders IB held exits of, so that what happens to their stop
+   * from here on is still said (the repair itself is not resumed).
+   */
+  private rebuildHeld(): void {
+    for (const record of this.book.all()) {
+      const error = record.error ?? "";
+      const warned = error.startsWith("NO WORKING STOP") || error.startsWith("IB held the exits");
+      const { sent } = record;
+      const own = record.source === "click" && (sent.stop_own || sent.take_profit_own);
+      if (!warned && !own) continue;
+      const entry = this.holdEntry(record.order_id, warned ? "left" : "repaired", warned ? error : "");
+      if (own && sent.stop_own && sent.order_ids.stop !== null) entry.own.add(sent.order_ids.stop);
+      if (own && sent.take_profit_own && sent.order_ids.take_profit !== null) entry.own.add(sent.order_ids.take_profit);
+    }
+  }
+
   /** What the bridge keeps, while it runs, about an order whose exits IB held. */
   private holdEntry(orderId: number, state: HeldExits["state"], text: string): HeldExits {
-    const entry: HeldExits = { state, tries: 0, positionTries: 0, why: "", text, cancelled: false, own: new Set(), ownTrouble: new Map() };
+    const entry: HeldExits = { state, tries: 0, positionTries: 0, why: "", text, cancelled: false, own: new Set(), ownTrouble: new Map(), retired: new Set(), placed: null };
     this.heldExits.set(orderId, entry);
     return entry;
   }
@@ -3584,9 +3615,9 @@ export class Bridge {
     if (record.error !== null && record.error === known.text) {
       record.error = null;
       record.note = note;
-      this.journal.write("exits_settled", { order_id: record.order_id, ticker: record.ticker, note });
-      this.stateChanged();
     }
+    this.journal.write("exits_settled", { order_id: record.order_id, ticker: record.ticker, note: record.note, error: record.error });
+    this.stateChanged();
     known.text = "";
     return "done";
   }
@@ -3605,6 +3636,8 @@ export class Bridge {
           return "retry";
         })
         .then((outcome) => {
+          // The new exits are out: TWS's word on the stop is waited for here, where no Sell, Chase or exit watch waits behind it.
+          if (outcome === "placed") return this.confirmOwnExits(orderId);
           if (outcome !== "retry" || known.state !== "waiting" || this.closed) return;
           if (known.tries < this.repairTries) {
             this.repairSoon(orderId, this.repairRetryMs);
@@ -3642,7 +3675,7 @@ export class Bridge {
    * holds it. From that first cancel on there is no quiet way out: it ends with a stop TWS has
    * reported working, with an order that holds nothing, or with the warning that it has no stop.
    */
-  private async repairExits(orderId: number): Promise<"retry" | "done"> {
+  private async repairExits(orderId: number): Promise<"retry" | "done" | "placed"> {
     const known = this.heldExits.get(orderId);
     const record = this.book.get(orderId);
     if (known === undefined || record === undefined || this.closed || known.state !== "waiting") return "done";
@@ -3658,13 +3691,26 @@ export class Bridge {
       known.why = "the buy is still working";
       return "retry";
     }
-    const sellWorking = (): boolean => record.exit !== null && !isDone(record.exit.status);
+    if (record.held_qty <= 0) return this.settleHeld(record, known);
+    // Sell was clicked on it (asked on every try: a click can come between two): the order is the
+    // operator's from there. A sell that IB then cancels is not placed again by the bridge, and
+    // the price a Sell moved the take-profit to is not a take-profit to send anew.
+    const sellClicked = (): "done" | null => {
+      if (record.exit === null) return null;
+      const why = "Sell was clicked on it";
+      // By what the stop is now, not by what was asked of it: a cancel TWS never answered took nothing out.
+      const stopGone = record.legs.stop === null || isDone(record.legs.stop.status);
+      return stopGone
+        ? this.warnHeld(record, known, `NO WORKING STOP: the stop of order ${orderId} ${ticker} is cancelled and none was placed, because ${why}. If it has not sold, sell it by hand`, why)
+        : this.warnHeld(record, known, `IB held the exits of order ${orderId} ${ticker}; they were not sent anew: ${why}. If it has not sold, check its stop in TWS`, why);
+    };
+    const clicked = sellClicked();
+    if (clicked !== null) return clicked;
     if (!known.cancelled) {
-      if (record.held_qty <= 0) return this.settleHeld(record, known);
-      // The operator is selling, or an exit sells after all: the bridge cancels nothing under that.
+      // An exit sells after all: the bridge cancels nothing under that.
       const legSold = (record.legs.take_profit?.filled_qty ?? 0) > 0 || (record.legs.stop?.filled_qty ?? 0) > 0;
-      if (sellWorking() || legSold) {
-        const why = sellWorking() ? "a sell is working" : "one of them has begun to sell";
+      if (legSold) {
+        const why = "one of them has begun to sell";
         return this.warnHeld(record, known, `IB held the exits of order ${orderId} ${ticker}; they were not sent anew: ${why}. Check its stop in TWS`, why);
       }
     }
@@ -3679,21 +3725,16 @@ export class Bridge {
       const why = `its ${LEG_WORDS[which]} filled as it was being cancelled`;
       return this.warnHeld(record, known, `IB held the exits of order ${orderId} ${ticker}; ${why}, so nothing was sent anew. Check the position in TWS`, why);
     }
-    const noneBesideASell = (): "done" =>
-      this.warnHeld(
-        record,
-        known,
-        `NO WORKING STOP: the exits of order ${orderId} ${ticker} were cancelled and none placed, because a sell is working. If it does not fill, sell it by hand`,
-        "a sell is working",
-      );
-    if (sellWorking()) return noneBesideASell();
+    const afterCancels = sellClicked();
+    if (afterCancels !== null) return afterCancels;
 
     // For how many shares: what the order still holds by the book (what a held exit sold as it was
     // cancelled is off it), and never more than the account holds less what the other orders of
     // the stock hold. TWS's position can be a moment behind the fills.
     const position = await this.readPosition(record);
     if (record.held_qty <= 0) return this.settleHeld(record, known);
-    if (sellWorking()) return noneBesideASell();
+    const afterPosition = sellClicked();
+    if (afterPosition !== null) return afterPosition;
     const others = this.book.heldByOthers(record.conid, orderId);
     const qty = Math.min(record.held_qty, position - others);
     known.positionTries += 1;
@@ -3719,8 +3760,10 @@ export class Bridge {
     // Asked again when an earlier try's cancel was never answered: TWS's "no such order" settles it.
     const again = leg.status === "PendingCancel";
     known.cancelled = true;
+    // A change the bridge sent this exit a moment ago (a chase) is over with it: TWS's notice of the cancel is not that change refused.
+    this.sentChanges.delete(leg.order_id);
     try {
-      this.link.cancelOrder(leg.order_id);
+      this.cancelAtTws(leg.order_id);
     } catch (err) {
       throw this.linkError(err, record.ticker);
     }
@@ -3733,11 +3776,11 @@ export class Bridge {
   }
 
   /**
-   * Sends the stop and the take-profit of the bridge's own for `qty` shares (no `await` before the
-   * last message is out), then waits for TWS's word on the stop. "Sent anew" is said only of a
-   * stop TWS has reported working: silence, a refusal, or IB holding it again end in the warning.
+   * Sends the stop and the take-profit of the bridge's own for `qty` shares: there is no `await`
+   * in here. What became of them is `confirmOwnExits`' to say: "sent anew" is said only of a stop
+   * TWS has reported working; silence, a refusal, or IB holding it again end in the warning.
    */
-  private async placeOwnExits(record: OrderRecord, known: HeldExits, qty: number, position: number): Promise<"done"> {
+  private async placeOwnExits(record: OrderRecord, known: HeldExits, qty: number, position: number): Promise<"done" | "placed"> {
     const { ticker, sent } = record;
     const orderId = record.order_id;
     const { stop, stop_limit: stopLimit, take_profit: target } = sent;
@@ -3775,6 +3818,7 @@ export class Bridge {
     } catch (err) {
       throw new BridgeError(500, "log_failed", `the exits were NOT sent anew: the log cannot be written (${errorMessage(err)})`);
     }
+    for (const old of [sent.order_ids.stop, sent.order_ids.take_profit]) if (old !== null) known.retired.add(old);
     if (stopId !== null && stop !== null && stopLimit !== null) {
       this.book.replaceStop(orderId, stopId, stop, stopLimit, true);
       known.own.add(stopId);
@@ -3810,13 +3854,52 @@ export class Bridge {
       }
     }
 
-    // TWS's word on the new stop: working, ended, refused, or held again (which ends the repair where it stands).
+    known.placed = { qty, stopId, targetId };
+    return "placed";
+  }
+
+  /**
+   * TWS's word on the stop the repair placed: working, ended, refused, or held again (which ended
+   * the repair where it stood). Outside the queue of managed work: a Sell click in this time is
+   * served at once, and is the end of the repair.
+   */
+  private async confirmOwnExits(orderId: number): Promise<void> {
+    const known = this.heldExits.get(orderId);
+    const record = this.book.get(orderId);
+    if (known === undefined || record === undefined || known.placed === null) return;
+    const { qty, stopId, targetId } = known.placed;
+    const { ticker, sent } = record;
     const stopLeg = stopId === null ? null : record.legs.stop;
     const works = (): boolean => stopLeg !== null && (stopLeg.status === "Submitted" || stopLeg.status === "PreSubmitted");
     if (stopId !== null && stopLeg !== null && !known.ownTrouble.has(stopId)) {
-      await this.waitUntil(() => known.state !== "waiting" || works() || isDone(stopLeg.status) || stopLeg.status === "PendingCancel" || known.ownTrouble.has(stopId), this.repairConfirmMs);
+      await this.waitUntil(
+        () =>
+          known.state !== "waiting" ||
+          record.held_qty <= 0 ||
+          record.exit !== null ||
+          works() ||
+          isDone(stopLeg.status) ||
+          stopLeg.status === "PendingCancel" ||
+          known.ownTrouble.has(stopId),
+        this.repairConfirmMs,
+      );
     }
-    if (known.state !== "waiting") return "done";
+    if (known.state !== "waiting") return;
+    // The new take-profit sold it all in that time: there is nothing left to have a stop for.
+    if (record.held_qty <= 0) {
+      this.settleHeld(record, known);
+      return;
+    }
+    if (record.exit !== null) {
+      // Sell was clicked while TWS's word was waited for: the order is the operator's from there.
+      known.state = "left";
+      if (record.error === known.text) record.error = null;
+      known.text = "";
+      record.note = `IB held the bracket's exits: sent anew for ${qty}; Sell was clicked before TWS reported the stop`;
+      this.journal.write("exits_working", { order_id: orderId, ticker, qty, note: record.note, error: record.error });
+      this.stateChanged();
+      return;
+    }
     if (stopId !== null && stopLeg !== null) {
       const trouble = known.ownTrouble.get(stopId) ?? null;
       if (trouble !== null || !works()) {
@@ -3825,11 +3908,13 @@ export class Bridge {
         const text =
           `NO WORKING STOP: the exits of order ${orderId} ${ticker} were cancelled and could not be sent anew (${why}). ` +
           (trouble === null && !ended ? "Check its stop in TWS, or sell it by hand" : "Sell it by hand");
-        return this.warnHeld(record, known, text, why);
+        this.warnHeld(record, known, text, why);
+        return;
       }
     }
     known.state = "repaired";
     known.text = "";
+    const { stop, take_profit: target } = sent;
     const targetTrouble = targetId === null ? null : (known.ownTrouble.get(targetId) ?? null);
     const words =
       `IB held the bracket's exits: sent anew for ${qty}` +
@@ -3843,7 +3928,6 @@ export class Bridge {
     this.say(`order ${orderId} ${ticker}: ${words}`);
     if (error !== null) this.say(error);
     this.stateChanged();
-    return "done";
   }
 
   /** TWS answered one of the exits the bridge sent anew with an error that is not IB holding it. */
@@ -3869,10 +3953,31 @@ export class Bridge {
     // While the repair is at work its own outcome says what is true of the order.
     if (known === undefined || known.state === "waiting") return;
     if (!isDone(state.status) || state.status === "Filled" || state.filled_qty > 0) return;
-    if (was === undefined || isDone(was) || was === "PendingCancel") return;
+    // Old news, or a cancel the bridge asked for itself (a sell takes the stop out first).
+    if (was === undefined || isDone(was) || this.askedCancel.has(state.order_id)) return;
     if (record.held_qty <= 0 || (record.exit !== null && !isDone(record.exit.status))) return;
+    // The automation's take-profit for a part has sold: TWS takes the bracket's stop with that fill, and the exit watch puts its own in.
+    if (record.source === "auto" && (record.legs.take_profit?.filled_qty ?? 0) > 0) return;
     const text = `NO WORKING STOP: the stop of order ${record.order_id} ${record.ticker} is gone (TWS reports it ${state.status}) with ${record.held_qty} shares held. Sell it by hand`;
     this.warnHeld(record, known, text, `the stop ended ${state.status}`);
+  }
+
+  /**
+   * A held exit sold shares after TWS had called it cancelled and the new exits were in: those are
+   * now for more than the order holds, and a sell for more than is held opens a short. They are
+   * cancelled, and the order says it has no stop.
+   */
+  private retiredExitFilled(record: OrderRecord, legOrderId: number): void {
+    const known = this.heldExits.get(record.order_id);
+    if (known === undefined || !known.retired.has(legOrderId) || known.own.size === 0 || record.held_qty <= 0) return;
+    for (const id of known.own) this.cleanUpStop(record, id);
+    const why = "a held exit sold more shares after it was cancelled";
+    this.warnHeld(
+      record,
+      known,
+      `NO WORKING STOP: ${why}, so the exits sent anew for order ${record.order_id} ${record.ticker} were for more than the ${record.held_qty} it holds and were cancelled. Sell it by hand`,
+      why,
+    );
   }
 
   /** An order IB held exits of holds nothing any more: its warning comes off. */
@@ -3970,7 +4075,7 @@ export class Bridge {
       // A cancel already asked for (by this, or by a `/sell` that had to cancel the stop first) is not asked twice.
       if (ref === undefined || ref.state.status === "PendingCancel" || this.cleanedUp.has(orderId)) continue;
       try {
-        this.link.cancelOrder(orderId);
+        this.cancelAtTws(orderId);
       } catch {
         // Not connected: nothing went out. The order is looked at again when TWS is back.
         continue;
@@ -4591,6 +4696,7 @@ export class Bridge {
     );
     if (leg !== "parent") {
       this.noteOversold(record);
+      if (leg === "exit") this.retiredExitFilled(record, event.orderId);
       this.heldFlat(record);
     }
     // The buy has filled: a take-profit TWS holds larger than its part is live now, and gets its own size once more.
@@ -4623,6 +4729,13 @@ export class Bridge {
     // IB holding an exit is about the order, not about a change (a chase, a move for a sell) the
     // bridge sent it a moment before: that change stands in TWS, so the book is not put back.
     const held = event.code === HELD_FOR_LOCATE_CODE && (leg === "take_profit" || leg === "stop");
+    // The same message about an order that is over (an exit the repair took out, say): nothing to act on.
+    if (event.code === HELD_FOR_LOCATE_CODE && leg === "exit" && isDone(state.status)) {
+      this.journal.write("order_held", entry);
+      return;
+    }
+    // That change is not waited on any more either: a later word about the order is not its answer.
+    if (held && change !== undefined && !change.fresh) this.sentChanges.delete(event.orderId);
     if (change !== undefined && !(held && !change.fresh)) {
       const cancelAsked = state.status === "PendingCancel";
       const inTime = this.clock() - change.atMs <= CHANGE_ANSWER_MS;
@@ -4657,12 +4770,18 @@ export class Bridge {
       this.stateChanged();
       return;
     }
-    record.error = message;
-    this.journal.write("order_error", entry);
-    this.say(`order ${record.order_id} ${record.ticker} refused by TWS: ${message}`);
-    // IB holds an exit of the bracket: by what has been seen, its stop does not work from here on.
-    if (held && (leg === "take_profit" || leg === "stop")) this.exitsHeld(record, leg, event.orderId);
-    else this.ownExitRefused(record, leg, event.orderId, message);
+    if (held && (leg === "take_profit" || leg === "stop")) {
+      // IB holds an exit of the bracket: by what has been seen, its stop does not work from here
+      // on. The warning is the order's error, and its own log lines are what a restart reads: TWS's
+      // line is kept in the log under a name a restart does not take for the order's error.
+      this.journal.write("order_held", entry);
+      this.exitsHeld(record, leg, event.orderId);
+    } else {
+      record.error = message;
+      this.journal.write("order_error", entry);
+      this.say(`order ${record.order_id} ${record.ticker} refused by TWS: ${message}`);
+      this.ownExitRefused(record, leg, event.orderId, message);
+    }
     if (leg === "exit") this.cleanUpSell(record, event.orderId);
     else this.cleanUp(record);
     // A stop of the exit watch's own that TWS answered with an error. Whether TWS has it or not

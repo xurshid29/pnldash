@@ -6,7 +6,7 @@ import { sleep, until } from "./fake-tws.js";
 import { rig, TOKEN } from "./harness.js";
 import type { Rig, RigOptions } from "./harness.js";
 import { buy } from "./harness.js";
-import { ABCD, answering, autoHolding, both, confirmsCancels, fill, filled, partlyFilled, tempDir, W0, working } from "./scenes.js";
+import { ABCD, answering, autoHolding, both, confirmsCancels, fill, filled, halfSold, partlyFilled, tempDir, W0, working } from "./scenes.js";
 
 // Exits IB holds (2026-12-11). On the paper login, two clicked trades lost 17% with a stop at 10%: IB had answered the
 // take-profit of each bracket with "Order held while securities are located" (code 404) a moment after the buy filled in
@@ -75,10 +75,11 @@ test("held exits: a clicked order's exits IB holds are cancelled, confirmed, and
   assert.deepEqual([repaired?.["stop"], repaired?.["take_profit"]], [{ leg_order_id: 1003, replaces: 1002, stop, stop_limit: stopLimit }, { leg_order_id: 1004, replaces: 1001, price: target }]);
   assert.deepEqual(repaired?.["were"], { take_profit: "Cancelled", stop: "Cancelled" });
   assert.deepEqual(lines(r, "exits_working").map((line) => [line["order_id"], line["qty"], line["error"]]), [[1000, 100, null]]);
-  // once: a second message about the old take-profit changes nothing
+  // once: a second message about the old take-profit, which is over, changes nothing: not the exits, not what the order says
   held(ib);
   await sleep(20);
   assert.equal(r.world.allPlaced().length, 5);
+  assert.deepEqual([order(r).error, lines(r, "order_error").length], [null, 0]);
 });
 
 test("held exits: the message about the stop leg sets the same repair going", async (t) => {
@@ -230,7 +231,7 @@ test("held exits: a sell that is working, or an exit that has begun to sell, is 
   assert.deepEqual([cancels(r), r.world.allPlaced().length], [[], 3]);
   assert.deepEqual(lines(r, "exits_repaired"), []);
   // the order no longer promises a repair
-  assert.equal(order(r).error, "IB held the exits of order 1000 ABCD; they were not sent anew: a sell is working. Check its stop in TWS");
+  assert.equal(order(r).error, "IB held the exits of order 1000 ABCD; they were not sent anew: Sell was clicked on it. If it has not sold, check its stop in TWS");
   // …and once the sell has filled and the order holds nothing, the warning comes off
   fill(ib, 1001, "s1", 100, 2.35, 100);
   ib.emit("orderStatus", 1001, "Filled", 100, 0, 2.35);
@@ -269,9 +270,84 @@ test("held exits: a held take-profit that sells while its cancel is on the way: 
   assert.deepEqual(r.world.allPlaced().slice(3).map((sent) => [sent.id, sent.order.totalQuantity]), [[1003, 60], [1004, 60]]);
   assert.deepEqual([order(r).held_qty, order(r).error], [60, null]);
   assert.match(String(order(r).note), /^IB held the bracket's exits: sent anew for 60, /);
-  // a fill of the old take-profit that TWS reports late is still the order's: 30 more sold
+  // A fill of the old take-profit that TWS reports after calling it cancelled is still the order's: 30 more sold.
+  // The exits sent anew are then for 60 on 30 shares: they are cancelled, and the order says it has no stop.
   fill(ib, 1001, "s2", 30, 2.8, 70);
   assert.equal(order(r).held_qty, 30);
+  assert.equal(
+    order(r).error,
+    "NO WORKING STOP: a held exit sold more shares after it was cancelled, so the exits sent anew for order 1000 ABCD were for more than the 30 it holds and were cancelled. Sell it by hand",
+  );
+  assert.deepEqual(cancels(r).slice(-2), [1003, 1004]);
+});
+
+test("held exits: once Sell is clicked the order is the operator's: a sell IB then cancels is not placed again, and the next Sell click works", async (t) => {
+  const r = await rig(t, { world: both(BID, answering(() => false)), repairDelayMs: 40 });
+  const ib = await filled(r);
+  held(ib);
+  await r.bridge.sell({ order_id: 1000 }); // the take-profit 1001 moved to 2.35, under the bid
+  // IB cancels the held exits itself, the moved take-profit with them, nothing sold
+  ib.emit("orderStatus", 1001, "Cancelled", 0, 100, 0);
+  ib.emit("orderStatus", 1002, "Cancelled", 0, 100, 0);
+  await until(() => lines(r, "exits_repair_failed").length === 1, "the repair standing down");
+  // no sell at 2.35 that nobody clicked, and no exits at all
+  assert.equal(r.world.allPlaced().length, 3);
+  assert.equal(order(r).error, "NO WORKING STOP: the stop of order 1000 ABCD is cancelled and none was placed, because Sell was clicked on it. If it has not sold, sell it by hand");
+  assert.equal(order(r).exit?.status, "Cancelled");
+  // the next click sells with an order of its own
+  r.clock.now += 1000;
+  const again = await r.bridge.sell({ order_id: 1000 });
+  assert.deepEqual([again.via, again.qty, again.limit], ["new_order", 100, 2.35]);
+});
+
+test("held exits: a Sell clicked between two tries of the repair ends it: the sell is not cancelled", async (t) => {
+  // The first cancel of the take-profit is never answered, and TWS reports that order working again.
+  const r = await rig(t, { world: BID, cancelWaitMs: 5, repairRetryMs: 60 });
+  const ib = await filled(r);
+  held(ib);
+  await until(() => cancels(r).length === 1, "the first try's cancel");
+  await sleep(10);
+  ib.emit("orderStatus", 1001, "Submitted", 0, 100, 0);
+  r.clock.now += 1000;
+  await r.bridge.sell({ order_id: 1000 });
+  await until(() => lines(r, "exits_repair_failed").length === 1, "the repair standing down");
+  assert.deepEqual(cancels(r), [1001]); // not asked again
+  assert.equal(order(r).error, "IB held the exits of order 1000 ABCD; they were not sent anew: Sell was clicked on it. If it has not sold, check its stop in TWS");
+  assert.equal(r.world.allPlaced().length, 3);
+});
+
+test("held exits: the wait for TWS's word on the new stop keeps no other click waiting, and a Sell in that time ends the repair", async (t) => {
+  const r = await rig(t, { world: both(confirmsCancels, (w) => void w.asks.set("WXYZ", 2.54)), repairConfirmMs: 400 });
+  const ib = await filled(r);
+  r.clock.now += 60_000;
+  const other = await r.bridge.order(buy({ ticker: "WXYZ" }));
+  ib.emit("orderStatus", other.order_id, "Submitted", 0, other.qty, 0);
+  r.clock.now += 1000;
+  held(ib);
+  await until(() => r.world.allPlaced().length === 8, "the new exits sent"); // TWS says nothing about them
+  const started = Date.now();
+  await r.bridge.chase({ order_id: other.order_id });
+  assert.ok(Date.now() - started < 200, `the chase of another stock waited ${Date.now() - started} ms`);
+});
+
+test("held exits: a new take-profit that sells everything at once leaves a flat order, not a warning", async (t) => {
+  const r = await rig(t, {
+    world: both(confirmsCancels, (w) => {
+      w.onOrder = (ib, id) => {
+        if (id !== 1004) return;
+        queueMicrotask(() => {
+          fill(ib, 1004, "t1", 100, 2.8, 100);
+          ib.emit("orderStatus", 1004, "Filled", 100, 0, 2.8);
+          ib.emit("orderStatus", 1003, "Cancelled", 0, 100, 0);
+        });
+      };
+    }),
+  });
+  held(await filled(r));
+  await until(() => lines(r, "exits_settled").length === 1, "the order flat");
+  await sleep(60);
+  assert.deepEqual([order(r).held_qty, order(r).error], [0, null]);
+  assert.deepEqual(lines(r, "exits_repair_failed"), []);
 });
 
 test("held exits: a cancel TWS answers with \"it has filled\": nothing goes in beside shares that were sold", async (t) => {
@@ -291,7 +367,15 @@ test("held exits: a cancel TWS answers with \"it has filled\": nothing goes in b
 });
 
 test("held exits: IB holding the take-profit a moment after a chase is not that chase refused: the book keeps the chased prices and the repair uses them", async (t) => {
-  const r = await rig(t, { world: both(TAKES, (w) => void w.asks.set("ABCD", 2.54)) });
+  // TWS answers each cancel with the status first and its "Order Canceled" notice second.
+  const cancelled = (w: FakeTws): void => {
+    w.onCancel = (ib, id) =>
+      queueMicrotask(() => {
+        ib.emit("orderStatus", id, "Cancelled", 0, 100, 0);
+        ib.emit("error", new Error("Order Canceled - reason:"), 202, id);
+      });
+  };
+  const r = await rig(t, { world: both(answering(() => false), cancelled, (w) => void w.asks.set("ABCD", 2.54)) });
   const ib = await working(r);
   await r.bridge.chase({ order_id: 1000 }); // buy 2.57, take-profit 2.83, stop 2.44
   fill(ib, 1000, "b1", 100, 2.57, 100);
@@ -415,6 +499,7 @@ test("held exits: a stop sent anew that IB cancels later, or TWS refuses later, 
   const ib = await filled(r);
   held(ib);
   await until(() => lines(r, "exits_working").length === 1, "the exits sent anew");
+  ib.emit("orderStatus", 1003, "PendingCancel", 0, 100, 0); // TWS's own word for a cancel the bridge did not ask for
   ib.emit("orderStatus", 1003, "Cancelled", 0, 100, 0);
   assert.equal(order(r).error, "NO WORKING STOP: the stop of order 1000 ABCD is gone (TWS reports it Cancelled) with 100 shares held. Sell it by hand");
 
@@ -457,6 +542,9 @@ test("held exits: after a restart the book has the exits sent anew as the order'
   assert.deepEqual(after?.sent.order_ids, { parent: 1000, take_profit: 1004, stop: 1003 });
   assert.deepEqual([after?.sent.stop_own, after?.sent.take_profit_own, after?.sent.exit_oca], [true, true, before?.sent.exit_oca]);
   assert.deepEqual([after?.error, after?.note], [null, before?.note]);
+  // …and it is still known as an order IB held exits of: its stop cancelled by IB after the restart is said
+  current.world.current.emit("orderStatus", 1003, "Cancelled", 0, 100, 0);
+  assert.equal(current.bridge.orders()[0]?.error, "NO WORKING STOP: the stop of order 1000 ABCD is gone (TWS reports it Cancelled) with 100 shares held. Sell it by hand");
 
   // …and an order the bridge could not repair comes back with its warning
   const dir2 = tempDir(t, "repair-restart-failed");
@@ -478,7 +566,9 @@ test("held exits: a restart resumes nothing, and the order says so: while the re
   const journalOf = (): FileJournal => new FileJournal(dir, () => current?.clock.now ?? W0, [TOKEN]);
   current = await rig(t, { now: W0, journal: journalOf(), repairDelayMs: 60_000 });
   const a = current;
-  held(await filled(a));
+  const aIb = await filled(a);
+  held(aIb);
+  held(aIb, 1002); // IB's second message, about the stop
   assert.match(String(a.bridge.orders()[0]?.error), /They are sent anew once the buy is complete$/);
   a.link.stop();
   a.bridge.close();
@@ -506,3 +596,16 @@ test("held exits: a restart resumes nothing, and the order says so: while the re
   assert.equal(restored?.error, "NO WORKING STOP KNOWN: the exits of order 1000 ABCD were being sent anew when the helper stopped. Check its stop in TWS, or sell it by hand");
 });
 
+
+test("held exits: the automation's take-profit for a part sells and TWS takes the bracket's stop with it: that is the exit watch's to mend, not a stop gone", async (t) => {
+  const r = await rig(t, { now: W0, world: confirmsCancels });
+  const record = await autoHolding(r);
+  held(r.world.current, record.order_id + 1);
+  const warning = order(r).error;
+  halfSold(r);
+  r.world.current.emit("orderStatus", record.order_id + 2, "Cancelled", 0, record.sent.qty, 0);
+  await sleep(10);
+  assert.doesNotMatch(String(order(r).error), /is gone/);
+  assert.equal(lines(r, "exits_repair_failed").length, 0);
+  assert.ok(warning !== null);
+});
