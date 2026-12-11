@@ -87,6 +87,12 @@ const CANCEL_NOTICE_CODES = new Set([202, 135, 161, 10147, 10148]);
 /** Of those, the two that say TWS has no such order at all ("not found"). */
 const ORDER_NOT_FOUND_CODES = new Set([135, 10147]);
 
+/**
+ * A click's quote read takes the last price heard within this long of TWS's first answer: long
+ * enough for the live price to follow an old one TWS had kept, short enough for a click.
+ */
+const QUOTE_FRESH_SETTLE_MS = 350;
+
 /** "OrderId N that needs to be cancelled cannot be cancelled, state: <its state>." */
 const CODE_NOT_CANCELLABLE = 10148;
 
@@ -269,6 +275,8 @@ interface OrderRequest {
   alertAt: string | null;
   alertId: string | null;
   entry: Entry;
+  /** A quick order: no alert behind it, priced from the live ask. */
+  quick: boolean;
 }
 
 /**
@@ -515,6 +523,8 @@ export interface BridgeOptions {
    * bridge cancels it: the time TWS is given to cancel it itself, as it does within a bracket.
    */
   exitGraceMs?: number;
+  /** How long after TWS's first answer to a quote read a newer price may still take its place (the first is often an old one). */
+  quoteSettleMs?: number;
   /** After TWS lists its display groups, how long to wait for what they show before saying it. */
   groupReportMs?: number;
   /** How long to wait for the ticker of a contract id a display group shows. */
@@ -664,7 +674,7 @@ function parseOrderRequest(body: unknown): OrderAsk {
   }
 
   const at = given(f["alert_at"]) ? parseAlertAt(f["alert_at"]) : null;
-  return { ticker, alertPrice, alertStop, qty, stage, alertAtMs: at?.ms ?? null, alertAt: at?.text ?? null, alertId, entry };
+  return { ticker, alertPrice, alertStop, qty, stage, alertAtMs: at?.ms ?? null, alertAt: at?.text ?? null, alertId, entry, quick };
 }
 
 /**
@@ -738,6 +748,7 @@ export class Bridge {
   private readonly cancelWaitMs: number;
   private readonly exitsSettleMs: number;
   private readonly exitGraceMs: number;
+  private readonly quoteSettleMs: number;
   private readonly groupReportMs: number;
   private readonly groupLookupTimeoutMs: number;
 
@@ -825,6 +836,7 @@ export class Bridge {
     this.cancelWaitMs = options.cancelWaitMs ?? 1500;
     this.exitsSettleMs = options.exitsSettleMs ?? 250;
     this.exitGraceMs = options.exitGraceMs ?? 1000;
+    this.quoteSettleMs = options.quoteSettleMs ?? QUOTE_FRESH_SETTLE_MS;
     this.groupReportMs = options.groupReportMs ?? 3000;
     this.groupLookupTimeoutMs = options.groupLookupTimeoutMs ?? 2000;
 
@@ -1765,6 +1777,7 @@ export class Bridge {
       alertAt: at.text,
       alertId: buy.alertId,
       entry: "stop",
+      quick: false,
     };
   }
 
@@ -1798,6 +1811,7 @@ export class Bridge {
       alertAt: at.text,
       alertId: buy.alertId,
       entry: "now",
+      quick: false,
     };
   }
 
@@ -2131,7 +2145,8 @@ export class Bridge {
     }
     checks.push({ name: "daily", detail: `order ${placedToday + 1} of ${profile.maxOrdersPerDay} today` });
 
-    const lastMs = this.book.lastPlacedMs(ticker);
+    // A click after its own cancel is a second try, not a double click; the automation keeps the whole window.
+    const lastMs = this.book.lastPlacedMs(ticker, profile.source !== "auto");
     if (lastMs !== undefined && now - lastMs < limits.duplicateWindowSec * 1000) {
       const agoSec = Math.max(0, Math.round((now - lastMs) / 1000));
       throw new BridgeError(
@@ -2174,7 +2189,9 @@ export class Bridge {
       }
     }
 
-    const plan = planOrder(ask === null ? { ...orderCfg, priceFrom: "alert" } : orderCfg, {
+    // A quick buy now: the live ask plus its own offset, and no "past the alert" to measure: the ask is where it starts.
+    const pricing = asked.quick && !stopEntry && ask !== null ? this.quickPricing() : ask === null ? { ...orderCfg, priceFrom: "alert" as const } : orderCfg;
+    const plan = planOrder(pricing, {
       qty: request.qty,
       alertPrice,
       alertStop: request.alertStop,
@@ -2216,8 +2233,8 @@ export class Bridge {
         name: "limit",
         detail:
           `${formatPrice(plan.limit)} = the ${plan.capped ? "line" : plan.priceFrom === "ask" ? "ask" : "alert's price"} ` +
-          `${formatPrice(plan.basePrice)} + ${orderCfg.limitOffsetPct}%; ` +
-          `${plan.chasePct.toFixed(1)}% past the alert (max ${orderCfg.maxChasePct}%)` +
+          `${formatPrice(plan.basePrice)} + ${pricing.limitOffsetPct}%` +
+          (Number.isFinite(pricing.maxChasePct) ? `; ${plan.chasePct.toFixed(1)}% past the alert (max ${pricing.maxChasePct}%)` : "") +
           (priceNote === null ? "" : ` (${priceNote})`) +
           (goodUntilMs === null ? "" : `; it waits until ${nyTime(goodUntilMs)} New York (${orderCfg.entryValidSec} s), then IB cancels it if nothing has filled`),
       });
@@ -2245,28 +2262,35 @@ export class Bridge {
     return { request: { ...request, alertPrice }, plan, contract, checks, priceNote, goodUntilMs };
   }
 
+  /** The click settings as a quick order is priced by them: its own offset over the ask, and no cap against an alert's price. */
+  private quickPricing(): OrderConfig {
+    const order = this.config.order;
+    return { ...order, priceFrom: "ask", limitOffsetPct: order.quickLimitOffsetPct, maxChasePct: Number.POSITIVE_INFINITY };
+  }
+
   /**
    * One snapshot of TWS's live ask or bid for a contract. No price in time, or TWS refusing the
    * snapshot, is `no_ask` / `no_bid`: the caller decides whether that stops it.
    */
   private async readQuote(side: "ask" | "bid", ticker: string, contract: Contract): Promise<number> {
     const code = side === "ask" ? "no_ask" : "no_bid";
-    let price: number | null;
+    let read: { price: number; first: number; ticks: number } | null;
+    const started = Date.now();
     try {
-      price =
-        side === "ask"
-          ? await this.link.askSnapshot(contract, this.askTimeoutMs)
-          : await this.link.bidSnapshot(contract, this.askTimeoutMs);
+      // Not TWS's first answer, which is the price it kept from the last time: the last one heard in the settle time.
+      read = await this.link.freshQuote(contract, side, this.askTimeoutMs, this.quoteSettleMs);
     } catch (err) {
       if (err instanceof TwsRequestError) {
         throw new BridgeError(502, code, `TWS gave no ${side} for ${ticker}: ${err.message} (code ${err.code})`);
       }
       throw this.linkError(err, ticker);
     }
-    if (price === null) {
+    if (read === null) {
       throw new BridgeError(504, code, `no ${side} for ${ticker} from TWS within ${this.askTimeoutMs} ms`);
     }
-    return price;
+    // How far TWS's first answer stood from the one used, and how long the read took: what the settle time is tuned by.
+    this.journal.write("quote_read", { ticker, side, price: read.price, first: read.first, ticks: read.ticks, ms: Date.now() - started });
+    return read.price;
   }
 
   private describeStop(plan: OrderPlan, orderCfg: OrderConfig): string {
@@ -2323,6 +2347,7 @@ export class Bridge {
         stage: request.stage,
         alert_at: request.alertAt,
         alert_id: request.alertId,
+        quick: request.quick,
       },
       sizing: plan.sizing,
       entry: plan.entry,
@@ -2528,7 +2553,11 @@ export class Bridge {
    * on its own.
    */
   private sendChase(record: OrderRecord, contract: Contract, ask: number): SentChange {
-    const cfg = this.config.order;
+    // A quick order has no alert its buy could run past: its chase goes to the live ask plus its
+    // own offset, however far that is from where it started (the operator, 2026-12-11, with 25
+    // chases of a running stock refused: "I need to buy it if I'm trying to do so"). What holds it
+    // is the dollars an order may be for.
+    const cfg = record.asked.quick ? this.quickPricing() : this.config.order;
     const { sent } = record;
     const ids = sent.order_ids;
     const id = record.order_id;
@@ -2539,6 +2568,21 @@ export class Bridge {
       current: { limit: sent.limit, takeProfit: sent.take_profit, stop: sent.stop, stopLimit: sent.stop_limit },
       stopFrom: sent.stop_from,
     });
+    // A quick order's chase has no cap against an alert, so the dollars are its limit: the buy
+    // keeps its shares, and at a price that has run they cost more. Refused before anything is sent.
+    if (record.asked.quick) {
+      const chaseQty = this.quantityFor(ids.parent, sent.qty);
+      const notional = chaseQty * plan.limit;
+      const maxNotional = this.config.limits.maxNotionalUsd;
+      if (notional > maxNotional + 1e-9) {
+        throw new BridgeError(
+          422,
+          "too_large",
+          `the chase would make the buy $${notional.toFixed(2)} (${chaseQty} × ${formatPrice(plan.limit)}), ` +
+            `above maxNotionalUsd ($${maxNotional}). Cancel it and buy again`,
+        );
+      }
+    }
 
     // The messages, in the order they go out. An exit that has ended in TWS is left alone.
     interface Step {

@@ -79,6 +79,7 @@ test("the defaults are a valid config with the documented values", () => {
     entryStopPct: 3,
     entryStopLimitPct: 1,
     entryValidSec: 300,
+    quickLimitOffsetPct: 1,
   });
   assert.deepEqual(config.limits, { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 });
 });
@@ -247,6 +248,7 @@ const NEWER = {
   entryStopPct: 3,
   entryStopLimitPct: 1,
   entryValidSec: 300,
+  quickLimitOffsetPct: 1,
 } as const;
 
 test("a config.json written before the newer settings existed still loads, each of them at its default", (t) => {

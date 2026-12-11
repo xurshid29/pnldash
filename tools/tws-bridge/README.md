@@ -86,6 +86,7 @@ Read once, at the start: after an edit, restart the bridge. A missing or unknown
 | `order.priceFrom` | `"alert"` | `"alert"`: the limit starts from the alert's price. `"ask"`: from TWS's ask at the click (needs real-time data in TWS; waits at most 0.8 s). |
 | `order.askFallback` | `"alert"` | *Optional.* With `priceFrom: "ask"`, what a buy does when TWS gives no live ask at the click: `"alert"` prices it from the alert instead and says so; `"none"` refuses (`no_ask`). A chase and a sell never fall back. |
 | `order.limitOffsetPct` | `1.0` | Buy limit = that price + this %. |
+| `order.quickLimitOffsetPct` | `limitOffsetPct` | A quick order's buy limit = the live ask + this %, for the buy and for its chase (0 to 20; a file without the key uses `limitOffsetPct`). The exits are measured from that limit, so a larger offset puts the stop that much nearer to where the buy fills. |
 | `order.maxChasePct` | `3.0` | If the limit would be more than this % above the alert's price: no order ("price has run N% past the alert"). A chase has the same cap. |
 | `order.takeProfitPct` | `10.0` | Take-profit = limit + this %. `0` = no take-profit. |
 | `order.stopPct` | `5.0` | Stop = limit − this %. `0` = no stop at all. |
@@ -100,7 +101,7 @@ Read once, at the start: after an edit, restart the bridge. A missing or unknown
 | `limits.maxShares` | `500` | Most shares in one order. |
 | `limits.maxNotionalUsd` | `1000` | Most dollars in one order (shares × limit). |
 | `limits.maxOrdersPerDay` | `20` | Orders per New York date. Counted from the log, so a restart does not reset it. |
-| `limits.duplicateWindowSec` | `10` | The same ticker again within this many seconds is refused as a duplicate. |
+| `limits.duplicateWindowSec` | `10` | The same ticker again within this many seconds is refused as a duplicate. A click after an order TWS has reported cancelled with nothing filled is not one (since 2026-12-11): it is the next try. |
 | `auto` | | *Optional*, the whole section and every key in it: the automation's settings (see "Automation"). A file without it runs on the defaults below. Whether the automation is on is not here: that is the dashboard's switch, kept in `state.json`. |
 | `auto.windows` | one: `04:00`–`05:00`, `400`, `2000` | The ranges of the day it buys in, 1 to 8 of them: a list of `{ "start", "end", "amountUsd", "budgetUsd" }`, all four in each. `start` / `end`: New York time, `"HH:MM"`, alerts from the first up to (not including) the second; no buy waits past `end`. `amountUsd`: dollars a buy. `budgetUsd`: the dollars of buys that may fill in the range in a day (`budgetUsd ÷ amountUsd` trades). Ranges may touch, not overlap. |
 | `auto.maxWaiting` | `5` | The most buys waiting at once (placed, nothing filled yet), whatever has filled. 1 to 50. |
@@ -192,7 +193,7 @@ A buy that waits above the alert's price: if the price keeps going up it is caug
 
 For a buy that has not filled because the price ran away from it. `POST /chase { order_id }` moves it, once per click:
 
-- New limit = TWS's ask at the click (one snapshot, 0.8 s at most) + `limitOffsetPct`, rounded like every buy limit.
+- New limit = TWS's ask at the click (a quote read, below; 0.8 s at most for the first answer) + `limitOffsetPct`, rounded like every buy limit.
 - The cap is the one a new order has, against the order's own alert price: more than `maxChasePct` above it and nothing is sent ("the ask 0.5310 + 1% is 6.2% past the alert (the limit is 3%)", code `chase`).
 - A chase only moves the limit up. If the new limit is not above the current one, nothing is sent (`no_change`).
 - The exits move with the buy, so the bracket keeps its distances: the take-profit is worked out again from the new limit; so is the stop, when it came from `stopPct`. A stop that came from the alert stays where it is. An exit that has already ended in TWS is left alone.
@@ -217,7 +218,7 @@ When something goes wrong:
 
 For getting out now. `POST /sell { order_id }` sells what that order bought and still holds:
 
-- Limit = TWS's bid at the click (one snapshot, 0.8 s at most) − `order.sellOffsetPct`, rounded down to the tick. It is a marketable limit: it should fill at the bid, and the limit is the worst price accepted.
+- Limit = TWS's bid at the click (a quote read, see "A quick order on a running stock"; 0.8 s at most for the first answer) − `order.sellOffsetPct`, rounded down to the tick. It is a marketable limit: it should fill at the bid, and the limit is the worst price accepted.
 - Quantity = what the order still holds by the bridge's book (bought, less what its take-profit, its stop and earlier sells have sold), and never more than **the account's position in that stock, read from TWS at the click**. If TWS does not report the position within 1 s, nothing is sent (`no_position`). If the account holds none, nothing is sent (`nothing_to_sell`). With several accounts in one login the smallest position counts.
 - It never adds a second way out next to one that is working:
   - **The bracket's exits are alive** (the usual case): no order is added. The take-profit leg is moved down to the sell limit. It fills, and TWS cancels the stop with it, as it does when a take-profit fills at its target. `via: "take_profit"`.
@@ -241,8 +242,8 @@ trading manually". The dashboard's quick-order strip (at the foot of the 📐 si
 sends `/order` with `{ ticker, quick: true }`: the same bracket as a card's Buy, with no alert behind it.
 
 - **The price is TWS's live ask, read at the click.** That ask stands where the alert's price would: the limit is the
-  ask + `limitOffsetPct`, the exits are worked out as for any click, and a later **Chase** is capped at `maxChasePct`
-  over that ask. With `entry: "stop"` the buy waits `entryStopPct` over the ask for `entryValidSec`.
+  ask + `quickLimitOffsetPct` and the exits are worked out as for any click. With `entry: "stop"` the buy waits
+  `entryStopPct` over the ask for `entryValidSec`.
 - **No live ask, no order** (`504 no_ask`, or `502` when TWS refuses the snapshot): there is no alert's price to fall
   back to, whatever `askFallback` says.
 - **It has to say so.** A body that only lacks `alert_price` is the bad request it always was; with `quick: true` the
@@ -252,6 +253,36 @@ sends `/order` with `{ ticker, quick: true }`: the same bracket as a card's Buy,
   click's (`source: "click"`, `stage: "manual"` from the page): the exit watch does not tend it, and the automation
   leaves the ticker alone while it works or holds shares.
 - The order's note says where the price came from: "no alert behind it: priced from the live ask 2.52".
+
+### A quick order on a running stock (2026-12-11)
+
+The operator, after OBAI ran from 0.30 to 0.39 while one buy after another was refused: "It's impossible to buy if
+stock is moving quickly … I need to buy it if I'm trying to do so". That minute's log had three causes, and each has
+its change:
+
+- **The ask was an old one.** TWS answers a new quote request first with the price it kept from the last time the
+  stock was asked for, and the live one follows a moment later: the second buy was priced from 0.3046, the ask of 16 s
+  before, with the market at 0.39, and could not fill. On the `auto_quote` lines of the days before, TWS's first ask
+  differed from the settled one 135 times in 177, 47 times by more than 3%. A **quote read** now opens a plain stream,
+  waits for the first price of the side it wants (0.8 s at most) and takes **the last price heard in the 0.35 s after
+  it**, then closes the stream. Every click's ask and bid are read this way (Buy with `priceFrom: "ask"`, the quick
+  order, Chase, Sell), so a click answers about a third of a second later than before. Each read is a `quote_read`
+  log line (`ticker`, `side`, `price`, `first` = TWS's first answer, `ticks`, `ms`): how far `first` stands from
+  `price` is what the settle time is tuned by.
+- **The click after a cancel was "a duplicate".** The ticker's 10 s window counted an order that had already been
+  cancelled, so four clicks were refused. A clicked order after one that TWS has reported `Cancelled` with nothing
+  filled now goes through at once. A cancel TWS has not answered yet still holds the window (that buy can still fill),
+  and so do an order with a fill, one TWS refused and one that could not be sent. The automation's buys keep the whole
+  window.
+- **The chase was held to 3% of where the order started.** A quick order has no alert to have run past: its
+  **Chase** goes to the live ask + `quickLimitOffsetPct` however far that is (25 chases had been refused with "29.2%
+  past the alert"). What holds it is the dollars: the buy keeps its shares, and a chase that would make it cost more
+  than `limits.maxNotionalUsd` is refused (`422 too_large`, "Cancel it and buy again"). `order.maxChases` counts as
+  before. An alert's order is unchanged: its buy and its chase stay within `maxChasePct` of the alert's price.
+
+`order.quickLimitOffsetPct` is the quick order's own offset over the ask, for a stock that moves more than 1% in the
+time an order takes; without the key it is `limitOffsetPct`. Not yet seen on a real TWS: how often the 0.35 s catches
+the live price (read the `quote_read` lines after the first session).
 
 ## Automation
 
@@ -699,6 +730,7 @@ For the automation on a small live account (a cash account: settled cash only), 
 
 A chase and a sell are logged like an order, before anything is sent (one that cannot be written down is not sent):
 
+- `quote_read`: one read of TWS's ask or bid for a click: `ticker`, `side`, the `price` used, TWS's `first` answer, `ticks` heard and `ms` it took.
 - `chase`: `order_id`, the `ask` it read, `alert_price`, `chase_pct`, `chases` (the count after it), `legs` (which orders were changed), `from` (the prices before) and `prices` (the prices after).
 - `sell`: `order_id`, the `bid` it read, `position` (the account's, from TWS), `held` (by the book), `via`, `qty`, `limit`, `reprice` (a move of a sell already working) and `exit` (the block `/orders` shows).
 - `change_refused`: TWS refused a change; `leg`, `code`, `message`, and `prices` (what the book went back to).
@@ -800,7 +832,7 @@ Notes on the calls:
 - **`/chase`** and **`/sell`** take the `order_id` of a buy placed today and nothing else: no price and no quantity can be sent in. Both wait up to 1 s for TWS's answer to what they sent, so `status` is TWS's own and a refusal within that second is the answer (502 `tws_refused`). See "Chase" and "Sell". A stop entry that still works is not chased (409 `not_chaseable`).
 - **`/halt`** is the off switch, saved to `config.json`. `paperOnly` and `enabled` cannot be changed over HTTP.
 
-One order per alert: when `/order` (or `/preview`) carries an `alert_id` that an order placed today already carries, it is refused with `duplicate_alert` and the text "this alert already has an order (order 123, RAYA, 04:27:31 New York)". This holds across tabs, reloads and a restart of the bridge. An alert is used up only while its order is still working, or once anything of it has filled. An order that has ended with nothing filled frees its alert, whoever ended it: you cancelled it (from the dashboard or in TWS), TWS refused it, or it could not be sent. "Ended" means TWS has confirmed it (`Cancelled`, `Inactive`); while a cancel is only asked for (`PendingCancel`) the buy can still fill and the alert stays taken. A cancelled order that had a partial fill keeps its alert. A cancelled order still counts toward `maxOrdersPerDay`, and the same ticker inside `duplicateWindowSec` is refused separately (`duplicate`), with or without an `alert_id`.
+One order per alert: when `/order` (or `/preview`) carries an `alert_id` that an order placed today already carries, it is refused with `duplicate_alert` and the text "this alert already has an order (order 123, RAYA, 04:27:31 New York)". This holds across tabs, reloads and a restart of the bridge. An alert is used up only while its order is still working, or once anything of it has filled. An order that has ended with nothing filled frees its alert, whoever ended it: you cancelled it (from the dashboard or in TWS), TWS refused it, or it could not be sent. "Ended" means TWS has confirmed it (`Cancelled`, `Inactive`); while a cancel is only asked for (`PendingCancel`) the buy can still fill and the alert stays taken. A cancelled order that had a partial fill keeps its alert. A cancelled order still counts toward `maxOrdersPerDay`. The same ticker inside `duplicateWindowSec` is refused separately (`duplicate`), with or without an `alert_id`; since 2026-12-11 a click after an order TWS has reported cancelled with nothing filled is not held by that window.
 
 | Status | `code` |
 |---|---|

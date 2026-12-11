@@ -53,8 +53,9 @@ test("sell: with the bracket alive, the take-profit leg is moved to the bid − 
   ]);
   assert.equal(r.world.allPlaced().length, 3);
   assert.deepEqual(ib.callsOf("cancelOrder"), []);
-  // The bid came from one plain snapshot, and the account's position was read (and the stream stopped again).
-  assert.deepEqual(ib.callsOf("reqMktData").map((call) => call.args.slice(1)), [[ABCD, "", true, false]]);
+  // The bid came from one plain stream, opened for the read and closed again, and the account's position was read (and that stream stopped again).
+  assert.deepEqual(ib.callsOf("reqMktData").map((call) => call.args.slice(1)), [[ABCD, "", false, false]]);
+  assert.deepEqual(r.world.streams(), []);
   assert.equal(ib.callsOf("reqPositions").length, 1);
   assert.equal(ib.callsOf("cancelPositions").length, 1);
 

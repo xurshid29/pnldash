@@ -59,7 +59,7 @@ test("auto order: a BUY STP LMT 5% over the alert, its limit 1% over that, exits
 
   const [record] = a.bridge.orders();
   assert.equal(record?.source, "auto");
-  assert.deepEqual(record?.asked, { alert_price: 2.5, alert_stop: null, qty: null, stage: "pop", alert_at: setup.at, alert_id: "pop-the-one" });
+  assert.deepEqual(record?.asked, { alert_price: 2.5, alert_stop: null, qty: null, stage: "pop", alert_at: setup.at, alert_id: "pop-the-one", quick: false });
   assert.deepEqual(record?.sizing, { mode: "usd", amount_usd: 400 });
   assert.equal(record?.entry, "stop");
   assert.deepEqual(record?.sent, {

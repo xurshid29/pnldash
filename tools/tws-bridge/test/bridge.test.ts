@@ -35,6 +35,7 @@ test("status: the shape the dashboard reads, with masked accounts", async (t) =>
       entryStopPct: 3,
       entryStopLimitPct: 1,
       entryValidSec: 300,
+      quickLimitOffsetPct: 1,
     },
     limits: { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 },
     today: { orders: 0, filled: 0 },
@@ -183,7 +184,7 @@ test("order: the bracket goes out as three orders, in order, on the resolved con
     placed_at: new Date(T0).toISOString(),
     // A click's order says so: the automation's exit watch leaves it alone.
     source: "click",
-    asked: { alert_price: 2.5, alert_stop: 2.42, qty: null, stage: "band", alert_at: alertAt, alert_id: "987" },
+    asked: { alert_price: 2.5, alert_stop: 2.42, qty: null, stage: "band", alert_at: alertAt, alert_id: "987", quick: false },
     sizing: { mode: "shares" },
     entry: "now",
     sent: {
@@ -474,9 +475,12 @@ test('order: priceFrom "ask" takes one free snapshot and prices off its ask', as
   assert.equal(result.take_profit, 2.81);
   assert.equal(result.stop, 2.42);
 
+  // One plain stream, opened for the read and closed again: never a snapshot that costs money (regulatorySnapshot: false).
   const snapshots = r.world.current.callsOf("reqMktData");
   assert.equal(snapshots.length, 1);
-  assert.deepEqual(snapshots[0]?.args.slice(1), [ABCD, "", true, false]); // snapshot: true, regulatorySnapshot: false
+  assert.deepEqual(snapshots[0]?.args.slice(1), [ABCD, "", false, false]);
+  assert.deepEqual(r.world.current.callsOf("cancelMktData").map((call) => call.args[0]), [snapshots[0]?.args[0]]);
+  assert.deepEqual(r.world.streams(), []);
   assert.equal(r.bridge.orders()[0]?.sent.price_from, "ask");
 
   // No ask within the wait (40 ms here, 800 ms by default): an error, nothing sent.

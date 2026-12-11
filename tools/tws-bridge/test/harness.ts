@@ -41,6 +41,8 @@ export interface RigOptions {
   backgroundGapMs?: number;
   /** How long the display-group report waits for the groups to answer (default here: 1 s). */
   groupReportMs?: number;
+  /** How long a quote read goes on listening after TWS's first answer (default here: 0, the first answer is used). */
+  quoteSettleMs?: number;
   /** How long a display group's ticker lookup may take (default here: 1 s). */
   groupLookupTimeoutMs?: number;
   now?: number;
@@ -80,6 +82,16 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     handshakeTimeoutMs: 1000,
     backgroundGapMs: options.backgroundGapMs ?? 1,
   });
+  // A quote read opens a stream; the fake answers that one with the world's bid and ask, and leaves a watch's stream silent.
+  const freshQuote = link.freshQuote.bind(link);
+  link.freshQuote = (...args) => {
+    world.quoteReads += 1;
+    try {
+      return freshQuote(...args);
+    } finally {
+      world.quoteReads -= 1;
+    }
+  };
   const bridge = new Bridge({
     config,
     link,
@@ -97,6 +109,7 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     cancelWaitMs: options.cancelWaitMs ?? 300,
     exitsSettleMs: options.exitsSettleMs ?? 15,
     exitGraceMs: options.exitGraceMs ?? 60_000,
+    quoteSettleMs: options.quoteSettleMs ?? 0,
     groupReportMs: options.groupReportMs ?? 1000,
     groupLookupTimeoutMs: options.groupLookupTimeoutMs ?? 1000,
   });

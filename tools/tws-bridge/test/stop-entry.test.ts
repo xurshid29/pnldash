@@ -285,7 +285,7 @@ test("stop entry: /order sends the bracket with a BUY STP LMT parent, and the bo
     conid: 111,
     placed_at: new Date(T0 + 700).toISOString(),
     source: "click",
-    asked: { alert_price: 2.5, alert_stop: null, qty: null, stage: "pop", alert_at: alertAt, alert_id: "ev-1" },
+    asked: { alert_price: 2.5, alert_stop: null, qty: null, stage: "pop", alert_at: alertAt, alert_id: "ev-1", quick: false },
     sizing: { mode: "shares" },
     entry: "stop",
     sent: {

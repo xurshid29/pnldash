@@ -844,8 +844,8 @@ test("watch: a quote stream TWS refuses is logged and breaks nothing; the stop's
   r.clock.now += STOP_GRACE;
   await until(() => r.world.allModified().length === 1, "the sell");
   assert.deepEqual(changes(r.world.current), [[1001, 100, 2.2, undefined]]);
-  // Asked for once in that time, not again and again.
-  assert.equal(r.world.current.callsOf("reqMktData").filter((call) => call.args[3] === false).length, 1);
+  // Asked for once in that time, not again and again (the streams beside it are the sell's own reads of the bid).
+  assert.equal(r.world.current.callsOf("reqMktData").filter((call) => call.args[3] === false).length - r.journal.ofType("quote_read").length, 1);
   assert.deepEqual(r.journal.ofType("internal_error"), []);
 });
 

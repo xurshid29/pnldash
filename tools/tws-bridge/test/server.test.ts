@@ -404,7 +404,7 @@ test("flow: status, focus, preview, order, orders, cancel, halt over HTTP", asyn
   assert.equal(orders.body.data.length, 1);
   assert.equal(orders.body.data[0].order_id, 1000);
   assert.equal(orders.body.data[0].status, "Submitted");
-  assert.deepEqual(orders.body.data[0].asked, { alert_price: 2.5, alert_stop: 2.42, qty: null, stage: "band", alert_at: null, alert_id: "ev-1" });
+  assert.deepEqual(orders.body.data[0].asked, { alert_price: 2.5, alert_stop: 2.42, qty: null, stage: "band", alert_at: null, alert_id: "ev-1", quick: false });
   assert.equal(orders.body.data[0].sent.limit, 2.53);
   assert.deepEqual([orders.body.data[0].filled_qty, orders.body.data[0].avg_fill_price, orders.body.data[0].slip_pct], [0, null, null]);
 

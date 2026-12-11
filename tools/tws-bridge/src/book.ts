@@ -85,6 +85,8 @@ export interface OrderRecord {
     stage: string | null;
     alert_at: string | null;
     alert_id: string | null;
+    /** A quick order: no alert stood behind it, and `alert_price` is the live ask it was priced from. */
+    quick: boolean;
   };
   /** How the quantity was arrived at: `amountUsd` dollars' worth, or a number of shares. */
   sizing: Sizing;
@@ -393,11 +395,20 @@ export class OrderBook {
     return this.ordersOn(date).find((record) => record.asked.alert_id === alertId && usesUpAlert(record));
   }
 
-  /** When this ticker was last ordered, in ms, or undefined. */
-  lastPlacedMs(ticker: string): number | undefined {
+  /**
+   * When this ticker was last ordered, in ms, or undefined: what the duplicate window is counted
+   * from. With `skipCancelled`, an order TWS has reported cancelled with nothing filled is not
+   * counted: the click after a cancel is the operator trying again at a new price, not a double
+   * click (2026-12-11: four clicks on a running stock refused for ten seconds after one cancel).
+   * A cancel TWS has not answered yet, an order TWS refused and one that failed to send still count.
+   */
+  lastPlacedMs(ticker: string, skipCancelled = false): number | undefined {
     let last: number | undefined;
     for (const tracked of this.byParent.values()) {
-      if (tracked.record.ticker === ticker && (last === undefined || tracked.placedMs > last)) last = tracked.placedMs;
+      const { record } = tracked;
+      if (record.ticker !== ticker) continue;
+      if (skipCancelled && record.status === "Cancelled" && record.filled_qty === 0) continue;
+      if (last === undefined || tracked.placedMs > last) last = tracked.placedMs;
     }
     return last;
   }
@@ -781,6 +792,7 @@ export function recordFromJournal(event: JournalFields): OrderRecord | null {
       stage: str(asked["stage"]),
       alert_at: str(asked["alert_at"]),
       alert_id: str(asked["alert_id"]),
+      quick: asked["quick"] === true,
     },
     sizing: sizingFromJournal(event["sizing"]),
     // A line written before stop entries existed is a buy now.

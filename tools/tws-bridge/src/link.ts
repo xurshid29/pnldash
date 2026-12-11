@@ -523,6 +523,64 @@ export class TwsLink {
     });
   }
 
+  /**
+   * One side of a stock's quote, read fresh. TWS answers a quote request at once with the price it
+   * has kept from the last time the stock was asked for, which can be seconds or minutes old (in the
+   * helper's own log of 177 reads the first ask was not the settled one in 135, and over 3% from it
+   * in 47; on 2026-12-11 a second quick order was priced from the ask of sixteen seconds before, 28%
+   * under the market); the live price follows. So a plain stream is opened, the first price of that
+   * side is waited for (null when none comes within `timeoutMs`), and for `settleMs` after it a
+   * newer one takes its place: what is returned is the last heard. The stream is closed again.
+   * Rejects when TWS refuses the stream.
+   */
+  freshQuote(contract: Contract, side: "ask" | "bid", timeoutMs: number, settleMs: number): Promise<{ price: number; first: number; ticks: number } | null> {
+    return new Promise((resolve, reject) => {
+      let price: number | null = null;
+      let first: number | null = null;
+      let ticks = 0;
+      let id: number | null = null;
+      let done = false;
+      let settle: NodeJS.Timeout | null = null;
+      const end = (): void => {
+        done = true;
+        clearTimeout(timer);
+        if (settle !== null) clearTimeout(settle);
+        if (id !== null) this.unwatchQuotes(id);
+      };
+      const finish = (): void => {
+        if (done) return;
+        end();
+        resolve(price === null || first === null ? null : { price, first, ticks });
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      try {
+        id = this.watchQuotes(contract, {
+          onPrice: (field, value) => {
+            if (done || field !== side) return;
+            price = value;
+            ticks += 1;
+            if (first === null) {
+              first = value;
+              // With no settle time the first price is the answer, there and then.
+              if (settleMs <= 0) finish();
+              else settle = setTimeout(finish, settleMs);
+            }
+          },
+          onError: (code, message) => {
+            if (done) return;
+            end();
+            reject(new TwsRequestError(code, message));
+          },
+        });
+        // An answer that came at once has finished before the id was known: that stream is ended here.
+        if (done) this.unwatchQuotes(id);
+      } catch (err) {
+        end();
+        reject(err);
+      }
+    });
+  }
+
   private quoteSnapshot(contract: Contract, timeoutMs: number, field: number): Promise<number | null> {
     const api = this.requireApi();
     const reqId = this.takeRequestId();

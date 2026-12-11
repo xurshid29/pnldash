@@ -47,6 +47,8 @@ export interface BridgeOrderSettings {
   entryStopPct?: number;              // a stop entry's trigger = the alert's price + this %; 0 = stop entries off
   entryStopLimitPct?: number;         // its limit = the trigger + this %: the most it pays once triggered
   entryValidSec?: number;             // IB cancels it after this many seconds if nothing has filled
+  // Since the bridge's quick-order fixes (2026-12-11); an older bridge sends none, and the quick order then uses limitOffsetPct.
+  quickLimitOffsetPct?: number;       // a quick order's limit = the live ask + this %
 }
 
 // How a buy enters (2026-11-27, the operator after the first live morning: "if price's intention
@@ -814,7 +816,7 @@ export function bridgeStopText(order: BridgeOrderSettings, alertPrice: number): 
   return { main: `if ≥ ${bridgePx(trigger)}`, detail: `${bridgeSize(order)} · +${order.entryStopPct ?? 0}% over the alert`, short: `≥ ${bridgePx(trigger)}` };
 }
 export function bridgeQuickText(order: BridgeOrderSettings): BridgeButtonText {
-  return { main: bridgeSize(order), detail: `ask +${order.limitOffsetPct}%`, short: '' };
+  return { main: bridgeSize(order), detail: `ask +${order.quickLimitOffsetPct ?? order.limitOffsetPct}%`, short: '' };
 }
 export function bridgeQuickStopText(order: BridgeOrderSettings): BridgeButtonText | null {
   const pct = order.entryStopPct;

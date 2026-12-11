@@ -159,18 +159,18 @@ test("alert: a cancelled order with a partial fill still uses up its alert", asy
   assert.equal(r.world.allPlaced().length, 3);
 });
 
-test("alert: a cancelled order still counts for the day and still starts the ticker's window", async (t) => {
+test("alert: a cancelled order still counts for the day; the click after its cancel is a second try, not a double click", async (t) => {
   const r = await rig(t, { config: (c) => (c.limits.maxOrdersPerDay = 2) });
   await r.bridge.order(buy({ alert_id: "ev-1" }));
   r.bridge.cancel({ order_id: 1000 });
+  // TWS has not answered the cancel: the buy may still fill, and a second one beside it is a double.
+  r.clock.now += 2000;
+  await refuses(r.bridge.order(buy({ alert_id: "ev-2" })), 409, "duplicate", /ABCD was ordered 2s ago/);
   r.world.current.emit("orderStatus", 1000, "Cancelled", 0, 100, 0);
   assert.deepEqual(r.bridge.status().today, { orders: 1, filled: 0 });
 
-  // The alert is free, but the ticker was ordered three seconds ago.
-  r.clock.now += 3000;
-  await refuses(r.bridge.order(buy({ alert_id: "ev-1" })), 409, "duplicate", /ABCD was ordered 3s ago/);
-
-  r.clock.now += LATER;
+  // Cancelled with nothing filled: the alert is free and so is the ticker, seconds later (2026-12-11).
+  r.clock.now += 1000;
   assert.equal((await r.bridge.order(buy({ alert_id: "ev-1" }))).order_id, 1003); // the second of two
   r.bridge.cancel({ order_id: 1003 });
   r.world.current.emit("orderStatus", 1003, "Cancelled", 0, 100, 0);

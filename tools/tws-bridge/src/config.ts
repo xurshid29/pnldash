@@ -14,6 +14,14 @@ export interface OrderConfig {
   /** Where the buy limit starts from: the alert's price, or TWS's ask at the click. */
   priceFrom: "alert" | "ask";
   limitOffsetPct: number;
+  /**
+   * A quick order (a click with no alert behind it) buys at the live ask plus this many percent,
+   * and so does a chase of one: its own setting, because it is the click on a stock that is moving
+   * now, where the ask of a moment ago plus `limitOffsetPct` is already under the market. It is a
+   * cap, not a price: the buy fills at the ask when the ask is still there. Optional in
+   * config.json: left out, it is `limitOffsetPct`.
+   */
+  quickLimitOffsetPct: number;
   maxChasePct: number;
   takeProfitPct: number;
   stopPct: number;
@@ -562,6 +570,7 @@ export function defaultConfig(token: string): Config {
       qty: 100,
       priceFrom: "alert",
       limitOffsetPct: 1.0,
+      quickLimitOffsetPct: 1.0,
       maxChasePct: 3.0,
       takeProfitPct: 10.0,
       stopPct: 5.0,
@@ -737,7 +746,7 @@ export function validateConfig(raw: unknown): Config {
             "useAlertStop",
             "outsideRth",
           ],
-          Object.keys(OPTIONAL_ORDER_DEFAULTS),
+          [...Object.keys(OPTIONAL_ORDER_DEFAULTS), "quickLimitOffsetPct"],
         )
       : {};
   const qty = c.number(order, "order", "qty", { integer: true, min: 1 });
@@ -746,6 +755,7 @@ export function validateConfig(raw: unknown): Config {
     c.problems.push('order.priceFrom must be "alert" or "ask"');
   }
   const limitOffsetPct = c.number(order, "order", "limitOffsetPct", { min: 0 });
+  const quickLimitOffsetPct = "quickLimitOffsetPct" in order ? c.number(order, "order", "quickLimitOffsetPct", { min: 0, max: 20 }) : limitOffsetPct;
   const maxChasePct = c.number(order, "order", "maxChasePct", { min: 0 });
   const takeProfitPct = c.number(order, "order", "takeProfitPct", { min: 0 });
   const stopPct = c.number(order, "order", "stopPct", { min: 0, below: 100 });
@@ -1058,6 +1068,7 @@ export function validateConfig(raw: unknown): Config {
       qty,
       priceFrom: priceFrom as "alert" | "ask",
       limitOffsetPct,
+      quickLimitOffsetPct,
       maxChasePct,
       takeProfitPct,
       stopPct,

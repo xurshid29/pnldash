@@ -160,6 +160,20 @@ export class FakeIb implements IbApi {
     this.calls.push({ name: "reqMktData", args: [reqId, contract, genericTickList, snapshot, regulatorySnapshot] });
     if (!snapshot) {
       this.openStream(reqId, contract);
+      // A stream begins, as in TWS, with the quote TWS has: the world's bid and ask for the stock, when it has any.
+      if ((this.world.streamsStartWithQuote || this.world.quoteReads > 0) && this.openStreams.has(reqId)) {
+        this.world.onMktData?.(this, reqId);
+        const sym = contract.symbol ?? "";
+        const streamAsk = this.world.asks.get(sym);
+        const streamBid = this.world.bids.get(sym) ?? (streamAsk === undefined ? undefined : streamAsk - 0.01);
+        if (streamAsk !== undefined || streamBid !== undefined) {
+          queueMicrotask(() => {
+            if (!this.openStreams.has(reqId)) return;
+            if (streamBid !== undefined) this.emit("tickPrice", reqId, 1, streamBid);
+            if (streamAsk !== undefined) this.emit("tickPrice", reqId, 2, streamAsk);
+          });
+        }
+      }
       return this;
     }
     // What happens in TWS between the bridge asking for a quote and getting it (a fill, say).
@@ -218,7 +232,8 @@ export class FakeIb implements IbApi {
   private openStream(reqId: number, contract: Contract): void {
     const conId = contract.conId ?? null;
     const stream: OpenStream = { reqId, conId, symbol: contract.symbol ?? null };
-    const refusal = conId === null ? undefined : this.world.refusedStreams.get(conId);
+    // A stream the test has TWS refuse is a watch's: a quote read of the same stock is still answered, as a snapshot was.
+    const refusal = conId === null || this.world.quoteReads > 0 ? undefined : this.world.refusedStreams.get(conId);
     if (refusal === undefined) {
       this.openStreams.set(reqId, stream);
       return;
@@ -414,7 +429,16 @@ export class FakeTws {
    */
   onOrder: ((ib: FakeIb, id: number, order: Order, change: boolean) => void) | null = null;
   onCancel: ((ib: FakeIb, id: number) => void) | null = null;
-  /** Called for a snapshot only: a quote stream's start is not "asking for a price" here. */
+  /**
+   * Whether every quote stream begins with the world's bid and ask for the stock, as TWS's does with
+   * the quote it has. Off by default: a test of a stream says each tick itself. A stream opened for
+   * a quote read (`quoteReads` above 0 while it is asked for: the rig counts the bridge's reads)
+   * always begins with them, which is what a snapshot was answered with.
+   */
+  streamsStartWithQuote = false;
+  /** How many quote reads (`TwsLink.freshQuote`) are being asked for at this moment. */
+  quoteReads = 0;
+  /** Called when a price is asked for: a snapshot, or the start of a quote stream. */
   onMktData: ((ib: FakeIb, reqId: number) => void) | null = null;
   /** The price history TWS has, by symbol: what a candle request is answered with. */
   history = new Map<string, Array<{ t: number; o: number; h: number; l: number; c: number; v: number; n: number }>>();

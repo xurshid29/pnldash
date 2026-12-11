@@ -34,10 +34,11 @@ test("chase: the buy goes to the ask + offset and the exits keep their distances
       { action: "SELL", orderType: "STP LMT", totalQuantity: 100, auxPrice: 2.44, lmtPrice: 2.41, tif: "GTC", outsideRth: true, parentId: 1000, transmit: true },
     ],
   );
-  // No order was added, nothing was cancelled, and the ask came from one plain snapshot.
+  // No order was added, nothing was cancelled, and the ask came from one plain stream, opened for the read and closed again.
   assert.equal(r.world.allPlaced().length, 3);
   assert.deepEqual(ib.callsOf("cancelOrder"), []);
-  assert.deepEqual(ib.callsOf("reqMktData").map((call) => call.args.slice(1)), [[ABCD, "", true, false]]);
+  assert.deepEqual(ib.callsOf("reqMktData").map((call) => call.args.slice(1)), [[ABCD, "", false, false]]);
+  assert.deepEqual(r.world.streams(), []);
 
   // /orders shows the current prices, keeps the ones the bracket was placed with, and counts.
   const order = r.bridge.orders()[0];
