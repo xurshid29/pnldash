@@ -52,6 +52,10 @@ snapshot further down describes v31; the dated bullets under this block have eac
     as one OCA group for what is held. Two independent reviews found, first, ways the order could read "sent anew" with
     no stop standing, then a sell the repair could have placed again after a Sell click: all fixed and tested. The
     automation's orders get the warning only.
+  - **A seventh case, 18:43 Tashkent, on the helper started before the repair was merged:** GNLN, a quick order (the
+    first with the fresh quote read), 201 shares at 1.48 in two fills 0.2 s apart, stop 1.34; the 404 on its
+    take-profit 20 ms after the second fill; two minutes later the bid was 1.18 and the stop had not sold; the
+    operator's Sell click got out at 1.18 (−$60, −20%). Its bid read: TWS's first answer 1.21, the price used 1.18.
   - **Not yet seen on a real TWS:** whether IB holds the new pair too, whether the OCA group behaves like a bracket's,
     how fast IB confirms the cancel of a held exit. The first 404 after the operator's next restart is the test: read
     the `exits_held` / `cancel` / `exits_repaired` / `exits_working` / `exits_repair_failed` lines with them.
