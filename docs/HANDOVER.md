@@ -18,8 +18,15 @@ Their words: "anyways, I think it's not good idea to automate trading, instead I
 simplifies it". The automation has been on Watch only since 13:28 Tashkent that day (their own switch; `auto.paperOnly`
 true) and places nothing; whether it stays on Watch only for the data or goes Off is theirs to choose in the TWS panel.
 The "2-week validation plan" below is therefore not running: no automation fills are being collected, and its item 1 is
-void. Work goes to the click path (quick order, Buy / Sell / Chase, the warnings on an order, the row selection). Do
-not propose switching the automation On or building a new automatic entry unless they ask; the code stays as it is.
+void. Work goes to the click path (quick order, Buy / Sell / Chase, the warnings on an order, the row selection).
+**And the automation stays on Watch only, on purpose** (the same evening): "I want to keep automation running with
+WatchOnly mode, we need to collect as much data as we can and analyze how we can build proper automation". So the
+goal is still an automation, built later from the data: keep every collector running (alerts, quotes at each decision,
+1-minute candles of every POP's stock, the 5-second hour of each yellow POP, the delta entry watch's seconds, the
+5-second candles of every trade that holds shares), keep measuring on it, and do not switch it On or have it place
+anything without their word. Found that evening: the plan's own range is 04:00–07:00 New York, so on 12-10 and 12-11 it
+wrote no "would buy" line at all (76 and 47 of its skips were `outside_hours`); the raw data is saved all day, so
+rules can be replayed offline, but a wider range in the file (theirs to decide) would make it judge every POP live.
 
 **Where things stand**
 - **POP automation is BACK ON (paper account `DU…49` only)** starting with `2026-12-10`'s premarket (`14:00–17:00` Tashkent), after auditing the 4 real paper days (12-03 → 12-08: 20 fills, −$210 est. net) and fixing the biggest leaks.
