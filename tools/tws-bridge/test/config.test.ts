@@ -931,15 +931,16 @@ test("auto.popCandleMinutes: defaults to 0 (every candle) and takes whole minute
   assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: "3" }))).join(" | "), /auto\.popCandleMinutes/);
 });
 
-test("auto.deltaEntryWatch: off by default; on only when the automation trades another candle than the 1-minute one it judges; its numbers are checked", () => {
+test("auto.deltaEntryWatch: off by default; on beside any candle the automation reads, the 1-minute one too; its numbers are checked", () => {
   const auto = validateConfig(withChange(() => undefined)).auto;
   assert.deepEqual([auto.deltaEntryWatch, auto.deltaEntryCutPct, auto.deltaEntryWaitMin], [false, 20, 15]);
   const on = validateConfig(withChange((c) => (c.auto = { popCandleMinutes: 3, deltaEntryWatch: true }))).auto;
   assert.deepEqual([on.deltaEntryWatch, on.popCandleMinutes], [true, 3]);
-  // every candle traded, or the 1-minute one: the watch would hear nothing, or the plan would buy its POPs
-  const needs = /auto\.deltaEntryWatch needs auto\.popCandleMinutes to name another candle than the 1-minute one/;
-  assert.match(problemsOf(withChange((c) => (c.auto = { deltaEntryWatch: true }))).join(" | "), needs);
-  assert.match(problemsOf(withChange((c) => (c.auto = { popCandleMinutes: 1, deltaEntryWatch: true }))).join(" | "), needs);
+  // 2026-12-12: the plan may read the 1-minute alert (or every candle) beside the watch, which is told of its yellow POPs too
+  for (const minutes of [0, 1]) {
+    const beside = validateConfig(withChange((c) => (c.auto = { popCandleMinutes: minutes, deltaEntryWatch: true }))).auto;
+    assert.deepEqual([beside.deltaEntryWatch, beside.popCandleMinutes], [true, minutes]);
+  }
   assert.match(problemsOf(withChange((c) => (c.auto = { deltaEntryWatch: "yes" }))).join(" | "), /auto\.deltaEntryWatch/);
   // the candle it judges is not a setting: the watch is built for the 1-minute one
   assertRefused(withChange((c) => (c.auto = { deltaEntryCandleMinutes: 1 })), /^auto\.deltaEntryCandleMinutes is not a known setting$/);

@@ -961,10 +961,9 @@ export function validateConfig(raw: unknown): Config {
   const autoDeltaEntryWatch = "deltaEntryWatch" in auto ? c.boolean(auto, "auto", "deltaEntryWatch") : D.deltaEntryWatch;
   const autoDeltaEntryCutPct = c.number(auto, "auto", "deltaEntryCutPct", { min: -100, max: 100 }, D.deltaEntryCutPct);
   const autoDeltaEntryWaitMin = c.number(auto, "auto", "deltaEntryWaitMin", { integer: true, min: 1, max: 60 }, D.deltaEntryWaitMin);
-  // The watch hears only the POPs the automation writes down and does not trade.
-  if (autoDeltaEntryWatch && (autoPopCandleMinutes === 0 || autoPopCandleMinutes === 1)) {
-    c.problems.push("auto.deltaEntryWatch needs auto.popCandleMinutes to name another candle than the 1-minute one: the watch judges the 1-minute POPs, which the automation must not trade");
-  }
+  // Until 2026-12-12 the watch needed `popCandleMinutes` to name another candle than the 1-minute
+  // one: it heard only the POPs the automation wrote down and did not decide on. It is told of the
+  // plan's own yellow POPs too now (`onYellowPop`), so the plan may read the 1-minute alert beside it.
   const autoDeltaWatch = "deltaWatch" in auto ? c.boolean(auto, "auto", "deltaWatch") : D.deltaWatch;
   const autoBackWatch = "backWatch" in auto ? c.boolean(auto, "auto", "backWatch") : D.backWatch;
   const autoBackMaxCandles = c.number(auto, "auto", "backMaxCandles", { integer: true, min: 1, max: 100 }, D.backMaxCandles);
