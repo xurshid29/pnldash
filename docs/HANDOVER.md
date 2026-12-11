@@ -70,6 +70,11 @@ rules can be replayed offline, but a wider range in the file (theirs to decide) 
   - **Theirs to do in TradingView** (the MCP cannot edit an alert that has a webhook): tick "TAP setup on" and "BRK
     setup on" in "mVWAP-BB 1 min" (read 12-12: both off there; BRK's candle 1 and band length 10 already set; LINE comes
     with BRK), then stop "mVWAP-BB 3 min". BRK on 1-minute candles is not measured.
+  - **Done by the operator, 00:42 Tashkent on 12-12 (19:42Z on 12-11):** the helper restarted (start line:
+    `popCandleMinutes` 1, range 04:00–16:00; a 1-minute BACK was judged minutes later); "mVWAP-BB 1 min" (id 6261836314)
+    read through the MCP with TAP on, BRK on (candle 1, band 10), LINE on; the 3-minute alert **deleted** ("I can
+    create it if it's needed"). One alert runs now. The alert lists two of its 995 symbols as stopped with an error
+    (`AMEX:BURU`, `NASDAQ:INV`).
   - **Owed:** `pop_delta_entry_study.py --real` and `delta_entry_log.py` read `auto_recorded` for the real 1-minute
     POPs; from the restart on those are `auto_decision` (yellow) and `auto_alert` with `weak` (gray): teach them both
     before the next run. Check after the first session that `auto_delta_entry` and the 5-second files still come.
