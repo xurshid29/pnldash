@@ -3907,3 +3907,40 @@ plan's buy stop 1% over that candle's high with the 5% rule.
   `--real` runs this study on those alerts (their own price and high). The 5-second candles serve for the prices; the
   delta has to be the pane's, so each POP needs a probe run (`--targets`, then `pane_delta_probe.pine`,
   `pane_delta_read.py`): 50 runs a day at most, and TradingView kept one-second data at least a week back on 12-10.
+
+**The first pullback to the basis after the band starts to widen** (`band_walk_pullback_study.py <the helper's logs
+folder> [--widen 1.5 --back 5 --ride 2 --tol 1 --tp 20 --sl 10 --min-price 0.5 --list]`; the operator, 12-15, with two
+2-minute charts of CNEY 12-10, band 15 / 2 on an EMA, arrows on two pullbacks: "can we catch such pullbacks/bounces …?
+So, only when bb starts widening and price moves up by bb upper row, and price pulls back to its basis"). What the
+script had sent there: LINE at 19:48 Tashkent at 1.17 (its 5% fall, `pull_to part`, eight minutes before the low at the
+basis near 1.02) and BRK at 20:10; LINE 23:15, the 1-minute BK 23:21 at 1.75 and BRK 23:35: every one of them gray
+(weak by the volume tests: the stock had traded heavily all day), so none was announced or shown.
+
+The rule on 2-minute candles built from the saved 1-minute ones (empty minutes dropped): a candle closes over the
+upper line with the band at least 1.5 times as wide as 5 candles before, the push has 2 candles whose high reached the
+upper line, and after its highest high the first candle whose low comes within 1% over the basis as the candle before
+left it (a close 3% under the basis or 15 candles end it). Counted from the stock's first POP alert of the day on (the
+candles are saved because the stock popped), 12-02 → 12-14, nine days, $300 a trade, the take-profit and the stop played
+on the 1-minute candles (a candle that reaches both is the stop; in the candle a waiting buy fills, only the stop).
+
+| +20% / −10% | pullbacks | bought at the basis (a waiting limit) | bought at the open after the first green close |
+|---|---|---|---|
+| the rule as said | 570 (63 a day) | 337 trades, 38% in profit, +0.0%, +$3 | 389, 34%, −0.7%, −$844 |
+| no widening asked | 1,093 | 620, 41%, +0.7%, +$1,229 | 734, 37%, −0.2%, −$402 |
+| one close over the line is enough | 790 | 474, 40%, +0.3%, +$391 | 506, 35%, −0.8%, −$1,234 |
+| neither condition | 1,652 | 941, 43%, +1.1%, +$3,087 | 1,040, 38%, +0.0%, +$98 |
+
+With +10% / −5% the rule at the basis is 337 trades, 41%, +0.8%, +$843 (after the green close −$561); from $1 up at
++20% / −10% it is 252 trades, −$336, and "neither condition" 671 trades, +$1,443. By day the rule at the basis: +69,
+−159, +21, +73, +274, −498, +291, +44, −113. All before commissions, which on $300 are about 0.7% a round trip.
+
+- **It can be caught.** The rule finds the first arrow (19:54, a buy at 0.9935, +20% in 12 minutes); the second
+  (23:26, 1.685, +20% in 9 minutes) only without the widening test: the band there had not widened 1.5 times by the
+  first close over its upper line, so that number is too strict for the operator's own example.
+- **It is not an edge as a rule.** About break-even at the basis and a loss after the bounce's green candle, as the BK
+  measured before it (sections 4h / 4i): where the buy sits matters more than the shape. On CNEY's own day the looser
+  rule has the two arrows as its two winners and two stops beside them (20:40 at 1.325, 22:04 at 1.558).
+- **The two conditions do not sort the pullbacks.** Asking for the widening band and for the ride along the upper line
+  cut the count and the result with it: the plain "first pullback to the basis after a close over the upper line" is
+  the best row in every table. Nine days, stocks that popped that day, a limit assumed filled at its price.
+
