@@ -1,9 +1,9 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v60 (2026-12-09). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v61 (2026-12-15). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Three setups run: POP with its BACK (section 9), TAP (section 10, v57) and BRK with its LINE (section 11, v59 / v60), all sent
+// Three setups run: POP with its BACK (section 9), TAP (section 10, v57) and BRK with its LINE (section 11, v59 / v60 / v61), all sent
 // from one watchlist alert on 3-minute candles. Four older ones are switched off and their settings are out
 // of the dialog since v57 (PULLBACK, the VWAP + BB cross, the EMA cross, TURN: sections 1, 2, 4 and 8;
 // the code is kept, their inputs are constants). Each running setup has its own "… setup on" switch:
@@ -92,6 +92,12 @@
 // The same strength tests: a line whose break would be a gray "brk" is sent with `| weak`, and since v60
 // that line is drawn gray, so a white line is one that was announced. One new input, the last (the
 // switch); no new plot; no Reset settings; the alert is recreated so that it runs v60.
+// v61 gives the LINE a mark of its own and a pullback to the basis alone (the operator, 12-15, trading by
+// hand on the pullback itself, with a chart whose white line began two candles before the touch: "the
+// marker should appear around 18:08 and around $1.80"): a label under the candle whose low brought the
+// pullback in ("LINE", white; a weak one's "line", gray), and a switch that leaves the session VWAP out of
+// the pullback's zone, so that with it off and the fall's % at 0 the LINE is the touch of the basis. One
+// new input and two new plots, all last: no Reset settings; the alert is edited so that it runs v61.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -2518,6 +2524,8 @@ brGainOn  = input.bool(true,     "BRK: gainers only (the gainer filter at the to
 brShow    = input.bool(true,     "BRK: draw the markers, and the push's high while a pullback waits for its break", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
 // v60 input goes last.
 brLnOn    = input.bool(true,     "BRK: also send LINE (v60), a heads-up the moment the white line appears (the pullback is in and the push's high is the level to break); a line that fails the tests above is drawn gray and sent quietly", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+// v61 input goes last.
+brVwapOn  = input.bool(true,     "BRK: the pullback may also be to the session VWAP, when that line lies between the basis and the upper band (off = to the basis only: the LINE then marks the touch of the basis itself)", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
 brRun   = brOn and timeframe.in_seconds(brTf) == chartSec
 brBasis = ta.ema(close, brLen)
 brUpper = brBasis + brMult * ta.stdev(close, brLen)
@@ -2591,7 +2599,7 @@ if brRun and not na(brBasis) and not na(brUpper)
             brLevel := high
             brVMax  := brVRun
         else
-            bool  brViaV = not na(svwap) and svwap > brBasis and svwap < brUpper
+            bool  brViaV = brVwapOn and not na(svwap) and svwap > brBasis and svwap < brUpper
             float brRef  = brViaV ? svwap : brBasis
             bool  brNear = low <= brRef * (1 + brTol / 100)
             if brNear or (brLoose > 0 and low <= brLevel * (1 - brLoose / 100))
@@ -2667,3 +2675,6 @@ if brLnFire
 plot(brRun and brShow and brPh == 2 ? brLevel : na, "BRK: the push's high (v59)", brLnWk ? color.gray : color.white, style = plot.style_linebr)
 plotshape(brShow and brFire and not brWeak, "BRK (v59)", shape.labelup, location.belowbar, color.fuchsia, text = "BRK", textcolor = color.white, size = size.small)
 plotshape(brShow and brFire and brWeak, "BRK, a weak push or stock (v59)", shape.labelup, location.belowbar, color.gray, text = "brk", textcolor = color.white, size = size.tiny)
+// v61 plots go last: the LINE's own mark, under the candle whose low brought the pullback in (white; a weak one's gray).
+plotshape(brShow and brLnFire and not brLnWk, "LINE: the pullback is in (v61)", shape.labelup, location.belowbar, color.white, text = "LINE", textcolor = color.black, size = size.small)
+plotshape(brShow and brLnFire and brLnWk, "LINE, a weak push or stock (v61)", shape.labelup, location.belowbar, color.gray, text = "line", textcolor = color.white, size = size.tiny)

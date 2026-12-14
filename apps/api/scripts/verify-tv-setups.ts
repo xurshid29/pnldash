@@ -2542,7 +2542,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v53 (2026-12-01): 'Script version: v52 (2026-11-30)' until then; v54 (the same day): 'Script version: v53 (2026-12-01)' until then
     // v59 (2026-12-06): 'Script version: v58 (2026-12-04)' and 'Two setups run (v57): POP with its BACK (section 9) and TAP (section 10)' until then
     // v60 (2026-12-09): 'Script version: v59 (2026-12-06)' and '… and BRK (section 11, v59)' until then
-    'Script version: v60 (2026-12-09)', 'Three setups run: POP with its BACK (section 9), TAP (section 10, v57) and BRK with its LINE (section 11, v59 / v60)', '"RETEST "', '" | stop "', '" | retest "',
+    // v61 (2026-12-15): 'Script version: v60 (2026-12-09)' and '… (section 11, v59 / v60)' until then
+    'Script version: v61 (2026-12-15)', 'Three setups run: POP with its BACK (section 9), TAP (section 10, v57) and BRK with its LINE (section 11, v59 / v60 / v61)', '"RETEST "', '" | stop "', '" | retest "',
     // v49's paragraph in the header: the POP's volume test, the weak POP and BACK, the reading in every POP / BACK message
     '// v49 gives the POP a volume test (section 9): a POP is weak (gray, `| weak`, not announced) when',
     '// the biggest of its candle and the two before it traded under 10 times the average of the 20',
@@ -2674,8 +2675,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
   // v58: the version is v58 (2026-12-04), and v58's paragraph (the Style tab) comes between v57's two and the walkthrough.
   // v59: the version is v59 (2026-12-06), and v59's paragraph (BRK) comes between v58's and the walkthrough.
   // v60: the version is v60 (2026-12-09), and v60's paragraph (LINE) comes between v59's and the walkthrough.
-  check('v49 … v60: the header says v60 (2026-12-09), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v60\'s, right before the walkthrough of the setups',
-    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v60 (2026-12-09). ')
+  // v61: the version is v61 (2026-12-15), and v61's paragraph (the LINE's mark, the basis alone) comes after v60's.
+  check('v49 … v61: the header says v61 (2026-12-15), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v61\'s, right before the walkthrough of the setups',
+    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v61 (2026-12-15). ')
       && (pine.match(/Script version: v\d+/g) ?? []).length === 1 && !pine.includes('Script version: v49') && !pine.includes('Script version: v48')
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') > 0
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') < pine.indexOf('// v49 gives the POP a volume test (section 9)')
@@ -2724,7 +2726,17 @@ console.log('Contract — the Pine script still emits what the parser reads');
       && pine.includes('// three new plots, all last: no Reset settings; the alert is recreated so that it runs v59.\n'
         + '// v60 adds LINE, the heads-up before a BRK (the operator, 12-09: "I need to receive an alert when bb white\n')
       && pine.includes('// switch); no new plot; no Reset settings; the alert is recreated so that it runs v60.\n'
+        + '// v61 gives the LINE a mark of its own and a pullback to the basis alone (the operator, 12-15, trading by\n')
+      && pine.includes('// new input and two new plots, all last: no Reset settings; the alert is edited so that it runs v61.\n'
         + '// (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)\n// 1) PULLBACK (v10): '));
+  // v61 (2026-12-15). The operator, trading the pullback by hand, with a 2-minute chart of GNLN whose white line began
+  // two candles before the low at the basis (the price had come within 1% of the session VWAP): "it didn't look like
+  // white I described. In this screenshot, the marker should appear around 18:08 and around $1.80".
+  check('v61: the session VWAP is in the pullback\'s zone only with the script\'s last input on, and the LINE has a mark of its own under its candle: white for one that is announced, gray for a weak one',
+    pine.includes('            bool  brViaV = brVwapOn and not na(svwap) and svwap > brBasis and svwap < brUpper\n            float brRef  = brViaV ? svwap : brBasis\n')
+      && /\nbrVwapOn  = input\.bool\(true, +"BRK: the pullback may also be to the session VWAP, when that line lies between the basis and the upper band \(off = to the basis only: the LINE then marks the touch of the basis itself\)", group = "BRK: [^"]+ \(v59\)"\)\n/.test(pine)
+      && pine.includes('plotshape(brShow and brLnFire and not brLnWk, "LINE: the pullback is in (v61)", shape.labelup, location.belowbar, color.white, text = "LINE", textcolor = color.black, size = size.small)\n'
+        + 'plotshape(brShow and brLnFire and brLnWk, "LINE, a weak push or stock (v61)", shape.labelup, location.belowbar, color.gray, text = "line", textcolor = color.white, size = size.tiny)'));
   // v40: the EMA's own crosses, bounce and marks read the EMA whichever line is chosen (only emOk switches them)
   check('v40: the EMA\'s block still reads the EMA, and its marks carry no band switch', !pine.includes('emSig') && !pine.includes('emUseBb')
     && pine.includes('bool emX1 = emSession and emS.crossUp(emHS, emLive[1], svwap[1])') && pine.includes('bool emX4 = emSession and emS.crossUp(emHS, emLive, svwap)')
@@ -2808,16 +2820,17 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // through the PULLBACK's, the VB's, the EMA's, the two basis lines' and the TURN's to the POP's sixteen.
     // v59 (2026-12-06): BRK's fourteen came last: 52 inputs (38 until then). Nothing left the middle: no Reset settings.
     // v60 (2026-12-09): one more at the end, brLnOn (the LINE's switch): 53. No Reset settings.
-    check('v57 / v59 / v60: the 53 inputs, in order (TradingView keeps a saved value by position; v57 took 67 out of the middle, so it needed Reset settings once): the gainer filter\'s three, the alert window, the two VWAP sources, the POP\'s sixteen, TAP\'s sixteen, BRK\'s fourteen, then (v60) the LINE\'s switch',
+    // v61 (2026-12-15): one more at the end, brVwapOn (the VWAP in the pullback's zone): 54. No Reset settings.
+    check('v57 / v59 / v60 / v61: the 54 inputs, in order (TradingView keeps a saved value by position; v57 took 67 out of the middle, so it needed Reset settings once): the gainer filter\'s three, the alert window, the two VWAP sources, the POP\'s sixteen, TAP\'s sixteen, BRK\'s fourteen, then (v60) the LINE\'s switch and (v61) the VWAP\'s',
       inputs.join(' ') === 'minDayGain runnerDays useAhGain alertWin vwSrc mvSrc'
         + ' ppOn ppTf ppLen ppUp ppTol ppWaitN ppMacdOn ppFast ppSlow ppSig ppGainOn ppShow'
         + ' ppVolOn ppVolMin ppBandMax ppBackAt'
         + ' tpOn tpTf tpSession tpMonth tpYear tpEst tpFlat tpTouch tpPause tpNear tpDipMin tpDipMax tpGainMin tpUsdMin tpGainOn tpShow'
-        + ' brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn', `${inputs.length}: ${inputs.join(' ')}`);
-    check('v57 / v59 / v60: …53 of them: the POP\'s sixteen (v48\'s twelve, v49\'s two, v52\'s one, v53\'s one), then TAP\'s sixteen, then (v59) BRK\'s fourteen and (v60) its LINE\'s switch, the script\'s last', inputs.length === 53
+        + ' brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn brVwapOn', `${inputs.length}: ${inputs.join(' ')}`);
+    check('v57 / v59 / v60 / v61: …54 of them: the POP\'s sixteen (v48\'s twelve, v49\'s two, v52\'s one, v53\'s one), then TAP\'s sixteen, then (v59) BRK\'s fourteen, (v60) its LINE\'s switch and (v61) the VWAP\'s, the script\'s last', inputs.length === 54
       && inputs.slice(6, 22).join(' ') === 'ppOn ppTf ppLen ppUp ppTol ppWaitN ppMacdOn ppFast ppSlow ppSig ppGainOn ppShow ppVolOn ppVolMin ppBandMax ppBackAt'
       && inputs.slice(22, 38).join(' ') === 'tpOn tpTf tpSession tpMonth tpYear tpEst tpFlat tpTouch tpPause tpNear tpDipMin tpDipMax tpGainMin tpUsdMin tpGainOn tpShow'
-      && inputs.slice(-15).join(' ') === 'brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn'
+      && inputs.slice(-16).join(' ') === 'brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn brVwapOn'
       && inputs.indexOf('ppShow') === 17, String(inputs.length));
     const hidden = lines.map((l) => /^([A-Za-z_]\w*)\s*=\s*(\S.*?)\s+\/\/ v57: a constant \(was input\.(?:bool|int|float|string|timeframe)/.exec(l)).filter((m): m is RegExpExecArray => m != null);
     check('v57: the four setups that are switched off keep their code, and their 67 inputs are constants holding the defaults, in the old order: the PULLBACK\'s twelve, the VB\'s seventeen, the EMA\'s nineteen, the two basis lines\' six, the TURN\'s thirteen',
@@ -3356,16 +3369,18 @@ console.log('Contract — the Pine script still emits what the parser reads');
     && at('tpNear    = input.float') < at('tpDipMin  = input.float') && at('tpDipMin  = input.float') < at('tpDipMax  = input.float')
     && at('tpDipMax  = input.float') < at('tpGainMin = input.float') && at('tpGainMin = input.float') < at('tpUsdMin  = input.float')
     && at('tpUsdMin  = input.float') < at('tpGainOn  = input.bool') && at('tpGainOn  = input.bool') < at('tpShow    = input.bool')
-    && (pine.slice(at('ppShow   = input.bool') + 'ppShow   = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 35
-    && (pine.slice(at('ppVolMin = input.float') + 'ppVolMin = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 33
-    && (pine.slice(at('ppBandMax = input.float') + 'ppBandMax = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 32
-    && (pine.slice(at('ppBackAt = input.string') + 'ppBackAt = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 31
+    && (pine.slice(at('ppShow   = input.bool') + 'ppShow   = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 36
+    && (pine.slice(at('ppVolMin = input.float') + 'ppVolMin = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 34
+    && (pine.slice(at('ppBandMax = input.float') + 'ppBandMax = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 33
+    && (pine.slice(at('ppBackAt = input.string') + 'ppBackAt = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 32
     // v59: BRK's fourteen follow TAP's last (none came after tpShow until v59; 20 / 18 / 17 / 16 after the four above), and none follows brShow; 52 in all (38 until v59)
-    && (pine.slice(at('tpShow    = input.bool') + 'tpShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 15
+    && (pine.slice(at('tpShow    = input.bool') + 'tpShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 16
     // v60: one follows brShow, the LINE's switch, and none follows that; 53 in all
-    && (pine.slice(at('brShow    = input.bool') + 'brShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 1
-    && (pine.slice(at('brLnOn    = input.bool') + 'brLnOn    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 0
-    && (pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 53,
+    && (pine.slice(at('brShow    = input.bool') + 'brShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 2
+    // v61: one follows brLnOn, the VWAP's switch, and none follows that; 54 in all (until v61: 35 / 33 / 32 / 31 / 15 / 1 / 0 after those seven)
+    && (pine.slice(at('brLnOn    = input.bool') + 'brLnOn    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 1
+    && (pine.slice(at('brVwapOn  = input.bool') + 'brVwapOn  = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 0
+    && (pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 54,
     String((pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length));
   // New plots go last (TradingView keeps a plot's style by position too)
   // (Until v50 this check ended with v49's two: two plots after "BACK (v48)" and none after "BACK after a low-volume POP (v49)".)
@@ -3391,11 +3406,15 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // those three, none after TAP's gray mark)
     && at('"TAP, a weak stock (v57)"') < at('"BRK: the push\'s high (v59)"') && at('"BRK: the push\'s high (v59)"') < at('"BRK (v59)"')
     && at('"BRK (v59)"') < at('"BRK, a weak push or stock (v59)"')
-    && (pine.slice(at('"BACK (v48)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 12
-    && (pine.slice(at('"BACK after a low-volume POP (v49)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 10
-    && (pine.slice(at('"RVol 5m, % (v50)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 8
-    && (pine.slice(at('"TAP, a weak stock (v57)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 3
-    && !/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/m.test(pine.slice(at('"BRK, a weak push or stock (v59)"'))));
+    // v61: two more after BRK's, the script's last: the LINE's mark and its gray one (until v61: 12 / 10 / 8 / 3 after
+    // those four, none after BRK's gray mark)
+    && at('"BRK, a weak push or stock (v59)"') < at('"LINE: the pullback is in (v61)"') && at('"LINE: the pullback is in (v61)"') < at('"LINE, a weak push or stock (v61)"')
+    && (pine.slice(at('"BACK (v48)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 14
+    && (pine.slice(at('"BACK after a low-volume POP (v49)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 12
+    && (pine.slice(at('"RVol 5m, % (v50)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 10
+    && (pine.slice(at('"TAP, a weak stock (v57)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 5
+    && (pine.slice(at('"BRK, a weak push or stock (v59)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 2
+    && !/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/m.test(pine.slice(at('"LINE, a weak push or stock (v61)"'))));
   {
     const titles = pine.split('\n').filter((l) => /^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/.test(l)).map((l) => /"([^"]*)"/.exec(l)?.[1] ?? '?');
     // (Until v50: 40 plots, `titles.slice(-16)` ending with v49's two, and those two the last. v57: 47, TAP's five last.)
@@ -3403,10 +3422,12 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // of the setups that are switched off are commented out, each where it stood (`// v58 (off): plot(…)`), so the Style tab
     // lists the twelve that run. Until v58 this check pinned 47 titles, from 'mVWAP' to TAP's five.
     // v59: BRK's three follow (12 until then).
-    check('v58 / v59: 15 plots, the Style tab\'s list — the POP\'s seven (its basis, the POP\'s and the BACK\'s marks, the two gray ones, the RVol 1m and 5m lines), TAP\'s five (its three VWAP lines, its mark, the gray one), then (v59) BRK\'s three (the push\'s high, its mark, the gray one)',
+    // v61: the LINE's two marks follow (15 until then).
+    check('v58 / v59 / v61: 17 plots, the Style tab\'s list — the POP\'s seven (its basis, the POP\'s and the BACK\'s marks, the two gray ones, the RVol 1m and 5m lines), TAP\'s five (its three VWAP lines, its mark, the gray one), then (v59) BRK\'s three (the push\'s high, its mark, the gray one) and (v61) the LINE\'s two',
       JSON.stringify(titles) === JSON.stringify(['POP basis (v48)', 'POP (v48)', 'BACK (v48)', 'POP, low volume (v49)', 'BACK after a low-volume POP (v49)', 'RVol 1m, % (v50)', 'RVol 5m, % (v50)',
         'sVWAP (TAP, v57)', 'mVWAP (TAP, v57)', 'yVWAP (TAP, v57)', 'TAP (v57)', 'TAP, a weak stock (v57)',
-        'BRK: the push\'s high (v59)', 'BRK (v59)', 'BRK, a weak push or stock (v59)']) && new Set(titles).size === titles.length,
+        'BRK: the push\'s high (v59)', 'BRK (v59)', 'BRK, a weak push or stock (v59)',
+        'LINE: the pullback is in (v61)', 'LINE, a weak push or stock (v61)']) && new Set(titles).size === titles.length,
       `${titles.length}: ${titles.join(' ¦ ')}`);
     const off = pine.split('\n').filter((l) => l.startsWith('// v58 (off): ')).map((l) => l.slice('// v58 (off): '.length));
     check('v58: …and 35 commented out, whole statements, in their old order: the three VWAP lines, the PULLBACK\'s four marks, the VB\'s band and five marks, the EMA cross\'s eighteen (its line, marks, VWAP lines, the bounce\'s and the band\'s), the two basis lines, the TURN\'s two; none of them a POP\'s or a TAP\'s',
@@ -3800,9 +3821,9 @@ console.log('BRK: through the Bollinger upper band, back to its basis, then over
     examples.join('\n') === [BRK_MSG, BRK_WEAK_MSG].join('\n')
       && JSON.stringify(examples.map((m) => parseTvMessage(m))) === JSON.stringify([b, w]), examples.join(' ¦ '));
   const GROUP = 'group = "BRK: through the Bollinger upper band, back to its basis, then over the push\'s high (v59)")';
-  check('v59: BRK\'s section is the script\'s last code: fourteen inputs in one group, then its band, its state, the three phases, the message, the alert and three plots; no request of its own',
-    brk.length > 3000 && code.trimEnd().endsWith('plotshape(brShow and brFire and brWeak, "BRK, a weak push or stock (v59)", shape.labelup, location.belowbar, color.gray, text = "brk", textcolor = color.white, size = size.tiny)')
-      && brk.split('\n').filter((l) => /^br\w+\s*=\s*input\./.test(l)).length === 15   // v60: and the LINE's switch
+  check('v59: BRK\'s section is the script\'s last code: fourteen inputs in one group, then its band, its state, the three phases, the message, the alert and three plots (v61: and the LINE\'s two after them); no request of its own',
+    brk.length > 3000 && code.trimEnd().endsWith('plotshape(brShow and brLnFire and brLnWk, "LINE, a weak push or stock (v61)", shape.labelup, location.belowbar, color.gray, text = "line", textcolor = color.white, size = size.tiny)')
+      && brk.split('\n').filter((l) => /^br\w+\s*=\s*input\./.test(l)).length === 16   // v60: and the LINE's switch; v61: and the VWAP's
       && brk.split('\n').filter((l) => /^br\w+\s*=\s*input\./.test(l)).every((l) => l.endsWith(GROUP))
       && !/\bbr[A-Z]\w*/.test(code.slice(0, code.indexOf('\nbrOn      = input.bool('))) && !/\bpp[A-Z]\w*/.test(brk) && !/\btp[A-Z]\w*/.test(brk)
       && !/request\./.test(brk) && (code.match(/request\.(security|security_lower_tf)\(/g) ?? []).length === 11);
@@ -3818,8 +3839,8 @@ console.log('BRK: through the Bollinger upper band, back to its basis, then over
   check('v59: the push — a close over the upper band starts it (the close before, the 20 candles\' average volume and its own volume are kept); a new high lifts the level and takes the biggest volume so far',
     brk.includes('    else if close > brUpper\n        brPh    := 1\n        brLevel := high\n        brFrom  := brPrevC\n        brQuiet := volAvg20\n        brVMax  := volume\n        brVRun  := volume\n')
       && brk.includes('    else if brPh == 1\n        brVRun := math.max(brVRun, volume)\n        if high > brLevel\n            brLevel := high\n            brVMax  := brVRun\n'));
-  check('v59: the pullback — a candle that makes no new high and comes down to the basis (within the tolerance), to the session VWAP when it lies between the basis and the band, or 5% under the push\'s high',
-    brk.includes('            bool  brViaV = not na(svwap) and svwap > brBasis and svwap < brUpper\n            float brRef  = brViaV ? svwap : brBasis\n'
+  check('v59: the pullback — a candle that makes no new high and comes down to the basis (within the tolerance), to the session VWAP when it lies between the basis and the band, or 5% under the push\'s high (v61: the VWAP only with its switch on)',
+    brk.includes('            bool  brViaV = brVwapOn and not na(svwap) and svwap > brBasis and svwap < brUpper\n            float brRef  = brViaV ? svwap : brBasis\n'
       + '            bool  brNear = low <= brRef * (1 + brTol / 100)\n            if brNear or (brLoose > 0 and low <= brLevel * (1 - brLoose / 100))\n')
       && brk.includes('                brPh    := 2\n                brTouch := bar_index\n                brLow   := low\n                brTo    := brNear ? (brViaV ? "vwap" : "basis") : "part"\n'));
   check('v59: the break — a trade over the level, between 04:00 and 16:00 New York, behind the alert window and the gainer filter; it uses the pullback up, and a breaking candle that closes over the band is the next push; else a close too far under the basis or the wait\'s end is the setup\'s end',
@@ -3854,7 +3875,7 @@ console.log('BRK: through the Bollinger upper band, back to its basis, then over
   check('v59: its three plots — the push\'s high while a pullback waits for its break (a line that breaks off), then the mark of a BRK and the gray one of a weak one',
     brk.includes('\nplot(brRun and brShow and brPh == 2 ? brLevel : na, "BRK: the push\'s high (v59)", brLnWk ? color.gray : color.white, style = plot.style_linebr)\n'   // v60: gray for a weak line
       + 'plotshape(brShow and brFire and not brWeak, "BRK (v59)", shape.labelup, location.belowbar, color.fuchsia, text = "BRK", textcolor = color.white, size = size.small)\n')
-      && (brk.match(/^(?:plot|plotshape)\(/gm) ?? []).length === 3);
+      && (brk.match(/^(?:plot|plotshape)\(/gm) ?? []).length === 5);   // v61: and the LINE's two marks after them
 }
 
 // LINE (script v60, 2026-12-09): the BRK's heads-up. The operator: "I need to receive an alert when bb white label
@@ -4000,10 +4021,10 @@ console.log('LINE: the BRK\'s heads-up, the pullback is in and the push\'s high 
   check('v60: the two LINE examples in the script\'s comments are the messages pinned above, and the parser reads them to the same signals',
     examples.join('\n') === [LINE_MSG, LINE_WEAK_MSG].join('\n')
       && JSON.stringify(examples.map((m) => parseTvMessage(m))) === JSON.stringify([l, w]), examples.join(' ¦ '));
-  check('v60: its switch is the script\'s last input, in the BRK\'s group, on by default; no new plot and no request',
+  check('v60: its switch is the script\'s last input but (v61) one, in the BRK\'s group, on by default; no request; (v61) its own two marks are the script\'s last plots',
     sec.includes('\nbrLnOn    = input.bool(true,     "BRK: also send LINE (v60), a heads-up the moment the white line appears')
-      && code.lastIndexOf('= input.') === code.indexOf('= input.', code.indexOf('\nbrLnOn    ')) && !/request\./.test(sec)
-      && (sec.match(/^(?:plot|plotshape)\(/gm) ?? []).length === 3);
+      && code.lastIndexOf('= input.') === code.indexOf('= input.', code.indexOf('\nbrVwapOn  ')) && code.indexOf('\nbrLnOn    ') < code.indexOf('\nbrVwapOn  ') && !/request\./.test(sec)
+      && (sec.match(/^(?:plot|plotshape)\(/gm) ?? []).length === 5);
   check('v60: the line goes up where the BRK\'s pullback begins — its strength is the BRK\'s three tests that are settled by then (the push\'s size, its volume, the day\'s gain; not the pullback\'s length), kept for the line\'s colour',
     sec.includes('                brTo    := brNear ? (brViaV ? "vwap" : "basis") : "part"\n'
       + '                float brLnPush = brFrom > 0 ? (brLevel / brFrom - 1) * 100 : na\n                float brLnPVol = brQuiet > 0 ? brVMax / brQuiet : na\n'

@@ -55,6 +55,24 @@ rules can be replayed offline, but a wider range in the file (theirs to decide) 
 5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
 
 **The steps since the snapshot, newest first**
+- **12-15 (night, Tashkent): the pullback to the basis, by hand — a study, then script v61**
+  - The operator, with two 2-minute charts of CNEY 12-10 (band 15, EMA): "can we catch such pullbacks/bounces …? So,
+    only when bb starts widening and price moves up by bb upper row, and price pulls back to its basis". What the script
+    had sent at the two arrows: LINE and BRK, and the 1-minute BK at the second, **all gray** (the volume tests) and
+    the LINEs `off part` (the 5% fall, before the basis). Measured (`research/ema-vwap/band_walk_pullback_study.py`,
+    nine days, $300, +20% / −10%): the rule as said 570 pullbacks, bought at the basis 337 trades +$3, after the first
+    green close −$844; without the widening and the ride tests 941 trades +$3,087 at the basis: catchable, about even,
+    the buy's place matters more than the shape, the two tests sort nothing. Their answer: "I know it's too noisy, and
+    not ideal setup for automation, but I think it's tradable manually".
+  - They set the LINE for it (the fall's % 0, the volume test 0, the band's length) and sent GNLN's chart: "it didn't
+    look like white I described … the marker should appear around 18:08 and around $1.80". The line had gone up at
+    18:04 on the session VWAP (the rule's second way in) and is drawn at the push's high. **Script v61**
+    (`docs/vwap-setup.md` §24.7): `brVwapOn`, the script's last input (off = the basis only), and a "LINE" label under
+    the candle of the pullback (white; gray for a weak one), the last two plots. No Reset settings; no message, server,
+    dashboard or helper change; compile-checked through TradingView's MCP.
+  - **Theirs to do:** paste v61, then in the alert and on the chart's copy: the new VWAP switch off, the fall's % 0,
+    the volume test 0; edit the alert so that it runs v61. **Offered, not answered:** `TV_SETUP.ln_cap` 3 → 10 (the
+    second CNEY arrow was the day's sixth LINE).
 - **12-12 (night, Tashkent): one alert, the 1-minute one; the plan reads it, watching** (helper commits `d052df8`, `300f3ed`)
   - The operator, with a chart of OLOX on 3- and 1-minute candles: "I like to trade with 1min timeframe … Can I remove
     3min timeframe and alert, and use only 1min tf? Also, enable TAP and BRK for 1min tf and update 1min alert? Are 1min

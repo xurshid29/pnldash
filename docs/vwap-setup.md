@@ -1155,6 +1155,7 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-12-04 | v58 | — | Operator, with v57 pasted: "we should also remove or hide settings from Style tab?"; on EVRL: "I didn't see the TAP mark"; on POLA: "here, I think not very correct, maybe". **The switched-off setups' 35 plots are commented out** (§23.6), so the Style tab lists the twelve that run. **Two TAP defaults moved:** the line may have moved 2% in the 30 candles (1%: EVRL's year line was falling 1.7% and got no mark), and the fall must come within 2% of the Bollinger middle (3%: POLA was marked two minutes after the touch, before the fall was over). Measured on the same four days: the first hardly acts, the second is a little better at 2%. Needs Reset settings once more and the alert recreated. |
 | 2026-12-06 | v59 | — | Operator, 12-05, on 3-minute charts of TWG: "price rallies through bb upper row then pulls back to its basis (or sometimes to vwap …) then rises up and breaks that upper row level … works well with session's top movers"; 12-06, of SXTP: "their first move by bb upper row is too weak". **A third running setup, BRK (§24)**, shown as BREAKOUT: a close over the Bollinger upper band (20, 2, EMA basis, the chart's 3-minute candles), a pullback to the basis (or the session VWAP between the two, or 5% off the push's high), then a trade over the push's high = the alert, inside the candle. Weak (gray, quiet) when the first push is under 10%, its biggest candle under 5x the 20 before, or the stock under +20% on the day. Stage `brk`, its own ⚙ switch, cap 3 a day, announced on or off the Momentum list; nothing trades it. Measured first (`band_break_study.py`): the break beat a random minute; the push test does not sort the breaks, it cuts 137 a day to about 20. 14 inputs and 3 plots, all last: **no Reset settings**; the alert is recreated. |
 | 2026-12-09 | v60 | — | Operator: "I need to receive an alert when bb white label appeares, not only when brk". **LINE** (stage `line`), the BRK's heads-up: the moment a BRK's pullback is in and the push's high becomes the level to break (the chart's white line) the script sends `LINE …` with the BRK's readings (`top`, `push`, `pvol`, `pull` so far, `off`, `gain`), no `bars`, and `lines N`. Weak by the BRK's tests that are settled by then (the push's size and volume, the day's gain); a weak line is drawn **gray** and sent quietly. Own ⚙ switch (on), `TV_SETUP.ln_cap` 3, slug `tv_line`, on or off the Momentum list. One new input, the last (the switch); no new plot; no Reset settings; the alert is recreated. §24.6 |
+| 2026-12-15 | v61 | — | Operator, trading the pullback by hand, with a 2-minute chart of GNLN whose white line began two candles before the low at the basis: "the marker should appear around 18:08 and around $1.80". **The LINE gets a mark of its own** (a white "LINE" label under the candle whose low brought the pullback in; gray "line" for a weak one) **and a pullback to the basis alone**: the script's last input, `brVwapOn` (on by default), takes the session VWAP out of the pullback's zone when off. One new input and two new plots, all last: **no Reset settings**; the alert is edited so that it runs v61. No message, server or dashboard change. §24.7. |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -4378,3 +4379,43 @@ string into the message, so the piece arrives as `| candle  |` with nothing in i
 reads an empty `candle` piece as the alert's own `tf` (the candles are the chart's); a message with no `candle` piece
 keeps none. Without that the texts read "? candles" and rows carried no timeframe. The script-side fix (write
 `timeframe.period` when the input is empty) is for the next script version; it needs no step from the operator.
+
+### 24.7 The LINE's own mark, and the pullback to the basis alone (script v61, 2026-12-15)
+
+The operator trades the pullback itself by hand ("only when bb starts widening and price moves up by bb upper row, and
+price pulls back to its basis"; measured in `research/ema-vwap/band_walk_pullback_study.py`: catchable, about even as a
+rule, better bought at the basis than after the bounce's candle, and the widening test sorts nothing). Their own words
+for it: "I know it's too noisy, and not ideal setup for automation, but I think it's tradable manually". The LINE is
+that moment, and two things kept it from being what they look for on a chart:
+
+- **Where it fired.** On GNLN 12-14 (2-minute candles, band 15) the push's high was 2.00 at 18:00 Tashkent; the low
+  came to the basis at 18:06–18:08 (1.79), but the line went up at 18:04, when the low (1.82) came within 1% of the
+  session VWAP (1.85), which lay between the basis and the upper band: the rule's second way in. With the fall's % at
+  its default 5 it would have gone up at 18:02 (1.89, 5% under the high). On CNEY 12-10 every LINE was `off part`.
+- **How it is drawn.** A white line at the push's high, from that candle on: the level to break, not the place of the
+  pullback. "It didn't look like white I described. In this screenshot, the marker should appear around 18:08 and
+  around $1.80".
+
+v61:
+
+- **`brVwapOn`** ("BRK: the pullback may also be to the session VWAP, when that line lies between the basis and the
+  upper band", the script's last input, on by default): off, `brRef` is the basis whatever the VWAP does, so a LINE
+  (and the BRK after it) reads `off basis` or `off part`, and with the fall's % (`brLoose`) at 0 `off basis` alone.
+- **A mark at the LINE's candle**: `plotshape(brShow and brLnFire …)` under the bar, "LINE" on white for one that is
+  announced and "line" on gray for a weak one (the script's last two plots). The white line at the push's high stays.
+  The mark is drawn where the alert is sent: inside 04:00–16:00 New York, the alert window and the gainer filter.
+- Nothing else: the message, its pieces, the server, the dashboard and the helper are as they were. `pinesim`'s
+  `BRK_DEFAULTS` has `vwap_alt` (the self-test runs it off, alone and with `loose` 0 and `tol` 0: every pullback is
+  then `off basis`).
+
+**The operator's settings for the pullback at the basis** (theirs to make, in the alert and on the chart's copy of the
+indicator, which keep separate settings): "…or a fall of this %" 0, the new VWAP switch off, the volume test
+("biggest candle … times the average") 0 (it alone made CNEY's lines gray: 3.2× and 3.3× against 5×), and the band's
+length to taste (15 on a 2-minute chart is about 30 on the 1-minute alert). The tolerance ("a candle's low within this
+% over the basis", 1) decides how early: at 1 GNLN's mark is the 18:06 candle, at 0 the 18:08 one. A LINE is still gray
+when its push is under 10% or the stock under +20% on the day, and the server announces at most three a stock a day
+(`TV_SETUP.ln_cap`).
+
+**Operator steps.** Paste v61 → **no Reset settings** (one new input, the last; two new plots, the last) → edit the
+alert so that it runs v61 with those settings (an alert keeps the script version and the settings it was saved with).
+

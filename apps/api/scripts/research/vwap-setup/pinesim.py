@@ -4420,7 +4420,8 @@ def selftest_tap():
 # BRK (script v59, section 11): through the Bollinger upper band, back to its basis, then over the push's high.
 # docs/vwap-setup.md §24; measured in research/ema-vwap/band_break_study.py (--loose 5).
 
-BRK_DEFAULTS = dict(len=20, mult=2.0, tol=1.0, loose=5.0, fail=3.0, wait=60, push_min=10.0, push_vol=5.0, gain_min=20.0, base_min=0)
+# v61: vwap_alt = the script's brVwapOn (the pullback may also be to the session VWAP between the basis and the band)
+BRK_DEFAULTS = dict(len=20, mult=2.0, tol=1.0, loose=5.0, fail=3.0, wait=60, push_min=10.0, push_vol=5.0, gain_min=20.0, base_min=0, vwap_alt=True)
 
 
 def brk_band(closes, n, mult):
@@ -4535,7 +4536,7 @@ def simulate_brk(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=
                 level, vmax = h, vrun
             else:
                 vw = b.get('vw')
-                via_v = vw is not None and mid < vw < up
+                via_v = p['vwap_alt'] and vw is not None and mid < vw < up
                 ref = vw if via_v else mid
                 near = l <= ref * (1 + p['tol'] / 100)
                 if near or (p['loose'] > 0 and l <= level * (1 - p['loose'] / 100)):
@@ -4582,7 +4583,7 @@ def brk_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_
                     top, level = i, b['h']
                 else:
                     vw = b.get('vw')
-                    via_v = vw is not None and basis[i] < vw < upper[i]
+                    via_v = p['vwap_alt'] and vw is not None and basis[i] < vw < upper[i]
                     ref = vw if via_v else basis[i]
                     near = b['l'] <= ref * (1 + p['tol'] / 100)
                     if near or (p['loose'] > 0 and b['l'] <= level * (1 - p['loose'] / 100)):
@@ -4654,7 +4655,10 @@ def selftest_brk():
              ('a 2% fall counts', dict(loose=2.0)), ('tol 0', dict(tol=0.0)), ('tol 3', dict(tol=3.0)), ('off 1% under the basis', dict(fail=1.0)),
              ('wait 5', dict(wait=5)), ('wait 1', dict(wait=1)), ('len 10', dict(len=10)), ('len 30 + 1.5 deviations', dict(len=30, mult=1.5)),
              ('a long pullback only', dict(base_min=10)), ('push 3% on 2x', dict(push_min=3.0, push_vol=2.0)),
-             ('len 5 + mult 1 + wait 200 + loose 1', dict(len=5, mult=1.0, wait=200, loose=1.0, push_min=0, push_vol=0, gain_min=0))]
+             ('len 5 + mult 1 + wait 200 + loose 1', dict(len=5, mult=1.0, wait=200, loose=1.0, push_min=0, push_vol=0, gain_min=0)),
+             # v61: the script's brVwapOn off, alone and with the fall's % at 0 (the LINE as the touch of the basis)
+             ('no VWAP in the pullback', dict(vwap_alt=False, push_min=0, push_vol=0, gain_min=0)),
+             ('the basis alone', dict(vwap_alt=False, loose=0, tol=0.0, push_min=0, push_vol=0, gain_min=0))]
     bad, got, got_lines, bad_lines = [], {}, {}, []
     for label, q in cases:
         got[label], got_lines[label] = [], []
@@ -4696,6 +4700,11 @@ def selftest_brk():
                and simulate_brk(hand, dict(base_min=10), lambda day: 1.6)[0]['brk_n'] == 0
                and simulate_brk(hand[:35], None, lambda day: 1.6) == [])
     weak_n = sum(x['weak'] for x in base)
+    # v61: with the VWAP out of the pullback's zone no pullback is "off vwap", and with the fall's % at 0 too every one
+    # is "off basis": the LINE is then the candle whose low touched the basis.
+    no_v = [x for one in got['no VWAP in the pullback'] + got_lines['no VWAP in the pullback'] for x in one]
+    alone = [x for one in got['the basis alone'] + got_lines['the basis alone'] for x in one]
+    basis_only = len(no_v) > 0 and len(alone) > 0 and {x['off'] for x in no_v} == {'basis', 'part'} and {x['off'] for x in alone} == {'basis'}
     # v60, the LINEs: every BRK has its LINE (the same level, the same push, on the candle `bars` candles before it; the
     # same verdict, since the defaults have no pullback-length test), there are more LINEs than BRKs (a line that is
     # never broken), the day's count holds, the gates shut them, and the hand-made tape's one LINE reads as known.
@@ -4724,14 +4733,15 @@ def selftest_brk():
     lines_ok = (not bad_lines and paired and len(base_lines) > len(base) and 0 < sum(x['weak'] for x in base_lines) < len(base_lines)
                 and lines_counted and lines_gated and hand_line_ok)
     ok = (not bad and len(free) >= 60 and len(base) == len(free) and 0 < weak_n < len(base) and offs == {'basis', 'vwap', 'part'}
-          and counted and gated and hand_ok and lines_ok)
+          and counted and gated and hand_ok and lines_ok and basis_only)
     print(f"BRK (v59): the script's state machine against the rule from its definition on {len(tapes)} generated tapes × {len(cases)} settings: "
           f"{'identical' if not bad else f'DIFFERENT in {len(bad)}: {bad[:3]}'}; under the defaults {len(base)} BRKs ({weak_n} weak; the pullbacks came down to: "
           f"{', '.join(sorted(offs))}); the day's count {'holds' if counted else 'FAILS'}; the gates {'hold' if gated else 'DIFFER'}; "
           f"the hand-made tape reads {'as expected' if hand_ok else f'UNEXPECTED: {one}'}; LINE (v60): {len(base_lines)} LINEs under the defaults "
           f"({sum(x['weak'] for x in base_lines)} weak), the two ways {'identical' if not bad_lines else f'DIFFERENT in {len(bad_lines)}: {bad_lines[:3]}'}, "
           f"every BRK {'has its LINE' if paired else 'LACKS its LINE'}, the count {'holds' if lines_counted else 'FAILS'}, the gates "
-          f"{'hold' if lines_gated else 'DIFFER'}, the hand-made tape's LINE reads {'as expected' if hand_line_ok else f'UNEXPECTED: {hl} / {hl_weak} / {hl_long}'}",
+          f"{'hold' if lines_gated else 'DIFFER'}, the hand-made tape's LINE reads {'as expected' if hand_line_ok else f'UNEXPECTED: {hl} / {hl_weak} / {hl_long}'}; "
+          f"(v61) with the VWAP out of the pullback every one is off the basis or the fall, and with the fall's % at 0 off the basis alone: {'yes' if basis_only else 'NO'}",
           '→', 'OK' if ok else 'UNEXPECTED')
     return ok
 
