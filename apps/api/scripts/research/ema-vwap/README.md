@@ -3975,4 +3975,10 @@ New York (the third example, 19:33 New York, is past that), 12-02 → 12-15, ten
   often; found in these ten days and not checked on others.
 - **Built as script v64's JUMP** (`docs/vwap-setup.md` §25) at the operator's "yes, let's build it": an alert to look,
   weak when the band is over 8% wide; not an entry rule.
+- **On 1-minute candles with the operator's chart settings** (`--minutes 1 --len 15 --tol 2 --wait 6`, the same ten
+  days; 12-15, after their "shouldn't the wider band be considered better?"): 9,087 triggers, 909 a day; +20% / −10%
+  +0.69% a trade. By the band's width at the trigger: 0–4% +0.85% (the jump finished 25%), 4–8% +0.81% (16%), 8–12%
+  +0.41% (10%), 12–20% −0.70% (11%), over 20% −4.13% (10%). A wider band has more room to its upper line (median 4.7%
+  against 1.8%) and as much more risk to the low (5.5% against 2.0%), and the jump finishes half as often: wider is
+  worse, and the turn is near 12%, not 8%. All before commissions (about 0.7% on $300).
 
