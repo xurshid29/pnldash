@@ -3982,3 +3982,44 @@ New York (the third example, 19:33 New York, is past that), 12-02 → 12-15, ten
   against 1.8%) and as much more risk to the low (5.5% against 2.0%), and the jump finishes half as often: wider is
   worse, and the turn is near 12%, not 8%. All before commissions (about 0.7% on $300).
 
+
+## Manual-trade audit, POP universe base rate, and front-side 20 EMA pullback calibration (2026-12-16)
+
+Prompted by the operator after `LINE` (v61–v63) and `JUMP` (v64) still produced no edge on paper/manual trading: full audit of the helper's `click` fills (`12-09` → `12-15`), the 12-day POP stock universe (`12-01` → `12-15`), and a conservative calibration of a stripped-down **Option A** manual playbook ("First Pullback to Rising 20 EMA").
+
+### 1. Base rate of the POP universe (first yellow POP per stock-day, `12-01` → `12-15`, `n = 705`)
+- **+30 min after POP:** median `−2.5%`, **62% lower** (`n = 698`).
+- **+60 min after POP:** median `−3.1%`, **66% lower** (`n = 689`).
+- **End of day:** median `−4.5%`, **64% lower** (`n = 705`).
+- Combined with the 12-10 SEC shelf study (80–90% active/effective shelves), generic long patterns on dying/post-spike names (`JUMP`, `TAP`, wide-EMA bounces) fight strong downward drift and sit at `~0%` before commissions.
+
+### 2. Audit of 41 real manual (`click`) trades (`12-09` → `12-15`)
+- **40 closed in helper logs + `XHG` (`+$96`, closed in TWS while laptop slept):** `11W / 30L` (`27%` WR), `~$−382` gross (`−$478.5` across the 40 log-closed trades; avg win `+7.6%`, avg loss `−7.9%` — `< 1:1` R:R).
+- **37 trades matched to saved 1m candles:** median 15m MFE `+6.4%`, median 15m MAE `−9.7%`; `62%` reached `+5%`, `27%` reached `+10%`, only `3%` (`1/37`) reached `+20%` within 15 min. Even untouched `+20% / −10%` on those 37 entries averaged `−3.2%` (`22%` WR).
+- **Three main leaks:**
+  1. **Payoff mismatch:** bracket set to `+20% / −10%`, but natural manual holding time is 1–7 min (0 trades held to `+20%`, winners manually cut at `+3–12%` including `TRNR +8.7%` → `+61%`, `YSXT +3%` → `+20%`, `XPON #2–#4` all → `+20%`) while losers hit full stops.
+  2. **4 broken / IBKR 404 held-stop losses** (`DRMA −17.4%`, `XTLB −16.5%`, `GNLN −20.3%`, `SPRC −18.0%`): **`−$214`** (~45% of logged losses).
+  3. **Re-entries & sub-`$1` pennies:** 14 re-entries (`#2–#5` on same ticker) lost **`−$142`**; 18 sub-`$1` trades lost **`−$166`** (plus ~2% share commissions).
+
+### 3. Option A calibration: Front-side 1st pullback limit AT rising EMA (`12-01` → `12-15`, `640` stock-days)
+Rules tested: `1m` traded bars, `>= $1.00`, within 90 min of first yellow POP, pushed over upper BB 20, EMA visibly rising (`>= +0.8%` over prior 5 bars, prior close above EMA), PM + RTH only (`04:00–16:00 NY`, after-hours excluded after measuring `11%` WR / `−3.83%` avg), max 1 trade per ticker. **Conservative fill/stop model:** entry-bar low touching stop counts immediately as a full stop (`SL0`), and **`0.6%` round-trip fee** is subtracted from every trade.
+
+| Entry & liquidity filter (`$300` / trade, net of `0.6%` fee) | Trades (10 active days) | WR | Avg net | `$300` net | Green days | 1st half / 2nd half |
+|---|---:|---:|---:|---:|---:|---|
+| Chase green bounce off EMA 30 (`+10% / −5%`, 0.5% fee) | 84 | 25% | −2.03% | −$512 | — | losing |
+| Limit at EMA 30, all liquidity (`+10% / −5%`, 0.5% fee) | 125 | 31% | −1.05% | −$396 | — | losing |
+| Limit at EMA 15, 5m `$vol >= $1M` (`+10% / −5%`, `SL0`) | 54 | 37% | 0.00% | $0 | 6/10 | `+0.11%` / `−0.07%` |
+| Limit at EMA 20, 5m `$vol >= $500k` (`+10% / −5%`, `SL0`) | 76 | 34% | −0.33% | −$75 | 6/10 | `−1.06%` / `+0.27%` |
+| **Limit at EMA 20, 5m `$vol >= $1M` (`+10% / −5%`, `SL0`)** | **51** | **45%** | **+1.33%** | **+$203** | **5/10** | **`+2.12%` / `+0.82%`** |
+| **Limit at EMA 20, 5m `$vol >= $1M` (`+12% / −6%`, `SL0`)** | **51** | **47%** | **+2.07%** | **+$317** | **6/10** | **`+2.67%` / `+1.69%`** |
+| Limit at EMA 20, 5m `$vol >= $1M` (`+15% / −5%`, `SL0`) | 51 | 35% | +1.46% | +$223 | 7/10 | `+2.99%` / `+0.47%` |
+| Limit at EMA 20, 5m `$vol >= $1M` (`+12% / −4%`, `SL0`) | 51 | 37% | +1.42% | +$217 | 6/10 | `+2.60%` / `+0.66%` |
+| Limit at EMA 25, 5m `$vol >= $1M` (`+10% / −5%`, `SL0`) | 49 | 39% | +0.41% | +$60 | 6/10 | `+0.17%` / `+0.56%` |
+| Limit at VWAP, 5m `$vol >= $1M` (`+10% / −5%`, 0.5% fee) | 48 | 29% | −1.31% | −$189 | — | losing |
+
+- **Key findings:** (1) `EMA 20` is the clear sweet spot between too-shallow `EMA 9` and too-deep `EMA 30`; (2) `5m dollar volume >= $1M` separates liquid leaders from thin penny chop; (3) limit entry AT the EMA beats chasing green bounces by `+$700+`; (4) after-hours (`16:00–20:00 NY`) loses badly (`11%` WR).
+- **Limits:** `n = 51` over 10 active days — a clean lead across neighboring brackets and both halves, **not** yet a proven long-term edge. Adopted for a disciplined **20-trading-day Paper validation** (`port 7497`, `$300`, `+12% / −6%`, `maxOrdersPerDay: 6`, `WatchOnly` automation collecting data).
+
+### 4. Future fallback paths (Options B & C, parked during the 20-day Option A paper test)
+- **Option B — Liquid `$10–$200` Stocks-in-Play during RTH (`09:30–11:30` NY / `19:30–21:30` Tashkent):** earnings/news gappers with `> 1M` pre-market volume and `0.03–0.10%` spreads; eliminates micro-cap dilution gravity (`64%` EOD drift lower), `2–6%` spreads, `−30%` air-pockets, commission drag, and IBKR 404 held-exit bugs. Core setups: 5m Opening Range Breakout and first pullback to VWAP / 9 EMA with `2:1–3:1` R:R using the same Finviz + TradingView + TWS helper stack.
+- **Option C — Systematic Automation on Liquid RTH / Multi-Day Swings:** live `auto_delta_entry` signals (`12-11` → `12-15`, `n = 7`: `3` fills `1 TP / 2 SL`, `2` unfilled/gapped limits `YSXT`/`YAAS`, `2` missing 1m files including `NWGL`) confirmed micro-cap execution friction eats `1–2%` edges alive. If pivoting back to automation, move to liquid `$15+` stocks/ETFs on RTH or daily/hourly swing horizons (cf. `docs/swing-screener-spec.md`) where backtests and live fills agree.

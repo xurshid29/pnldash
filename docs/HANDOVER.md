@@ -1,4 +1,4 @@
-# Session Handover — updated 2026-12-10
+# Session Handover — updated 2026-12-16
 
 A running handover so a fresh session (Claude Code or `agy`) can continue without re-deriving context.
 **Read START HERE below first** — it is the current state in one place (do not depend on external `…/memory/` files; all active rules live here and in `AGENTS.md` / `tools/tws-bridge/README.md`).
@@ -6,55 +6,49 @@ A running handover so a fresh session (Claude Code or `agy`) can continue withou
 "where we are right now + what's open" layer on top of it.
 **`docs/detection-layers.md` is the systematic reference for the early-
 detection chain** (📰/🤫/📈/👀/🛰️ — how each layer works, knobs, grading SQL).
-**`docs/vwap-setup.md` documents the TradingView Pine setups (`mvwap-bb-setup.pine` v60, `rvol-delta.pine` v9).**
+**`docs/vwap-setup.md` documents the TradingView Pine setups (`mvwap-bb-setup.pine` v64, `rvol-delta.pine` v9).**
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-10, 08:05 Tashkent (12-09 22:05 New York), HEAD `9fdba97`.** The
+**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-16, 02:10 Tashkent (12-15 16:10 New York), HEAD `449c8bd`.** The
 snapshot further down describes v31; the dated bullets under this block have each step since, newest first.
 
-**⚠ Direction since 2026-12-11 (evening, Tashkent): the operator trades by hand; the helper is the tool, not the trader.**
-Their words: "anyways, I think it's not good idea to automate trading, instead I should trade manually, and our helper
-simplifies it". The automation has been on Watch only since 13:28 Tashkent that day (their own switch; `auto.paperOnly`
-true) and places nothing; whether it stays on Watch only for the data or goes Off is theirs to choose in the TWS panel.
-The "2-week validation plan" below is therefore not running: no automation fills are being collected, and its item 1 is
-void. Work goes to the click path (quick order, Buy / Sell / Chase, the warnings on an order, the row selection).
-**And the automation stays on Watch only, on purpose** (the same evening): "I want to keep automation running with
-WatchOnly mode, we need to collect as much data as we can and analyze how we can build proper automation". So the
-goal is still an automation, built later from the data: keep every collector running (alerts, quotes at each decision,
-1-minute candles of every POP's stock, the 5-second hour of each yellow POP, the delta entry watch's seconds, the
-5-second candles of every trade that holds shares), keep measuring on it, and do not switch it On or have it place
-anything without their word. Found that evening: the plan's own range is 04:00–07:00 New York, so on 12-10 and 12-11 it
-wrote no "would buy" line at all (76 and 47 of its skips were `outside_hours`); the raw data is saved all day, so
-rules can be replayed offline, but a wider range in the file (theirs to decide) would make it judge every POP live.
-
-**Where things stand**
-- **POP automation is BACK ON (paper account `DU…49` only)** starting with `2026-12-10`'s premarket (`14:00–17:00` Tashkent), after auditing the 4 real paper days (12-03 → 12-08: 20 fills, −$210 est. net) and fixing the biggest leaks.
-- **Active `tools/tws-bridge/config.json` automation plan (verified at `01:23:57` Tashkent restart on `2026-12-10`):**
-  - Window: **`04:00–07:00` New York** (`14:00–17:00` Tashkent) — cut `07:00–09:30` NY (−$186 in real paper fills, −$119 in 5d replay) and midday chop.
-  - Sizing: **`$500 × 4` trades/day** (`cashUsd: 2000`, `budgetUsd: 2000`, `amountUsd: 500`), `paperOnly: true`, `auto.paperOnly: true`.
-  - Filters: yellow POP (`vol >= 10x`), **`minPrice: 1.0`** (cut `$0.50–$1` bucket which lost all 5 days & paid ~2% IBKR commissions), `minRanPct: 12`, `minRvol1: 12000` (list stocks), `maxSpreadPct: 5`, **`maxTriggerGapPct: 5`** (new, commit `5d53ee0`: skips huge-wick POPs whose trigger sits >5% over alert close). **No SEC shelf filter** (measured 12-10 on all 82 tickers: 80–90% of POP runners have `active`/`effective` shelves, and skipping `active` destroyed the 5-day plan from +$417 → +$29).
-  - Entry: `entryFrom: "high"`, `entryOverHighPct: 1`, `entryStopLimitPct: 1`, `entryValidSec: 900` (15m), **`entryUnfilledSec: 15`** (cancels triggered-but-unfilled stop-limits after 15s; first live paper test starts `12-10`).
-  - Exit: **plain `+20%` TP / `−10%` stop for 100% of shares (`runOverBand: false`)** — `runOverBand` cut both live paper winners (`VEEA`, `RIME`) and 12-09's `HUBC` from `+20%` down to `+9–11%`. `earlyCut: "watch"`, `deltaWatch: true` (read-only), `logQuotes` / `saveCandles` / `saveFineCandles` on.
-  - Sleep/wake reliability (commit `9fdba97`): `tws-bridge` now re-syncs orders on `code 1101`/`1102` recovery (no `clientId` filter on `reqExecutions`) and conservatively reconciles holding orders closed (`order_reconciled`) when TWS reports no open exit legs AND `0` shares held across all accounts. Verified live on `XHG` order `232`.
-- **TradingView alerts (script v60):**
-  - **3-minute POP alert is restored** and confirmed streaming `:tv_setup:pop:3` to the bridge (since `21:52` Tashkent on 12-09; earlier on 12-09, 56 of 60 POPs were 1-minute alerts).
-  - Operator also continues manual trading (e.g. `XHG` +$96 on 12-09 evening; manual second-leg `LINE`/`BRK` trades via Quick Order).
-- **`rvol-delta.pine` v9** ("pnldash RVol + delta", `docs/vwap-setup.md` §15c): descriptive chart indicator built on 12-09 (updated to v9 on 12-10: 3m+ live pace blending & burst/drying-up markers, `soFar`+`crossAt` replay fix, `na`-safe `avg10`, right-aligned level labels; no input changes).
+**Where things stand (2026-12-16 — Option A: 20-Day Paper Playbook)**
+- **Direction:** The operator trades **manually on Paper** via the TWS helper's click path (`Quick Order` / `Buy` / `Sell` / `Chase`), while **automation stays on `WatchOnly`** (`auto.paperOnly: true`) collecting all passive data (1m alerts, quotes, 1m/5s candles, `deltaEntryWatch`). Do NOT switch automation On, change `paperOnly` / `auto.paperOnly`, or add new TradingView indicators during this 20-day test without the operator's explicit word.
+- **Active `tools/tws-bridge/config.json` click-order settings (updated & validated `2026-12-16 02:10` Tashkent):**
+  - **Account:** Paper TWS (`tws.port: 7497`, `paperOnly: true`, `auto.paperOnly: true`) — switched back from live (`7496`) for the 20-day validation.
+  - **Bracket & guardrails:** **`amountUsd: 300`**, **`takeProfitPct: 12`**, **`stopPct: 6`** (`stopLimitOffsetPct: 3`, `useAlertStop: false`), **`limits.maxOrdersPerDay: 6`** (hard cap against overtrading).
+  - **Automation (`WatchOnly`):** `popCandleMinutes: 1`, `windows: 04:00–16:00 NY`, `deltaEntryWatch: true`, all candle/quote collectors active.
+- **TradingView alerts (`mvwap-bb-setup.pine` v64, `rvol-delta.pine` v9):**
+  - One active 1-minute watchlist alert (`mVWAP-BB 1 min`); 3-minute alert was deleted on 12-12.
+  - Chart setup for Option A: **`1m` chart**, **`BB 20 EMA, 2`**, **VWAP**, **`RVD v9`**, and in `mVWAP-BB` keep **`POP` + `LINE` (`brLen = 20`, `brMa = EMA`, `brVwapOn = off`, fall `% = 0`, vol `= 0`) + `BRK` (context)** — turn **OFF `JUMP` and `TAP`** (both measured break-even/negative and flood bleeding charts with noise).
+- **The 1-Setup Option A Playbook ("First Pullback to Rising 20 EMA", calibrated on 12 days `12-01` → `12-15`):**
+  1. **Price `>= $1.00`** (cuts sub-$1 penny drags & ~2% IBKR commissions).
+  2. **Liquidity `>= $1M` in last 5 minutes** (`price × 5m volume >= $1,000,000`, spread `<= 1–2%`).
+  3. **Front-side only (`14:00–02:00` Tashkent / `04:00–16:00` NY; NO after-hours):** within 90 min of first `POP`, pushed above upper BB 20, **20 EMA sloping UP**, price **above VWAP**.
+  4. **Orderly pullback (`RVD` as a "no" filter):** skip giant red crash bars (`−40%+` red delta / white border) slamming straight through EMA 20.
+  5. **1st pullback only:** max 1–2 attempts per ticker, max 4 trades/day, **2 full stops/day kill-switch**.
+  6. **Execution:** buy **AT the 20 EMA** (within `+0.5%`, never chase `+2–5%` above EMA 20 on green bounces); hands-off `+12% / −6%` bracket once filled (no manual early sells at `+3–7%` or panic sells at `−3%`; only sell manually on `NO WORKING STOP` / IBKR 404).
 
 **Waiting on the operator**
-- to paste `rvol-delta.pine` v9 over v8 (no Reset settings needed);
-- to say how the cards' head-row buttons look in the app;
-- offered earlier and unanswered: alert entries for the 5-candle net line color change in `rvol-delta.pine`; extending candle-saver to EOD / 5 days back.
+- Switch TWS login to **Paper (`7497`)** and **restart the helper** so it loads the new `+12% / −6%`, `$300`, `maxOrdersPerDay: 6` paper config.
+- Update TradingView `1m` chart to **`BB 20 EMA, 2`**, set `LINE` to `brLen = 20` / `brMa = EMA` / `brVwapOn = off`, and turn **OFF `JUMP` and `TAP`**.
+- **Weekly scorecard audit (20-trading-day paper run):** review `tools/tws-bridge/logs/` weekly on 4 metrics — trades/day (`<= 4`), win rate (`>= 38%`), avg win / avg loss (`>= 1.8:1`), rule breaks (`0`).
 
-**Open — 2-week validation plan (starting `2026-12-10`)**
-1. **Run the updated 3m POP automation untouched on paper (`04:00–07:00` NY, `$500 × 4`, `>= $1`, `gap <= 5%`, plain `+20% / −10%`) for 10–15 trading days** (target 30–50 real TWS fills) — do NOT tweak parameters daily, and do NOT pool `12-09`'s 1-minute POPs with the 3-minute days.
-2. **Grade live execution mechanics as fills come in:** count `auto_unfilled` lines (`entryUnfilledSec: 15` on real TWS), check real fill slippage vs trigger, check IBKR `Inactive` refusals, and grade `auto_cut` `would_sell` lines.
-3. **At the end of Week 2, compare side-by-side on real logged data:** (a) real paper 3m POP fills, (b) real logged 3m purple `BRK` alerts with **long bases (`bars >= 10`)**, and (c) real logged green `TAP` alerts — then decide whether to keep/scale POP, add/replace with long-base `BRK`, or build a separate liquid-stock automated strategy.
-4. **POP alert latency:** on 12-08, half of 263 POP alerts arrived >15s after bar close (76 >1m late); still uninvestigated.
-5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
+**Open / parked items (including backup paths if Option A fails its 20-day test)**
+- **Do NOT add new Pine markers or switch strategies** during the 20-day Option A test.
+- **Backup Path — Option B (Liquid `$10–$200` RTH Stocks-in-Play, `09:30–11:30` NY / `19:30–21:30` Tashkent):** if low-float penny friction (spreads, dilution, air-pockets, commissions) still erodes edge on Option A after 20 days, pivot manual trading to liquid `$10+` earnings/news gappers (`>1M` PM volume, `$0.01–$0.03` spreads, zero IBKR 404 held-exit issues) trading 5m Opening Range Breakouts or first pullbacks to VWAP / 9 EMA with the same Finviz + TV + TWS bracket workflow.
+- **Backup Path — Option C (Systematic Automation on Liquid RTH / Multi-Day Swings):** micro-cap 1m automation loses small edges to execution friction (`auto_delta_entry` `12-11` → `12-15` had 7 signals: 3 fills `1 TP / 2 SL`, 2 missed/gapped limits, 1 stopped `−10%` before running `+49%`). For a real automated system later, pivot automation to liquid `$15+` RTH or daily/hourly swing strategies (see `docs/swing-screener-spec.md`) where fills match backtests cleanly.
+- `pop_delta_entry_study.py --real` and `delta_entry_log.py` still need updating to read `auto_decision` / `auto_alert` (in addition to `auto_recorded`) for post-12-12 1m POP logs.
+- Verify the IBKR 404 held-exit repair (`exits_held` / `exits_repaired` / `exits_working`) on the next real 404 event (`12-14 UK #299` already triggered `exits_held` + `exits_repaired` + `exits_working` — inspect if needed).
+- POP alert latency (>15s on half of 12-08 alerts) still uninvestigated.
 
 **The steps since the snapshot, newest first**
+- **12-16 (02:10 Tashkent): Full manual-trade audit + 12-day Option A calibration (`docs/HANDOVER.md`, `research/ema-vwap/README.md`)**
+  - Audited all **41 manual (`click`) trades** (`12-09` → `12-15`: `11W / 30L`, `27%` WR, `~$−382` gross including `XHG +$96`), the **705-stock POP universe base rate** (`62%` lower at +30m, `66%` at +60m, `64%` at EOD, median `−4.5%`), and the user's 6 `1m` screenshots (`DCX`, `GMEX`, `NWGL`, `AUUD`, `ATPC`, `BZAI`).
+  - Identified 3 concrete leaks in manual trading: (1) scalper exits (`+7.6%` avg win, 0 trades held to `+20%`) paired with `−10%` stops (`−7.9%` avg loss); (2) 4 broken/404-stop losses (`DRMA`, `XTLB`, `GNLN`, `SPRC`: `−$214`); (3) chasing green asks (median 15m MAE `−9.7%` > MFE `+6.4%`), 14 re-entries (`−$142`), and 18 sub-$1 penny trades (`−$166`).
+  - Calibrated Option A conservatively across 12 days (`12-01` → `12-15`, `640` stock-days, entry-bar stop touches counted as immediate `SL0`, `−0.6%` round-trip fee): **limit buy AT rising `20 EMA` on `>= $1`, `>= $1M` 5m dollar-volume stocks (PM + RTH, no AH)** beat `EMA 30`/`EMA 15`/`EMA 9`/`VWAP` and beat chasing green bounces (`−$512`), delivering **`+12% / −6%`: 51 trades, 47% WR, `+2.07%` net/trade (`+$317` on `$300`, H1 `+2.67%` / H2 `+1.69%`)** and **`+10% / −5%`: 45% WR, `+1.33%` net (`+$203`)**.
+  - Updated git-ignored `tools/tws-bridge/config.json` back to Paper (`port 7497`, `paperOnly: true`) with `$300`, `+12% / −6%`, `maxOrdersPerDay: 6` (validated via `loadOrCreateConfig`; automation untouched on `WatchOnly`).
 - **12-15 (evening, Tashkent): JUMP, script v64** (`docs/vwap-setup.md` §25)
   - The operator, with a 3-minute chart of GNLN 12-12 and three spots: "price is jumping from bottom bb line to upper
     line (sometime it slows down a little bit on the basis, then moves to upper line)". Measured
