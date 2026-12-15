@@ -3944,3 +3944,33 @@ With +10% / −5% the rule at the basis is 337 trades, 41%, +0.8%, +$843 (after 
   cut the count and the result with it: the plain "first pullback to the basis after a close over the upper line" is
   the best row in every table. Nine days, stocks that popped that day, a limit assumed filled at its price.
 
+**From the band's lower line to its upper one** (`band_swing_study.py <the helper's logs folder> [--minutes 3 --len 15
+--tol 0 --wait 6 --done 6 --list TICKER]`; the operator, 12-15, with a 3-minute chart of GNLN 12-12 Tashkent, band 15 / 2
+on an EMA, and three spots, 00:21–00:30, 02:03–02:15 and 05:33–05:39: "how to catch such pattern …? So, basically,
+price is jumping from bottom bb line to upper line (sometime it slows down a little bit on the basis, then moves to
+upper line)"). On the saved candles the three are one sequence: a low at the lower line (00:15, 02:03, 05:18–05:24),
+within two to five candles a close back over the basis (00:21 at 1.06, 02:06 at 1.12, 05:33 at 1.32), then a close over
+the upper line (00:30, 02:15, 05:42). The first thing that can be acted on is the close over the basis, so that is the
+trigger: bought at the next candle's open, $300, counted from the stock's first POP alert of the day on, 04:00 to 19:30
+New York (the third example, 19:33 New York, is past that), 12-02 → 12-15, ten days.
+
+| the trigger | a day | the jump finished ¹ | +20% / −10% | +10% / −5% | out at the upper line, stop under the low |
+|---|---|---|---|---|---|
+| after a low at the lower line, the first close over the basis | 93 | 19% (under the lower line first: 15%) | 932 trades, 42% in profit, +0.44%, +$1,244 | 37%, −0.22%, −$628 | 54%, −0.31% (room 3.1%, risk 4.9%) |
+| …the band under 8% wide | 52 | 23% (19%) | 515, 46%, +1.39%, +$2,147 | 40%, +0.27%, +$423 | 55%, −0.12% |
+| …the band 8% wide or more | 42 | 15% (9%) | 417, 38%, −0.72%, −$903 | 33%, −0.84% | 53%, −0.55% |
+| …after the close (16:00–19:30 New York) | 17 | 19% (12%) | 168, 42%, +0.14% | 36%, −0.86% | 49%, −0.56% |
+| every other close over the basis (no touch before it) | 522 | 16% (9%) | 5,218, 42%, +0.73%, +$11,360 | 37%, −0.06% | 36%, −0.36% |
+
+¹ a close over the upper line within 6 candles, before a close under the lower one.
+
+- **It can be caught**: the trigger is on the first two examples (a buy at 1.06, +10% in 22 minutes; a buy at 1.11,
+  +20% in 12 minutes).
+- **The jump is the minority.** After the trigger the price closes over the upper line within 18 minutes one time in
+  five; the three spots on the chart are of that fifth.
+- **It is not an edge as a rule**: about even before commissions (0.7% a round trip on $300) with the wide bracket, a
+  loss with the tight one, and the band's own trade has less room (3.1% to the upper line) than risk (4.9% to the low).
+- **The touch of the lower line adds nothing**: every other close over the basis did as well or better.
+- **A narrow band is the one lead**: under 8% wide the same trigger is +1.39% a trade and the jump finishes more
+  often; found in these ten days and not checked on others.
+
