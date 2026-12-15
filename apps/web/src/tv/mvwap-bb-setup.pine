@@ -1,9 +1,9 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v61 (2026-12-15). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v62 (2026-12-15). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Three setups run: POP with its BACK (section 9), TAP (section 10, v57) and BRK with its LINE (section 11, v59 / v60 / v61), all sent
+// Three setups run: POP with its BACK (section 9), TAP (section 10, v57) and BRK with its LINE (section 11, v59 / v60 / v61 / v62), all sent
 // from one watchlist alert on 3-minute candles. Four older ones are switched off and their settings are out
 // of the dialog since v57 (PULLBACK, the VWAP + BB cross, the EMA cross, TURN: sections 1, 2, 4 and 8;
 // the code is kept, their inputs are constants). Each running setup has its own "… setup on" switch:
@@ -98,6 +98,10 @@
 // pullback in ("LINE", white; a weak one's "line", gray), and a switch that leaves the session VWAP out of
 // the pullback's zone, so that with it off and the fall's % at 0 the LINE is the touch of the basis. One
 // new input and two new plots, all last: no Reset settings; the alert is edited so that it runs v61.
+// v62 lets BRK and its LINE run after the regular session (the operator, the same morning, of a pullback
+// at 16:32 New York whose white line had no mark: "it missed some marks?"): with the script's last input
+// on they are sent until 20:00 New York, not 16:00. Off by default; one new input, the last; no new plot;
+// no Reset settings; the alert is edited so that it runs v62.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -2526,6 +2530,8 @@ brShow    = input.bool(true,     "BRK: draw the markers, and the push's high whi
 brLnOn    = input.bool(true,     "BRK: also send LINE (v60), a heads-up the moment the white line appears (the pullback is in and the push's high is the level to break); a line that fails the tests above is drawn gray and sent quietly", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
 // v61 input goes last.
 brVwapOn  = input.bool(true,     "BRK: the pullback may also be to the session VWAP, when that line lies between the basis and the upper band (off = to the basis only: the LINE then marks the touch of the basis itself)", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+// v62 input goes last.
+brLateOn  = input.bool(false,    "BRK: also after the regular session, until 20:00 New York (off = 04:00 to 16:00 New York only); the LINE with it", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
 brRun   = brOn and timeframe.in_seconds(brTf) == chartSec
 brBasis = ta.ema(close, brLen)
 brUpper = brBasis + brMult * ta.stdev(close, brLen)
@@ -2566,7 +2572,7 @@ if brRun and not na(brBasis) and not na(brUpper)
         if high > brLevel
             // the break
             int  brMins = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
-            if brMins >= 240 and brMins < 960 and inWindow and (not brGainOn or gainer)
+            if brMins >= 240 and brMins < (brLateOn ? 1200 : 960) and inWindow and (not brGainOn or gainer)
                 brFire := true
                 brPx   := close
                 brLv   := brLevel
@@ -2617,7 +2623,7 @@ if brRun and not na(brBasis) and not na(brUpper)
                 float brLnUp   = prevDayClose > 0 ? (brLevel / prevDayClose - 1) * 100 : na
                 brLnWk := (brPushMin > 0 and not (brLnPush >= brPushMin)) or (brPushVol > 0 and not (brLnPVol >= brPushVol)) or (brGainMin > 0 and not (brLnUp >= brGainMin))
                 int brLnMins = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
-                if brLnOn and brLnMins >= 240 and brLnMins < 960 and inWindow and (not brGainOn or gainer)
+                if brLnOn and brLnMins >= 240 and brLnMins < (brLateOn ? 1200 : 960) and inWindow and (not brGainOn or gainer)
                     brLnFire := true
                     brPx   := close
                     brLv   := brLevel

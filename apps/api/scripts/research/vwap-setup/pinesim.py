@@ -4421,7 +4421,8 @@ def selftest_tap():
 # docs/vwap-setup.md §24; measured in research/ema-vwap/band_break_study.py (--loose 5).
 
 # v61: vwap_alt = the script's brVwapOn (the pullback may also be to the session VWAP between the basis and the band)
-BRK_DEFAULTS = dict(len=20, mult=2.0, tol=1.0, loose=5.0, fail=3.0, wait=60, push_min=10.0, push_vol=5.0, gain_min=20.0, base_min=0, vwap_alt=True)
+# v62: late = the script's brLateOn (BRK and LINE are sent until 20:00 New York, not 16:00)
+BRK_DEFAULTS = dict(len=20, mult=2.0, tol=1.0, loose=5.0, fail=3.0, wait=60, push_min=10.0, push_vol=5.0, gain_min=20.0, base_min=0, vwap_alt=True, late=False)
 
 
 def brk_band(closes, n, mult):
@@ -4444,9 +4445,10 @@ def brk_band(closes, n, mult):
     return basis, upper
 
 
-def _brk_hours(t):
+def _brk_hours(t, p=None):
+    # v62: the script's brLateOn ('late') moves the end from 16:00 to 20:00 New York
     m = t.hour * 60 + t.minute
-    return 240 <= m < 960
+    return 240 <= m < (1200 if p is not None and p.get('late') else 960)
 
 
 def _brk_alert(b, level, frm, quiet, vmax, low, bars_n, to, p, prev_close, count):
@@ -4518,7 +4520,7 @@ def simulate_brk(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=
             if h > level:
                 gainer = True if gainer_of is None else bool(gainer_of(b))
                 in_window = True if in_window_of is None else bool(in_window_of(b))
-                if _brk_hours(b['t']) and in_window and gainer:
+                if _brk_hours(b['t'], p) and in_window and gainer:
                     alert, count = _brk_alert(b, level, frm, quiet, vmax, low, i - touch, to, p,
                                               None if prev_close_of is None else prev_close_of(b['t'].date()), count)
                     out.append(alert)
@@ -4544,7 +4546,7 @@ def simulate_brk(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=
                     if lines is not None:                                   # v60: the LINE
                         gainer = True if gainer_of is None else bool(gainer_of(b))
                         in_window = True if in_window_of is None else bool(in_window_of(b))
-                        if _brk_hours(b['t']) and in_window and gainer:
+                        if _brk_hours(b['t'], p) and in_window and gainer:
                             alert, line_count = _brk_line_alert(b, level, frm, quiet, vmax, to, p,
                                                                 None if prev_close_of is None else prev_close_of(b['t'].date()), line_count)
                             lines.append(alert)
@@ -4594,7 +4596,7 @@ def brk_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_
                 break                                               # the day ended inside the push
             if lines is not None:                                   # v60: the LINE, at the candle the pullback begins on
                 tb = bars[touch]
-                if (_brk_hours(tb['t']) and (True if in_window_of is None else bool(in_window_of(tb)))
+                if (_brk_hours(tb['t'], p) and (True if in_window_of is None else bool(in_window_of(tb)))
                         and (True if gainer_of is None else bool(gainer_of(tb)))):
                     alert, line_count = _brk_line_alert(tb, level, closes[first - 1] if first >= 1 else None,
                                                         sum(x['v'] for x in bars[first - 20:first]) / 20 if first >= 20 else None,
@@ -4617,7 +4619,7 @@ def brk_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_
             b = bars[broke]
             gainer = True if gainer_of is None else bool(gainer_of(b))
             in_window = True if in_window_of is None else bool(in_window_of(b))
-            if _brk_hours(b['t']) and in_window and gainer:
+            if _brk_hours(b['t'], p) and in_window and gainer:
                 pushed = bars[first:top + 1]
                 quiet = sum(x['v'] for x in bars[first - 20:first]) / 20 if first >= 20 else None
                 low = min(x['l'] for x in bars[touch:broke])
@@ -4658,7 +4660,9 @@ def selftest_brk():
              ('len 5 + mult 1 + wait 200 + loose 1', dict(len=5, mult=1.0, wait=200, loose=1.0, push_min=0, push_vol=0, gain_min=0)),
              # v61: the script's brVwapOn off, alone and with the fall's % at 0 (the LINE as the touch of the basis)
              ('no VWAP in the pullback', dict(vwap_alt=False, push_min=0, push_vol=0, gain_min=0)),
-             ('the basis alone', dict(vwap_alt=False, loose=0, tol=0.0, push_min=0, push_vol=0, gain_min=0))]
+             ('the basis alone', dict(vwap_alt=False, loose=0, tol=0.0, push_min=0, push_vol=0, gain_min=0)),
+             # v62: the script's brLateOn
+             ('after the close too', dict(late=True, push_min=0, push_vol=0, gain_min=0))]
     bad, got, got_lines, bad_lines = [], {}, {}, []
     for label, q in cases:
         got[label], got_lines[label] = [], []
@@ -4705,6 +4709,13 @@ def selftest_brk():
     no_v = [x for one in got['no VWAP in the pullback'] + got_lines['no VWAP in the pullback'] for x in one]
     alone = [x for one in got['the basis alone'] + got_lines['the basis alone'] for x in one]
     basis_only = len(no_v) > 0 and len(alone) > 0 and {x['off'] for x in no_v} == {'basis', 'part'} and {x['off'] for x in alone} == {'basis'}
+    # v62: with the late hours on, everything sent before 16:00 is sent as before, and what is new is from 16:00 to 20:00
+    late_l = [x for one in got_lines['after the close too'] for x in one]
+    free_l = [x for one in got_lines['no weak test'] for x in one]
+    mins = lambda x: x['t'].hour * 60 + x['t'].minute
+    late_ok = ([(x['t'], x['top']) for x in late_l if mins(x) < 960] == [(x['t'], x['top']) for x in free_l]
+               and all(240 <= mins(x) < 1200 for x in late_l) and all(mins(x) < 960 for x in free_l))
+    late_n = sum(1 for x in late_l if mins(x) >= 960)
     # v60, the LINEs: every BRK has its LINE (the same level, the same push, on the candle `bars` candles before it; the
     # same verdict, since the defaults have no pullback-length test), there are more LINEs than BRKs (a line that is
     # never broken), the day's count holds, the gates shut them, and the hand-made tape's one LINE reads as known.
@@ -4733,7 +4744,7 @@ def selftest_brk():
     lines_ok = (not bad_lines and paired and len(base_lines) > len(base) and 0 < sum(x['weak'] for x in base_lines) < len(base_lines)
                 and lines_counted and lines_gated and hand_line_ok)
     ok = (not bad and len(free) >= 60 and len(base) == len(free) and 0 < weak_n < len(base) and offs == {'basis', 'vwap', 'part'}
-          and counted and gated and hand_ok and lines_ok and basis_only)
+          and counted and gated and hand_ok and lines_ok and basis_only and late_ok)
     print(f"BRK (v59): the script's state machine against the rule from its definition on {len(tapes)} generated tapes × {len(cases)} settings: "
           f"{'identical' if not bad else f'DIFFERENT in {len(bad)}: {bad[:3]}'}; under the defaults {len(base)} BRKs ({weak_n} weak; the pullbacks came down to: "
           f"{', '.join(sorted(offs))}); the day's count {'holds' if counted else 'FAILS'}; the gates {'hold' if gated else 'DIFFER'}; "
@@ -4741,7 +4752,8 @@ def selftest_brk():
           f"({sum(x['weak'] for x in base_lines)} weak), the two ways {'identical' if not bad_lines else f'DIFFERENT in {len(bad_lines)}: {bad_lines[:3]}'}, "
           f"every BRK {'has its LINE' if paired else 'LACKS its LINE'}, the count {'holds' if lines_counted else 'FAILS'}, the gates "
           f"{'hold' if lines_gated else 'DIFFER'}, the hand-made tape's LINE reads {'as expected' if hand_line_ok else f'UNEXPECTED: {hl} / {hl_weak} / {hl_long}'}; "
-          f"(v61) with the VWAP out of the pullback every one is off the basis or the fall, and with the fall's % at 0 off the basis alone: {'yes' if basis_only else 'NO'}",
+          f"(v61) with the VWAP out of the pullback every one is off the basis or the fall, and with the fall's % at 0 off the basis alone: {'yes' if basis_only else 'NO'}; "
+          f"(v62) with the late hours the LINEs before 16:00 are the same and {late_n} more come between 16:00 and 20:00: {'yes' if late_ok else 'NO'}",
           '→', 'OK' if ok else 'UNEXPECTED')
     return ok
 

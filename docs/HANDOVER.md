@@ -70,6 +70,10 @@ rules can be replayed offline, but a wider range in the file (theirs to decide) 
     (`docs/vwap-setup.md` §24.7): `brVwapOn`, the script's last input (off = the basis only), and a "LINE" label under
     the candle of the pullback (white; gray for a weak one), the last two plots. No Reset settings; no message, server,
     dashboard or helper change; compile-checked through TradingView's MCP.
+  - **v62, two hours later** (§24.8): v61 pasted, "nice. It works. But, here it missed some marks? … around 18:46 and
+    02:32" (GNLN 12-11). Replayed on the simulator: 18:46 was the band's length (the script's copy at 20, their chart's
+    band at 15: set `brLen` 15); 02:32 was 16:32 New York, after the hours BRK and LINE are sent in. `brLateOn`, the
+    script's last input (off by default): on, they are sent until 20:00 New York. No Reset settings.
   - **Theirs to do:** paste v61, then in the alert and on the chart's copy: the new VWAP switch off, the fall's % 0,
     the volume test 0; edit the alert so that it runs v61. **Offered, not answered:** `TV_SETUP.ln_cap` 3 → 10 (the
     second CNEY arrow was the day's sixth LINE).

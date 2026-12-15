@@ -1156,6 +1156,7 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-12-06 | v59 | — | Operator, 12-05, on 3-minute charts of TWG: "price rallies through bb upper row then pulls back to its basis (or sometimes to vwap …) then rises up and breaks that upper row level … works well with session's top movers"; 12-06, of SXTP: "their first move by bb upper row is too weak". **A third running setup, BRK (§24)**, shown as BREAKOUT: a close over the Bollinger upper band (20, 2, EMA basis, the chart's 3-minute candles), a pullback to the basis (or the session VWAP between the two, or 5% off the push's high), then a trade over the push's high = the alert, inside the candle. Weak (gray, quiet) when the first push is under 10%, its biggest candle under 5x the 20 before, or the stock under +20% on the day. Stage `brk`, its own ⚙ switch, cap 3 a day, announced on or off the Momentum list; nothing trades it. Measured first (`band_break_study.py`): the break beat a random minute; the push test does not sort the breaks, it cuts 137 a day to about 20. 14 inputs and 3 plots, all last: **no Reset settings**; the alert is recreated. |
 | 2026-12-09 | v60 | — | Operator: "I need to receive an alert when bb white label appeares, not only when brk". **LINE** (stage `line`), the BRK's heads-up: the moment a BRK's pullback is in and the push's high becomes the level to break (the chart's white line) the script sends `LINE …` with the BRK's readings (`top`, `push`, `pvol`, `pull` so far, `off`, `gain`), no `bars`, and `lines N`. Weak by the BRK's tests that are settled by then (the push's size and volume, the day's gain); a weak line is drawn **gray** and sent quietly. Own ⚙ switch (on), `TV_SETUP.ln_cap` 3, slug `tv_line`, on or off the Momentum list. One new input, the last (the switch); no new plot; no Reset settings; the alert is recreated. §24.6 |
 | 2026-12-15 | v61 | — | Operator, trading the pullback by hand, with a 2-minute chart of GNLN whose white line began two candles before the low at the basis: "the marker should appear around 18:08 and around $1.80". **The LINE gets a mark of its own** (a white "LINE" label under the candle whose low brought the pullback in; gray "line" for a weak one) **and a pullback to the basis alone**: the script's last input, `brVwapOn` (on by default), takes the session VWAP out of the pullback's zone when off. One new input and two new plots, all last: **no Reset settings**; the alert is edited so that it runs v61. No message, server or dashboard change. §24.7. |
+| 2026-12-15 | v62 | — | Operator, with v61's marks on GNLN 12-11: "it missed some marks? … around 18:46 and 02:32". The first was a setting (the script's copy of the band at length 20, their chart's at 15). The second was a pullback at 16:32 New York, after the hours BRK and LINE are sent in. **`brLateOn`**, the script's last input (off by default): on, BRK and its LINE are sent until 20:00 New York, not 16:00. One new input, the last; no new plot; **no Reset settings**; the alert is edited so that it runs v62. §24.8. |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -4418,4 +4419,28 @@ when its push is under 10% or the stock under +20% on the day, and the server an
 
 **Operator steps.** Paste v61 → **no Reset settings** (one new input, the last; two new plots, the last) → edit the
 alert so that it runs v61 with those settings (an alert keeps the script version and the settings it was saved with).
+
+### 24.8 BRK and LINE after the close (script v62, 2026-12-15)
+
+With v61 on the chart the operator sent GNLN 12-11 (2-minute candles): "it works. But, here it missed some marks? Maybe
+should I change some settings? … around 18:46 and 02:32". Replayed on the helper's saved candles with their settings
+(`pinesim.simulate_brk`: `len` 20, `tol` 1, `loose` 0, `push_vol` 0, `vwap_alt` off):
+
+- **18:46 Tashkent was a setting.** The script's copy of the band was at length 20 while their chart draws a band of
+  15: after the pop from 0.48 the EMA 20 stood at 0.94 with the low at 1.06 (13% over it), the EMA 15 at 1.05 (a
+  touch). With `len` 15 the replay has a strong LINE on the 18:46 candle. The band the script judges is `brLen`, not
+  whatever band indicator is on the chart: they have to be set to the same length by hand.
+- **02:32 Tashkent was the hours.** That is 16:32 New York: the low came to the basis (1.21 against 1.22) and the
+  white line was drawn (the plot is not tied to the hours), but BRK and LINE are sent only from 04:00 to 16:00 New
+  York (`brMins >= 240 and brMins < 960`, the rule TAP has too), so there was no mark and no alert.
+
+v62: **`brLateOn`** ("BRK: also after the regular session, until 20:00 New York", the script's last input, off by
+default). On, both conditions read `< 1200` in the place of `< 960`: the replay then has LINEs at 02:32 and 03:02
+Tashkent and a BRK at 02:46. Nothing else changes; the server has no hours rule of its own for these stages, so with
+the switch on in the alert its LINEs and BRKs are announced until 06:00 Tashkent (the ⚙ stage switches and the phone's
+`ALERTS_DISABLED` slugs `tv_line` / `tv_brk` are the ways to quiet them). `pinesim`: `BRK_DEFAULTS['late']`.
+
+**Operator steps.** Paste v62 → **no Reset settings** → on the chart's copy and in the alert: the band's length 15 (30
+in the 1-minute alert is about the same band), the new switch on if after-hours marks are wanted → edit the alert so
+that it runs v62.
 
