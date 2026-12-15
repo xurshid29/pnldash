@@ -4422,12 +4422,14 @@ def selftest_tap():
 
 # v61: vwap_alt = the script's brVwapOn (the pullback may also be to the session VWAP between the basis and the band)
 # v62: late = the script's brLateOn (BRK and LINE are sent until 20:00 New York, not 16:00)
-BRK_DEFAULTS = dict(len=20, mult=2.0, tol=1.0, loose=5.0, fail=3.0, wait=60, push_min=10.0, push_vol=5.0, gain_min=20.0, base_min=0, vwap_alt=True, late=False)
+# v63: basis = the script's brMa ('ema', or 'sma' for the plain Bollinger band)
+BRK_DEFAULTS = dict(len=20, mult=2.0, tol=1.0, loose=5.0, fail=3.0, wait=60, push_min=10.0, push_vol=5.0, gain_min=20.0, base_min=0, vwap_alt=True, late=False, basis='ema')
 
 
-def brk_band(closes, n, mult):
+def brk_band(closes, n, mult, kind='ema'):
     """ta.ema(close, n) and that + mult × ta.stdev(close, n), per bar → (basis, upper); None while TradingView has none
-    (its EMA starts as the SMA of the first n closes; its stdev is the n closes' around their own mean, ÷ n)."""
+    (its EMA starts as the SMA of the first n closes; its stdev is the n closes' around their own mean, ÷ n).
+    v63: kind 'sma' = the script's brMa on "SMA": the basis is ta.sma(close, n), the plain Bollinger band."""
     basis, upper, e, k = [], [], None, 2 / (n + 1)
     for i, c in enumerate(closes):
         if i == n - 1:
@@ -4440,8 +4442,9 @@ def brk_band(closes, n, mult):
             continue
         w = closes[i - n + 1:i + 1]
         m = sum(w) / n
-        basis.append(e)
-        upper.append(e + mult * (sum((x - m) ** 2 for x in w) / n) ** 0.5)
+        mid = m if kind == 'sma' else e
+        basis.append(mid)
+        upper.append(mid + mult * (sum((x - m) ** 2 for x in w) / n) ** 0.5)
     return basis, upper
 
 
@@ -4499,7 +4502,7 @@ def simulate_brk(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=
     script can have sent a LINE that this list, built from finished candles, does not hold."""
     p = dict(BRK_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
-    basis, upper = brk_band(closes, p['len'], p['mult'])
+    basis, upper = brk_band(closes, p['len'], p['mult'], p['basis'])
     ph, level, frm, quiet, vmax, vrun, touch, low, to, count = 0, None, None, None, None, None, None, None, '', 0   # the script's `var`s
     line_count = 0                                                          # brLnN
     out, prev_day = [], None
@@ -4562,7 +4565,7 @@ def brk_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_
     v60: `lines`, a list, is filled with the LINEs, each at the candle its pullback begins on."""
     p = dict(BRK_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
-    basis, upper = brk_band(closes, p['len'], p['mult'])
+    basis, upper = brk_band(closes, p['len'], p['mult'], p['basis'])
     ok = lambda i: basis[i] is not None and upper[i] is not None
     days = {}
     for i, b in enumerate(bars):
@@ -4662,7 +4665,9 @@ def selftest_brk():
              ('no VWAP in the pullback', dict(vwap_alt=False, push_min=0, push_vol=0, gain_min=0)),
              ('the basis alone', dict(vwap_alt=False, loose=0, tol=0.0, push_min=0, push_vol=0, gain_min=0)),
              # v62: the script's brLateOn
-             ('after the close too', dict(late=True, push_min=0, push_vol=0, gain_min=0))]
+             ('after the close too', dict(late=True, push_min=0, push_vol=0, gain_min=0)),
+             # v63: the script's brMa on "SMA"
+             ('an SMA basis', dict(basis='sma', push_min=0, push_vol=0, gain_min=0)), ('an SMA basis, len 10, the basis alone', dict(basis='sma', len=10, vwap_alt=False, loose=0))]
     bad, got, got_lines, bad_lines = [], {}, {}, []
     for label, q in cases:
         got[label], got_lines[label] = [], []
@@ -4716,6 +4721,11 @@ def selftest_brk():
     late_ok = ([(x['t'], x['top']) for x in late_l if mins(x) < 960] == [(x['t'], x['top']) for x in free_l]
                and all(240 <= mins(x) < 1200 for x in late_l) and all(mins(x) < 960 for x in free_l))
     late_n = sum(1 for x in late_l if mins(x) >= 960)
+    # v63: an SMA basis is another band (other BRKs than the EMA's), and the band itself is the n closes' mean
+    sma_b, sma_u = brk_band([1.0, 2.0, 3.0, 4.0, 5.0], 2, 2.0, 'sma')
+    sma_ok = (len(flat('an SMA basis')) > 0 and [(x['t'], x['top']) for x in flat('an SMA basis')] != [(x['t'], x['top']) for x in free]
+              and sma_b == [None, 1.5, 2.5, 3.5, 4.5] and all(abs(u - (b + 1.0)) < 1e-12 for b, u in zip(sma_b[1:], sma_u[1:]))
+              and brk_band([1.0, 2.0, 3.0, 4.0, 5.0], 2, 2.0)[0] == [None, 1.5, 2.5, 3.5, 4.5][:2] + [1.5 + 2 / 3 * (3.0 - 1.5)] + brk_band([1.0, 2.0, 3.0, 4.0, 5.0], 2, 2.0)[0][3:])
     # v60, the LINEs: every BRK has its LINE (the same level, the same push, on the candle `bars` candles before it; the
     # same verdict, since the defaults have no pullback-length test), there are more LINEs than BRKs (a line that is
     # never broken), the day's count holds, the gates shut them, and the hand-made tape's one LINE reads as known.
@@ -4744,7 +4754,7 @@ def selftest_brk():
     lines_ok = (not bad_lines and paired and len(base_lines) > len(base) and 0 < sum(x['weak'] for x in base_lines) < len(base_lines)
                 and lines_counted and lines_gated and hand_line_ok)
     ok = (not bad and len(free) >= 60 and len(base) == len(free) and 0 < weak_n < len(base) and offs == {'basis', 'vwap', 'part'}
-          and counted and gated and hand_ok and lines_ok and basis_only and late_ok)
+          and counted and gated and hand_ok and lines_ok and basis_only and late_ok and sma_ok)
     print(f"BRK (v59): the script's state machine against the rule from its definition on {len(tapes)} generated tapes × {len(cases)} settings: "
           f"{'identical' if not bad else f'DIFFERENT in {len(bad)}: {bad[:3]}'}; under the defaults {len(base)} BRKs ({weak_n} weak; the pullbacks came down to: "
           f"{', '.join(sorted(offs))}); the day's count {'holds' if counted else 'FAILS'}; the gates {'hold' if gated else 'DIFFER'}; "
@@ -4753,7 +4763,8 @@ def selftest_brk():
           f"every BRK {'has its LINE' if paired else 'LACKS its LINE'}, the count {'holds' if lines_counted else 'FAILS'}, the gates "
           f"{'hold' if lines_gated else 'DIFFER'}, the hand-made tape's LINE reads {'as expected' if hand_line_ok else f'UNEXPECTED: {hl} / {hl_weak} / {hl_long}'}; "
           f"(v61) with the VWAP out of the pullback every one is off the basis or the fall, and with the fall's % at 0 off the basis alone: {'yes' if basis_only else 'NO'}; "
-          f"(v62) with the late hours the LINEs before 16:00 are the same and {late_n} more come between 16:00 and 20:00: {'yes' if late_ok else 'NO'}",
+          f"(v62) with the late hours the LINEs before 16:00 are the same and {late_n} more come between 16:00 and 20:00: {'yes' if late_ok else 'NO'}; "
+          f"(v63) on an SMA basis the band is the closes' mean and the two ways agree: {'yes' if sma_ok else 'NO'}",
           '→', 'OK' if ok else 'UNEXPECTED')
     return ok
 

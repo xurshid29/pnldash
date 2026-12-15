@@ -1157,6 +1157,7 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-12-09 | v60 | — | Operator: "I need to receive an alert when bb white label appeares, not only when brk". **LINE** (stage `line`), the BRK's heads-up: the moment a BRK's pullback is in and the push's high becomes the level to break (the chart's white line) the script sends `LINE …` with the BRK's readings (`top`, `push`, `pvol`, `pull` so far, `off`, `gain`), no `bars`, and `lines N`. Weak by the BRK's tests that are settled by then (the push's size and volume, the day's gain); a weak line is drawn **gray** and sent quietly. Own ⚙ switch (on), `TV_SETUP.ln_cap` 3, slug `tv_line`, on or off the Momentum list. One new input, the last (the switch); no new plot; no Reset settings; the alert is recreated. §24.6 |
 | 2026-12-15 | v61 | — | Operator, trading the pullback by hand, with a 2-minute chart of GNLN whose white line began two candles before the low at the basis: "the marker should appear around 18:08 and around $1.80". **The LINE gets a mark of its own** (a white "LINE" label under the candle whose low brought the pullback in; gray "line" for a weak one) **and a pullback to the basis alone**: the script's last input, `brVwapOn` (on by default), takes the session VWAP out of the pullback's zone when off. One new input and two new plots, all last: **no Reset settings**; the alert is edited so that it runs v61. No message, server or dashboard change. §24.7. |
 | 2026-12-15 | v62 | — | Operator, with v61's marks on GNLN 12-11: "it missed some marks? … around 18:46 and 02:32". The first was a setting (the script's copy of the band at length 20, their chart's at 15). The second was a pullback at 16:32 New York, after the hours BRK and LINE are sent in. **`brLateOn`**, the script's last input (off by default): on, BRK and its LINE are sent until 20:00 New York, not 16:00. One new input, the last; no new plot; **no Reset settings**; the alert is edited so that it runs v62. §24.8. |
+| 2026-12-15 | v63 | — | Operator, with the LINE's mark beside a plain (SMA) Bollinger band on the chart, where it looked detached: "even I use EMA for bbs, but it would be nice if we add it". **`brMa`**, the script's last input ("EMA" by default, as before, or "SMA"): the basis of the BRK's band, so the script can judge the band a chart draws. One new input, the last; no new plot; **no Reset settings**; the alert is edited so that it runs v63. §24.9. |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -4443,4 +4444,23 @@ the switch on in the alert its LINEs and BRKs are announced until 06:00 Tashkent
 **Operator steps.** Paste v62 → **no Reset settings** → on the chart's copy and in the alert: the band's length 15 (30
 in the 1-minute alert is about the same band), the new switch on if after-hours marks are wanted → edit the alert so
 that it runs v62.
+
+### 24.9 The band's basis: the EMA or the SMA (script v63, 2026-12-15)
+
+The BRK's band has stood on an EMA of the closes since v59 (the operator's TWG charts were drawn that way), and the
+LINE's mark shows where the script's basis was touched. Beside a plain Bollinger band (an SMA basis), which is what
+TradingView's own indicator draws by default, the mark looks detached: after GNLN's pop of 12-11 the EMA 30 of the
+1-minute closes stood near 1.05 at the low of 1.06 and the SMA 30 near 0.95. The operator: "it looks like I was
+checking with bb with EMA, not SMA", then "even I use EMA for bbs, but it would be nice if we add it".
+
+v63: **`brMa`** ("BRK: the band's basis: the EMA of the closes, or their SMA (the plain Bollinger band)", the script's
+last input, "EMA" by default). Both are worked out on every candle (`brEmaB`, `brSmaB`) and `brBasis` is the one
+chosen; the upper line, the pullback, the "off" close and everything after read `brBasis` as before. The deviation is
+the same in both (the closes' about their own mean). `pinesim`: `brk_band(…, kind)`, `BRK_DEFAULTS['basis']`.
+
+The band the script judges and the band on the chart are still two things set by hand: length (`brLen`), deviations
+(`brMult`) and now the basis.
+
+**Operator steps.** Paste v63 → **no Reset settings** → nothing to change unless an SMA band is wanted; the alert is
+edited so that it runs v63 (with its v61 / v62 settings).
 

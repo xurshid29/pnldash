@@ -74,6 +74,10 @@ rules can be replayed offline, but a wider range in the file (theirs to decide) 
     02:32" (GNLN 12-11). Replayed on the simulator: 18:46 was the band's length (the script's copy at 20, their chart's
     band at 15: set `brLen` 15); 02:32 was 16:32 New York, after the hours BRK and LINE are sent in. `brLateOn`, the
     script's last input (off by default): on, they are sent until 20:00 New York. No Reset settings.
+  - **v63, an hour after that** (§24.9): v62 pasted and set on a 1-minute chart (band 30, the fall's % 0, the volume
+    test 0, the VWAP switch off, the late hours on): the LINE stands under GNLN's 18:46 candle. Seeing the mark beside
+    an SMA band: "even I use EMA for bbs, but it would be nice if we add it". `brMa`, the script's last input ("EMA" by
+    default, or "SMA"): the basis of the BRK's band. No Reset settings.
   - **Theirs to do:** paste v61, then in the alert and on the chart's copy: the new VWAP switch off, the fall's % 0,
     the volume test 0; edit the alert so that it runs v61. **Offered, not answered:** `TV_SETUP.ln_cap` 3 → 10 (the
     second CNEY arrow was the day's sixth LINE).
