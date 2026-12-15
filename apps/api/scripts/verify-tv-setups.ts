@@ -27,6 +27,8 @@
 // below, the fall toward the Bollinger middle, the turn up. An alert for the eyes, announced on or off the Momentum list
 // unless the script calls the stock weak. The same version switched off PULLBACK, the VWAP + BB cross, the EMA cross and
 // TURN in the script (their inputs are constants); the server still reads their messages.
+// v64 (2026-12-15) added JUMP (stage `jump`, from the 3-minute alert on its own candles): a low at the Bollinger lower band,
+// then the first close back over its basis; an alert for the eyes like a TAP and a BRK. Its block is the file's last but one.
 
 import { readFileSync } from 'fs';
 import { dirname, resolve } from 'path';
@@ -37,6 +39,7 @@ import {
   emaByBand, emaFields, EMA_BAND_LABEL, readStoredRules, emaLineStage, storedSetupFields, storedStage,
   EMA_STAGES, LINE_CROSS_STAGES, TV_STAGE_LABEL, turnFields, vbFields, VB_STAGES, PULLBACK_STAGES,
   popFields, popBandFields, BASIS_STAGES, POP_STAGES, WEAK_STAGES, isWeak, popFreeOfList, momentumRuleText, tapFields, brkFields, BRK_STAGES,
+  jumpFields,
   type TvSetupSignal,
 } from '../src/services/tv-setups.js';
 import * as tvSetups from '../src/services/tv-setups.js';
@@ -228,12 +231,12 @@ console.log('Gate — the ⚙ stage switches (2026-10-06)');
     stage: 'pullback', ticker: 'NAUT', price: 2, mvwap: 2.1, px_pct: -4.8, day_gain: 25, ah_gain: null,
     tf: '1', vol_x: null, run_pct: null, svwap: 1.95, spx_pct: 2.6, line: 'session', touch: 1, fails: 0, ...over,
   });
-  check('default switches: PULLBACK, CROSS, RETEST, EMA, BAND, (v47) TURN and (v48) POP and BACK on', JSON.stringify(DEFAULT_ANNOUNCED) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk"]');
+  check('default switches: PULLBACK, CROSS, RETEST, EMA, BAND, (v47) TURN and (v48) POP and BACK on', JSON.stringify(DEFAULT_ANNOUNCED) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","jump"]');
   check('parseStageList keeps known stages in menu order, drops the rest (v27: a saved go / ready / forming too)',
     JSON.stringify(parseStageList(['held', 'GO', 'bogus', 'pullback', 'ready', 7])) === '["pullback","held"]'
       && parseStageList('pullback') === null && JSON.stringify(parseStageList([])) === '[]');
   check('menu order lists the ten stages (v28: RETEST in BREAK\'s place; a saved "break" is dropped; v35 EMA; 11-16 BAND after it; v44: RSI, DIP, MACD and BASIS left, a saved one is dropped like a saved "lift"; v47: TURN after BAND; v48: POP and BACK after TURN)',
-    JSON.stringify(TV_STAGE_ORDER) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","broken","held"]'
+    JSON.stringify(TV_STAGE_ORDER) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","jump","broken","held"]'
       && JSON.stringify(parseStageList(['pullback', 'cross', 'break'])) === '["pullback","cross"]'
       && JSON.stringify(parseStageList(['dip', 'lift', 'macd'])) === '[]'
       && JSON.stringify(parseStageList(['rsi', 'basis', 'band', 'ema'])) === '["ema","band"]');
@@ -244,43 +247,45 @@ console.log('Gate — the ⚙ stage switches (2026-10-06)');
   // with TURN on. The expectations below were the same lists without "turn" until v47.
   // v48: the same for POP and BACK, two switches that follow none: every list saved before v48 reads back with both on
   // (the expectations below were the same lists without "pop","back" until v48).
+  // v57 / v59 / v60 / v64: TAP, LINE, BRK and (v64) JUMP the same: switches that follow none, on for every list here
+  // (until v64 the expectations below and DEFAULT_ANNOUNCED's ended with "brk", and the menu's order had "brk","broken").
   const legacy = readStoredStages(['pullback', 'cross', 'rsi', 'ema']);
   check('v44: an old saved list (a plain array) with RSI in it → the RSI is dropped, the rest as saved; EMA on → BAND with it (v47: and TURN at its default, on; v48: POP and BACK too)',
-    JSON.stringify(legacy) === '["pullback","cross","ema","band","turn","pop","back","tap","line","brk"]', JSON.stringify(legacy));
+    JSON.stringify(legacy) === '["pullback","cross","ema","band","turn","pop","back","tap","line","brk","jump"]', JSON.stringify(legacy));
   check('…with EMA off → BAND off; an RSI alone, or an empty old list, leaves nothing on but (v47) the TURN and (v48) the POP and the BACK it never knew',
-    JSON.stringify(readStoredStages(['pullback', 'cross', 'ema'])) === '["pullback","cross","ema","band","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages(['pullback', 'cross'])) === '["pullback","cross","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages(['rsi'])) === '["turn","pop","back","tap","line","brk"]' && JSON.stringify(readStoredStages([])) === '["turn","pop","back","tap","line","brk"]');
+    JSON.stringify(readStoredStages(['pullback', 'cross', 'ema'])) === '["pullback","cross","ema","band","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages(['pullback', 'cross'])) === '["pullback","cross","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages(['rsi'])) === '["turn","pop","back","tap","line","brk","jump"]' && JSON.stringify(readStoredStages([])) === '["turn","pop","back","tap","line","brk","jump"]');
   check('a new saved list is read as saved: EMA on and BAND off stays so; BAND on alone',
     JSON.stringify(readStoredStages(storedStages(['pullback', 'ema']))) === '["pullback","ema"]'
       && JSON.stringify(readStoredStages(storedStages(['band']))) === '["band"]'
       && JSON.stringify(readStoredStages(storedStages(['ema', 'band']))) === '["ema","band"]'
       && JSON.stringify(readStoredStages(storedStages([]))) === '[]');
   check('…a stage the saved list didn\'t know takes the switch it follows (BAND ← EMA), any other its default (v47: TURN, on; v48: POP and BACK, on)',
-    JSON.stringify(readStoredStages({ announced: ['ema'], known: ['pullback', 'cross', 'retest', 'rsi', 'ema', 'broken', 'held'] })) === '["ema","band","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ announced: ['rsi'], known: ['pullback', 'cross', 'retest', 'rsi', 'ema', 'broken', 'held'] })) === '["turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ announced: [], known: ['pullback'] })) === '["cross","retest","ema","band","turn","pop","back","tap","line","brk"]');
+    JSON.stringify(readStoredStages({ announced: ['ema'], known: ['pullback', 'cross', 'retest', 'rsi', 'ema', 'broken', 'held'] })) === '["ema","band","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ announced: ['rsi'], known: ['pullback', 'cross', 'retest', 'rsi', 'ema', 'broken', 'held'] })) === '["turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ announced: [], known: ['pullback'] })) === '["cross","retest","ema","band","turn","pop","back","tap","line","brk","jump"]');
   // 2026-11-16: BAND got a switch; a list saved before starts it at the EMA's value (the saved DIP and MACD are dropped)
   const v42 = { known: ['pullback', 'cross', 'retest', 'rsi', 'dip', 'macd', 'ema', 'broken', 'held'], announced: ['pullback', 'dip', 'macd', 'ema'] };
   check('a list saved before 11-16 with EMA on → BAND on; with EMA off → BAND off (v47: TURN on either way; v48: POP and BACK too)',
-    JSON.stringify(readStoredStages(v42)) === '["pullback","ema","band","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ ...v42, announced: ['pullback', 'dip', 'macd'] })) === '["pullback","turn","pop","back","tap","line","brk"]');
+    JSON.stringify(readStoredStages(v42)) === '["pullback","ema","band","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ ...v42, announced: ['pullback', 'dip', 'macd'] })) === '["pullback","turn","pop","back","tap","line","brk","jump"]');
   // the operator's switches as saved on 11-13 (PULLBACK and DIP on), and under v38, which knew LIFT
   const saved = { known: ['pullback', 'cross', 'retest', 'rsi', 'dip', 'ema', 'broken', 'held'], announced: ['pullback', 'dip'] };
   const v38 = { known: ['pullback', 'cross', 'retest', 'rsi', 'dip', 'lift', 'ema', 'broken', 'held'], announced: ['pullback', 'dip', 'lift'] };
   check('…lists saved on 11-13 and under v38: the DIP, the RSI and the LIFT are dropped, PULLBACK stays, nothing else comes on but (v47) the TURN and (v48) the POP and the BACK',
-    JSON.stringify(readStoredStages(saved)) === '["pullback","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ ...saved, announced: ['pullback', 'rsi'] })) === '["pullback","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages(v38)) === '["pullback","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ ...v38, announced: ['pullback', 'lift', 'ema'] })) === '["pullback","ema","band","turn","pop","back","tap","line","brk"]');
+    JSON.stringify(readStoredStages(saved)) === '["pullback","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ ...saved, announced: ['pullback', 'rsi'] })) === '["pullback","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages(v38)) === '["pullback","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ ...v38, announced: ['pullback', 'lift', 'ema'] })) === '["pullback","ema","band","turn","pop","back","tap","line","brk","jump"]');
   // the operator's switches as saved on 2026-11-22, before v44: every stage v44 kept is in `known`, so none of those changes;
   // v47's TURN is not, so it comes on (its default), and v48's POP and BACK likewise
   const today = { known: ['pullback', 'cross', 'retest', 'rsi', 'dip', 'macd', 'ema', 'band', 'basis', 'broken', 'held'], announced: ['pullback', 'band'] };
   check('v44: the operator\'s saved switches (PULLBACK and BAND on, the list knowing all eleven stages) read back as PULLBACK, BAND (v47: and TURN; v48: and POP, BACK)',
-    JSON.stringify(readStoredStages(today)) === '["pullback","band","turn","pop","back","tap","line","brk"]', JSON.stringify(readStoredStages(today)));
+    JSON.stringify(readStoredStages(today)) === '["pullback","band","turn","pop","back","tap","line","brk","jump"]', JSON.stringify(readStoredStages(today)));
   check('…with a removed stage switched on there too, the same; with EMA on and BAND off, BAND stays off',
-    JSON.stringify(readStoredStages({ ...today, announced: ['pullback', 'rsi', 'dip', 'macd', 'band', 'basis'] })) === '["pullback","band","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ ...today, announced: ['ema', 'basis'] })) === '["ema","turn","pop","back","tap","line","brk"]');
+    JSON.stringify(readStoredStages({ ...today, announced: ['pullback', 'rsi', 'dip', 'macd', 'band', 'basis'] })) === '["pullback","band","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ ...today, announced: ['ema', 'basis'] })) === '["ema","turn","pop","back","tap","line","brk","jump"]');
   check('…stored as { announced, known }; anything else is no list',
     JSON.stringify(storedStages(['band'])) === `{"announced":["band"],"known":${JSON.stringify(TV_STAGE_ORDER)}}`
       && readStoredStages('pullback') === null && readStoredStages({ announced: ['ema'] }) === null && readStoredStages(null) === null);
@@ -560,15 +565,15 @@ console.log('Removed in v44 (2026-11-22): the RSI cross, its DIP, the MACD cross
     emaLineStage({ stage: 'ema', bb_tf: '1', basis: 8.03 }) === null && emaLineStage({ stage: 'ema', basis: 8.03 }) === null
       && emaLineStage({ stage: 'ema', ema: 8.03 }) === 'ema' && emaLineStage({ stage: 'ema', bb_tf: '45S' }) === 'band'
       && emaLineStage({ stage: 'ema' }) === 'ema');
-  check('v44: the stage lists carry the eight kept stages only (and v47\'s TURN, the ninth, and v48\'s POP and BACK)', JSON.stringify(Object.keys(TV_STAGE_LABEL).sort()) === '["back","band","bounce","brk","broken","cross","ema","held","line","pop","pullback","retest","tap","turn"]'
-    && JSON.stringify(TV_STAGE_ORDER) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","broken","held"]'
+  check('v44: the stage lists carry the eight kept stages only (and v47\'s TURN, the ninth, and v48\'s POP and BACK)', JSON.stringify(Object.keys(TV_STAGE_LABEL).sort()) === '["back","band","bounce","brk","broken","cross","ema","held","jump","line","pop","pullback","retest","tap","turn"]'   // v64: and JUMP
+    && JSON.stringify(TV_STAGE_ORDER) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","jump","broken","held"]'
     && JSON.stringify([...EMA_STAGES]) === '["ema","bounce","band"]' && JSON.stringify([...LINE_CROSS_STAGES]) === '["ema","band"]');
   check('v44: the module no longer exports the removed stages\' helpers',
     ['RSI_STAGES', 'rsiFields', 'emaByBasis', 'EMA_BASIS_LABEL', 'fmtMinutes'].every((name) => !(name in tvSetups))
       && 'emaByBand' in tvSetups && 'EMA_BAND_LABEL' in tvSetups && 'emaFields' in tvSetups && 'vbFields' in tvSetups);
   const g = new TvSetupGate();
   check('v44: the default switches and a gate\'s announced stages name no removed stage',
-    JSON.stringify(g.announcedStages()) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk"]'
+    JSON.stringify(g.announcedStages()) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","jump"]'
       && [...DEFAULT_ANNOUNCED, ...TV_STAGE_ORDER].every((s) => !['rsi', 'dip', 'macd', 'basis', 'lift'].includes(s)));
 }
 
@@ -903,28 +908,28 @@ console.log('TURN: the bounce off a basis that turned up (v47, 2026-11-25)');
 
   // The stage lists and the ⚙ switch
   check('v47: the stage lists — TURN in the menu after BAND, before (v48) POP / BACK and BROKEN / HELD; on by default; label TURN (v48: eleven stages, ten in the menu, eight on)',
-    Object.keys(TV_STAGE_LABEL).length === 14 && TV_STAGE_LABEL.turn === 'TURN'
-      && JSON.stringify(TV_STAGE_ORDER) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","broken","held"]'
-      && JSON.stringify(DEFAULT_ANNOUNCED) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(new TvSetupGate().announcedStages()) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk"]');
+    Object.keys(TV_STAGE_LABEL).length === 15 && TV_STAGE_LABEL.turn === 'TURN'   // v64: fifteen with JUMP (fourteen until then)
+      && JSON.stringify(TV_STAGE_ORDER) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","jump","broken","held"]'
+      && JSON.stringify(DEFAULT_ANNOUNCED) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(new TvSetupGate().announcedStages()) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","jump"]');
   check('v47: TURN has its own switch (not the EMA\'s) and is none of the EMA family\'s, the VB\'s or the PULLBACK\'s stages',
     stageSwitch('turn') === 'turn' && new TvSetupGate().announces('turn') && !EMA_STAGES.has('turn') && !LINE_CROSS_STAGES.has('turn')
       && !VB_STAGES.has('turn') && !PULLBACK_STAGES.has('turn') && !emaByBand(t!) && emaLineStage({ stage: 'turn', bb_tf: '45S' }) === 'turn');
   const saved = { known: ['pullback', 'cross', 'retest', 'rsi', 'dip', 'macd', 'ema', 'band', 'basis', 'broken', 'held'], announced: ['pullback', 'band'] };
   check('v47: the operator\'s saved switches (PULLBACK and BAND on; the list never knew TURN) read back as PULLBACK, BAND, TURN (v48: and POP, BACK, which it never knew either)',
-    JSON.stringify(readStoredStages(saved)) === '["pullback","band","turn","pop","back","tap","line","brk"]', JSON.stringify(readStoredStages(saved)));
+    JSON.stringify(readStoredStages(saved)) === '["pullback","band","turn","pop","back","tap","line","brk","jump"]', JSON.stringify(readStoredStages(saved)));
   check('v47: a saved list that knows TURN and doesn\'t announce it keeps it off; one that announces it keeps it on',
-    JSON.stringify(readStoredStages({ known: [...saved.known, 'turn', 'pop', 'back'], announced: ['pullback', 'band'] })) === '["pullback","band","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ known: [...saved.known, 'turn'], announced: ['pullback', 'band'] })) === '["pullback","band","pop","back","tap","line","brk"]'
+    JSON.stringify(readStoredStages({ known: [...saved.known, 'turn', 'pop', 'back'], announced: ['pullback', 'band'] })) === '["pullback","band","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ known: [...saved.known, 'turn'], announced: ['pullback', 'band'] })) === '["pullback","band","pop","back","tap","line","brk","jump"]'
       && JSON.stringify(readStoredStages(storedStages(['pullback', 'band']))) === '["pullback","band"]'
       && JSON.stringify(readStoredStages(storedStages(['pullback', 'band', 'turn']))) === '["pullback","band","turn"]'
       && JSON.stringify(readStoredStages(storedStages(['turn']))) === '["turn"]' && JSON.stringify(readStoredStages(storedStages([]))) === '[]'
       && storedStages(['pullback']).known.includes('turn'));
   check('v47: TURN split from no other switch: unknown to a saved list it is on, whatever the EMA\'s or the BAND\'s switch says',
-    JSON.stringify(readStoredStages({ ...saved, announced: [] })) === '["turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ ...saved, announced: ['ema'] })) === '["ema","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ ...saved, announced: ['ema', 'band', 'broken'] })) === '["ema","band","turn","pop","back","tap","line","brk","broken"]'
-      && JSON.stringify(readStoredStages(['pullback'])) === '["pullback","turn","pop","back","tap","line","brk"]');
+    JSON.stringify(readStoredStages({ ...saved, announced: [] })) === '["turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ ...saved, announced: ['ema'] })) === '["ema","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ ...saved, announced: ['ema', 'band', 'broken'] })) === '["ema","band","turn","pop","back","tap","line","brk","jump","broken"]'
+      && JSON.stringify(readStoredStages(['pullback'])) === '["pullback","turn","pop","back","tap","line","brk","jump"]');
   check('v47: a posted list keeps TURN, in menu order', JSON.stringify(parseStageList(['held', 'TURN', 'pullback'])) === '["pullback","turn","held"]');
 
   // The gate: stored always; announced with its switch on, on Momentum (the EMA family's ⚙ rule), up to the cap
@@ -1172,13 +1177,13 @@ console.log('POP and BACK: a pop off the basis and its first pullback (v48, 2026
 
   // The stage lists and the two ⚙ switches
   check('v48: the stage lists — eleven stages; the menu\'s ten with POP then BACK after TURN, before BROKEN / HELD; both on by default; labels POP and BACK',
-    Object.keys(TV_STAGE_LABEL).length === 14 && TV_STAGE_LABEL.pop === 'POP' && TV_STAGE_LABEL.back === 'BACK'
-      && JSON.stringify(TV_STAGE_ORDER) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","broken","held"]'
+    Object.keys(TV_STAGE_LABEL).length === 15 && TV_STAGE_LABEL.pop === 'POP' && TV_STAGE_LABEL.back === 'BACK'   // v64: fifteen with JUMP (fourteen until then)
+      && JSON.stringify(TV_STAGE_ORDER) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","jump","broken","held"]'
       && TV_STAGE_ORDER.indexOf('pop') === TV_STAGE_ORDER.indexOf('turn') + 1 && TV_STAGE_ORDER.indexOf('back') === TV_STAGE_ORDER.indexOf('pop') + 1
       && TV_STAGE_ORDER.indexOf('tap') === TV_STAGE_ORDER.indexOf('back') + 1 && TV_STAGE_ORDER.indexOf('line') === TV_STAGE_ORDER.indexOf('tap') + 1 && TV_STAGE_ORDER.indexOf('brk') === TV_STAGE_ORDER.indexOf('line') + 1   // v57: TAP after BACK; v59: BRK after TAP; v60: LINE between them
-      && TV_STAGE_ORDER.indexOf('broken') === TV_STAGE_ORDER.indexOf('brk') + 1
+      && TV_STAGE_ORDER.indexOf('jump') === TV_STAGE_ORDER.indexOf('brk') + 1 && TV_STAGE_ORDER.indexOf('broken') === TV_STAGE_ORDER.indexOf('jump') + 1   // v64: JUMP between BRK and BROKEN (BROKEN right after BRK until then)
       && DEFAULT_ANNOUNCED.includes('pop') && DEFAULT_ANNOUNCED.includes('back') && !TV_SETUP.quiet_stages.includes('pop') && !TV_SETUP.quiet_stages.includes('back')
-      && JSON.stringify(new TvSetupGate().announcedStages()) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk"]');
+      && JSON.stringify(new TvSetupGate().announcedStages()) === '["pullback","cross","retest","ema","band","turn","pop","back","tap","line","brk","jump"]');
   check('v48: POP and BACK each have their own switch and are none of the EMA family\'s, the VB\'s or the PULLBACK\'s stages; with TURN they are the basis setups',
     stageSwitch('pop') === 'pop' && stageSwitch('back') === 'back' && new TvSetupGate().announces('pop') && new TvSetupGate().announces('back')
       && (['pop', 'back'] as const).every((s) => !EMA_STAGES.has(s) && !LINE_CROSS_STAGES.has(s) && !VB_STAGES.has(s) && !PULLBACK_STAGES.has(s))
@@ -1187,25 +1192,25 @@ console.log('POP and BACK: a pop off the basis and its first pullback (v48, 2026
   // the operator's switches as v47 stored them (the menu's eight stages then): it never knew POP or BACK
   const v47 = { known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'broken', 'held'], announced: ['pullback', 'band'] };
   check('v48: a list saved before v48 (it knew TURN, not POP or BACK) gives both their default, on — whatever TURN\'s switch says',
-    JSON.stringify(readStoredStages(v47)) === '["pullback","band","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ ...v47, announced: ['pullback', 'band', 'turn'] })) === '["pullback","band","turn","pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ ...v47, announced: [] })) === '["pop","back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ ...v47, announced: ['turn', 'held'] })) === '["turn","pop","back","tap","line","brk","held"]', JSON.stringify(readStoredStages(v47)));
+    JSON.stringify(readStoredStages(v47)) === '["pullback","band","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ ...v47, announced: ['pullback', 'band', 'turn'] })) === '["pullback","band","turn","pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ ...v47, announced: [] })) === '["pop","back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ ...v47, announced: ['turn', 'held'] })) === '["turn","pop","back","tap","line","brk","jump","held"]', JSON.stringify(readStoredStages(v47)));
   check('v48: …a plain list from before 11-13, and a list from before v47, too',
-    JSON.stringify(readStoredStages(['pullback'])) === '["pullback","turn","pop","back","tap","line","brk"]'
+    JSON.stringify(readStoredStages(['pullback'])) === '["pullback","turn","pop","back","tap","line","brk","jump"]'
       && JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'rsi', 'dip', 'macd', 'ema', 'band', 'basis', 'broken', 'held'], announced: ['pullback', 'band'] }))
-        === '["pullback","band","turn","pop","back","tap","line","brk"]');
+        === '["pullback","band","turn","pop","back","tap","line","brk","jump"]');
   check('v48: a saved list that knows POP and BACK keeps them as saved: both off, POP alone, BACK alone (BACK does not follow POP\'s switch), both',
     JSON.stringify(readStoredStages(storedStages(['pullback', 'band']))) === '["pullback","band"]'
       && JSON.stringify(readStoredStages(storedStages(['pullback', 'pop']))) === '["pullback","pop"]'
       && JSON.stringify(readStoredStages(storedStages(['back']))) === '["back"]'
       && JSON.stringify(readStoredStages(storedStages(['turn', 'pop', 'back']))) === '["turn","pop","back"]'
-      && JSON.stringify(readStoredStages({ known: [...v47.known, 'pop', 'back'], announced: ['pullback'] })) === '["pullback","tap","line","brk"]'
+      && JSON.stringify(readStoredStages({ known: [...v47.known, 'pop', 'back'], announced: ['pullback'] })) === '["pullback","tap","line","brk","jump"]'
       && storedStages(['pullback']).known.includes('pop') && storedStages(['pullback']).known.includes('back'));
   check('v48: …each is unknown on its own: a list that knows POP and not BACK leaves POP as saved and BACK on, and the other way round',
-    JSON.stringify(readStoredStages({ known: [...v47.known, 'pop'], announced: [] })) === '["back","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ known: [...v47.known, 'back'], announced: [] })) === '["pop","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ known: [...v47.known, 'pop'], announced: ['pop'] })) === '["pop","back","tap","line","brk"]');
+    JSON.stringify(readStoredStages({ known: [...v47.known, 'pop'], announced: [] })) === '["back","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ known: [...v47.known, 'back'], announced: [] })) === '["pop","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ known: [...v47.known, 'pop'], announced: ['pop'] })) === '["pop","back","tap","line","brk","jump"]');
   check('v48: a posted list keeps POP and BACK, in menu order', JSON.stringify(parseStageList(['held', 'BACK', 'pop', 'pullback'])) === '["pullback","pop","back","held"]'
     && JSON.stringify(parseStageList(['back'])) === '["back"]');
 
@@ -1519,7 +1524,7 @@ console.log('POP and BACK: the volume test (v49, 2026-11-26)');
 
   // Which stages can be weak
   check('v49: POP and BACK are the POP setup\'s stages, and with the EMA family the stages a message may call weak; the TURN, the VB\'s and the PULLBACK\'s are not',
-    JSON.stringify([...POP_STAGES]) === '["pop","back"]' && JSON.stringify([...WEAK_STAGES]) === '["ema","bounce","band","pop","back","tap","line","brk"]'
+    JSON.stringify([...POP_STAGES]) === '["pop","back"]' && JSON.stringify([...WEAK_STAGES]) === '["ema","bounce","band","pop","back","tap","line","brk","jump"]'   // v57 / v59 / v60 / v64: and TAP, LINE, BRK, JUMP
       && [...POP_STAGES].every((s) => BASIS_STAGES.has(s)) && !POP_STAGES.has('turn') && !WEAK_STAGES.has('turn')
       && [...VB_STAGES, ...PULLBACK_STAGES].every((s) => !WEAK_STAGES.has(s)) && [...EMA_STAGES].every((s) => WEAK_STAGES.has(s)));
   check('v49: isWeak — a POP, a BACK, an EMA cross, a band cross and a BOUNCE marked weak are; unmarked ones are not; a TURN, a CROSS, a RETEST or a PULLBACK never is, marked or not',
@@ -1957,7 +1962,7 @@ console.log('POP off the Momentum list: the volume floor (2026-11-27)');
         && (deliver.match(/popFreeOfList\(sig\)/g) ?? []).length === 2
         && (deliver.match(/' · quiet \(off our Momentum list\)'/g) ?? []).length === 4);
     check('…and on the phone it buzzes like an on-list one: every other off-list setup is still a silent message (TV_SETUP.offscreen_silent), a POP / BACK over the floor is left out of that',
-      TV_SETUP.offscreen_silent === true && deliver.includes("const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage));"));   // v57: nor a TAP; v59: nor a BRK; v60: nor its LINE
+      TV_SETUP.offscreen_silent === true && deliver.includes("const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump');"));   // v57: nor a TAP; v59: nor a BRK; v60: nor its LINE; v64: nor a JUMP
   }
 
   // Telegram: an off-list one's text keeps the "not on our Momentum list" line, and says nothing untrue
@@ -2161,7 +2166,9 @@ console.log('POP and BACK: the stock\'s RVol (v50, 2026-11-28)');
     check('v50: GET /api/screener/alerts passes the readings through storedSetupFields, whose numeric fields end with them (and hold no `rv1`); the route names neither',
       screenerSrc.includes('...storedSetupFields(m),') && !/tv_rv|rvol/i.test(bare(screenerSrc))
         && tvSetupsSrc.includes("  'ran_pct', 'pop_n', 'back_n',                        // the POP's and the BACK's (v48)\n  'tv_rv1', 'tv_rv5',")
-        && tvSetupsSrc.includes("\n  'drop_pct', 'gain_pct', 'usd_k', 'tap_n',               // the TAP's (v57; it shares `bb_mid`, `bb_mid_pct` and `since_n`)\n  'brk_top', 'push_pct', 'push_vol_x', 'pull_pct', 'base_n', 'brk_n',   // the BRK's (v59; it shares `gain_pct`)\n  'line_n'] as const;")
+        // v64: the JUMP's five follow the LINE's (until v64 the list ended "\n  'line_n'] as const;")
+        && tvSetupsSrc.includes("\n  'drop_pct', 'gain_pct', 'usd_k', 'tap_n',               // the TAP's (v57; it shares `bb_mid`, `bb_mid_pct` and `since_n`)\n  'brk_top', 'push_pct', 'push_vol_x', 'pull_pct', 'base_n', 'brk_n',   // the BRK's (v59; it shares `gain_pct`)\n  'line_n',")
+        && tvSetupsSrc.includes("\n  'jump_floor', 'jump_roof', 'band_wide_pct', 'wait_n', 'jump_n'] as const;   // the JUMP's (v64; it shares `gain_pct`)")
         && !/STORED_\w+_FIELDS = \[[^\]]*'rv1'/.test(tvSetupsSrc));
     check('v50: the alert\'s setup type carries both, optional and nullable, beside the dashboard\'s own `rel_vol_1min` on the alert',
       /\n  tv_rv1\?: number \| null;/.test(oppSrc) && /\n  tv_rv5\?: number \| null;/.test(oppSrc) && oppSrc.includes('rel_vol_1min: number | null;'));
@@ -2174,9 +2181,9 @@ console.log('POP and BACK: the stock\'s RVol (v50, 2026-11-28)');
       JSON.stringify(compared) === JSON.stringify([[], [], [], []]) && code.every((src) => !/[<>]=?\s*(?:sig|s|m|o)\.tv_rv/.test(src))
         && gateSrc.length > 3000 && capSrc.length > 500 && capSrc.includes('export function popFreeOfList(') && !/tv_rv|rvol/i.test(gateSrc) && !/tv_rv|rvol/i.test(capSrc)
         && !/tv_rv|rvol/i.test(bare(tvSrc)), JSON.stringify(compared));
-    check('v50: …and TV_SETUP gains no number: its keys are the sixteen it had (v57: and the TAP\'s cap, tp_cap; v59: and the BRK\'s, br_cap), the one volume key still pp_free_vol',
+    check('v50: …and TV_SETUP gains no number: its keys are the sixteen it had (v57: and the TAP\'s cap, tp_cap; v59: and the BRK\'s, br_cap; v60: the LINE\'s, ln_cap; v64: the JUMP\'s, jp_cap), the one volume key still pp_free_vol',
       JSON.stringify(Object.keys(TV_SETUP)) === JSON.stringify(['dup_sec', 'notify_merge_sec', 'max_per_min', 'quiet_stages', 'pb_cap', 'pb_cap_exempt', 'vb_dup_sec',
-        'vb_cap', 'vb_momentum_only', 'vb_fresh_gain', 'em_cap', 'em_momentum_only', 'tn_cap', 'pp_cap', 'pp_free_vol', 'tp_cap', 'br_cap', 'ln_cap', 'offscreen_silent'])
+        'vb_cap', 'vb_momentum_only', 'vb_fresh_gain', 'em_cap', 'em_momentum_only', 'tn_cap', 'pp_cap', 'pp_free_vol', 'tp_cap', 'br_cap', 'ln_cap', 'jp_cap', 'offscreen_silent'])
         && JSON.stringify(Object.keys(TV_SETUP).filter((k) => /vol|rv/i.test(k))) === '["pp_free_vol"]', JSON.stringify(Object.keys(TV_SETUP)));
     check('v50: the poller\'s POP / BACK log line names the readings the message carried right after the volume reading ("RVol 1m 48210%, 5m 11975%", a BACK\'s "POP RVol …")',
       deliver.includes('      const rvol = [sig.tv_rv1 != null ? `1m ${sig.tv_rv1}%` : \'\', sig.tv_rv5 != null ? `5m ${sig.tv_rv5}%` : \'\'].filter(Boolean).join(\', \');\n')
@@ -2364,9 +2371,21 @@ console.log('POP and BACK: the Bollinger band at the POP (v51, 2026-11-29)');
     code.split('\n').filter((l) => /\bppBandMax\b/.test(l.replace(/\s+\/\/ .*$/, ''))).length === 2   // the input and the flag's line (a line's trailing comment aside)
       && /\nppBandMax = input\.float\(9\.6, [^\n]*minval = 0, step = 0\.1, group = "POP and BACK: a pop off the basis and its first pullback \(v48\)"\)\n/.test(code)
       && code.includes('"POP: a pop out of a Bollinger band (20, 2) wider than this % is drawn orange, not yellow (v52): the band\'s width three candles before the POP candle, 0 = every POP yellow. The automation skips such a pop, so keep this equal to maxBandWidthPct in its config.json"'));
-  check('v52: the server knows nothing of it — a POP\'s message is v51\'s, with no piece for the colour, and the parser reads none',
+  // v64 (2026-12-15): the JUMP's message has a `| wide 7.3%` piece, its own band's width (`band_wide_pct`). Until v64 this
+  // check read `!/\bwide\b/.test(tvSetupsSrc.replace(/\/\/[^\n]*/g, ''))`: no code line of tv-setups.ts named `wide` at all.
+  // Now the three that do are the JUMP's (its piece, its JSON body's short name, its Telegram text), and a POP's message
+  // with such a piece gives the POP nothing.
+  const wideCode = tvSetupsSrc.split('\n').map((l) => l.replace(/\/\/.*$/, '').trim()).filter((l) => /\bwide\b/.test(l));
+  const popWide = parseTvMessage(POP_BB_MSG.replace(' | candle', ' | wide 9.8% | candle'));
+  check('v52 / v64: the server knows nothing of it — a POP\'s message is v51\'s, with no piece for the colour, and the parser reads none for a POP (v64: the one `wide` it reads is the JUMP\'s band width)',
     !/ppWide|ppBandMax/.test(code.slice(code.indexOf('\nppMsg(bool isBack) =>'), code.indexOf('\nif ppPopFire\n')))
-      && code.indexOf('\nppMsg(bool isBack) =>') > 0 && !/\bwide\b/.test(tvSetupsSrc.replace(/\/\/[^\n]*/g, '')));
+      && code.indexOf('\nppMsg(bool isBack) =>') > 0
+      && JSON.stringify(wideCode) === JSON.stringify(['band_wide_pct: toNum(o.band_wide_pct ?? o.wide),',
+        String.raw`const wideAt = /\|\s*wide\s+(\d*\.?\d+)\s*%\s*(?=\||$)/i.exec(text);`,
+        'if (sig.band_wide_pct != null) what.push(`the band is ${sig.band_wide_pct.toFixed(1)}% wide`);'])
+      && popWide?.stage === 'pop' && JSON.stringify(popFields(popWide)) === JSON.stringify(popFields(bb!))
+      && JSON.stringify(popBandFields(popWide)) === JSON.stringify(popBandFields(bb!)) && JSON.stringify(jumpFields(popWide)) === '{}',
+    wideCode.join(' ¦ '));
   // v53 (2026-12-01). Operator, with POM's chart (the BACK candle dips to the basis and closes 10% above it): "you
   // should not buy at the candle close, but as a pullback we need to try to enter at row touch/bounce"; then "yes" to
   // an option that fires the BACK at the touch, so that real touch alerts are stored.
@@ -2545,7 +2564,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v61 (2026-12-15): 'Script version: v60 (2026-12-09)' and '… (section 11, v59 / v60)' until then
     // v62 (2026-12-15): 'Script version: v61 (2026-12-15)' and '… (section 11, v59 / v60 / v61)' until then
     // v63 (2026-12-15): 'Script version: v62 (2026-12-15)' and '… (section 11, v59 / v60 / v61 / v62)' until then
-    'Script version: v63 (2026-12-15)', 'Three setups run: POP with its BACK (section 9), TAP (section 10, v57) and BRK with its LINE (section 11, v59 / v60 / v61 / v62 / v63)', '"RETEST "', '" | stop "', '" | retest "',
+    // v64 (2026-12-15): 'Script version: v63 (2026-12-15)' and 'Three setups run: POP with its BACK (section 9), TAP (section 10, v57)
+    // and BRK with its LINE (section 11, v59 / v60 / v61 / v62 / v63)' until then
+    'Script version: v64 (2026-12-15)', 'Four setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59 / v60 / v61 / v62 / v63) and JUMP (section 12, v64)', '"RETEST "', '" | stop "', '" | retest "',
     // v49's paragraph in the header: the POP's volume test, the weak POP and BACK, the reading in every POP / BACK message
     '// v49 gives the POP a volume test (section 9): a POP is weak (gray, `| weak`, not announced) when',
     '// the biggest of its candle and the two before it traded under 10 times the average of the 20',
@@ -2680,8 +2701,10 @@ console.log('Contract — the Pine script still emits what the parser reads');
   // v61: the version is v61 (2026-12-15), and v61's paragraph (the LINE's mark, the basis alone) comes after v60's.
   // v62: the version is v62 (2026-12-15), and v62's paragraph (BRK and LINE after the close) comes after v61's.
   // v63: the version is v63 (2026-12-15), and v63's paragraph (the band's basis: EMA or SMA) comes after v62's.
-  check('v49 … v63: the header says v63 (2026-12-15), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v63\'s, right before the walkthrough of the setups',
-    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v63 (2026-12-15). ')
+  // v64: the version is v64 (2026-12-15), and v64's paragraph (JUMP) comes after v63's (until v64 v63's paragraph, ending
+  // 'it runs v63.', was followed directly by '// (Sections 1, 2, 4 and 8 below…').
+  check('v49 … v64: the header says v64 (2026-12-15), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v64\'s, right before the walkthrough of the setups',
+    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v64 (2026-12-15). ')
       && (pine.match(/Script version: v\d+/g) ?? []).length === 1 && !pine.includes('Script version: v49') && !pine.includes('Script version: v48')
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') > 0
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') < pine.indexOf('// v49 gives the POP a volume test (section 9)')
@@ -2736,6 +2759,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
       && pine.includes('// no Reset settings; the alert is edited so that it runs v62.\n'
         + '// v63 lets the BRK\'s band stand on an SMA (the operator, the same morning, with the LINE\'s mark beside a\n')
       && pine.includes('// the last; no new plot; no Reset settings; the alert is edited so that it runs v63.\n'
+        + '// v64 adds JUMP (section 12, at the end; the operator\'s pattern of 12-15, on a 3-minute chart of GNLN: "price\n')
+      && pine.includes('// and `| weak`. Ten new inputs and two new plots, all last: no Reset settings; the alert is edited so that\n'
+        + '// it runs v64.\n'
         + '// (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)\n// 1) PULLBACK (v10): '));
   // v63 (2026-12-15). The operator, with the LINE's mark on a chart that drew a plain (SMA) Bollinger band, where it
   // looked detached from the basis: "even I use EMA for bbs, but it would be nice if we add it".
@@ -2845,16 +2871,19 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v61 (2026-12-15): one more at the end, brVwapOn (the VWAP in the pullback's zone): 54. No Reset settings.
     // v62 (2026-12-15): one more at the end, brLateOn (BRK and LINE after the close): 55. No Reset settings.
     // v63 (2026-12-15): one more at the end, brMa (the band's basis: EMA or SMA): 56. No Reset settings.
-    check('v57 / v59 / v60 / v61 / v62 / v63: the 56 inputs, in order (TradingView keeps a saved value by position; v57 took 67 out of the middle, so it needed Reset settings once): the gainer filter\'s three, the alert window, the two VWAP sources, the POP\'s sixteen, TAP\'s sixteen, BRK\'s fourteen, then (v60) the LINE\'s switch, (v61) the VWAP\'s, (v62) the late hours\' and (v63) the basis\'s choice',
+    // v64 (2026-12-15): JUMP's ten at the end: 66 (56 until then, ending with brMa). No Reset settings.
+    check('v57 / v59 / v60 / v61 / v62 / v63 / v64: the 66 inputs, in order (TradingView keeps a saved value by position; v57 took 67 out of the middle, so it needed Reset settings once): the gainer filter\'s three, the alert window, the two VWAP sources, the POP\'s sixteen, TAP\'s sixteen, BRK\'s fourteen, then (v60) the LINE\'s switch, (v61) the VWAP\'s, (v62) the late hours\', (v63) the basis\'s choice and (v64) JUMP\'s ten',
       inputs.join(' ') === 'minDayGain runnerDays useAhGain alertWin vwSrc mvSrc'
         + ' ppOn ppTf ppLen ppUp ppTol ppWaitN ppMacdOn ppFast ppSlow ppSig ppGainOn ppShow'
         + ' ppVolOn ppVolMin ppBandMax ppBackAt'
         + ' tpOn tpTf tpSession tpMonth tpYear tpEst tpFlat tpTouch tpPause tpNear tpDipMin tpDipMax tpGainMin tpUsdMin tpGainOn tpShow'
-        + ' brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn brVwapOn brLateOn brMa', `${inputs.length}: ${inputs.join(' ')}`);
-    check('v57 / v59 / v60 / v61 / v62 / v63: …56 of them: the POP\'s sixteen (v48\'s twelve, v49\'s two, v52\'s one, v53\'s one), then TAP\'s sixteen, then (v59) BRK\'s fourteen, (v60) its LINE\'s switch, (v61) the VWAP\'s, (v62) the late hours\' and (v63) the basis\'s choice, the script\'s last', inputs.length === 56
+        + ' brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn brVwapOn brLateOn brMa'
+        + ' jpOn jpLen jpMult jpMa jpTol jpWait jpWideMax jpLateOn jpGainOn jpShow', `${inputs.length}: ${inputs.join(' ')}`);
+    check('v57 / v59 / v60 / v61 / v62 / v63 / v64: …66 of them: the POP\'s sixteen (v48\'s twelve, v49\'s two, v52\'s one, v53\'s one), then TAP\'s sixteen, then (v59) BRK\'s fourteen, (v60) its LINE\'s switch, (v61) the VWAP\'s, (v62) the late hours\' and (v63) the basis\'s choice, then (v64) JUMP\'s ten, the script\'s last', inputs.length === 66
       && inputs.slice(6, 22).join(' ') === 'ppOn ppTf ppLen ppUp ppTol ppWaitN ppMacdOn ppFast ppSlow ppSig ppGainOn ppShow ppVolOn ppVolMin ppBandMax ppBackAt'
       && inputs.slice(22, 38).join(' ') === 'tpOn tpTf tpSession tpMonth tpYear tpEst tpFlat tpTouch tpPause tpNear tpDipMin tpDipMax tpGainMin tpUsdMin tpGainOn tpShow'
-      && inputs.slice(-18).join(' ') === 'brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn brVwapOn brLateOn brMa'
+      && inputs.slice(38, 56).join(' ') === 'brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn brVwapOn brLateOn brMa'   // until v64: inputs.slice(-18)
+      && inputs.slice(-10).join(' ') === 'jpOn jpLen jpMult jpMa jpTol jpWait jpWideMax jpLateOn jpGainOn jpShow'
       && inputs.indexOf('ppShow') === 17, String(inputs.length));
     const hidden = lines.map((l) => /^([A-Za-z_]\w*)\s*=\s*(\S.*?)\s+\/\/ v57: a constant \(was input\.(?:bool|int|float|string|timeframe)/.exec(l)).filter((m): m is RegExpExecArray => m != null);
     check('v57: the four setups that are switched off keep their code, and their 67 inputs are constants holding the defaults, in the old order: the PULLBACK\'s twelve, the VB\'s seventeen, the EMA\'s nineteen, the two basis lines\' six, the TURN\'s thirteen',
@@ -3296,8 +3325,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
         && exBack.candle_tf === '1' && exBack.back_n === 1 && exBack.pop_n === null && exBack.since_n === 6 && exBack.macd_green === true && exBack.day_gain === 45
         && exBack.vwap_src === '30s' && exBack.tf === '1', JSON.stringify(exBack));
   }
-  check('v44 / v47 / v48 / v49 / v50 / v53 / v57 / v59 / v60: 18 alert() lines — three PULLBACK, the VB and its RETEST, four EMA / BOUNCE, two band crosses, (v47) the TURN, (v48) the POP and the BACK, (v53) the BACK\'s second form, at the touch, (v57) the TAP, (v59) the BRK and (v60) its LINE (v49 and v50 add none)',
-    (pine.match(/^\s*alert\(/gm) ?? []).length === 18, String((pine.match(/^\s*alert\(/gm) ?? []).length));
+  check('v44 / v47 / v48 / v49 / v50 / v53 / v57 / v59 / v60 / v64: 19 alert() lines — three PULLBACK, the VB and its RETEST, four EMA / BOUNCE, two band crosses, (v47) the TURN, (v48) the POP and the BACK, (v53) the BACK\'s second form, at the touch, (v57) the TAP, (v59) the BRK, (v60) its LINE and (v64) the JUMP (v49 and v50 add none; 18 until v64)',
+    (pine.match(/^\s*alert\(/gm) ?? []).length === 19, String((pine.match(/^\s*alert\(/gm) ?? []).length));
   // v28: the VB break (LEVEL / BREAK) is gone; the new inputs went last (after vbShow).
   // v59: `text = "BRK"` left this list: it was the VB break's mark until v28 and is the new BRK setup's mark since v59
   // (one plot, in section 11); the VB's own names and message pieces are still gone.
@@ -3393,22 +3422,30 @@ console.log('Contract — the Pine script still emits what the parser reads');
     && at('tpNear    = input.float') < at('tpDipMin  = input.float') && at('tpDipMin  = input.float') < at('tpDipMax  = input.float')
     && at('tpDipMax  = input.float') < at('tpGainMin = input.float') && at('tpGainMin = input.float') < at('tpUsdMin  = input.float')
     && at('tpUsdMin  = input.float') < at('tpGainOn  = input.bool') && at('tpGainOn  = input.bool') < at('tpShow    = input.bool')
-    && (pine.slice(at('ppShow   = input.bool') + 'ppShow   = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 38
-    && (pine.slice(at('ppVolMin = input.float') + 'ppVolMin = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 36
-    && (pine.slice(at('ppBandMax = input.float') + 'ppBandMax = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 35
-    && (pine.slice(at('ppBackAt = input.string') + 'ppBackAt = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 34
+    && (pine.slice(at('ppShow   = input.bool') + 'ppShow   = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 48
+    && (pine.slice(at('ppVolMin = input.float') + 'ppVolMin = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 46
+    && (pine.slice(at('ppBandMax = input.float') + 'ppBandMax = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 45
+    && (pine.slice(at('ppBackAt = input.string') + 'ppBackAt = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 44
     // v59: BRK's fourteen follow TAP's last (none came after tpShow until v59; 20 / 18 / 17 / 16 after the four above), and none follows brShow; 52 in all (38 until v59)
-    && (pine.slice(at('tpShow    = input.bool') + 'tpShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 18
+    && (pine.slice(at('tpShow    = input.bool') + 'tpShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 28
     // v60: one follows brShow, the LINE's switch, and none follows that; 53 in all
-    && (pine.slice(at('brShow    = input.bool') + 'brShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 4
+    && (pine.slice(at('brShow    = input.bool') + 'brShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 14
     // v61: one follows brLnOn, the VWAP's switch, and none follows that; 54 in all (until v61: 35 / 33 / 32 / 31 / 15 / 1 / 0 after those seven)
-    && (pine.slice(at('brLnOn    = input.bool') + 'brLnOn    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 3
+    && (pine.slice(at('brLnOn    = input.bool') + 'brLnOn    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 13
     // v62: one follows brVwapOn, the late hours' switch, and none follows that; 55 in all
-    && (pine.slice(at('brVwapOn  = input.bool') + 'brVwapOn  = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 2
+    && (pine.slice(at('brVwapOn  = input.bool') + 'brVwapOn  = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 12
     // v63: one follows brLateOn, the basis's choice, and none follows that; 56 in all
-    && (pine.slice(at('brLateOn  = input.bool') + 'brLateOn  = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 1
-    && (pine.slice(at('brMa      = input.string') + 'brMa      = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 0
-    && (pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 56,
+    && (pine.slice(at('brLateOn  = input.bool') + 'brLateOn  = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 11
+    // v64: JUMP's ten follow brMa, in order, and none follows jpShow; 66 in all (until v64: 38 / 36 / 35 / 34 / 18 / 4 / 3 /
+    // 2 / 1 / 0 after the ten above, 56 in all)
+    && (pine.slice(at('brMa      = input.string') + 'brMa      = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 10
+    && at('brMa      = input.string') < at('jpOn      = input.bool') && at('jpOn      = input.bool') < at('jpLen     = input.int')
+    && at('jpLen     = input.int') < at('jpMult    = input.float') && at('jpMult    = input.float') < at('jpMa      = input.string')
+    && at('jpMa      = input.string') < at('jpTol     = input.float') && at('jpTol     = input.float') < at('jpWait    = input.int')
+    && at('jpWait    = input.int') < at('jpWideMax = input.float') && at('jpWideMax = input.float') < at('jpLateOn  = input.bool')
+    && at('jpLateOn  = input.bool') < at('jpGainOn  = input.bool') && at('jpGainOn  = input.bool') < at('jpShow    = input.bool')
+    && (pine.slice(at('jpShow    = input.bool') + 'jpShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 0
+    && (pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 66,
     String((pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length));
   // New plots go last (TradingView keeps a plot's style by position too)
   // (Until v50 this check ended with v49's two: two plots after "BACK (v48)" and none after "BACK after a low-volume POP (v49)".)
@@ -3437,12 +3474,16 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v61: two more after BRK's, the script's last: the LINE's mark and its gray one (until v61: 12 / 10 / 8 / 3 after
     // those four, none after BRK's gray mark)
     && at('"BRK, a weak push or stock (v59)"') < at('"LINE: the pullback is in (v61)"') && at('"LINE: the pullback is in (v61)"') < at('"LINE, a weak push or stock (v61)"')
-    && (pine.slice(at('"BACK (v48)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 14
-    && (pine.slice(at('"BACK after a low-volume POP (v49)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 12
-    && (pine.slice(at('"RVol 5m, % (v50)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 10
-    && (pine.slice(at('"TAP, a weak stock (v57)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 5
-    && (pine.slice(at('"BRK, a weak push or stock (v59)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 2
-    && !/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/m.test(pine.slice(at('"LINE, a weak push or stock (v61)"'))));
+    // v64: two more after the LINE's, the script's last: the JUMP's mark and the gray one of a wide band (until v64: 14 / 12 /
+    // 10 / 5 / 2 after those five, none after the LINE's gray mark)
+    && at('"LINE, a weak push or stock (v61)"') < at('"JUMP (v64)"') && at('"JUMP (v64)"') < at('"JUMP, a wide band (v64)"')
+    && (pine.slice(at('"BACK (v48)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 16
+    && (pine.slice(at('"BACK after a low-volume POP (v49)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 14
+    && (pine.slice(at('"RVol 5m, % (v50)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 12
+    && (pine.slice(at('"TAP, a weak stock (v57)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 7
+    && (pine.slice(at('"BRK, a weak push or stock (v59)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 4
+    && (pine.slice(at('"LINE, a weak push or stock (v61)"')).match(/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/gm) ?? []).length === 2
+    && !/^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/m.test(pine.slice(at('"JUMP, a wide band (v64)"'))));
   {
     const titles = pine.split('\n').filter((l) => /^\s*(plot|plotshape|plotchar|bgcolor|fill)\(/.test(l)).map((l) => /"([^"]*)"/.exec(l)?.[1] ?? '?');
     // (Until v50: 40 plots, `titles.slice(-16)` ending with v49's two, and those two the last. v57: 47, TAP's five last.)
@@ -3451,11 +3492,13 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // lists the twelve that run. Until v58 this check pinned 47 titles, from 'mVWAP' to TAP's five.
     // v59: BRK's three follow (12 until then).
     // v61: the LINE's two marks follow (15 until then).
-    check('v58 / v59 / v61: 17 plots, the Style tab\'s list — the POP\'s seven (its basis, the POP\'s and the BACK\'s marks, the two gray ones, the RVol 1m and 5m lines), TAP\'s five (its three VWAP lines, its mark, the gray one), then (v59) BRK\'s three (the push\'s high, its mark, the gray one) and (v61) the LINE\'s two',
+    // v64: the JUMP's two marks follow (17 until then).
+    check('v58 / v59 / v61 / v64: 19 plots, the Style tab\'s list — the POP\'s seven (its basis, the POP\'s and the BACK\'s marks, the two gray ones, the RVol 1m and 5m lines), TAP\'s five (its three VWAP lines, its mark, the gray one), then (v59) BRK\'s three (the push\'s high, its mark, the gray one), (v61) the LINE\'s two and (v64) the JUMP\'s two',
       JSON.stringify(titles) === JSON.stringify(['POP basis (v48)', 'POP (v48)', 'BACK (v48)', 'POP, low volume (v49)', 'BACK after a low-volume POP (v49)', 'RVol 1m, % (v50)', 'RVol 5m, % (v50)',
         'sVWAP (TAP, v57)', 'mVWAP (TAP, v57)', 'yVWAP (TAP, v57)', 'TAP (v57)', 'TAP, a weak stock (v57)',
         'BRK: the push\'s high (v59)', 'BRK (v59)', 'BRK, a weak push or stock (v59)',
-        'LINE: the pullback is in (v61)', 'LINE, a weak push or stock (v61)']) && new Set(titles).size === titles.length,
+        'LINE: the pullback is in (v61)', 'LINE, a weak push or stock (v61)',
+        'JUMP (v64)', 'JUMP, a wide band (v64)']) && new Set(titles).size === titles.length,
       `${titles.length}: ${titles.join(' ¦ ')}`);
     const off = pine.split('\n').filter((l) => l.startsWith('// v58 (off): ')).map((l) => l.slice('// v58 (off): '.length));
     check('v58: …and 35 commented out, whole statements, in their old order: the three VWAP lines, the PULLBACK\'s four marks, the VB\'s band and five marks, the EMA cross\'s eighteen (its line, marks, VWAP lines, the bounce\'s and the band\'s), the two basis lines, the TURN\'s two; none of them a POP\'s or a TAP\'s',
@@ -3541,14 +3584,14 @@ console.log('TAP: a touch of a VWAP line from below, then the turn up off the Bo
 
   // The stage lists and the ⚙ switch
   check('v57: the stage lists — twelve stages, eleven in the menu with TAP after BACK and before BROKEN / HELD; on by default; label TAP; its own switch; a stage that may be weak; none of the other setups\' families',
-    Object.keys(TV_STAGE_LABEL).length === 14 && TV_STAGE_LABEL.tap === 'TAP' && TV_STAGE_ORDER.length === 13   // v59: thirteen stages, twelve in the menu, BRK between TAP and BROKEN; v60: fourteen and thirteen, LINE between TAP and BRK
+    Object.keys(TV_STAGE_LABEL).length === 15 && TV_STAGE_LABEL.tap === 'TAP' && TV_STAGE_ORDER.length === 14   // v59: thirteen stages, twelve in the menu, BRK between TAP and BROKEN; v60: fourteen and thirteen, LINE between TAP and BRK; v64: fifteen and fourteen, JUMP after BRK
       && TV_STAGE_ORDER.indexOf('tap') === TV_STAGE_ORDER.indexOf('back') + 1 && TV_STAGE_ORDER.indexOf('line') === TV_STAGE_ORDER.indexOf('tap') + 1
       && DEFAULT_ANNOUNCED.includes('tap') && !TV_SETUP.quiet_stages.includes('tap') && stageSwitch('tap') === 'tap' && new TvSetupGate().announces('tap')
       && WEAK_STAGES.has('tap') && !EMA_STAGES.has('tap') && !LINE_CROSS_STAGES.has('tap') && !VB_STAGES.has('tap') && !PULLBACK_STAGES.has('tap')
       && !BASIS_STAGES.has('tap') && !POP_STAGES.has('tap') && emaLineStage({ stage: 'tap', bb_tf: '45S' }) === 'tap' && !emaByBand(t!));
   check('v57: a list saved before v57 gives TAP its default, on, whatever the other switches say; one that knows it keeps it as saved',
-    JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'broken', 'held'], announced: ['pop'] })) === '["pop","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'broken', 'held'], announced: [] })) === '["tap","line","brk"]'
+    JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'broken', 'held'], announced: ['pop'] })) === '["pop","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'broken', 'held'], announced: [] })) === '["tap","line","brk","jump"]'
       && JSON.stringify(readStoredStages(storedStages(['pop', 'back']))) === '["pop","back"]' && JSON.stringify(readStoredStages(storedStages(['tap']))) === '["tap"]'
       && storedStages([]).known.includes('tap') && JSON.stringify(parseStageList(['held', 'TAP', 'pop'])) === '["pop","tap","held"]');
 
@@ -3626,7 +3669,7 @@ console.log('TAP: a touch of a VWAP line from below, then the turn up off the Bo
   check('v57: the poller puts tapFields on the live alert and on the row, logs a TAP in its own words, and lets an announced one buzz off the list; the phone has a `tv_tap` slug; the alert\'s type carries the fields',
     (pollerSrc.match(/\.\.\.tapFields\(sig\),/g) ?? []).length === 2 && pollerSrc.includes("} else if (sig.stage === 'tap') {\n      console.log(`[tv-setup] TAP ${sig.ticker}")
       && pollerSrc.includes("(why === 'weak' ? ' · quiet (the script calls the stock weak)'")
-      && pollerSrc.includes("const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage));")
+      && pollerSrc.includes("const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump');")   // v64: the line ends with JUMP's test
       && telegramSrc.includes("\n  | 'tv_tap' ") && !alertDisabled('tv_tap')
       && ['drop_pct', 'gain_pct', 'usd_k', 'tap_n', 'bb_mid', 'bb_mid_pct'].every((k) => new RegExp(`\\n  ${k}\\?: number \\| null;`).test(oppSrc)));
 
@@ -3691,13 +3734,14 @@ console.log('TAP: a touch of a VWAP line from below, then the turn up off the Bo
       && body.includes('if not na(tpLnS)\n        msg += " | sVWAP "') && body.includes('if not na(tpLnM)\n        msg += " | mVWAP "')
       && body.includes('if not na(tpLnY)\n        msg += " | yVWAP "') && body.includes('if not na(tpMid)\n        msg += " | mid "')
       && body.includes('if not na(tpUp)\n        msg += " | gain "') && body.includes('if not na(tpUsdK)\n        msg += " | usd "')
-      && (pine.match(/" \| drop "/g) ?? []).length === 1 && (pine.match(/" \| gain "/g) ?? []).length === 2 && (pine.match(/" \| usd "/g) ?? []).length === 1   // `gain`: TAP's and (v59) BRK's
+      && (pine.match(/" \| drop "/g) ?? []).length === 1 && (pine.match(/" \| gain "/g) ?? []).length === 3 && (pine.match(/" \| usd "/g) ?? []).length === 1   // `gain`: TAP's, (v59) BRK's and (v64) JUMP's
       && (pine.match(/" \| tap "/g) ?? []).length === 1,
     order.map((x) => `${x}@${body.indexOf(x)}`).join(' '));
   check('v57: its alert is sent inside the chart candle, once (so the 3-minute alert sends it as soon as the 1-minute candle is over) — the script\'s last alert() but (v59) BRK\'s',
     tap.includes('\nif tpFire\n    alert(tpMsg(), alert.freq_once_per_bar)\n') && (tap.match(/^\s*alert\(/gm) ?? []).length === 1
-      && code.lastIndexOf('alert(') === code.indexOf('alert(brMsg(true), alert.freq_once_per_bar)')   // v60: the LINE's is the last, the BRK's before it
-      && code.lastIndexOf('alert(', code.lastIndexOf('alert(') - 1) === code.indexOf('alert(brMsg(false), alert.freq_once_per_bar)')
+      && code.lastIndexOf('alert(') === code.indexOf('alert(jpMsg(), alert.freq_once_per_bar_close)')   // v64: the JUMP's is the last (until v64 the LINE's was)
+      && code.lastIndexOf('alert(', code.lastIndexOf('alert(') - 1) === code.indexOf('alert(brMsg(true), alert.freq_once_per_bar)')   // v60: the LINE's, the BRK's before it
+      && code.lastIndexOf('alert(', code.indexOf('alert(brMsg(true), alert.freq_once_per_bar)') - 1) === code.indexOf('alert(brMsg(false), alert.freq_once_per_bar)')
       && code.lastIndexOf('alert(', code.indexOf('alert(brMsg(false), alert.freq_once_per_bar)') - 1) === code.indexOf('alert(tpMsg(), alert.freq_once_per_bar)'));
   check('v57: its five plots — the three VWAP lines while TAP uses them (the setups that drew them are switched off), then the mark of a TAP and the gray one of a weak stock\'s',
     tap.includes('\nplot(tpOn and tpSession ? svwap : na, "sVWAP (TAP, v57)", color.purple)\nplot(tpOn and tpMonth ? mvwap : na, "mVWAP (TAP, v57)", color.yellow)\n'
@@ -3752,14 +3796,15 @@ console.log('BRK: through the Bollinger upper band, back to its basis, then over
 
   // The stage lists and the ⚙ switch
   check('v59: the stage lists — thirteen stages, twelve in the menu with BRK after TAP and before BROKEN / HELD; on by default; label BREAKOUT; its own switch; a stage that may be weak; none of the other setups\' families',
-    Object.keys(TV_STAGE_LABEL).length === 14 && TV_STAGE_LABEL.brk === 'BREAKOUT' && TV_STAGE_ORDER.length === 13   // v60: fourteen and thirteen, its LINE before it
-      && TV_STAGE_ORDER.indexOf('brk') === TV_STAGE_ORDER.indexOf('line') + 1 && TV_STAGE_ORDER.indexOf('broken') === TV_STAGE_ORDER.indexOf('brk') + 1
+    Object.keys(TV_STAGE_LABEL).length === 15 && TV_STAGE_LABEL.brk === 'BREAKOUT' && TV_STAGE_ORDER.length === 14   // v60: fourteen and thirteen, its LINE before it; v64: fifteen and fourteen, JUMP after it
+      && TV_STAGE_ORDER.indexOf('brk') === TV_STAGE_ORDER.indexOf('line') + 1 && TV_STAGE_ORDER.indexOf('jump') === TV_STAGE_ORDER.indexOf('brk') + 1   // v64: JUMP after BRK (BROKEN until then)
+      && TV_STAGE_ORDER.indexOf('broken') === TV_STAGE_ORDER.indexOf('jump') + 1
       && DEFAULT_ANNOUNCED.includes('brk') && !TV_SETUP.quiet_stages.includes('brk') && stageSwitch('brk') === 'brk' && new TvSetupGate().announces('brk')
       && WEAK_STAGES.has('brk') && !EMA_STAGES.has('brk') && !LINE_CROSS_STAGES.has('brk') && !VB_STAGES.has('brk') && !PULLBACK_STAGES.has('brk')
       && !BASIS_STAGES.has('brk') && !POP_STAGES.has('brk') && emaLineStage({ stage: 'brk', bb_tf: '45S' }) === 'brk' && !emaByBand(b!));
   check('v59: a list saved before v59 gives BRK its default, on, whatever the other switches say (the operator\'s: it knew TAP); one that knows it keeps it as saved; a saved "break" or "breakout" is still dropped',
-    JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'broken', 'held'], announced: ['pop', 'tap'] })) === '["pop","tap","line","brk"]'
-      && JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'broken', 'held'], announced: [] })) === '["line","brk"]'
+    JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'broken', 'held'], announced: ['pop', 'tap'] })) === '["pop","tap","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'broken', 'held'], announced: [] })) === '["line","brk","jump"]'
       && JSON.stringify(readStoredStages(storedStages(['pop', 'tap']))) === '["pop","tap"]' && JSON.stringify(readStoredStages(storedStages(['brk']))) === '["brk"]'
       && storedStages([]).known.includes('brk') && JSON.stringify(parseStageList(['held', 'BRK', 'break', 'breakout', 'pop'])) === '["pop","brk","held"]');
 
@@ -3835,7 +3880,7 @@ console.log('BRK: through the Bollinger upper band, back to its basis, then over
   check('v59: the poller puts brkFields on the live alert and on the row, logs a BRK in its own words, and lets an announced one buzz off the list; the phone has a `tv_brk` slug; the alert\'s type carries the fields',
     (pollerSrc.match(/\.\.\.brkFields\(sig\),/g) ?? []).length === 2 && pollerSrc.includes("} else if (sig.stage === 'brk') {\n      console.log(`[tv-setup] BRK ${sig.ticker}")
       && pollerSrc.includes("(why === 'weak' ? ' · quiet (the script calls it weak)'")
-      && pollerSrc.includes("&& sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage));")
+      && pollerSrc.includes("&& sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump');")   // v64: and JUMP's test after it
       && telegramSrc.includes("\n  | 'tv_brk' ") && !alertDisabled('tv_brk')
       && ['brk_top', 'push_pct', 'push_vol_x', 'pull_pct', 'base_n', 'brk_n'].every((k) => new RegExp(`\\n  ${k}\\?: number \\| null;`).test(oppSrc))
       && oppSrc.includes("\n  pull_to?: 'basis' | 'vwap' | 'part' | null;"));
@@ -3843,14 +3888,18 @@ console.log('BRK: through the Bollinger upper band, back to its basis, then over
   // The script
   const pine = readFileSync(resolve(here, '../../web/src/tv/mvwap-bb-setup.pine'), 'utf8');
   const code = pine.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  const brk = code.slice(code.indexOf('\nbrOn      = input.bool('));
+  // v64: JUMP's section follows BRK's, so BRK's ends where `// 12) JUMP (v64)` begins (until v64 it ran to the script's end)
+  const jumpAt = pine.indexOf('\n// 12) JUMP (v64)');
+  const brk = pine.slice(pine.indexOf('\nbrOn      = input.bool('), jumpAt).split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   const examples = pine.split('\n').map((l) => /^\/\/\s+(BRK [A-Z]+ [0-9.]+ \|.*)$/.exec(l)?.[1].trim()).filter((x): x is string => x != null);
   check('v59: the two BRK examples in the script\'s comments are the messages pinned above, and the parser reads them to the same signals',
     examples.join('\n') === [BRK_MSG, BRK_WEAK_MSG].join('\n')
       && JSON.stringify(examples.map((m) => parseTvMessage(m))) === JSON.stringify([b, w]), examples.join(' ¦ '));
   const GROUP = 'group = "BRK: through the Bollinger upper band, back to its basis, then over the push\'s high (v59)")';
-  check('v59: BRK\'s section is the script\'s last code: fourteen inputs in one group, then its band, its state, the three phases, the message, the alert and three plots (v61: and the LINE\'s two after them); no request of its own',
-    brk.length > 3000 && code.trimEnd().endsWith('plotshape(brShow and brLnFire and brLnWk, "LINE, a weak push or stock (v61)", shape.labelup, location.belowbar, color.gray, text = "line", textcolor = color.white, size = size.tiny)')
+  check('v59 / v64: BRK\'s section is the script\'s last code but (v64) JUMP\'s: fourteen inputs in one group, then its band, its state, the three phases, the message, the alert and three plots (v61: and the LINE\'s two after them); no request of its own',
+    brk.length > 3000 && jumpAt > 0 && code.indexOf('\nbrOn      = input.bool(') < code.indexOf('\njpOn      = input.bool(')
+      // until v64: `code.trimEnd().endsWith(…)`, the LINE's gray mark was the script's last line
+      && brk.trimEnd().endsWith('plotshape(brShow and brLnFire and brLnWk, "LINE, a weak push or stock (v61)", shape.labelup, location.belowbar, color.gray, text = "line", textcolor = color.white, size = size.tiny)')
       && brk.split('\n').filter((l) => /^br\w+\s*=\s*input\./.test(l)).length === 18   // v60: and the LINE's switch; v61: and the VWAP's; v62: and the late hours'; v63: and the basis's choice
       && brk.split('\n').filter((l) => /^br\w+\s*=\s*input\./.test(l)).every((l) => l.endsWith(GROUP))
       && !/\bbr[A-Z]\w*/.test(code.slice(0, code.indexOf('\nbrOn      = input.bool('))) && !/\bpp[A-Z]\w*/.test(brk) && !/\btp[A-Z]\w*/.test(brk)
@@ -3898,9 +3947,11 @@ console.log('BRK: through the Bollinger upper band, back to its basis, then over
       && body.includes('msg + " | vwap " + (use30 ? "30s" : "chart") + " | tf " + timeframe.period')
       && ['" | top "', '" | push "', '" | pvol "', '" | pull "', '" | bars "', '" | brk "'].every((x) => pine.split(x).length === 2),
     order.map((x) => `${x}@${body.indexOf(x)}`).join(' '));
-  check('v59: its alert is sent inside the chart candle, once, at the trade that breaks the level — the script\'s last alert()',
+  check('v59 / v64: its alert is sent inside the chart candle, once, at the trade that breaks the level — the script\'s last alert() but (v60) the LINE\'s and (v64) the JUMP\'s',
     brk.includes('\nif brFire\n    alert(brMsg(false), alert.freq_once_per_bar)\n') && (brk.match(/^\s*alert\(/gm) ?? []).length === 2   // v60: and the LINE's, after it
-      && code.lastIndexOf('alert(', code.lastIndexOf('alert(') - 1) === code.indexOf('alert(brMsg(false), alert.freq_once_per_bar)'));
+      // until v64: `code.lastIndexOf('alert(', code.lastIndexOf('alert(') - 1)`, the LINE's alert was the last
+      && code.lastIndexOf('alert(', code.indexOf('alert(brMsg(true), alert.freq_once_per_bar)') - 1) === code.indexOf('alert(brMsg(false), alert.freq_once_per_bar)')
+      && code.indexOf('alert(brMsg(true), alert.freq_once_per_bar)') < code.indexOf('alert(jpMsg(), alert.freq_once_per_bar_close)'));
   check('v59: its three plots — the push\'s high while a pullback waits for its break (a line that breaks off), then the mark of a BRK and the gray one of a weak one',
     brk.includes('\nplot(brRun and brShow and brPh == 2 ? brLevel : na, "BRK: the push\'s high (v59)", brLnWk ? color.gray : color.white, style = plot.style_linebr)\n'   // v60: gray for a weak line
       + 'plotshape(brShow and brFire and not brWeak, "BRK (v59)", shape.labelup, location.belowbar, color.fuchsia, text = "BRK", textcolor = color.white, size = size.small)\n')
@@ -3954,15 +4005,15 @@ console.log('LINE: the BRK\'s heads-up, the pullback is in and the push\'s high 
 
   // The stage lists and the ⚙ switch
   check('v60: the stage lists — fourteen stages, thirteen in the menu with LINE after TAP and before BRK; on by default; label LINE; its own switch (not the BRK\'s); a stage that may be weak; with BRK the two that carry the BRK\'s fields; none of the other setups\' families',
-    Object.keys(TV_STAGE_LABEL).length === 14 && TV_STAGE_LABEL.line === 'LINE' && TV_STAGE_ORDER.length === 13
+    Object.keys(TV_STAGE_LABEL).length === 15 && TV_STAGE_LABEL.line === 'LINE' && TV_STAGE_ORDER.length === 14   // v64: fifteen and fourteen, JUMP after BRK
       && TV_STAGE_ORDER.indexOf('line') === TV_STAGE_ORDER.indexOf('tap') + 1 && TV_STAGE_ORDER.indexOf('brk') === TV_STAGE_ORDER.indexOf('line') + 1
       && DEFAULT_ANNOUNCED.includes('line') && !TV_SETUP.quiet_stages.includes('line') && stageSwitch('line') === 'line' && new TvSetupGate().announces('line')
       && WEAK_STAGES.has('line') && JSON.stringify([...BRK_STAGES]) === '["brk","line"]'
       && !EMA_STAGES.has('line') && !LINE_CROSS_STAGES.has('line') && !VB_STAGES.has('line') && !PULLBACK_STAGES.has('line')
       && !BASIS_STAGES.has('line') && !POP_STAGES.has('line') && emaLineStage({ stage: 'line', bb_tf: '45S' }) === 'line' && !emaByBand(l!));
   check('v60: a list saved before v60 gives LINE its default, on, whatever the BRK\'s switch says (the operator\'s: it knew BRK); one that knows it keeps it as saved',
-    JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'broken', 'held'], announced: ['pop', 'brk'] })) === '["pop","line","brk"]'
-      && JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'broken', 'held'], announced: [] })) === '["line"]'
+    JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'broken', 'held'], announced: ['pop', 'brk'] })) === '["pop","line","brk","jump"]'
+      && JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'broken', 'held'], announced: [] })) === '["line","jump"]'
       && JSON.stringify(readStoredStages(storedStages(['pop', 'brk']))) === '["pop","brk"]' && JSON.stringify(readStoredStages(storedStages(['line']))) === '["line"]'
       && storedStages([]).known.includes('line') && JSON.stringify(parseStageList(['held', 'LINE', 'brk', 'pop'])) === '["pop","line","brk","held"]');
 
@@ -4038,22 +4089,26 @@ console.log('LINE: the BRK\'s heads-up, the pullback is in and the push\'s high 
   check('v60: the poller logs a LINE in its own words and lets an announced one buzz off the list like its BRK; the phone has a `tv_line` slug; the alert\'s type carries its number',
     pollerSrc.includes("} else if (sig.stage === 'line') {\n      console.log(`[tv-setup] LINE ${sig.ticker}")
       && pollerSrc.includes("` · quiet (past the cap: lines ${sig.line_n} today)`")
-      && pollerSrc.includes("&& sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage));")
+      && pollerSrc.includes("&& sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump');")   // v64: and JUMP's test after it
       && telegramSrc.includes("\n  | 'tv_line' ") && !alertDisabled('tv_line')
       && /\n  line_n\?: number \| null;/.test(oppSrc));
 
   // The script
   const pine = readFileSync(resolve(here, '../../web/src/tv/mvwap-bb-setup.pine'), 'utf8');
   const code = pine.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  const sec = code.slice(code.indexOf('\nbrOn      = input.bool('));
+  // v64: the BRK's section (with its LINE) ends where `// 12) JUMP (v64)` begins (until v64 it ran to the script's end)
+  const sec = pine.slice(pine.indexOf('\nbrOn      = input.bool('), pine.indexOf('\n// 12) JUMP (v64)')).split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   const examples = pine.split('\n').map((x) => /^\/\/\s+(LINE [A-Z]+ [0-9.]+ \|.*)$/.exec(x)?.[1].trim()).filter((x): x is string => x != null);
   check('v60: the two LINE examples in the script\'s comments are the messages pinned above, and the parser reads them to the same signals',
     examples.join('\n') === [LINE_MSG, LINE_WEAK_MSG].join('\n')
       && JSON.stringify(examples.map((m) => parseTvMessage(m))) === JSON.stringify([l, w]), examples.join(' ¦ '));
-  check('v60: its switch is the script\'s last input but (v61) one, in the BRK\'s group, on by default; no request; (v61) its own two marks are the script\'s last plots',
+  // v64: JUMP's ten inputs and two plots come after these, so "the script's last" became "the BRK section's last" (until
+  // v64: `code.lastIndexOf('= input.')` was brMa's, and the LINE's marks the script's last plots)
+  check('v60 / v64: its switch is the BRK section\'s last input but (v61) one, in the BRK\'s group, on by default; no request; (v61) its own two marks are the script\'s last plots but (v64) the JUMP\'s',
     sec.includes('\nbrLnOn    = input.bool(true,     "BRK: also send LINE (v60), a heads-up the moment the white line appears')
-      && code.lastIndexOf('= input.') === code.indexOf('= input.', code.indexOf('\nbrMa      ')) && code.indexOf('\nbrLateOn  ') < code.indexOf('\nbrMa      ') && code.indexOf('\nbrLnOn    ') < code.indexOf('\nbrVwapOn  ') && code.indexOf('\nbrVwapOn  ') < code.indexOf('\nbrLateOn  ') && !/request\./.test(sec)
-      && (sec.match(/^(?:plot|plotshape)\(/gm) ?? []).length === 5);
+      && sec.lastIndexOf('= input.') === sec.indexOf('= input.', sec.indexOf('\nbrMa      ')) && code.indexOf('\nbrLateOn  ') < code.indexOf('\nbrMa      ') && code.indexOf('\nbrLnOn    ') < code.indexOf('\nbrVwapOn  ') && code.indexOf('\nbrVwapOn  ') < code.indexOf('\nbrLateOn  ') && !/request\./.test(sec)
+      && code.lastIndexOf('= input.', code.indexOf('\njpOn      = input.bool(')) === code.indexOf('= input.', code.indexOf('\nbrMa      '))
+      && (sec.match(/^(?:plot|plotshape)\(/gm) ?? []).length === 5 && sec.trimEnd().endsWith('text = "line", textcolor = color.white, size = size.tiny)'));
   check('v60: the line goes up where the BRK\'s pullback begins — its strength is the BRK\'s three tests that are settled by then (the push\'s size, its volume, the day\'s gain; not the pullback\'s length), kept for the line\'s colour',
     sec.includes('                brTo    := brNear ? (brViaV ? "vwap" : "basis") : "part"\n'
       + '                float brLnPush = brFrom > 0 ? (brLevel / brFrom - 1) * 100 : na\n                float brLnPVol = brQuiet > 0 ? brVMax / brQuiet : na\n'
@@ -4075,9 +4130,10 @@ console.log('LINE: the BRK\'s heads-up, the pullback is in and the push\'s high 
       && body.includes('msg += " | candle " + brTf + (ln ? " | lines " + str.tostring(brLnN) : " | brk " + str.tostring(brN))\n')
       && body.indexOf('" | lines "') > body.indexOf('" | gain "') && body.indexOf('" | lines "') < body.indexOf('" | weak"')
       && pine.split('" | lines "').length === 2 && pine.split('"LINE "').length === 2 && !body.includes('" | line "') && !body.includes('" | stop "'));
-  check('v60: its alert is sent inside the chart candle, once, like the BRK\'s — the script\'s last alert(); a LINE and a BRK never share a candle (the line goes up in the push\'s branch, the break is asked in the pullback\'s)',
+  check('v60 / v64: its alert is sent inside the chart candle, once, like the BRK\'s — the script\'s last alert() but (v64) the JUMP\'s; a LINE and a BRK never share a candle (the line goes up in the push\'s branch, the break is asked in the pullback\'s)',
     sec.includes('\nif brFire\n    alert(brMsg(false), alert.freq_once_per_bar)\nif brLnFire\n    alert(brMsg(true), alert.freq_once_per_bar)\n')
-      && code.lastIndexOf('alert(') === code.indexOf('alert(brMsg(true), alert.freq_once_per_bar)')
+      // until v64: `code.lastIndexOf('alert(') === …`, the LINE's alert was the script's last
+      && code.lastIndexOf('alert(', code.indexOf('alert(jpMsg(), alert.freq_once_per_bar_close)') - 1) === code.indexOf('alert(brMsg(true), alert.freq_once_per_bar)')
       && sec.indexOf('    if brPh == 2\n') < sec.indexOf('brFire := true') && sec.indexOf('brFire := true') < sec.indexOf('    else if brPh == 1\n')
       && sec.indexOf('    else if brPh == 1\n') < sec.indexOf('brLnFire := true') && (sec.match(/brLnFire := true/g) ?? []).length === 1);
   check('v60: the line is drawn gray while it is a weak one\'s and white otherwise, on the plot it always had (the Style tab\'s list is v59\'s)',
@@ -4089,13 +4145,230 @@ console.log('LINE: the BRK\'s heads-up, the pullback is in and the push\'s high 
   const tag = web('components/common/TvStageTag.tsx');
   const side = web('components/screener/TvSetupsSidebar.tsx');
   check('v60: the dashboard knows the stage — the type and its list, the count on the setup info, a tag, the ⚙ menu\'s label, the history filter, a toast title, the bright sound; its row is in the BRK\'s thread and stays live 30 minutes',
-    types.includes("| 'tap' | 'brk' | 'line';") && types.includes("'tap', 'brk', 'line'];") && /\n  line_n\?: number \| null;/.test(types)
+    // v64: JUMP follows LINE in the type, its list, the bright sound and the live windows (until v64 the four ended with LINE's)
+    types.includes("| 'tap' | 'brk' | 'line' | 'jump';") && types.includes("'tap', 'brk', 'line', 'jump'];") && /\n  line_n\?: number \| null;/.test(types)
       && tag.includes("\n  line: { label: 'LINE', ") && tag.includes('export function brkLineEventKey(') && tag.includes('export function brkLineLeadText(')
       && tag.includes("  if (s.stage === 'line') return brkLineText(s);\n") && tag.includes("if (s.stage === 'line') return s.weak ? null : s.line_n ?? null;")
       && web('components/layout/AlertKindsMenu.tsx').includes("line: 'LINE (before a BREAKOUT)'")
       && web('components/screener/SetupsHistoryTable.tsx').includes("{ label: 'LINE', value: 'line' },")
-      && web('hooks/useScreenerAlerts.ts').includes("if (s.stage === 'line') {") && web('hooks/useScreenerAlerts.ts').includes("'tap', 'brk', 'line'];")
-      && side.includes("if (s.stage === 'brk' || s.stage === 'line') return `br:${s.candle_tf ?? ''}`;") && side.includes('brk: 15, line: 30 } as const;'));
+      && web('hooks/useScreenerAlerts.ts').includes("if (s.stage === 'line') {") && web('hooks/useScreenerAlerts.ts').includes("'tap', 'brk', 'line', 'jump'];")
+      && side.includes("if (s.stage === 'brk' || s.stage === 'line') return `br:${s.candle_tf ?? ''}`;") && side.includes('brk: 15, line: 30, jump: 15 } as const;'));
+}
+
+// JUMP (script v64, 2026-12-15): a low at the Bollinger lower band, then the first close back over its basis. The operator,
+// with a 3-minute chart of GNLN (band 15, 2, an EMA basis): "price is jumping from bottom bb line to upper line (sometime it
+// slows down a little bit on the basis, then moves to upper line)". One stage, `jump`, shown as JUMP; an alert for the eyes,
+// like the TAP and the BRK: announced on or off the Momentum list unless the script calls its band too wide.
+console.log('JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64, 2026-12-15)');
+{
+  const JUMP_MSG = 'JUMP GNLN 1.12 | sVWAP 1.21 (-7.4%) | mVWAP 1.05 (+6.7%) | yVWAP 0.92 (+21.7%) | floor 1.06 | roof 1.149 | wide 7.3% | wait 1 | gain +131.0% | candle 3 | jump 1 | day high +262% | vwap 30s | tf 3';
+  const JUMP_WEAK_MSG = 'JUMP GNLN 1.06 | sVWAP 1.21 (-12.4%) | floor 1 | roof 1.094 | wide 11.5% | wait 2 | gain +118.6% | candle 3 | jump 0 | weak | day high +262% | vwap 30s | tf 3';
+  const TAP_EX = 'TAP EVRL 1.45 | sVWAP 1.5 (-3.3%) | mVWAP 1.26 (+15.1%) | yVWAP 1.6 (-9.4%) | line session | mid 1.43 (+1.4%) | drop 4.1% | gain +45.0% | usd 35.2K | candle 1 | tap 1 | since 3 | day high +52% | tf 3';
+  const BRK_EX = 'BRK TWG 1.93 | sVWAP 1.71 (+12.9%) | mVWAP 1.5 (+28.7%) | yVWAP 2.4 (-19.6%) | top 1.9 | push 20.3% | pvol 11.5x | pull 14.2% | bars 31 | off basis | gain +127.0% | candle 3 | brk 1 | day high +131% | vwap 30s | tf 3';
+  const LINE_EX = 'LINE TWG 1.71 | sVWAP 1.7 (+0.6%) | mVWAP 1.5 (+14.0%) | yVWAP 2.4 (-28.8%) | top 1.9 | push 20.3% | pvol 11.5x | pull 11.8% | off basis | gain +127.0% | candle 3 | lines 1 | day high +131% | vwap 30s | tf 3';
+  const POP_EX = 'POP SVRE 2.3 | sVWAP 1.7 (+35.3%) | mVWAP 1.41 (+63.1%) | sma 15 1.95 (+17.9%) | ran 18.4% | vol 27.6x | rvol1 48210 | rvol5 11975 | bbw 5.4 | bbo 1.8 | body 8.97 | high 2.35 | candle 3 | pop 1 | day high +45% | vwap 30s | tf 3';
+  const PB_EX = 'PULLBACK SAIQ 6.2 | sVWAP 6.16 (+0.7%) | mVWAP 4.1 (+51.2%) | line session | touch 2 | peak +17% | day high +336% | tf 1';
+  const j = parseTvMessage(JUMP_MSG);
+  const w = parseTvMessage(JUMP_WEAK_MSG);
+  const brk = parseTvMessage(BRK_EX)!;
+  const line = parseTvMessage(LINE_EX)!;
+  const tap = parseTvMessage(TAP_EX)!;
+
+  // The message
+  check('v64: a JUMP message reads to every field — the price, the three VWAP lines and the price against each, the low since the touch, the upper band, the band\'s width, the candles from the touch, the day\'s gain, its candles, the day\'s number, the day high, `vwap 30s`, `tf 3`',
+    j?.stage === 'jump' && j.ticker === 'GNLN' && j.price === 1.12 && j.svwap === 1.21 && j.spx_pct === -7.4 && j.mvwap === 1.05 && j.px_pct === 6.7
+      && j.yvwap === 0.92 && j.ypx_pct === 21.7 && j.jump_floor === 1.06 && j.jump_roof === 1.149 && j.band_wide_pct === 7.3 && j.wait_n === 1
+      && j.gain_pct === 131 && j.candle_tf === '3' && j.jump_n === 1 && j.weak === false && j.day_gain === 262 && j.ah_gain === null
+      && j.vwap_src === '30s' && j.tf === '3', JSON.stringify(j));
+  check('v64: …it has no stop and reads none of another setup\'s pieces (no line named, no touch count, no band cross, no basis, no POP / BACK / TAP / BRK / LINE number, no level or push)',
+    j?.stop === null && j.line === null && j.touch === null && j.fails === null && j.upper === null && j.bb_tf === null && j.bb_mid === null
+      && j.sma === null && j.ema === null && j.pop_n === null && j.back_n === null && j.turn_n === null && j.cross_n === null && j.tap_n === null
+      && j.brk_n === null && j.line_n === null && j.brk_top === null && j.push_pct === null && j.pull_pct === null && j.base_n === null && j.pull_to === null
+      && j.vol_x === null && j.drop_pct === null && j.usd_k === null && j.since_n === null && j.pop_high === null && j.bb_w === null, JSON.stringify(j));
+  check('v64: a weak JUMP — `| weak` after `jump N`, `jump 0` (the count so far), a whole-dollar `floor 1`, `wait 2`, a band 11.5% wide, no month or year line',
+    w?.stage === 'jump' && w.ticker === 'GNLN' && w.price === 1.06 && w.weak === true && w.jump_n === 0 && w.jump_floor === 1 && w.jump_roof === 1.094
+      && w.band_wide_pct === 11.5 && w.wait_n === 2 && w.gain_pct === 118.6 && w.svwap === 1.21 && w.spx_pct === -12.4 && w.mvwap === null && w.yvwap === null
+      && w.day_gain === 262 && w.candle_tf === '3' && isWeak(w) && !isWeak(j!) && WEAK_STAGES.has('jump'), JSON.stringify(w));
+  check('v64: the pieces are the JUMP\'s alone, read after a "|" by their whole names: a TAP, a BRK, a LINE, a POP and a PULLBACK give no floor, roof, width, wait or JUMP number (a TAP\'s and a BRK\'s `gain` is the same field); a ticker named JUMP is not a number; `wait 0` reads 0; a piece that is not a plain number is no reading; "JUMPS …" is no message',
+    [TAP_EX, BRK_EX, LINE_EX, POP_EX, PB_EX].every((m) => { const x = parseTvMessage(m); return x != null && x.jump_floor === null && x.jump_roof === null && x.band_wide_pct === null && x.wait_n === null && x.jump_n === null; })
+      && tap.gain_pct === 45 && brk.gain_pct === 127
+      && (() => { const x = parseTvMessage('JUMP JUMP 4.2 | floor 4 | roof 4.6 | wide 6.0% | wait 0 | candle 3 | jump 2 | tf 3');
+        return x?.ticker === 'JUMP' && x.price === 4.2 && x.jump_n === 2 && x.wait_n === 0 && x.band_wide_pct === 6 && x.jump_floor === 4 && x.jump_roof === 4.6; })()
+      && parseTvMessage(JUMP_MSG.replace('wide 7.3%', 'wide 7.3'))?.band_wide_pct === null && parseTvMessage(JUMP_MSG.replace('jump 1', 'jump one'))?.jump_n === null
+      && parseTvMessage(JUMP_MSG.replace('wait 1', 'wait -1'))?.wait_n === null && parseTvMessage(JUMP_MSG.replace('floor 1.06', 'floor low'))?.jump_floor === null
+      && parseTvMessage(JUMP_MSG.replace(' | wide 7.3%', ''))?.band_wide_pct === null && parseTvMessage(JUMP_MSG.replace(' | gain +131.0%', ''))?.gain_pct === null
+      && parseTvMessage('JUMPS GNLN 1.12 | roof 1.2 | tf 3') === null);
+  check('v64: a JSON body gives the same signal, by the signal\'s names or the message\'s short ones (as an object or as JSON text)',
+    (() => {
+      const long = parseTvMessage({ stage: 'jump', ticker: 'GNLN', price: 1.12, jump_floor: 1.06, jump_roof: 1.149, band_wide_pct: 7.3, wait_n: 1, gain_pct: 131, candle_tf: '3', jump_n: 1, tf: '3' });
+      const short = parseTvMessage(JSON.stringify({ stage: 'JUMP', ticker: 'NASDAQ:GNLN', price: 1.12, floor: 1.06, roof: '1.149', wide: 7.3, wait: 1, gain: 131, candle: '3', jump: 1, tf: '3' }));
+      const pick = (x: TvSetupSignal | null) => x && [x.stage, x.ticker, x.jump_floor, x.jump_roof, x.band_wide_pct, x.wait_n, x.gain_pct, x.jump_n, x.candle_tf, x.weak];
+      return JSON.stringify(pick(long)) === JSON.stringify(['jump', 'GNLN', 1.06, 1.149, 7.3, 1, 131, 1, '3', false]) && JSON.stringify(pick(short)) === JSON.stringify(pick(long))
+        && parseTvMessage({ stage: 'jump', ticker: 'GNLN', jump: 0, weak: true })?.weak === true;
+    })());
+
+  // The stage lists and the ⚙ switch
+  check('v64: the stage lists — fifteen stages, fourteen in the menu with JUMP after BRK and before BROKEN / HELD; on by default; label JUMP; its own switch; a stage that may be weak; none of the other setups\' families (not one of the two that carry the BRK\'s fields)',
+    Object.keys(TV_STAGE_LABEL).length === 15 && TV_STAGE_LABEL.jump === 'JUMP' && TV_STAGE_ORDER.length === 14
+      && TV_STAGE_ORDER.indexOf('jump') === TV_STAGE_ORDER.indexOf('brk') + 1 && TV_STAGE_ORDER.indexOf('broken') === TV_STAGE_ORDER.indexOf('jump') + 1
+      && DEFAULT_ANNOUNCED.includes('jump') && !TV_SETUP.quiet_stages.includes('jump') && stageSwitch('jump') === 'jump' && new TvSetupGate().announces('jump')
+      && WEAK_STAGES.has('jump') && !BRK_STAGES.has('jump') && !EMA_STAGES.has('jump') && !LINE_CROSS_STAGES.has('jump') && !VB_STAGES.has('jump')
+      && !PULLBACK_STAGES.has('jump') && !BASIS_STAGES.has('jump') && !POP_STAGES.has('jump') && emaLineStage({ stage: 'jump', bb_tf: '45S' }) === 'jump'
+      && !emaByBand(j!) && !popFreeOfList(j!));
+  check('v64: a list saved before v64 gives JUMP its default, on, whatever the other switches say (the operator\'s: it knew LINE and BRK); one that knows it keeps it as saved',
+    JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'line', 'brk', 'broken', 'held'], announced: ['pop', 'line'] })) === '["pop","line","jump"]'
+      && JSON.stringify(readStoredStages({ known: ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'line', 'brk', 'broken', 'held'], announced: [] })) === '["jump"]'
+      && JSON.stringify(readStoredStages(storedStages(['pop', 'brk']))) === '["pop","brk"]' && JSON.stringify(readStoredStages(storedStages(['jump']))) === '["jump"]'
+      && storedStages([]).known.includes('jump') && JSON.stringify(parseStageList(['held', 'JUMP', 'brk', 'pop'])) === '["pop","brk","jump","held"]');
+
+  // The gate
+  const T = 1_800_000_000;
+  const strong = j!;
+  check('v64: a JUMP that is not weak is announced on our Momentum list and off it (the script\'s test is its filter; the ⚙ rule "Momentum list only" plays no part); a weak one is quiet on the list and off it, is never past the cap and takes nothing from the next strong one',
+    new TvSetupGate().admit(strong, T, false, true) === 'notify' && new TvSetupGate().admit(strong, T, false, false) === 'notify'
+      && (() => { const k = new TvSetupGate(); k.setEmaMomentumOnly(true); return k.admit(strong, T, false, false) === 'notify'; })()
+      && new TvSetupGate().admit({ ...strong, day_gain: 1 }, T, false, false) === 'notify'
+      && new TvSetupGate().admit(w!, T, false, true) === 'quiet' && new TvSetupGate().admit(w!, T, false, false) === 'quiet'
+      && !pastCap(w!) && !pastCap({ ...w!, jump_n: 9 })
+      && (() => { const k = new TvSetupGate(); return k.admit({ ...strong, weak: true, jump_n: 0 }, T, false, true) === 'quiet' && k.admit(strong, T + 5, false, true) === 'notify'; })());
+  check('v64: the day\'s cap is on `jump N` (TV_SETUP.jp_cap, 3): the fourth JUMP of a ticker is quiet; no number is no cap; another setup\'s number plays no part',
+    TV_SETUP.jp_cap === 3 && !pastCap(strong) && !pastCap({ ...strong, jump_n: 3 }) && pastCap({ ...strong, jump_n: 4 }) && !pastCap({ ...strong, jump_n: null })
+      && !pastCap({ ...strong, tap_n: 9, brk_n: 9, line_n: 9 }) && !pastCap({ ...brk, jump_n: 9 }) && !pastCap({ ...tap, jump_n: 9 })
+      && new TvSetupGate().admit({ ...strong, jump_n: 3 }, T, false, false) === 'notify' && new TvSetupGate().admit({ ...strong, jump_n: 4 }, T, false, true) === 'quiet');
+  check('v64: the same JUMP delivered again within 20 s is dropped; the next one of the ticker later is a new event; another ticker is its own; a BRK, a LINE or a TAP of the same ticker and second is not its copy; its ⚙ switch off → quiet while the others still announce, and the other way round',
+    (() => {
+      const k = new TvSetupGate();
+      const dup = k.admit(strong, T, false, false) === 'notify' && k.admit(strong, T + 5, false, false) === 'drop'
+        && k.admit({ ...brk, ticker: 'GNLN' }, T + 5, false, false) === 'notify' && k.admit({ ...line, ticker: 'GNLN' }, T + 5, false, false) === 'notify'
+        && k.admit({ ...tap, ticker: 'GNLN' }, T + 5, false, false) === 'notify'
+        && k.admit({ ...strong, jump_n: 2 }, T + 185, false, false) === 'notify' && k.admit({ ...strong, ticker: 'INV' }, T + 186, false, false) === 'notify';
+      const g = new TvSetupGate();
+      g.setAnnounced(TV_STAGE_ORDER.filter((x) => x !== 'jump'));
+      const off = g.admit(strong, T, false, true) === 'quiet' && !g.announces('jump') && g.announces('brk') && g.admit(brk, T, false, false) === 'notify';
+      g.setAnnounced(['jump']);
+      return dup && off && g.admit({ ...strong, jump_n: 2 }, T + 200, false, false) === 'notify' && g.announces('jump') && !g.announces('brk')
+        && g.admit({ ...brk, brk_n: 2 }, T + 200, false, true) === 'quiet';
+    })());
+
+  // The fields a row and a live alert carry
+  const stored = storedSetupFields({ stage: 'jump', ...jumpFields(strong) });
+  check('v64: jumpFields — the candles\' timeframe, the low, the upper band, the band\'s width, the wait, the day\'s gain, the number and `weak`; nothing on another stage, and the other setups\' fields give a JUMP nothing; a stored row gives a reloaded page the same fields (storedSetupFields)',
+    JSON.stringify(jumpFields(strong)) === JSON.stringify({ candle_tf: '3', jump_floor: 1.06, jump_roof: 1.149, band_wide_pct: 7.3, wait_n: 1, gain_pct: 131, jump_n: 1, weak: false })
+      && jumpFields(w!).weak === true && jumpFields(w!).jump_n === 0 && jumpFields(w!).wait_n === 2
+      && [brk, line, tap, parseTvMessage(POP_EX)!].every((s) => JSON.stringify(jumpFields(s)) === '{}')
+      && [tapFields, brkFields, popFields, popBandFields, turnFields, emaFields, vbFields].every((f) => JSON.stringify(f(strong)) === '{}')
+      && stored.candle_tf === '3' && stored.jump_floor === 1.06 && stored.jump_roof === 1.149 && stored.band_wide_pct === 7.3 && stored.wait_n === 1
+      && stored.gain_pct === 131 && stored.jump_n === 1 && stored.weak === false && storedStage({ stage: 'jump' }) === 'jump', JSON.stringify(stored));
+
+  // Telegram
+  const html = formatTvSetupAlert(strong, 'NASDAQ:GNLN', null);
+  const onList = formatTvSetupAlert({ ...strong, wait_n: 0 }, 'NASDAQ:GNLN', { change_pct: 120.5, grade: 'A', float_m: 1.8 });
+  const weakHtml = formatTvSetupAlert(w!, 'NASDAQ:GNLN', null);
+  check('v64: the Telegram text, whole — the head, what happened in words (the lower band and the low, the close back over the basis and when, the upper band it aims at, the candles), the day\'s number, how far the upper band and the low stand from the price, the band\'s width and the day\'s gain, then the VWAP lines; no stop',
+    html === ['📐 🦘 <b>JUMP</b>  <b>GNLN</b>  $1.12',
+      '<i>came down to the Bollinger lower band (low $1.06) and closed back over its basis 1 candle later: the upper band $1.15 is where the jump aims (3m candles)</i>',
+      'jump 1 today (first) · the upper band is +2.6% from the price, the low -5.4% · the band is 7.3% wide · up +131.0% on the day',
+      'sVWAP $1.21 (-7.4%) · mVWAP $1.05 (+6.7%) · yVWAP $0.9200 (+21.7%)',
+      '<i>not on our Momentum list</i>',
+      'day high +262% · tf 3',
+      '<a href="https://www.tradingview.com/chart/?symbol=NASDAQ%3AGNLN">TradingView</a> · <a href="https://finviz.com/quote.ashx?t=GNLN">Finviz</a>'].join('\n')
+      && !/stop|weak|null|undefined|BREAKOUT|TAP|POP/.test(html), html);
+  check('v64: …on the Momentum list it has the ⭐ and the list\'s line; `wait 0` is "on the same candle"; a weak one (never announced) says it is not counted and why',
+    onList.startsWith('⭐ 📐 🦘 <b>JUMP</b>') && onList.includes('⭐ <b>on Momentum</b> · grade A · now +120.5% · float 1.8M')
+      && onList.includes('closed back over its basis on the same candle: the upper band $1.15 is where the jump aims')
+      && weakHtml.includes('not counted (0 JUMPs today so far)') && weakHtml.includes('filtered as weak (the band is wider than the script\'s limit)')
+      && weakHtml.includes('(low $1.00) and closed back over its basis 2 candles later') && weakHtml.includes('the band is 11.5% wide') && !weakHtml.includes('mVWAP'),
+    `${onList}\n---\n${weakHtml}`);
+
+  // The poller, the phone's slug, the alert's type
+  const here = dirname(fileURLToPath(import.meta.url));
+  const pollerSrc = readFileSync(resolve(here, '../src/services/poller.ts'), 'utf8');
+  const telegramSrc = readFileSync(resolve(here, '../src/services/telegram.ts'), 'utf8');
+  const oppSrc = readFileSync(resolve(here, '../src/services/opportunity-alerts.ts'), 'utf8');
+  check('v64: the poller puts jumpFields on the live alert and on the row, logs a JUMP in its own words with its quiet reasons, and lets an announced one buzz off the list; the phone has a `tv_jump` slug; the alert\'s type carries the fields',
+    (pollerSrc.match(/\.\.\.jumpFields\(sig\),/g) ?? []).length === 2 && pollerSrc.includes("} else if (sig.stage === 'jump') {\n      console.log(`[tv-setup] JUMP ${sig.ticker}")
+      && pollerSrc.includes("(why === 'weak' ? ' · quiet (the script calls the band too wide)'") && pollerSrc.includes("` · quiet (past the cap: jump ${sig.jump_n} today)`")
+      && pollerSrc.includes("&& !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump');")
+      && telegramSrc.includes("\n  | 'tv_jump' ") && !alertDisabled('tv_jump')
+      && ['jump_floor', 'jump_roof', 'band_wide_pct', 'wait_n', 'jump_n'].every((k) => new RegExp(`\\n  ${k}\\?: number \\| null;`).test(oppSrc)));
+
+  // The script
+  const pine = readFileSync(resolve(here, '../../web/src/tv/mvwap-bb-setup.pine'), 'utf8');
+  const code = pine.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  const sec = code.slice(code.indexOf('\njpOn      = input.bool('));
+  const examples = pine.split('\n').map((x) => /^\/\/\s+(JUMP [A-Z]+ [0-9.]+ \|.*)$/.exec(x)?.[1].trim()).filter((x): x is string => x != null);
+  check('v64: the two JUMP examples in the script\'s comments are the messages pinned above, and the parser reads them to the same signals',
+    examples.join('\n') === [JUMP_MSG, JUMP_WEAK_MSG].join('\n')
+      && JSON.stringify(examples.map((m) => parseTvMessage(m))) === JSON.stringify([j, w]), examples.join(' ¦ '));
+  const GROUP = 'group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")';
+  check('v64: JUMP\'s section (12) is the script\'s last code, after the BRK\'s: ten inputs in one group with the measured defaults (on, band 15 / 2 on an EMA, the low at the band itself, the close back within 6 candles, weak over 8% of width, 04:00 to 16:00 New York, gainers only); no request of its own, so the script\'s eleven requests stay',
+    sec.length > 2000 && code.indexOf('\njpOn      = input.bool(') > code.indexOf('alert(brMsg(true), alert.freq_once_per_bar)')
+      && pine.indexOf('\n// 12) JUMP (v64): a low at the Bollinger lower band, then the first close back over its basis\n') > pine.indexOf('"LINE, a weak push or stock (v61)"')
+      && sec.split('\n').filter((l) => /^jp\w+\s*=\s*input\./.test(l)).length === 10 && sec.split('\n').filter((l) => /^jp\w+\s*=\s*input\./.test(l)).every((l) => l.endsWith(GROUP))
+      && (code.match(/group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis \(v64\)"/g) ?? []).length === 10
+      && sec.startsWith('\njpOn      = input.bool(true,') && sec.includes('\njpLen     = input.int(15,') && sec.includes('\njpMult    = input.float(2.0,')
+      && sec.includes('\njpMa      = input.string("EMA",') && sec.includes('options = ["EMA", "SMA"]') && sec.includes('\njpTol     = input.float(0.0,')
+      && sec.includes('\njpWait    = input.int(6,') && sec.includes('\njpWideMax = input.float(8.0,') && sec.includes('\njpLateOn  = input.bool(false,')
+      && sec.includes('\njpGainOn  = input.bool(true,') && sec.includes('\njpShow    = input.bool(true,')
+      && !/\bjp[A-Z]\w*/.test(code.slice(0, code.indexOf('\njpOn      = input.bool('))) && !/\b(?:br|tp|pp|tn|em|vb|pb)[A-Z]\w*/.test(sec)
+      && !/request\./.test(sec) && (code.match(/request\.(security|security_lower_tf)\(/g) ?? []).length === 11);
+  check('v64: its band on the chart\'s own candles (an EMA or an SMA basis, both worked out on every candle; the closes\' deviation), the touch (a low at the lower band, within the tolerance) and the lowest low after it, the wait\'s end, and the JUMP: the first close over the basis after one at or under it, a touch waited on, 04:00–16:00 New York (20:00 late), the alert window and the gainer filter; weak = wider than the limit and takes no number; any cross ends the wait; a new day starts the count',
+    sec.includes('\nfloat jpEmaB = ta.ema(close, jpLen)   // both are worked out on every candle, the input picks one\nfloat jpSmaB = ta.sma(close, jpLen)\n'
+      + 'jpBasis = jpMa == "SMA" ? jpSmaB : jpEmaB\nfloat jpDev  = jpMult * ta.stdev(close, jpLen)\njpUpper = jpBasis + jpDev\njpLower = jpBasis - jpDev\n')
+      && sec.includes('\nif newDay\n    jpN := 0\n')
+      && sec.includes('\nif jpOn and not na(jpBasis) and not na(jpDev) and not na(jpBasis[1])\n'
+        + '    if not na(jpTouch) and bar_index - jpTouch > jpWait\n        jpTouch := na\n'
+        + '    if low <= jpLower * (1 + jpTol / 100)\n        jpLow   := na(jpTouch) ? low : math.min(jpLow, low)\n        jpTouch := na(jpTouch) ? bar_index : jpTouch\n'
+        + '    else if not na(jpTouch)\n        jpLow := math.min(jpLow, low)\n'
+        + '    if close > jpBasis and close[1] <= jpBasis[1]\n        if not na(jpTouch)\n'
+        + '            int jpMins = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")\n'
+        + '            if jpMins >= 240 and jpMins < (jpLateOn ? 1200 : 960) and inWindow and (not jpGainOn or gainer)\n'
+        + '                jpFire  := true\n                jpFloor := jpLow\n                jpWide  := jpBasis > 0 ? (jpUpper - jpLower) / jpBasis * 100 : na\n'
+        + '                jpAfter := bar_index - jpTouch\n                jpUp    := prevDayClose > 0 ? (close / prevDayClose - 1) * 100 : na\n'
+        + '                jpWeak  := jpWideMax > 0 and not (jpWide <= jpWideMax)\n                if not jpWeak\n                    jpN += 1\n'
+        + '        jpTouch := na\n')
+      && (sec.match(/\bjpN \+= 1/g) ?? []).length === 1 && (sec.match(/\bjpFire\s*:= true/g) ?? []).length === 1 && !/\btimenow\b/.test(sec));
+  const body = sec.slice(sec.indexOf('jpMsg() =>'), sec.indexOf('\nif jpFire'));
+  const order = ['"JUMP "', '" | sVWAP "', '" | mVWAP "', '" | yVWAP "', '" | floor "', '" | roof "', '" | wide "', '" | wait "', '" | gain "', '" | candle "', '" | jump "',
+    '" | weak"', '" | day high "', '" | ah "', '" | vwap "', '" | tf "'];
+  check('v64: the message\'s pieces come in the order of the example (the three lines, floor, roof, wide, wait, gain, candle, jump, weak, day high, ah, vwap, tf), with no stop; a line, the width and the gain are left out when the script has no reading; its alert goes at the candle\'s close, the script\'s last alert(); its two marks are the script\'s last plots',
+    sec.indexOf('jpMsg() =>') > 0 && order.every((x, i) => body.indexOf(x) >= 0 && (i === 0 || body.indexOf(order[i - 1]) < body.indexOf(x)))
+      && !body.includes('" | stop "') && !body.includes('" | line "')
+      && body.includes('string msg = "JUMP " + syminfo.ticker + " " + str.tostring(close, format.mintick)')
+      && body.includes('if not na(svwap)\n        msg += " | sVWAP "') && body.includes('if not na(jpWide)\n        msg += " | wide " + str.tostring(jpWide, "#.0") + "%"')
+      && body.includes('if not na(jpUp)\n        msg += " | gain "') && body.includes('msg += " | candle " + timeframe.period + " | jump " + str.tostring(jpN)\n    if jpWeak\n        msg += " | weak"\n')
+      && body.includes('msg + " | vwap " + (use30 ? "30s" : "chart") + " | tf " + timeframe.period')
+      && ['" | floor "', '" | roof "', '" | wide "', '" | wait "', '" | jump "', '"JUMP "'].every((x) => pine.split(x).length === 2)
+      && sec.includes('\nif jpFire\n    alert(jpMsg(), alert.freq_once_per_bar_close)\n') && (sec.match(/^\s*alert\(/gm) ?? []).length === 1
+      && code.lastIndexOf('alert(') === code.indexOf('alert(jpMsg(), alert.freq_once_per_bar_close)')
+      && sec.includes('\nplotshape(jpShow and jpFire and not jpWeak, "JUMP (v64)", shape.labelup, location.belowbar, color.aqua, text = "JUMP", textcolor = color.black, size = size.small)\n'
+        + 'plotshape(jpShow and jpFire and jpWeak, "JUMP, a wide band (v64)", shape.labelup, location.belowbar, color.gray, text = "jump", textcolor = color.white, size = size.tiny)')
+      && (sec.match(/^(?:plot|plotshape)\(/gm) ?? []).length === 2
+      && code.trimEnd().endsWith('plotshape(jpShow and jpFire and jpWeak, "JUMP, a wide band (v64)", shape.labelup, location.belowbar, color.gray, text = "jump", textcolor = color.white, size = size.tiny)'),
+    order.map((x) => `${x}@${body.indexOf(x)}`).join(' '));
+
+  // The dashboard
+  const web = (f: string) => readFileSync(resolve(here, '../../web/src', f), 'utf8');
+  const types = web('api/types.ts');
+  const tag = web('components/common/TvStageTag.tsx');
+  const side = web('components/screener/TvSetupsSidebar.tsx');
+  const toasts = web('hooks/useScreenerAlerts.ts');
+  const history = web('components/screener/SetupsHistoryTable.tsx');
+  const bgs = [...tag.slice(tag.indexOf('export const TV_STAGE_STYLE'), tag.indexOf('\n};', tag.indexOf('export const TV_STAGE_STYLE'))).matchAll(/bg: '(#[0-9a-f]{6})'/g)].map((m) => m[1]);
+  check('v64: the dashboard knows the stage — the type and its list, the fields on the setup info, a tag (JUMP, its own colour, dimmed when weak, the day\'s number, the candles), the lead line and the info text, the ⚙ menu\'s label, the history filter, a toast title, the bright sound; its row has its own thread by candle timeframe and stays live 15 minutes like a BRK',
+    types.includes("| 'line' | 'jump';") && types.includes("'line', 'jump'];")
+      && ['jump_floor', 'jump_roof', 'band_wide_pct', 'wait_n', 'jump_n'].every((k) => new RegExp(`\\n  ${k}\\?: number \\| null;`).test(types))
+      && tag.includes("\n  jump: { label: 'JUMP', color: '#ffffff', bg: '#2f54eb' },") && bgs.length === 15 && new Set(bgs).size === 15
+      && tag.includes("s.stage === 'line' || s.stage === 'jump') && s.weak === true;") && tag.includes("if (s.stage === 'jump') return s.weak ? null : s.jump_n ?? null;")
+      && tag.includes("s.stage === 'line' || s.stage === 'jump') return s.candle_tf ? fmtTf(s.candle_tf) : null;")
+      && tag.includes('export function jumpEventKey(') && tag.includes('export function jumpLeadText(') && tag.includes("  if (s.stage === 'jump') return jumpText(s);\n")
+      && web('components/layout/AlertKindsMenu.tsx').includes("jump: 'JUMP (off the BB lower band)'")
+      && history.includes("{ label: 'JUMP', value: 'jump' },") && history.includes("if (stageFilter === 'jump' && st !== 'jump') return false;")
+      && history.includes("s.stage === 'jump' ? `|${s.candle_tf ?? ''}|${jumpEventKey(s)}`")
+      && toasts.includes("if (s.stage === 'jump') {") && toasts.includes("line: 'LINE', jump: 'JUMP',") && toasts.includes("'tap', 'brk', 'line', 'jump'];")
+      && side.includes("if (s.stage === 'jump') return `jp:${s.candle_tf ?? ''}`;") && side.includes('brk: 15, line: 30, jump: 15 } as const;')
+      && side.includes("s.stage === 'jump' ? jumpLeadText(s, e.price)") && side.includes("(s.stage !== 'jump' || jumpEventKey(e.setup) === jumpEventKey(s))"),
+    bgs.join(' '));
 }
 
 // A timeframe input left on "Chart" (2026-12-09): the script holds an empty string for it, so `| candle ` arrives with

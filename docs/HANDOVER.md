@@ -55,6 +55,18 @@ rules can be replayed offline, but a wider range in the file (theirs to decide) 
 5. **Next Pine script version (none planned):** emit `timeframe.period` when a timeframe input is left on `"Chart"`, and restrict POP volume lookback to same-day candles.
 
 **The steps since the snapshot, newest first**
+- **12-15 (evening, Tashkent): JUMP, script v64** (`docs/vwap-setup.md` §25)
+  - The operator, with a 3-minute chart of GNLN 12-12 and three spots: "price is jumping from bottom bb line to upper
+    line (sometime it slows down a little bit on the basis, then moves to upper line)". Measured
+    (`research/ema-vwap/band_swing_study.py`, ten days): the first actionable moment is the close back over the basis
+    after a low at the lower line; about 93 a day, the jump to the upper line one time in five, about even; band under
+    8% the better half; the touch does not sort them. "yes, let's build it".
+  - **Built:** script section 12 (ten inputs, two plots, all last; no Reset settings), stage `jump` on the server and the
+    dashboard (`jp_cap` 3, ⚙ switch, slug `tv_jump`), `pinesim.simulate_jump`. Compile-checked through TradingView's MCP.
+    On GNLN it finds the three spots (00:21 gray at 8.1% wide; 02:06 and 05:33 with `jpLateOn`).
+  - **Theirs to do:** paste v64, set the JUMP group (band to match the chart, `jpLateOn`), edit the alert to run v64.
+  - A Fable usage limit stopped two helper agents mid-task that evening; the session went on on Opus 5.5. Nothing they
+    had started was left half-written.
 - **12-15 (night, Tashkent): the pullback to the basis, by hand — a study, then script v61**
   - The operator, with two 2-minute charts of CNEY 12-10 (band 15, EMA): "can we catch such pullbacks/bounces …? So,
     only when bb starts widening and price moves up by bb upper row, and price pulls back to its basis". What the script

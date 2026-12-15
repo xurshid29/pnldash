@@ -4769,7 +4769,179 @@ def selftest_brk():
     return ok
 
 
+# ---------------------------------------------------------------- JUMP (script v64, section 12)
+#
+# The operator, 2026-12-15, with a 3-minute chart of GNLN: "price is jumping from bottom bb line to upper line (sometime
+# it slows down a little bit on the basis, then moves to upper line)". A candle's low at the lower line of a Bollinger
+# band, then the first close back over the band's basis: sent at that close. Measured in
+# research/ema-vwap/band_swing_study.py (about even as a rule; a narrow band was the better half).
+
+JUMP_DEFAULTS = dict(len=15, mult=2.0, basis='ema', tol=0.0, wait=6, wide_max=8.0, late=False)
+
+
+def jump_band(closes, n, mult, kind='ema'):
+    """The JUMP's band: the BRK's (brk_band) with its lower line, the upper one mirrored about the basis."""
+    basis, upper = brk_band(closes, n, mult, kind)
+    return basis, upper, [None if b is None else 2 * b - u for b, u in zip(basis, upper)]
+
+
+def _jump_alert(b, low, upper, lower, mid, wait, p, prev_close, count):
+    wide = (upper - lower) / mid * 100 if mid > 0 else None
+    weak = p['wide_max'] > 0 and not (wide is not None and wide <= p['wide_max'])
+    if not weak:
+        count += 1
+    return ({'t': b['t'], 'close': b['c'], 'floor': low, 'roof': upper, 'wide_pct': wide, 'wait': wait,
+             'gain_pct': (b['c'] / prev_close - 1) * 100 if prev_close else None, 'jump_n': count, 'weak': weak}, count)
+
+
+def simulate_jump(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=None):
+    """The script's JUMP section (v64), statement for statement, on the chart's own candles (dicts with 't', 'o', 'h',
+    'l', 'c', 'v'). prev_close_of(day) → the prior regular close (prevDayClose); gainer_of(bar) / in_window_of(bar) → bool
+    stand for `(not jpGainOn or gainer)` and `inWindow` (default: always true).
+    → the JUMPs: [{'t', 'close', 'floor', 'roof', 'wide_pct', 'wait', 'gain_pct', 'jump_n', 'weak'}]."""
+    p = dict(JUMP_DEFAULTS, **(p or {}))
+    closes = [b['c'] for b in bars]
+    basis, upper, lower = jump_band(closes, p['len'], p['mult'], p['basis'])
+    touch, low, count, out, prev_day = None, None, 0, [], None                # jpTouch, jpLow, jpN
+    for i, b in enumerate(bars):
+        new_day = prev_day is not None and b['t'].date() != prev_day
+        prev_day = b['t'].date()
+        if new_day:
+            count = 0
+        if basis[i] is None or i == 0 or basis[i - 1] is None:
+            continue
+        if touch is not None and i - touch > p['wait']:
+            touch = None
+        if b['l'] <= lower[i] * (1 + p['tol'] / 100):
+            low = b['l'] if touch is None else min(low, b['l'])
+            touch = i if touch is None else touch
+        elif touch is not None:
+            low = min(low, b['l'])
+        if b['c'] > basis[i] and closes[i - 1] <= basis[i - 1]:
+            if touch is not None:
+                gainer = True if gainer_of is None else bool(gainer_of(b))
+                in_window = True if in_window_of is None else bool(in_window_of(b))
+                if _brk_hours(b['t'], p) and in_window and gainer:
+                    alert, count = _jump_alert(b, low, upper[i], lower[i], basis[i], i - touch, p,
+                                               None if prev_close_of is None else prev_close_of(b['t'].date()), count)
+                    out.append(alert)
+            touch = None                                                      # the wait is over at any cross, sent or not
+    return out
+
+
+def jump_rule_direct(bars, p=None, prev_close_of=None, gainer_of=None, in_window_of=None):
+    """The same JUMPs from the rule's definition, with no state carried from candle to candle: for each close that
+    crosses over the basis, the touches since the cross before it; the touch that is waited on is the first of them,
+    or, when a later touch comes more than `wait` candles after that one, that later touch (and so on); the cross is a
+    JUMP when it comes within `wait` candles of the touch waited on, and its floor is the lowest low from there."""
+    p = dict(JUMP_DEFAULTS, **(p or {}))
+    closes = [b['c'] for b in bars]
+    basis, upper, lower = jump_band(closes, p['len'], p['mult'], p['basis'])
+    ok = [i for i in range(1, len(bars)) if basis[i] is not None and basis[i - 1] is not None]
+    crosses = [i for i in ok if bars[i]['c'] > basis[i] and closes[i - 1] <= basis[i - 1]]
+    touches = [i for i in ok if bars[i]['l'] <= lower[i] * (1 + p['tol'] / 100)]
+    out, counts, before = [], {}, -1
+    for i in crosses:
+        mine = [t for t in touches if before < t <= i]
+        before = i
+        if not mine:
+            continue
+        anchor = mine[0]
+        for t in mine[1:]:
+            if t - anchor > p['wait']:
+                anchor = t
+        if i - anchor > p['wait']:
+            continue
+        b = bars[i]
+        if not (_brk_hours(b['t'], p) and (True if in_window_of is None else bool(in_window_of(b))) and (True if gainer_of is None else bool(gainer_of(b)))):
+            continue
+        day = b['t'].date()
+        low = min(x['l'] for x in bars[anchor:i + 1])
+        alert, counts[day] = _jump_alert(b, low, upper[i], lower[i], basis[i], i - anchor, p,
+                                         None if prev_close_of is None else prev_close_of(day), counts.get(day, 0))
+        out.append(alert)
+    return out
+
+
+def selftest_jump():
+    """JUMP (v64): the state machine against the rule from its definition on generated tapes and several settings; the
+    day's count, the hours and the gates; a hand-made tape whose one JUMP is known."""
+    import datetime as dt
+    def three(tape):                                                # 1m → 3m candles, a day at a time
+        out = []
+        for b in tape:
+            m = b['t'].hour * 60 + b['t'].minute
+            t = b['t'].replace(minute=0, second=0, microsecond=0, hour=0) + dt.timedelta(minutes=m // 3 * 3)
+            if out and out[-1]['t'] == t:
+                o = out[-1]
+                o['h'], o['l'], o['c'], o['v'] = max(o['h'], b['h']), min(o['l'], b['l']), b['c'], o['v'] + b['v']
+            else:
+                out.append(dict(b, t=t))
+        return out
+    g = 1 / 64
+    tapes = ([three(_pop_tape(s, 2, 900)) for s in (1, 2, 3, 4, 5, 6)] + [three(_pop_tape(s, 2, 900, g)) for s in (11, 12, 13, 14)]
+             + [_pop_tape(s, 2, 900) for s in (21, 22, 23)])                    # 3-minute candles, and the chart's own 1-minute ones
+    pc = lambda day: 2.0
+    cases = [('the defaults', {}), ('any width', dict(wide_max=0)), ('a 1% touch', dict(tol=1.0, wide_max=0)), ('wait 0', dict(wait=0, wide_max=0)),
+             ('wait 2', dict(wait=2, wide_max=0)), ('wait 20', dict(wait=20, wide_max=0)), ('len 45', dict(len=45, wide_max=0)),
+             ('len 5 + 1.5 deviations', dict(len=5, mult=1.5, wide_max=0)), ('an SMA basis', dict(basis='sma', wide_max=0)),
+             ('after the close too', dict(late=True, wide_max=0)), ('a 3% limit on the width', dict(wide_max=3.0))]
+    bad, got = [], {}
+    for label, q in cases:
+        got[label] = []
+        for n, bars in enumerate(tapes):
+            a = simulate_jump(bars, q, pc)
+            if a != jump_rule_direct(bars, q, pc):
+                bad.append((label, n))
+            got[label].append(a)
+    flat = lambda label: [x for one in got[label] for x in one]
+    base, free = flat('the defaults'), flat('any width')
+    mins = lambda x: x['t'].hour * 60 + x['t'].minute
+    counted = all(x['jump_n'] == sum(1 for y in one[:k + 1] if not y['weak'] and y['t'].date() == x['t'].date())
+                  for one in got['the defaults'] for k, x in enumerate(one))
+    # the weak test is the width alone: the same JUMPs with and without it, some of them weak, and a weak one is wider than the limit
+    weak_ok = ([(x['t'], x['close']) for x in base] == [(x['t'], x['close']) for x in free] and 0 < sum(x['weak'] for x in base) < len(base)
+               and all((x['wide_pct'] > 8.0) == x['weak'] for x in base) and not any(x['weak'] for x in free))
+    waits_ok = (all(x['wait'] == 0 for x in flat('wait 0')) and all(0 <= x['wait'] <= 2 for x in flat('wait 2'))
+                and len(flat('wait 0')) < len(flat('wait 2')) <= len(free) <= len(flat('wait 20')))
+    late_l = flat('after the close too')
+    late_ok = ([(x['t'], x['close']) for x in late_l if mins(x) < 960] == [(x['t'], x['close']) for x in free]
+               and all(240 <= mins(x) < 960 for x in free) and any(mins(x) >= 960 for x in late_l) and all(mins(x) < 1200 for x in late_l))
+    gate_bars = tapes[4]                                            # seed 5: JUMPs before noon and after it
+    shut = simulate_jump(gate_bars, dict(wide_max=0), pc, in_window_of=lambda b: b['t'].hour >= 12)
+    gated = (shut == jump_rule_direct(gate_bars, dict(wide_max=0), pc, in_window_of=lambda b: b['t'].hour >= 12)
+             and 0 < len(shut) < len(simulate_jump(gate_bars, dict(wide_max=0), pc)) and all(x['t'].hour >= 12 for x in shut)
+             and simulate_jump(gate_bars, dict(wide_max=0), pc, gainer_of=lambda b: False) == [])
+    floors_ok = all(x['floor'] <= x['close'] and x['roof'] > x['close'] * 0.5 for x in free)
+    # a hand-made tape: 40 candles whose closes swing half a cent about 2.00 with lows a tenth of a cent under them (well
+    # over the lower line: no touch, so their crosses of the basis send nothing), a fall to 1.90 in two candles (the
+    # first's low already under the lower line), a candle that stays under the basis, then a close at 2.02, over it.
+    t0 = dt.datetime(2026, 12, 15, 9, 30, tzinfo=ET)
+    def bar(n, o, h, l, c):
+        return {'t': t0 + dt.timedelta(minutes=3 * n), 'o': o, 'h': h, 'l': l, 'c': c, 'v': 1000}
+    hand = [bar(n, 2.0, c + 0.001, c - 0.001, c) for n, c in ((n, 2.0 + (0.005 if n % 2 else -0.005)) for n in range(40))]
+    hand += [bar(40, 2.0, 2.0, 1.94, 1.95), bar(41, 1.95, 1.96, 1.90, 1.93), bar(42, 1.93, 1.97, 1.92, 1.96), bar(43, 1.96, 2.03, 1.95, 2.02)]
+    one = simulate_jump(hand, dict(wide_max=0), lambda day: 1.6)
+    hb, hu, hl = jump_band([b['c'] for b in hand], 15, 2.0)
+    hand_ok = (len(one) == 1 and one[0]['t'] == hand[43]['t'] and one[0]['close'] == 2.02 and one[0]['floor'] == 1.90
+               and one[0]['wait'] == 3 and abs(one[0]['roof'] - hu[43]) < 1e-12 and abs(one[0]['wide_pct'] - (hu[43] - hl[43]) / hb[43] * 100) < 1e-9
+               and abs(one[0]['gain_pct'] - 26.25) < 1e-9 and one[0]['jump_n'] == 1 and one[0]['weak'] is False
+               and one == jump_rule_direct(hand, dict(wide_max=0), lambda day: 1.6)
+               and simulate_jump(hand, dict(wide_max=1.0), lambda day: 1.6)[0]['weak'] is True
+               and simulate_jump(hand, dict(wide_max=1.0), lambda day: 1.6)[0]['jump_n'] == 0
+               and simulate_jump(hand[:43], dict(wide_max=0), lambda day: 1.6) == []
+               and simulate_jump(hand, dict(wide_max=0, wait=0), lambda day: 1.6) == [])
+    ok = (not bad and len(free) >= 40 and counted and weak_ok and waits_ok and late_ok and gated and floors_ok and hand_ok)
+    print(f"JUMP (v64): the script's state machine against the rule from its definition on {len(tapes)} generated tapes × {len(cases)} settings: "
+          f"{'identical' if not bad else f'DIFFERENT in {len(bad)}: {bad[:3]}'}; with no width test {len(free)} JUMPs, under the defaults "
+          f"{sum(x['weak'] for x in base)} of them weak (a band over 8% wide); the day's count {'holds' if counted else 'FAILS'}; the width is "
+          f"{'the weak test' if weak_ok else 'NOT the weak test'}; the wait {'holds' if waits_ok else 'FAILS'}; the late hours "
+          f"{'add only what comes after 16:00' if late_ok else 'DIFFER'}; the gates {'hold' if gated else 'DIFFER'}; "
+          f"the hand-made tape reads {'as expected' if hand_ok else f'UNEXPECTED: {one}'}", '→', 'OK' if ok else 'UNEXPECTED')
+    return ok
+
+
 if __name__ == '__main__':
     raise SystemExit(0 if (selftest() & selftest_pullback() & selftest_breakout() & selftest_vb() & selftest_rsi() & selftest_ema()
                            & selftest_turn() & selftest_pop() & selftest_pop_band() & selftest_pop_touch() & selftest_pop_touch_close() & selftest_pop_high()
-                           & selftest_pop_body() & selftest_tap() & selftest_brk()) else 1)
+                           & selftest_pop_body() & selftest_tap() & selftest_brk() & selftest_jump()) else 1)

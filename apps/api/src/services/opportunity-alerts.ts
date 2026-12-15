@@ -120,6 +120,13 @@ export interface TvSetupInfo {
   brk_n?: number | null;       // the day's BRKs sent on the ticker, this one included (a weak one: the count so far)
   // LINE (script v60), the BRK's heads-up: the BRK's fields without base_n / brk_n, and its own count
   line_n?: number | null;      // the day's LINEs sent on the ticker, this one included (a weak one: the count so far)
+  // JUMP (script v64; tv-setups.ts jumpFields): candle_tf = its candles' timeframe, gain_pct = the price against
+  // the prior close, weak = the band was wider than the script's limit
+  jump_floor?: number | null;     // the lowest low since the touch of the Bollinger lower band
+  jump_roof?: number | null;      // the band's upper line at the JUMP, where the jump aims
+  band_wide_pct?: number | null;  // the band's width: upper − lower over the basis, %
+  wait_n?: number | null;         // candles from the touch to the JUMP (0 = the same candle)
+  jump_n?: number | null;         // the day's JUMPs sent on the ticker, this one included (a weak one: the count so far)
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

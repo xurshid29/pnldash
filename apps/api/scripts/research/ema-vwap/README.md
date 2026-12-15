@@ -3973,4 +3973,6 @@ New York (the third example, 19:33 New York, is past that), 12-02 → 12-15, ten
 - **The touch of the lower line adds nothing**: every other close over the basis did as well or better.
 - **A narrow band is the one lead**: under 8% wide the same trigger is +1.39% a trade and the jump finishes more
   often; found in these ten days and not checked on others.
+- **Built as script v64's JUMP** (`docs/vwap-setup.md` §25) at the operator's "yes, let's build it": an alert to look,
+  weak when the band is over 8% wide; not an entry rule.
 

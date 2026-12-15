@@ -198,7 +198,7 @@ function fmtAlertPrice(p: number | null): string {
 
 const TV_STAGE_TITLE: Record<TvStage, string> = {
   pullback: 'PULLBACK', broken: 'BROKEN', held: 'HELD', cross: 'CROSS', retest: 'RETEST', ema: 'EMA',
-  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE',
+  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE', jump: 'JUMP',
 };
 // "5" → "5m", "60" → "1h", "30S" → "30s"
 function shortTf(tf: string | null | undefined): string {
@@ -275,6 +275,11 @@ export function opportunityTitle(a: OpportunityAlert): string {
       return `${s.on_screen ? '⭐ ' : ''}📐 LINE ${a.ticker} — pulled back ${to}: the line to break${s.brk_top != null ? ` is ${fmtAlertPrice(s.brk_top)}` : ' is up'}`
         + `${s.gain_pct != null ? ` · up ${fmtSignedPct(Math.round(s.gain_pct)).replace('.0%', '%')} on the day` : ''}${s.line_n != null ? ` · #${s.line_n}` : ''}`;
     }
+    // v64: "📐 JUMP GNLN — back over the basis off the BB lower band: the upper band 1.15 is the aim · up +131% on the day · #1"
+    if (s.stage === 'jump') {
+      return `${s.on_screen ? '⭐ ' : ''}📐 JUMP ${a.ticker} — back over the basis off the BB lower band: the upper band${s.jump_roof != null ? ` ${fmtAlertPrice(s.jump_roof)}` : ''} is the aim`
+        + `${s.gain_pct != null ? ` · up ${fmtSignedPct(Math.round(s.gain_pct)).replace('.0%', '%')} on the day` : ''}${s.jump_n != null ? ` · #${s.jump_n}` : ''}`;
+    }
     // PULLBACK / BROKEN / HELD (the reclaim setup's stages went with script v27)
     const tokens = lineTokens(s.stage, s.line);
     const lineName = tokens.length > 0 ? `${tokens.join(' + ')} VWAP` : 'VWAP';
@@ -314,6 +319,10 @@ export function opportunityBody(a: OpportunityAlert): string {
     if (s.stage === 'line' && s.pull_pct != null) bits.push(`${s.pull_pct.toFixed(1)}% over the pullback's low so far`);
     if (s.stage === 'brk' && s.push_pct != null) bits.push(`push ${fmtSignedPct(s.push_pct)}${s.push_vol_x != null ? ` on ${s.push_vol_x.toFixed(1)}× volume` : ''}`);
     if (s.stage === 'brk' && s.pull_pct != null) bits.push(`${s.pull_pct.toFixed(1)}% over the pullback's low`);
+    // v64 JUMP: the low since the touch of the lower band, the band's width, how long after the touch
+    if (s.stage === 'jump' && s.jump_floor != null) bits.push(`low ${fmtAlertPrice(s.jump_floor)}`);
+    if (s.stage === 'jump' && s.band_wide_pct != null) bits.push(`band ${s.band_wide_pct.toFixed(1)}% wide`);
+    if (s.stage === 'jump' && s.wait_n != null) bits.push(s.wait_n === 0 ? 'on the candle of the touch' : `${s.wait_n} candle${s.wait_n === 1 ? '' : 's'} after the touch`);
     // v47 TURN: how far the basis fell before it turned, the basis, how long after the close above it
     if (s.stage === 'turn' && s.fall_pct != null) bits.push(`fall ${fmtSignedPct(-Math.abs(s.fall_pct))}`);
     if (s.stage === 'turn' && s.sma != null) bits.push(`basis ${fmtAlertPrice(s.sma)}`);
@@ -358,7 +367,7 @@ export function tvFullPriority(a: OpportunityAlert): boolean {
 // 📐 BROKEN / HELD never arrive here while switched off: the server stores them quietly
 // (TV_SETUP.quiet_stages in tv-setups.ts).
 export type OpportunitySound = 'bright' | 'radar' | 'ready' | 'chime' | 'soft';
-const BRIGHT_STAGES: readonly TvStage[] = ['cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line'];
+const BRIGHT_STAGES: readonly TvStage[] = ['cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump'];
 export function opportunitySound(audible: OpportunityAlert[]): OpportunitySound {
   const tvStage = (st: TvStage) => audible.some((a) => a.kinds.includes('tv_setup') && a.setup?.stage === st && tvFullPriority(a));
   if (audible.some((a) => a.kinds.includes('grade_aplus')) || BRIGHT_STAGES.some(tvStage)) return 'bright';

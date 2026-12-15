@@ -366,8 +366,12 @@ export type OpportunityKind = 'grade_aplus' | 'fast_move' | 'news' | 'tv_setup';
 // v60 (2026-12-09), LINE: the BRK's heads-up, sent the moment its pullback is in and the push's high
 // becomes the level to break (the chart's white line). It carries the BRK's fields (no base_n / brk_n)
 // and its own count, is weak by the BRK's tests, and has its own ⚙ switch.
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line';
-export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line'];
+// v64 (2026-12-15), JUMP: on 3-minute candles a candle's low comes down to the Bollinger lower band, and that
+// candle or one of the next few is the first to close back over the band's basis (the alert, at that close);
+// the upper band is where the jump aims. An alert for the eyes. One out of a band wider than the script's limit
+// is weak like a weak TAP. Its own ⚙ switch.
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump';
+export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump'];
 // The ⚙ switch a stage answers to (server: tv-setups.ts stageSwitch).
 export function stageSwitch(stage: TvStage): TvStage {
   return stage === 'bounce' ? 'ema' : stage;
@@ -480,6 +484,13 @@ export interface TvSetupInfo {
   brk_n?: number | null;       // the day's BRKs on the ticker, this one included (a weak one isn't counted)
   // LINE (script v60): brk_top = the level to break, pull_pct = the level over the pullback's low so far
   line_n?: number | null;      // the day's LINEs on the ticker, this one included (a weak one isn't counted)
+  // JUMP (script v64): candle_tf = its candles' timeframe, gain_pct = the price against the prior close,
+  // weak = the band was wider than the script's limit.
+  jump_floor?: number | null;     // the lowest low since the candle that touched the Bollinger lower band
+  jump_roof?: number | null;      // the band's upper line at the JUMP, where the jump aims
+  band_wide_pct?: number | null;  // the band's width: upper − lower over the basis, %
+  wait_n?: number | null;         // candles from the touch to the JUMP (0 = the same candle)
+  jump_n?: number | null;         // the day's JUMPs on the ticker, this one included (a weak one isn't counted)
   on_screen: boolean;
   notified: boolean;          // false = same stage already announced from another timeframe
 }

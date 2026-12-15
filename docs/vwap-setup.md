@@ -1158,6 +1158,7 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-12-15 | v61 | — | Operator, trading the pullback by hand, with a 2-minute chart of GNLN whose white line began two candles before the low at the basis: "the marker should appear around 18:08 and around $1.80". **The LINE gets a mark of its own** (a white "LINE" label under the candle whose low brought the pullback in; gray "line" for a weak one) **and a pullback to the basis alone**: the script's last input, `brVwapOn` (on by default), takes the session VWAP out of the pullback's zone when off. One new input and two new plots, all last: **no Reset settings**; the alert is edited so that it runs v61. No message, server or dashboard change. §24.7. |
 | 2026-12-15 | v62 | — | Operator, with v61's marks on GNLN 12-11: "it missed some marks? … around 18:46 and 02:32". The first was a setting (the script's copy of the band at length 20, their chart's at 15). The second was a pullback at 16:32 New York, after the hours BRK and LINE are sent in. **`brLateOn`**, the script's last input (off by default): on, BRK and its LINE are sent until 20:00 New York, not 16:00. One new input, the last; no new plot; **no Reset settings**; the alert is edited so that it runs v62. §24.8. |
 | 2026-12-15 | v63 | — | Operator, with the LINE's mark beside a plain (SMA) Bollinger band on the chart, where it looked detached: "even I use EMA for bbs, but it would be nice if we add it". **`brMa`**, the script's last input ("EMA" by default, as before, or "SMA"): the basis of the BRK's band, so the script can judge the band a chart draws. One new input, the last; no new plot; **no Reset settings**; the alert is edited so that it runs v63. §24.9. |
+| 2026-12-15 | v64 | — | Operator, with a 3-minute chart of GNLN 12-12 and three spots on it: "price is jumping from bottom bb line to upper line (sometime it slows down a little bit on the basis, then moves to upper line)", then "yes, let's build it" after the measurement. **JUMP** (stage `jump`, script section 12): on the chart's own candles, a low at the lower line of a Bollinger band of its own, then the first close back over its basis within 6 candles; sent at that close. Weak when the band is over 8% wide. Ten new inputs and two new plots, all last: **no Reset settings**; the alert is edited so that it runs v64. §25. |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -4463,4 +4464,68 @@ The band the script judges and the band on the chart are still two things set by
 
 **Operator steps.** Paste v63 → **no Reset settings** → nothing to change unless an SMA band is wanted; the alert is
 edited so that it runs v63 (with its v61 / v62 settings).
+
+## 25. JUMP: a low at the Bollinger lower band, then the first close back over its basis (script v64, 2026-12-15)
+
+The operator, with a 3-minute chart of GNLN 12-12 Tashkent (band 15, 2, an EMA basis) and three spots on it, 00:21–00:30,
+02:03–02:15 and 05:33–05:39: "how to catch such pattern …? So, basically, price is jumping from bottom bb line to upper
+line (sometime it slows down a little bit on the basis, then moves to upper line)".
+
+### 25.1 The rule
+
+On the chart's own candles (no timeframe input: the `candle` piece is the chart's), with a band of its own (`jpLen` 15,
+`jpMult` 2, `jpMa` EMA or SMA):
+
+- **the touch**: a candle's low at or under the band's lower line (within `jpTol` % over it; 0 by default);
+- **JUMP**: the first candle, that one or one of the `jpWait` (6) after it, that closes over the basis after a close at
+  or under it. Sent at that close (`alert.freq_once_per_bar_close`). Any close that crosses the basis ends the wait,
+  whether a JUMP was sent or not; a touch more than `jpWait` candles old is dropped, and a later touch starts it again;
+- **weak**: the band is wider than `jpWideMax` % (8; 0 = no test), upper − lower over the basis: a gray "jump" mark,
+  `| weak`, no number, stored quietly;
+- sent between 04:00 and 16:00 New York (20:00 with `jpLateOn`), behind the alert window and the gainer filter (`jpGainOn`).
+
+Message:
+
+```
+JUMP GNLN 1.12 | sVWAP 1.21 (-7.4%) | mVWAP 1.05 (+6.7%) | yVWAP 0.92 (+21.7%) | floor 1.06 | roof 1.149 | wide 7.3% | wait 1 | gain +131.0% | candle 3 | jump 1 | day high +262% | vwap 30s | tf 3
+```
+
+`floor` the lowest low since the touch, `roof` the band's upper line at the JUMP (where the jump aims), `wide` the band's
+width, `wait` candles from the touch (0 = the same candle), `gain` the price against the prior close, `jump N` the day's
+JUMPs on the ticker (a weak one is not counted). Server fields `jump_floor`, `jump_roof`, `band_wide_pct`, `wait_n`,
+`jump_n`, with TAP's `gain_pct` and `candle_tf`. No stop.
+
+### 25.2 What was measured before building
+
+`research/ema-vwap/band_swing_study.py` (ten days, 12-02 → 12-15, the helper's saved candles, 3-minute candles, band 15 on
+an EMA, bought at the next open, $300): about 93 a day; the close over the upper line follows within 6 candles one time
+in five (19%), a close under the lower line first 15%; +20% / −10% +0.44% a trade, +10% / −5% −0.22%, before about 0.7%
+of commissions a round trip. Under 8% of width the better half (+1.39%, the jump finishing 23%); 8% or wider −0.72%.
+Every other close over the basis (no touch before it) did as well per trade: the touch does not sort them. The operator
+asked for it as an alert to trade by hand: "yes, let's build it". It is not an entry rule.
+
+On GNLN 12-12 (Tashkent, 3-minute candles) `pinesim.simulate_jump` finds the three spots: 00:21 (gray: the band was 8.1%
+wide), 02:06 and 05:33 (16:06 and 19:33 New York: with `jpLateOn`), and two more, 01:33 and 04:27.
+
+### 25.3 How it runs
+
+Script section 12, the script's last code: ten inputs in the group "JUMP: a low at the Bollinger lower band, then the
+first close back over its basis (v64)", both bases worked out on every candle (`jpEmaB`, `jpSmaB`), `var` state for the
+touch that is waited on (`jpTouch`, `jpLow`) and the day's count (`jpN`, reset on `newDay`), the message builder `jpMsg()`,
+the alert at the candle's close (the script's last `alert()`), and two plots, the script's last: "JUMP" on aqua under
+the candle, "jump" in gray for a weak one. No request of its own. Replicated in `pinesim.simulate_jump` (with
+`jump_rule_direct` and `selftest_jump`: identical on 13 generated tapes × 11 settings).
+
+### 25.4 The server and the dashboard
+
+Stage `jump`, after BRK everywhere (`TV_STAGE_ORDER`, the ⚙ list). Announced behind its own ⚙ switch (on by default; an
+older saved list gives it "on") and `TV_SETUP.jp_cap` (3 a day per ticker, on `jump N`), on or off the Momentum list like a
+TAP or a BRK; a weak one stored and never announced. Telegram slug `tv_jump`. On the dashboard: its own tag, a thread of
+its own by candle timeframe, a lead line with the roof and the floor.
+
+### 25.5 Operator steps
+
+Paste v64 → **no Reset settings** (ten new inputs and two new plots, all last) → on the chart's copy and in the alert:
+the band to match the chart (15 on a 3-minute chart is about 45 on the 1-minute alert), `jpLateOn` on for after-hours
+JUMPs, the width limit to taste (00:21 on GNLN was 8.1%) → edit the alert so that it runs v64.
 

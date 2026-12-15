@@ -19,6 +19,7 @@ export const TV_STAGE_STYLE: Record<TvStage, { label: string; color: string; bg:
   tap: { label: 'TAP', color: '#1f1f1f', bg: '#52c41a' },         // v57, green like its chart marker: a touch of a VWAP line from below, then the turn up off the Bollinger middle
   line: { label: 'LINE', color: '#141414', bg: '#f0f0f0' },       // v60, white like the chart's line: the BRK's heads-up, the pullback is in and the push's high is the level to break
   brk: { label: 'BREAKOUT', color: '#ffffff', bg: '#eb2f96' },    // v59, magenta like its chart marker ("BRK"): over the first push's high after a pullback to the band's basis
+  jump: { label: 'JUMP', color: '#ffffff', bg: '#2f54eb' },       // v64, blue (its chart marker is aqua; teal here is RETEST's): off the Bollinger lower band, back over its basis
 };
 
 // The VWAP + BB cross's stages: CROSS (v21) and RETEST (v28).
@@ -44,7 +45,7 @@ export const POP_FREE_VOL = 10;
 // v57: a TAP that is not weak passes too. The server announces it on any name: the script's
 // strength tests (up on the day, dollars a minute) are its filter, not the Momentum list.
 export function isFreePop(s: TvSetupInfo): boolean {
-  if (s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line') return s.weak !== true;   // v59: a BRK the same; v60: and its LINE
+  if (s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line' || s.stage === 'jump') return s.weak !== true;   // v59: a BRK the same; v60: and its LINE; v64: and a JUMP
   return isPopBack(s.stage) && s.weak !== true && s.vol_x != null && s.vol_x >= POP_FREE_VOL;
 }
 
@@ -92,7 +93,7 @@ export function crossTfText(s: TvSetupInfo): string | null {
   // v47 TURN: "1m·15" — the basis's timeframe and its length (a v48 POP / BACK the same)
   if (s.stage === 'turn' || isPopBack(s.stage)) return s.candle_tf ? `${fmtTf(s.candle_tf)}·${s.sma_len ?? '?'}` : null;
   // v57 TAP: "1m" — the timeframe of the candles it is judged on (v59: a BRK's, "3m")
-  if (s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line') return s.candle_tf ? fmtTf(s.candle_tf) : null;
+  if (s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line' || s.stage === 'jump') return s.candle_tf ? fmtTf(s.candle_tf) : null;   // v64: a JUMP's too
   // v40, the band as the line: "3m/45s" — the judged candle's timeframe over the band's, like a CROSS
   if (isBandCross(s)) return s.candle_tf ? `${fmtTf(s.candle_tf)}/${fmtTf(s.bb_tf ?? null) || '?'}` : null;
   // v35 EMA cross: "3m/9" — the EMA's timeframe over its length (its v37 BOUNCE the same)
@@ -131,10 +132,10 @@ function bandMidText(s: TvSetupInfo): string | null {
 // volume reading is under the script's minimum (the biggest of the POP candle and the two candles
 // before it traded under 10 times the average of the 20 candles before them), and the BACK after
 // one. v57: a TAP on a stock the script calls weak (not up enough on the day, or too little
-// traded). Stored and listed in the history, not announced, and never a ticker's live row in the 📐
-// sidebar.
+// traded). v64: a JUMP out of a band wider than the script's limit. Stored and listed in the history,
+// not announced, and never a ticker's live row in the 📐 sidebar.
 export function isWeakSetup(s: TvSetupInfo): boolean {
-  return (isLineCross(s.stage) || s.stage === 'bounce' || isPopBack(s.stage) || s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line') && s.weak === true;   // …and a weak band cross
+  return (isLineCross(s.stage) || s.stage === 'bounce' || isPopBack(s.stage) || s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line' || s.stage === 'jump') && s.weak === true;   // …and a weak band cross
 }
 
 // What tells one EMA cross (or bounce) from the next when merging copies: a weak one doesn't take
@@ -169,6 +170,11 @@ export function brkLineEventKey(s: TvSetupInfo): string {
   return s.weak ? `w/${s.line_n ?? ''}/${s.brk_top ?? ''}/${s.pull_pct ?? ''}` : `${s.line_n ?? ''}`;
 }
 
+// …and for a JUMP (v64): the day's number, or a weak one's own band, wait and low.
+export function jumpEventKey(s: TvSetupInfo): string {
+  return s.weak ? `w/${s.jump_n ?? ''}/${s.band_wide_pct ?? ''}/${s.wait_n ?? ''}/${s.jump_floor ?? ''}` : `${s.jump_n ?? ''}`;
+}
+
 // The number beside a stage tag: a pullback's touch, a CROSS's or an EMA cross's number today, a
 // RETEST's, a BOUNCE's, a TURN's, a POP's, a BACK's. A weak EMA cross or bounce has none (the
 // script doesn't count it), and (v49) neither has a weak POP or BACK.
@@ -181,13 +187,14 @@ export function tagNumber(s: TvSetupInfo): number | null {
   if (s.stage === 'tap') return s.weak ? null : s.tap_n ?? null;     // v57: the day's TAPs on the ticker
   if (s.stage === 'brk') return s.weak ? null : s.brk_n ?? null;     // v59: the day's BRKs on the ticker
   if (s.stage === 'line') return s.weak ? null : s.line_n ?? null;   // v60: the day's LINEs on the ticker
+  if (s.stage === 'jump') return s.weak ? null : s.jump_n ?? null;   // v64: the day's JUMPs on the ticker
   if (s.stage === 'cross') return s.cross_n ?? null;
   if (s.stage === 'retest') return s.retest_n ?? null;
   return s.touch ?? null;
 }
 
 // Trail arrows: → while a setup advances, · when a new one starts.
-export const TV_STAGE_RANK: Record<TvStage, number> = { pullback: 1, broken: 2, held: 2, cross: 1, retest: 2, ema: 1, bounce: 2, band: 1, turn: 1, pop: 1, back: 2, tap: 1, brk: 2, line: 1 };   // v60: a BRK follows its LINE like a BACK its POP;   // a TURN is a setup of one stage; a BACK follows a POP like a RETEST its CROSS
+export const TV_STAGE_RANK: Record<TvStage, number> = { pullback: 1, broken: 2, held: 2, cross: 1, retest: 2, ema: 1, bounce: 2, band: 1, turn: 1, pop: 1, back: 2, tap: 1, brk: 2, line: 1, jump: 1 };   // v64: a JUMP is a setup of one stage; v60: a BRK follows its LINE like a BACK its POP;   // a TURN is a setup of one stage; a BACK follows a POP like a RETEST its CROSS
 
 export function fmtSignedPct(p: number | null | undefined): string {
   return p == null ? '—' : `${p > 0 ? '+' : ''}${p.toFixed(1)}%`;
@@ -278,6 +285,35 @@ export function brkLineLeadText(s: TvSetupInfo, price?: number | null): string |
   if (s.push_pct != null) parts.push(`push ${fmtSignedPct(Math.round(s.push_pct)).replace('.0%', '%').replace('-', '−')}${s.push_vol_x != null ? ` on ${s.push_vol_x >= 10 ? Math.round(s.push_vol_x) : s.push_vol_x.toFixed(1)}×` : ''}`);
   if (s.gain_pct != null) parts.push(`up ${fmtSignedPct(Math.round(s.gain_pct)).replace('.0%', '%').replace('-', '−')}`);
   return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+// v64 JUMP, the row's lead: "roof 1.15 (+3% away) · floor 1.06 · band 7.3% wide" — the band's upper line, where the
+// jump aims, and how far it stands over the alert's price, then the lowest low since the touch of the lower band and
+// the band's width (the script's test). No stop: an alert for the eyes.
+export function jumpLeadText(s: TvSetupInfo, price?: number | null): string | null {
+  const parts: string[] = [];
+  if (s.jump_roof != null) {
+    const away = price != null && price > 0 ? ` (${fmtSignedPct(Math.round((s.jump_roof / price - 1) * 100)).replace('.0%', '%').replace('-', '−')} away)` : '';
+    parts.push(`roof ${s.jump_roof < 1 ? s.jump_roof.toFixed(4) : s.jump_roof.toFixed(2)}${away}`);
+  }
+  if (s.jump_floor != null) parts.push(`floor ${s.jump_floor < 1 ? s.jump_floor.toFixed(4) : s.jump_floor.toFixed(2)}`);
+  if (s.band_wide_pct != null) parts.push(`band ${s.band_wide_pct.toFixed(1)}% wide`);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+// v64 JUMP: "the upper band 1.15 is the aim · the low since the lower band 1.06 · back over the basis 1 candle after
+// the touch · the band 7.3% wide · up +131.0% on the day · on 3m candles". A weak one says why it is quiet.
+function jumpText(s: TvSetupInfo): string {
+  const parts: Array<string | null> = [
+    s.jump_roof != null ? `the upper band ${s.jump_roof < 1 ? s.jump_roof.toFixed(4) : s.jump_roof.toFixed(2)} is the aim` : 'the upper band is the aim',
+    s.jump_floor != null ? `the low since the lower band ${s.jump_floor < 1 ? s.jump_floor.toFixed(4) : s.jump_floor.toFixed(2)}` : null,
+    s.wait_n != null ? (s.wait_n === 0 ? 'back over the basis on the candle of the touch' : `back over the basis ${s.wait_n} candle${s.wait_n === 1 ? '' : 's'} after the touch`) : null,
+    s.band_wide_pct != null ? `the band ${s.band_wide_pct.toFixed(1)}% wide` : null,
+    s.gain_pct != null ? `up ${fmtSignedPct(s.gain_pct).replace('-', '−')} on the day` : null,
+    s.candle_tf ? `on ${fmtTf(s.candle_tf)} candles` : null,
+    s.weak ? 'weak: the band is wider than the script\'s limit' : null,
+  ];
+  return parts.filter((p): p is string => p != null).join(' · ');
 }
 
 // v60 LINE: "the line to break 1.90 · the push +20.3% on 11.5× the 20 candles before · back to the basis · 11.8% over
@@ -436,6 +472,7 @@ export function tvLevelsText(s: TvSetupInfo, price?: number | null): string {
   if (s.stage === 'tap') return tapText(s);
   if (s.stage === 'brk') return brkText(s);
   if (s.stage === 'line') return brkLineText(s);
+  if (s.stage === 'jump') return jumpText(s);
   // v35 EMA cross: "+1.0% vs sVWAP · EMA 9 $8.03 · at the 3m close · 12 candles under · 1 flip" (v36: the filter's readings)
   if (isLineCross(s.stage)) {   // …and the band's cross, with its line in the EMA's place
     const parts = lineTokens(s.stage, s.line).map((t) => lineDistanceText(s, t));
