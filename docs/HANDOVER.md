@@ -29,7 +29,7 @@ snapshot further down describes v31; the dated bullets under this block have eac
   3. **Front-side only (`14:00–02:00` Tashkent / `04:00–16:00` NY; NO after-hours):** within 90 min of first `POP`, pushed above upper BB 20, **20 EMA sloping UP** (`>= +0.8%` over 5 bars), price **above VWAP**.
   4. **Orderly pullback (`RVD` as a "no" filter):** skip giant red crash bars (`−40%+` red delta / white border) slamming straight through EMA 20.
   5. **1st pullback only:** max 1–2 attempts per ticker (`TV_SETUP.pl_cap = 2`), max 4 trades/day, **2 full stops/day kill-switch**.
-  6. **Execution:** click **`@ $X.XX`** on the `PULL` card to rest a limit buy **AT the 20 EMA** (`+0.5%`, 10m GTD, never chase `+2–5%` above EMA 20 on green bounces); hands-off `+12% / −6%` bracket once filled (no manual early sells at `+3–7%` or panic sells at `−3%`; only sell manually on `NO WORKING STOP` / IBKR 404).
+  6. **Execution:** click **`@ $X.XX`** on the `PULL` card to rest a limit buy **AT the 20 EMA** (`+0.5%`, 10m GTD, never chase `+2–5%` above EMA 20 on green bounces); hands-off `+12% / −6%` bracket once filled (no manual early sells at `+3–7%` or panic sells at `−3%`; only sell manually on `NO WORKING STOP` / IBKR 404). Full live cheat sheet: `docs/vwap-setup.md` §26.4.
 
 **Waiting on the operator**
 - Confirm commit & push of v65 (`PULL` + 1-click `@ EMA` limit entry) to deploy API + web dashboard.

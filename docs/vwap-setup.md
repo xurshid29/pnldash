@@ -4589,4 +4589,29 @@ Paste v65 into TradingView Pine Editor → **Save (NO Reset settings** — all 1
 `"mVWAP-BB 1 min"` watchlist alert so it runs v65 with `PULL` on (and keep `JUMP` / `TAP` off per Option A) → restart local
 `tools/tws-bridge` to pick up `entry: "limit"` (no `config.json` edit required; defaults apply automatically).
 
+### 26.4 Live trading cheat sheet (Option A)
+
+**One-line loop:** *Cyan `PULL` chimes → 5-sec check (clean front-side + no RVD red crash bar + tight spread) → 1-click **`@ $X.XX`** → let it fill at the 20 EMA or miss → hands off `+12% / −6%`.*
+
+1. **Wait for a cyan `PULL` alert (`14:00–02:00` Tashkent / `04:00–16:00` NY).**
+   The script has already screened for `>= $1`, `>= $1M` / 5m dollar volume, day gain `>= +20%`, above session VWAP, rising 20 EMA (`>= +0.8%`), and no falling-knife bar. Glance at the **1m chart** for **5 seconds** and check 3 things:
+   - **Front-side move:** still trending up cleanly (within ~90 min of its first pop, not dead/chopping sideways for hours).
+   - **Orderly pullback (`RVD` check):** normal pullback candles — **skip** giant solid-red crash bars (`−40%+` red delta / white border) slamming straight through the 20 EMA.
+   - **Spread:** bid/ask spread is reasonable (`<= 1–2%`), not a thin wide spread.
+2. **Entry — click the primary `@ $X.XX` button (not `Buy`).**
+   - Rests a **10-minute GTD limit buy** at **`EMA 20 + 0.5%`** for **`$300`** with the **`+12% / −6%`** bracket attached.
+   - **No chasing:** if price bounces without filling you, let it go — never hit `Buy` or Quick Order `+2% to +5%` above the 20 EMA.
+   - **Anti-knife guard:** if price already crashed `> 3%` below EMA, the bridge blocks it (`below_level`) — treat it as a saved trade and move on.
+   - **Expired unfilled:** move on (no revenge click).
+3. **Once filled — hands off.**
+   - **Do not sell early** at `+3%` or `+7%` — let **`+12%`** hit.
+   - **Do not panic-sell** at `−3%` — let **`−6%`** do its job.
+   - **Only 1 exception to click `Sell` manually:** if the card shows **`NO WORKING STOP`** (IBKR 404 held-exit bug) and price turns against you.
+4. **Hard daily rules:**
+   - **Max 1–2 attempts per ticker** (`PULL` caps at 2/ticker/day — do not re-enter after 2 stops).
+   - **Max 4 filled trades/day** (bridge hard-caps at `6` orders/day).
+   - **2 full stops (`−6%`) in a day = done for the day** — close the dashboard and stop clicking.
+   - **No after-hours trades** (`14:00–02:00` Tashkent / `04:00–16:00` NY only).
+
+
 
