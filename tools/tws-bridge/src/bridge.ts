@@ -317,6 +317,8 @@ interface OrderRequest {
   alertAt: string | null;
   alertId: string | null;
   entry: Entry;
+  /** The chart level a resting `entry: "limit"` click rests at (e.g. 20 EMA); null for other entries. */
+  limitPrice: number | null;
   /** A quick order: no alert behind it, priced from the live ask. */
   quick: boolean;
 }
@@ -670,7 +672,18 @@ function parseAlertAt(value: unknown): { ms: number; text: string } {
   return { ms, text: new Date(ms).toISOString() };
 }
 
-const ORDER_FIELDS = ["ticker", "alert_price", "alert_stop", "qty", "stage", "alert_at", "alert_id", "entry", "quick"] as const;
+const ORDER_FIELDS = [
+  "ticker",
+  "alert_price",
+  "alert_stop",
+  "limit_price",
+  "qty",
+  "stage",
+  "alert_at",
+  "alert_id",
+  "entry",
+  "quick",
+] as const;
 
 function parseOrderRequest(body: unknown): OrderAsk {
   const f = fields(body, ORDER_FIELDS);
@@ -683,12 +696,13 @@ function parseOrderRequest(body: unknown): OrderAsk {
     quick = f["quick"];
   }
   if (quick) {
-    for (const key of ["alert_price", "alert_stop", "alert_at", "alert_id"] as const) {
+    for (const key of ["alert_price", "alert_stop", "limit_price", "alert_at", "alert_id"] as const) {
       if (given(f[key])) throw badRequest(`a quick order has no ${key}: it is priced from the live ask and belongs to no alert`);
     }
   }
   const alertPrice = quick ? null : parsePrice(f["alert_price"], "alert_price");
   const alertStop = given(f["alert_stop"]) ? parsePrice(f["alert_stop"], "alert_stop") : null;
+  const limitPrice = given(f["limit_price"]) ? parsePrice(f["limit_price"], "limit_price") : null;
 
   let qty: number | null = null;
   if (given(f["qty"])) {
@@ -717,12 +731,33 @@ function parseOrderRequest(body: unknown): OrderAsk {
   let entry: Entry = "now";
   if (given(f["entry"])) {
     const value = f["entry"];
-    if (value !== "now" && value !== "stop") throw badRequest('entry must be "now" or "stop"');
+    if (value !== "now" && value !== "stop" && value !== "limit") throw badRequest('entry must be "now", "stop", or "limit"');
     entry = value;
+  }
+  if (quick && entry === "limit") {
+    throw badRequest('a quick order cannot use entry "limit": there is no chart level to rest at');
+  }
+  if (entry === "limit" && limitPrice === null) {
+    throw badRequest('entry "limit" requires limit_price');
+  }
+  if (entry !== "limit" && limitPrice !== null) {
+    throw badRequest('limit_price is only accepted with entry "limit"');
   }
 
   const at = given(f["alert_at"]) ? parseAlertAt(f["alert_at"]) : null;
-  return { ticker, alertPrice, alertStop, qty, stage, alertAtMs: at?.ms ?? null, alertAt: at?.text ?? null, alertId, entry, quick };
+  return {
+    ticker,
+    alertPrice,
+    alertStop,
+    limitPrice,
+    qty,
+    stage,
+    alertAtMs: at?.ms ?? null,
+    alertAt: at?.text ?? null,
+    alertId,
+    entry,
+    quick,
+  };
 }
 
 /**
@@ -1845,6 +1880,7 @@ export class Bridge {
       alertAt: at.text,
       alertId: buy.alertId,
       entry: "stop",
+      limitPrice: null,
       quick: false,
     };
   }
@@ -1879,6 +1915,7 @@ export class Bridge {
       alertAt: at.text,
       alertId: buy.alertId,
       entry: "now",
+      limitPrice: null,
       quick: false,
     };
   }
@@ -1911,9 +1948,10 @@ export class Bridge {
     };
   }
 
-  /** When a stop entry sent at `now` stops waiting: its `entryValidSec` later, and never past the profile's own end. */
-  private goodUntil(now: number, profile: Profile): number {
-    const until = stopEntryGoodUntil(now, profile.order.entryValidSec);
+  /** When a timed entry sent at `now` stops waiting: its valid window later, and never past the profile's own end. */
+  private goodUntil(now: number, profile: Profile, entry: Entry = "stop"): number {
+    const validSec = entry === "limit" ? profile.order.entryLimitValidSec : profile.order.entryValidSec;
+    const until = stopEntryGoodUntil(now, validSec);
     return profile.notAfterMs === null ? until : Math.min(until, Math.floor(profile.notAfterMs / 1000) * 1000);
   }
 
@@ -2137,8 +2175,9 @@ export class Bridge {
     const now = this.clock();
     const { ticker } = request;
     const stopEntry = request.entry === "stop";
-    // A stop entry waits till its time, and so does the BK channel's buy now (IB cancels either then).
-    const goodUntilMs = stopEntry || profile.backBuy ? this.goodUntil(now, profile) : null;
+    const limitEntry = request.entry === "limit";
+    // A stop entry, a resting level-limit entry, and the BK channel's buy wait till their time (IB cancels them then).
+    const goodUntilMs = stopEntry || limitEntry || profile.backBuy ? this.goodUntil(now, profile, request.entry) : null;
 
     this.assertTradingOn();
     checks.push({ name: "switches", detail: "orders are enabled and not halted" });
@@ -2151,6 +2190,13 @@ export class Bridge {
         detail:
           `stop entry: a BUY STP LMT ${orderCfg.entryStopPct}% above the alert's price, priced from the alert alone; ` +
           `it waits ${orderCfg.entryValidSec} s, then IB cancels it if nothing has filled`,
+      });
+    } else if (limitEntry && request.limitPrice !== null) {
+      checks.push({
+        name: "entry",
+        detail:
+          `limit entry: a BUY LMT ${orderCfg.entryLimitOffsetPct}% above the level ${formatPrice(request.limitPrice)}; ` +
+          `it waits ${orderCfg.entryLimitValidSec} s, then IB cancels it if nothing has filled`,
       });
     }
 
@@ -2242,7 +2288,16 @@ export class Bridge {
       alertPrice = live;
       priceNote = `no alert behind it: priced from the live ask ${formatPrice(live)}`;
       if (!stopEntry) ask = live;
-    } else if (!stopEntry && orderCfg.priceFrom === "ask") {
+    } else if (limitEntry && orderCfg.entryLimitMaxBelowPct > 0) {
+      // Anti-knife crash guard: check TWS's live ask so we don't rest a limit far above a broken level.
+      // Missing live quote doesn't block placing the resting limit — only an ask clearly below the level does.
+      try {
+        ask = await this.readQuote("ask", ticker, this.ibContract(contract));
+      } catch (err) {
+        if (!(err instanceof BridgeError) || err.code !== "no_ask") throw err;
+        priceNote = "no live ask from TWS: below-level guard skipped";
+      }
+    } else if (!stopEntry && !limitEntry && orderCfg.priceFrom === "ask") {
       // A stop entry reads no ask: its prices come from the alert alone.
       try {
         ask = await this.readQuote("ask", ticker, this.ibContract(contract));
@@ -2265,9 +2320,32 @@ export class Bridge {
       alertStop: request.alertStop,
       ask,
       entry: request.entry,
+      limitPrice: request.limitPrice,
       exitsFrom: profile.backBuy ? "base" : "limit",
       baseCap: profile.baseCap,
     });
+    if (limitEntry && orderCfg.entryLimitMaxBelowPct > 0) {
+      if (ask !== null) {
+        const belowPct = ((plan.limit - ask) / plan.limit) * 100;
+        if (belowPct > orderCfg.entryLimitMaxBelowPct + 1e-9) {
+          throw new BridgeError(
+            422,
+            "below_level",
+            `live ask ${formatPrice(ask)} is already ${belowPct.toFixed(1)}% below the limit ${formatPrice(plan.limit)} ` +
+              `(max ${formatPct(orderCfg.entryLimitMaxBelowPct)}): level broken — refusing to catch a falling knife`,
+          );
+        }
+        checks.push({
+          name: "level_guard",
+          detail:
+            belowPct > 0
+              ? `ask ${formatPrice(ask)} is ${belowPct.toFixed(1)}% below limit ${formatPrice(plan.limit)} (max ${formatPct(orderCfg.entryLimitMaxBelowPct)})`
+              : `ask ${formatPrice(ask)} is ${Math.abs(belowPct).toFixed(1)}% above limit ${formatPrice(plan.limit)}`,
+        });
+      } else {
+        checks.push({ name: "level_guard", detail: "no live ask from TWS: below-level guard skipped" });
+      }
+    }
     if (sizedInUsd) {
       const amount = `${formatUsd(orderCfg.amountUsd)} at ${formatPrice(plan.limit)}`;
       if (plan.qty > limits.maxShares) {
@@ -2295,6 +2373,15 @@ export class Bridge {
           `${formatPrice(plan.limit)} = the trigger + ${orderCfg.entryStopLimitPct}%, rounded up; ` +
           `${plan.chasePct.toFixed(1)}% past the alert. maxChasePct does not apply to a stop entry: ` +
           "its distance from the alert is entryStopPct + entryStopLimitPct",
+      });
+    } else if (plan.entry === "limit" && goodUntilMs !== null) {
+      checks.push({
+        name: "limit",
+        detail:
+          `${formatPrice(plan.limit)} = the level ${formatPrice(plan.basePrice)} + ${orderCfg.entryLimitOffsetPct}%` +
+          `; ${plan.chasePct.toFixed(1)}% vs alert ${formatPrice(alertPrice)}` +
+          (priceNote === null ? "" : ` (${priceNote})`) +
+          `; it waits until ${nyTime(goodUntilMs)} New York (${orderCfg.entryLimitValidSec} s), then IB cancels it if nothing has filled`,
       });
     } else {
       checks.push({
@@ -2389,7 +2476,8 @@ export class Bridge {
     // A stop entry waits until this moment; IB cancels it then, and the bridge does nothing about it.
     // Worked out now, at the send: the checks before it took a moment (a contract lookup, a turn
     // in the line), and the automation's buy must not outlive its hour by that moment.
-    const goodUntilMs = plan.entry === "stop" || profile.backBuy ? this.goodUntil(now, profile) : null;
+    const goodUntilMs =
+      plan.entry === "stop" || plan.entry === "limit" || profile.backBuy ? this.goodUntil(now, profile, plan.entry) : null;
     if (goodUntilMs !== null) this.assertTimeToWait(now, goodUntilMs);
     let firstId: number;
     try {
@@ -2416,6 +2504,7 @@ export class Bridge {
         alert_at: request.alertAt,
         alert_id: request.alertId,
         quick: request.quick,
+        ...(request.limitPrice !== null ? { limit_price: request.limitPrice } : {}),
       },
       sizing: plan.sizing,
       entry: plan.entry,
@@ -2496,7 +2585,7 @@ export class Bridge {
 
     const buying =
       plan.trigger === null || goodUntilMs === null
-        ? `buy ${plan.qty} @ ${formatPrice(plan.limit)}${goodUntilMs === null ? "" : `, until ${nyTime(goodUntilMs)} New York`}`
+        ? `${plan.entry === "limit" ? "limit buy" : "buy"} ${plan.qty} @ ${formatPrice(plan.limit)}${goodUntilMs === null ? "" : `, until ${nyTime(goodUntilMs)} New York`}`
         : `stop buy ${plan.qty}, trigger ${formatPrice(plan.trigger)}, limit ${formatPrice(plan.limit)}, ` +
           `until ${nyTime(goodUntilMs)} New York`;
     this.say(
@@ -2581,6 +2670,16 @@ export class Bridge {
         record.filled_qty > 0
           ? `order ${id} is a stop entry (trigger ${trigger}) and has part-filled: it cannot be chased`
           : `this buy waits for ${trigger}: cancel it and buy now instead`,
+      );
+    }
+    if (record.entry === "limit" && !buyOver) {
+      const level = formatPrice(record.sent.limit);
+      throw new BridgeError(
+        409,
+        "not_chaseable",
+        record.filled_qty > 0
+          ? `order ${id} is a resting limit entry (${level}) and has part-filled: it cannot be chased`
+          : `this resting limit waits at ${level}: cancel it and buy now instead`,
       );
     }
     if (max === 0) {
@@ -4576,7 +4675,7 @@ export class Bridge {
     this.book.markExpired(id);
     record.note = note;
     this.journal.write("entry_expired", { order_id: id, ticker: record.ticker, good_until: record.sent.good_until, note });
-    this.say(`order ${id} ${record.ticker}: the ${record.entry === "stop" ? "stop entry" : "buy"} ${note}`);
+    this.say(`order ${id} ${record.ticker}: the ${record.entry === "stop" ? "stop entry" : record.entry === "limit" ? "limit entry" : "buy"} ${note}`);
   }
 
   /**

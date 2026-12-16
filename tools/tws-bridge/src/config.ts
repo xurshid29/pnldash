@@ -55,6 +55,19 @@ export interface OrderConfig {
   /** How many seconds a stop entry waits before IB cancels it (GTD). Optional in config.json. */
   entryValidSec: number;
   /**
+   * A level-limit entry (`entry: "limit"`, e.g. PULL at the 20 EMA) rests this many percent above
+   * the requested `limit_price` so a quick touch fills. Optional in config.json.
+   */
+  entryLimitOffsetPct: number;
+  /** How many seconds a level-limit entry waits before IB cancels it (GTD). Optional in config.json. */
+  entryLimitValidSec: number;
+  /**
+   * Crash guard for `entry: "limit"`: refuse (`below_level`) if TWS's live ask at the click is
+   * already more than this many percent below the planned buy limit (level broken / falling knife).
+   * 0 = off. Optional in config.json.
+   */
+  entryLimitMaxBelowPct: number;
+  /**
    * Not a setting of config.json's `order`: set only for a buy of the automation
    * (`auto.takeProfitPortion`). The part of the position the take-profit order is for; left out
    * (a click), the take-profit is for all of it.
@@ -74,6 +87,9 @@ export const OPTIONAL_ORDER_DEFAULTS = {
   entryStopPct: 3.0,
   entryStopLimitPct: 1.0,
   entryValidSec: 300,
+  entryLimitOffsetPct: 0.5,
+  entryLimitValidSec: 600,
+  entryLimitMaxBelowPct: 3.0,
 } as const;
 
 export interface LimitsConfig {
@@ -584,6 +600,9 @@ export function defaultConfig(token: string): Config {
       entryStopPct: OPTIONAL_ORDER_DEFAULTS.entryStopPct,
       entryStopLimitPct: OPTIONAL_ORDER_DEFAULTS.entryStopLimitPct,
       entryValidSec: OPTIONAL_ORDER_DEFAULTS.entryValidSec,
+      entryLimitOffsetPct: OPTIONAL_ORDER_DEFAULTS.entryLimitOffsetPct,
+      entryLimitValidSec: OPTIONAL_ORDER_DEFAULTS.entryLimitValidSec,
+      entryLimitMaxBelowPct: OPTIONAL_ORDER_DEFAULTS.entryLimitMaxBelowPct,
     },
     limits: { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 },
     // Its own copy of the ranges: a config changed after it is made must not change the defaults.
@@ -784,6 +803,27 @@ export function validateConfig(raw: unknown): Config {
     "entryValidSec",
     { integer: true, min: 10, max: 3600 },
     OPTIONAL_ORDER_DEFAULTS.entryValidSec,
+  );
+  const entryLimitOffsetPct = c.number(
+    order,
+    "order",
+    "entryLimitOffsetPct",
+    { min: 0, max: 5 },
+    OPTIONAL_ORDER_DEFAULTS.entryLimitOffsetPct,
+  );
+  const entryLimitValidSec = c.number(
+    order,
+    "order",
+    "entryLimitValidSec",
+    { integer: true, min: 10, max: 3600 },
+    OPTIONAL_ORDER_DEFAULTS.entryLimitValidSec,
+  );
+  const entryLimitMaxBelowPct = c.number(
+    order,
+    "order",
+    "entryLimitMaxBelowPct",
+    { min: 0, max: 50 },
+    OPTIONAL_ORDER_DEFAULTS.entryLimitMaxBelowPct,
   );
   if (priceFrom === "alert" && limitOffsetPct > maxChasePct) {
     c.problems.push(
@@ -1081,6 +1121,9 @@ export function validateConfig(raw: unknown): Config {
       entryStopPct,
       entryStopLimitPct,
       entryValidSec,
+      entryLimitOffsetPct,
+      entryLimitValidSec,
+      entryLimitMaxBelowPct,
     },
     limits: { maxShares, maxNotionalUsd, maxOrdersPerDay, duplicateWindowSec },
   };

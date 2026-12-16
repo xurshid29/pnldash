@@ -1159,6 +1159,7 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-12-15 | v62 | — | Operator, with v61's marks on GNLN 12-11: "it missed some marks? … around 18:46 and 02:32". The first was a setting (the script's copy of the band at length 20, their chart's at 15). The second was a pullback at 16:32 New York, after the hours BRK and LINE are sent in. **`brLateOn`**, the script's last input (off by default): on, BRK and its LINE are sent until 20:00 New York, not 16:00. One new input, the last; no new plot; **no Reset settings**; the alert is edited so that it runs v62. §24.8. |
 | 2026-12-15 | v63 | — | Operator, with the LINE's mark beside a plain (SMA) Bollinger band on the chart, where it looked detached: "even I use EMA for bbs, but it would be nice if we add it". **`brMa`**, the script's last input ("EMA" by default, as before, or "SMA"): the basis of the BRK's band, so the script can judge the band a chart draws. One new input, the last; no new plot; **no Reset settings**; the alert is edited so that it runs v63. §24.9. |
 | 2026-12-15 | v64 | — | Operator, with a 3-minute chart of GNLN 12-12 and three spots on it: "price is jumping from bottom bb line to upper line (sometime it slows down a little bit on the basis, then moves to upper line)", then "yes, let's build it" after the measurement. **JUMP** (stage `jump`, script section 12): on the chart's own candles, a low at the lower line of a Bollinger band of its own, then the first close back over its basis within 6 candles; sent at that close. Weak when the band is over 8% wide. Ten new inputs and two new plots, all last: **no Reset settings**; the alert is edited so that it runs v64. §25. |
+| 2026-12-16 | v65 | — | Operator, after Option A calibration on 12 days (`NWGL`, `AUUD`, `ATPC`, `GMEX`, `DCX`): "let's build a new tv alert to catch such moves. Because, it's too hard for me too catch them, plus, place an order at ema level, when stock is moveing quickly". **PULL** (stage `pull`, script section 13): on the chart's own candles (1m default), after a close over the 20 EMA Bollinger upper band, the first candle that makes no new high and pulls back within `plNear` (`2.5%`) above the rising 20 EMA — sent **intrabar** (`alert.freq_once_per_bar`) with the exact `ema` level so the dashboard's **1-click `@ $X.XX` Limit @ EMA** button (`entry: "limit"` in `tools/tws-bridge`) can rest a GTD limit buy at the EMA before the touch. Quality gates mark thin (`<$1M` / 5m), sub-`$1`, flat-EMA (`<0.8%`), below-VWAP, low-gain (`<20%`), or falling-knife bars `\| weak` (gray, quiet). Thirteen new inputs and two new plots, all last: **no Reset settings**; edit the alert to run v65. §26. |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -4528,4 +4529,64 @@ its own by candle timeframe, a lead line with the roof and the floor.
 Paste v64 → **no Reset settings** (ten new inputs and two new plots, all last) → on the chart's copy and in the alert:
 the band to match the chart (15 on a 3-minute chart is about 45 on the 1-minute alert), `jpLateOn` on for after-hours
 JUMPs, the width limit to taste (00:21 on GNLN was 8.1%) → edit the alert so that it runs v64.
+
+## 26. PULL: Option A front-side pullback to rising 20 EMA (script v65, 2026-12-16)
+
+After calibrating **Option A** ("First Pullback to Rising 20 EMA") on 12 days of 1m candles (`research/ema-vwap/README.md`:
+`+12% / −6%` bracket on `>= $1`, `>= $1M` 5m dollar-volume front-side runners delivered `51` trades, `47%` WR, `+2.07%` net/trade
+vs `−$512` chasing green bounces), the operator asked for a dedicated TradingView alert + fast limit execution at the EMA:
+*"let's build a new tv alert to catch such moves. Because, it's too hard for me too catch them, plus, place an order at ema level,
+when stock is moveing quickly"*.
+
+### 26.1 The rule
+
+On the chart's own candles (1-minute by default; no timeframe input — `candle` is the chart's timeframe), using an EMA Bollinger Band
+(`plLen = 20`, `plMult = 2.0`):
+
+- **the push (`plPh = 1`)**: a candle closes above the upper band (`plUpper = ta.ema(close, 20) + 2 * ta.stdev(close, 20)`).
+  While waiting, any new candle high lifts `plTop`.
+- **PULL (intrabar)**: the first later candle that makes **no new high** (`high <= plTop`) and whose low comes within `plNear` (`2.5%`)
+  above the 20 EMA (`low <= plBasis * (1 + plNear / 100)`) fires **intrabar** (`alert.freq_once_per_bar`) and resets `plPh := 0`
+  (so a fresh push above the upper band is needed before the next PULL). Firing ~2.5% *before* the touch gives the operator
+  seconds to click the dashboard's 1-click `@ $X.XX` button and rest a limit buy at the 20 EMA before price tags it.
+- **Option A quality gates (`| weak` if any fail)**:
+  - **Price floor:** `plBasis >= plMinPx` (`$1.00`)
+  - **5m dollar liquidity:** `plUsd5 >= plMinUsd5` (`$1,000K` = `$1M`), computed as `math.max(math.sum(close * volume, 5), nz(math.sum(close * volume, 5)[1])) / 1000` so an early-second intrabar tick on a fresh 1m bar never falsely loses 20% of its 5-minute dollar volume
+  - **Rising EMA slope:** `(plBasis / plBasis[5] - 1) * 100 >= plSlopeMin` (`+0.8%` over 5 bars)
+  - **Above session VWAP (`plVwapOn`):** `close >= svwap * 0.99` (1% tolerance)
+  - **Anti-knife guard:** red candle drop `(open - close) / open * 100 <= plMaxDrop` (`5.0%`) AND `close >= plBasis * 0.985`
+  - **Day gain:** `(close / prevDayClose - 1) * 100 >= plGainMin` (`+20%`)
+  - Any failure marks the candle gray (`"pull"`), adds `| weak`, skips `pulls N`, and is stored quietly (never announced).
+- **Hours:** 04:00–16:00 New York (`plLateOn = false` by default; `true` extends to 20:00 NY), behind `inWindow` and `plGainOn`.
+
+Message:
+
+```
+PULL NWGL 5.05 | sVWAP 3.95 (+27.8%) | mVWAP 3.80 (+32.9%) | yVWAP 4.10 (+23.2%) | ema 20 4.95 (+2.0%) | top 5.40 | slope +2.1% | usd5 3420.0K | gain +82.0% | candle 1 | pulls 1 | day high +88% | vwap 30s | tf 1
+```
+
+`ema 20 4.95 (+2.0%)` carries the exact 20 EMA level (`ema_len`, `ema`, `ema_pct`), `top` the push's high (`brk_top`),
+`slope` the 5-bar EMA rise (`slope_pct`), `usd5` the 5m dollar liquidity in `$K` (`usd5_k`), `gain` the day gain (`gain_pct`),
+and `pulls N` the day's strong PULL count (`pull_n`). No stop in the message (exits come from the TWS bridge bracket).
+
+### 26.2 Server, dashboard, and 1-click `@ EMA` execution
+
+- **Server (`apps/api/src/services/tv-setups.ts`, `poller.ts`, `telegram.ts`):** Stage `pull`, after `jump` in `TV_STAGE_ORDER`
+  (on by default; pre-v65 stored lists auto-enable it). Announced on or off the Momentum list when strong (exempt from
+  `offscreen_silent`), capped at `TV_SETUP.pl_cap = 2` strong PULLs per ticker per day (`pulls N`). Telegram slug `tv_pull`.
+- **Dashboard (`apps/web/src/components/screener/TvSetupsSidebar.tsx`, `TvStageTag.tsx`):** Bright cyan `#13c2c2` `PULL` pill,
+  dedicated thread (`pl:<tf>`), 15m live window, lead text `pull · EMA $4.95 (+2.0%) · $3.4M/5m · slope +2.1% · +82%`.
+  When the TWS bridge is on and `s.ema` is present, a `PULL` card shows a primary **1-click `@ $4.95`** button right next to
+  outlined `Buy` — clicking it sends `entry: "limit"` with `limit_price: s.ema` to `tools/tws-bridge` (which rests a 10-minute
+  GTD `BUY LMT` at `EMA + 0.5%` with the `+12% / −6%` bracket attached and a 3% anti-knife crash guard; strictly human-clicked,
+  never automated).
+- **Simulator & tests:** Replicated in `pinesim.py` (`PULL_DEFAULTS`, `simulate_pull`, `selftest_pull` including early-tick
+  `plUsd5` check) and verified in `verify-tv-setups.ts` (all checks green).
+
+### 26.3 Operator steps
+
+Paste v65 into TradingView Pine Editor → **Save (NO Reset settings** — all 13 new inputs and 2 new plots are last) → edit the
+`"mVWAP-BB 1 min"` watchlist alert so it runs v65 with `PULL` on (and keep `JUMP` / `TAP` off per Option A) → restart local
+`tools/tws-bridge` to pick up `entry: "limit"` (no `config.json` edit required; defaults apply automatically).
+
 

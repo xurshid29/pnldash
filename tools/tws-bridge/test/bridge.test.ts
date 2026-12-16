@@ -35,6 +35,9 @@ test("status: the shape the dashboard reads, with masked accounts", async (t) =>
       entryStopPct: 3,
       entryStopLimitPct: 1,
       entryValidSec: 300,
+      entryLimitOffsetPct: 0.5,
+      entryLimitValidSec: 600,
+      entryLimitMaxBelowPct: 3,
       quickLimitOffsetPct: 1,
     },
     limits: { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 },
@@ -677,4 +680,62 @@ test("halt: when saving fails the halt still holds, and the answer says it was n
   refusesNow(() => r.bridge.halt({ halted: true }), 500, "not_saved", /halted is now true in the running bridge, but saving it to config\.json failed: EACCES/);
   assert.equal(r.bridge.status().halted, true);
   await refuses(r.bridge.order(buy()), 409, "halted");
+});
+
+// ------------------------------------------------------------- limit entry
+
+test('limit entry: places a resting GTD LMT at limit_price + offset, blocks chase, guards broken levels', async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.amountUsd = 300;
+      c.order.takeProfitPct = 12;
+      c.order.stopPct = 6;
+      c.order.entryLimitOffsetPct = 0.5;
+      c.order.entryLimitValidSec = 600;
+      c.order.entryLimitMaxBelowPct = 3.0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 5.05);
+      w.asks.set("WXYZ", 4.75); // > 3% below 4.97 limit
+    },
+  });
+
+  // Validation: limit_price required for entry "limit", disallowed otherwise and on quick
+  await refuses(r.bridge.order(buy({ entry: "limit" })), 400, "bad_request", /requires limit_price/);
+  await refuses(r.bridge.order(buy({ entry: "now", limit_price: 4.95 })), 400, "bad_request", /only accepted with entry "limit"/);
+  await refuses(r.bridge.order({ ticker: "ABCD", entry: "limit", quick: true }), 400, "bad_request", /cannot use entry "limit"/);
+
+  // Crash guard: ask 4.75 is 4.4% below 4.97 limit -> 422 below_level
+  await refuses(
+    r.bridge.preview(buy({ ticker: "WXYZ", alert_price: 5.05, entry: "limit", limit_price: 4.95, stage: "pull" })),
+    422,
+    "below_level",
+    /below the limit/,
+  );
+
+  // Normal PULL approaching 4.95 EMA from 5.05 -> resting GTD LMT at 4.97 for 600s
+  const placed = await r.bridge.order(
+    buy({ ticker: "ABCD", alert_price: 5.05, entry: "limit", limit_price: 4.95, stage: "pull", alert_id: "pull-1" }),
+  );
+  assert.equal(placed.entry, "limit");
+  assert.equal(placed.limit, 4.97);
+  assert.equal(placed.trigger, null);
+  assert.equal(placed.qty, 60);
+  assert.equal(placed.take_profit, 5.57);
+  assert.equal(placed.stop, 4.67);
+  assert.equal(placed.good_until, new Date(T0 + 600_000).toISOString());
+
+  const parent = r.world.allPlaced()[0]?.order;
+  assert.equal(parent?.orderType, "LMT");
+  assert.equal(parent?.lmtPrice, 4.97);
+  assert.equal(parent?.tif, "GTD");
+  assert.ok(parent?.goodTillDate);
+
+  // Resting limit entry cannot be chased
+  await refuses(r.bridge.chase({ order_id: placed.order_id }), 409, "not_chaseable", /resting limit waits at 4\.97/);
+
+  // Order restores from journal with entry: "limit" and asked.limit_price preserved
+  const record = r.bridge.orders()[0];
+  assert.equal(record?.entry, "limit");
+  assert.equal(record?.asked.limit_price, 4.95);
 });

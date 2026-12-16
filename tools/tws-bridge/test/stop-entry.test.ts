@@ -383,7 +383,7 @@ test("stop entry: entry left out, \"now\" or null is the buy it always was; anyt
 
   const r = await rig(t);
   for (const entry of ["STOP", "Stop", "later", "", 1, true, {}, ["stop"]]) {
-    await refuses(r.bridge.order(buy({ entry })), 400, "bad_request", /^entry must be "now" or "stop"$/);
+    await refuses(r.bridge.order(buy({ entry })), 400, "bad_request", /^entry must be "now", "stop", or "limit"$/);
     await refuses(r.bridge.preview(buy({ entry })), 400, "bad_request");
   }
   assert.deepEqual(r.world.allPlaced(), []);
@@ -789,7 +789,7 @@ test("stop entry: over HTTP, the field, the answer and the request log", async (
     });
 
   const bad = await post("/order", { ticker: "ABCD", alert_price: 2.5, entry: "later" });
-  assert.deepEqual([bad.status, bad.body], [400, { error: 'entry must be "now" or "stop"', code: "bad_request" }]);
+  assert.deepEqual([bad.status, bad.body], [400, { error: 'entry must be "now", "stop", or "limit"', code: "bad_request" }]);
   const placed = await post("/order", { ticker: "ABCD", alert_price: 2.5, entry: "stop" });
   assert.equal(placed.status, 200);
   assert.deepEqual([placed.body.data.entry, placed.body.data.trigger, placed.body.data.limit, placed.body.data.good_until], ["stop", 2.58, 2.61, UNTIL]);

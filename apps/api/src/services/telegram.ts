@@ -52,6 +52,7 @@ export type AlertComponent =
   | 'tv_brk'        // 📐 BREAKOUT (script v59): through the Bollinger upper band, back to its basis, then over the push's high
   | 'tv_line'       // 📐 LINE (script v60): the BREAKOUT's heads-up, the pullback is in and the push's high is the line to break
   | 'tv_jump'       // 📐 JUMP (script v64): a low at the Bollinger lower band, then the first close back over its basis
+  | 'tv_pull'       // 📐 PULL (script v65): Option A front-side pullback approaching a rising 20 EMA above VWAP
   | 'tv_year';      // 📐 any setup message about the year VWAP alone (PULLBACK v14, VB v22)
 // (tv_rsi / tv_dip / tv_macd / tv_basis went with their stages on 2026-11-22, script v44.)
 let disabledAlerts: Set<string> | null = null;

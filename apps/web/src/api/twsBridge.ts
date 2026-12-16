@@ -47,16 +47,23 @@ export interface BridgeOrderSettings {
   entryStopPct?: number;              // a stop entry's trigger = the alert's price + this %; 0 = stop entries off
   entryStopLimitPct?: number;         // its limit = the trigger + this %: the most it pays once triggered
   entryValidSec?: number;             // IB cancels it after this many seconds if nothing has filled
+  // Since the bridge's level-limit version (2026-12-16, PULL @ 20 EMA); an older bridge sends none,
+  // and the page then hides the Limit @ EMA button until the helper is restarted.
+  entryLimitOffsetPct?: number;       // resting limit = limit_price + this % (default 0.5%)
+  entryLimitValidSec?: number;        // IB cancels it after this many seconds if unfilled (default 600 s)
+  entryLimitMaxBelowPct?: number;     // anti-knife guard: refuse if live ask is > this % below limit (default 3%)
   // Since the bridge's quick-order fixes (2026-12-11); an older bridge sends none, and the quick order then uses limitOffsetPct.
   quickLimitOffsetPct?: number;       // a quick order's limit = the live ask + this %
 }
 
 // How a buy enters (2026-11-27, the operator after the first live morning: "if price's intention
 // is going up, we will catch it, if not, we just don't buy it"):
-//   now  — the limit buy at the alert's price (or the ask) + limitOffsetPct, as before;
-//   stop — a stop-limit buy that waits above the alert's price (+ entryStopPct) and fills only if
-//          the price gets there; IB cancels it by itself after entryValidSec.
-export type BridgeEntry = 'now' | 'stop';
+//   now   — the limit buy at the alert's price (or the ask) + limitOffsetPct, as before;
+//   stop  — a stop-limit buy that waits above the alert's price (+ entryStopPct) and fills only if
+//           the price gets there; IB cancels it by itself after entryValidSec;
+//   limit — a resting GTD limit buy at a named chart level (`limit_price`, e.g. PULL's 20 EMA) +
+//           entryLimitOffsetPct; IB cancels it after entryLimitValidSec.
+export type BridgeEntry = 'now' | 'stop' | 'limit';
 
 // How an order's quantity was arrived at: so many dollars' worth, or a number of shares.
 export interface BridgeSizing {
@@ -92,6 +99,7 @@ export interface BridgeOrderRequest {
   alert_price?: number;
   quick?: true;
   alert_stop?: number;
+  limit_price?: number;
   qty?: number;
   stage?: string;
   alert_at?: string | number;   // ISO text or epoch milliseconds
@@ -196,9 +204,10 @@ export interface BridgeOrderRecord {
     stage: string | null;
     alert_at: string | null;
     alert_id: string | null;
+    limit_price?: number;
   };
   sizing?: BridgeSizing;
-  entry?: BridgeEntry;             // "now" or "stop" (a stop entry)
+  entry?: BridgeEntry;             // "now", "stop", or "limit" (resting GTD limit at chart level)
   // The prices are the current ones (a chase, a sell through the take-profit leg and a change
   // made by hand in TWS move them); `first_limit` is what the buy was placed with.
   sent: {
@@ -558,7 +567,7 @@ function asOrder(d: unknown): BridgeOrder {
     && numOrNull(d.take_profit) && numOrNull(d.stop) && typeof d.status === 'string') {
     return {
       ...(d as unknown as BridgeOrder),
-      entry: d.entry === 'stop' ? 'stop' : 'now',
+      entry: d.entry === 'stop' ? 'stop' : d.entry === 'limit' ? 'limit' : 'now',
       trigger: isNum(d.trigger) ? d.trigger : null,
       good_until: typeof d.good_until === 'string' ? d.good_until : null,
     };
@@ -588,7 +597,7 @@ function cleanRecord(o: BridgeOrderRecord): BridgeOrderRecord {
     : null;
   return {
     ...o,
-    entry: raw.entry === 'stop' ? 'stop' : 'now',
+    entry: raw.entry === 'stop' ? 'stop' : raw.entry === 'limit' ? 'limit' : 'now',
     sent: {
       ...o.sent,
       first_limit: isNum(o.sent.first_limit) ? o.sent.first_limit : o.sent.limit,
@@ -787,6 +796,15 @@ export function bridgeStopTrigger(order: Pick<BridgeOrderSettings, 'entryStopPct
   return trigger > alertPrice + 1e-9 ? trigger : null;
 }
 
+// The resting limit price for `entry: "limit"` (e.g. PULL @ 20 EMA): limitPrice + entryLimitOffsetPct.
+// Null when an older bridge does not advertise `entryLimitOffsetPct` in /status.
+export function bridgeLevelLimit(order: Pick<BridgeOrderSettings, 'entryLimitOffsetPct'>, limitPrice: number): number | null {
+  const pct = order.entryLimitOffsetPct;
+  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct < 0 || !(limitPrice > 0)) return null;
+  const limit = nearestTick(limitPrice * (1 + pct / 100));
+  return limit > 0 ? limit : null;
+}
+
 // What the second button carries (the stop entry), from /status's order settings:
 //   "100 if ≥ 0.3744 (+5%)"    sized in shares
 //   "$400 if ≥ 0.3744 (+5%)"   sized in dollars: the shares are worked out by the bridge at the
@@ -814,6 +832,18 @@ export function bridgeStopText(order: BridgeOrderSettings, alertPrice: number): 
   const trigger = bridgeStopTrigger(order, alertPrice);
   if (trigger == null) return null;
   return { main: `if ≥ ${bridgePx(trigger)}`, detail: `${bridgeSize(order)} · +${order.entryStopPct ?? 0}% over the alert`, short: `≥ ${bridgePx(trigger)}` };
+}
+export function bridgeLimitText(order: BridgeOrderSettings, limitPrice: number): BridgeButtonText | null {
+  const limit = bridgeLevelLimit(order, limitPrice);
+  if (limit == null) return null;
+  const usd = order.amountUsd != null && order.amountUsd > 0 ? order.amountUsd : null;
+  const shares = usd != null ? `≈ ${bridgeSharesFor(usd, limit)} · ` : '';
+  const validMin = order.entryLimitValidSec != null ? ` · ${Math.round(order.entryLimitValidSec / 60)}m GTD` : '';
+  return {
+    main: `@ ${bridgePx(limit)}`,
+    detail: `${bridgeSize(order)} · ${shares}EMA +${order.entryLimitOffsetPct ?? 0}%${validMin}`,
+    short: `@ ${bridgePx(limit)}`,
+  };
 }
 export function bridgeQuickText(order: BridgeOrderSettings): BridgeButtonText {
   return { main: bridgeSize(order), detail: `ask +${order.quickLimitOffsetPct ?? order.limitOffsetPct}%`, short: '' };
@@ -948,17 +978,27 @@ function waitingText(o: {
   return parts.join(' · ');
 }
 
+function waitingLimitText(o: {
+  qty: number; limit: number; good_until?: string | null; take_profit: number | null; stop: number | null;
+}): string {
+  const parts = [`waiting: limit buy ${o.qty} @ ${bridgePx(o.limit)}`];
+  const until = clockOf(o.good_until);
+  if (until != null) parts.push(`until ${until}`);
+  if (o.take_profit != null) parts.push(`take-profit ${bridgePx(o.take_profit)}`);
+  if (o.stop != null) parts.push(`stop ${bridgePx(o.stop)}`);
+  return parts.join(' · ');
+}
+
 // The answer of /order, before /orders has reported on it.
 export function bridgeSentText(o: BridgeOrder): string {
   if (o.entry === 'stop' && o.trigger != null) return waitingText({ ...o, trigger: o.trigger });
+  if (o.entry === 'limit') return waitingLimitText(o);
   return `sent: ${bracketText(o)}`;
 }
 
-// A stop entry that IB cancelled at its time with nothing filled. The bridge says so in the
-// order's note ("expired unfilled at 10:05:00 New York"); the card prints the time on the
-// operator's clock instead, from `good_until`.
+// A timed entry (stop or resting limit) that IB cancelled at its time with nothing filled.
 function bridgeOrderExpired(o: BridgeOrderRecord): boolean {
-  return o.entry === 'stop' && bridgeOrderDone(o.status) && o.filled_qty === 0 && /^expired unfilled\b/.test(o.note ?? '');
+  return (o.entry === 'stop' || o.entry === 'limit') && bridgeOrderDone(o.status) && o.filled_qty === 0 && /^expired unfilled\b/.test(o.note ?? '');
 }
 
 // A buy that can still be cancelled: not done, and not already being cancelled.
@@ -1032,8 +1072,9 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
   const st = o.legs.stop;
   const alive = (l: BridgeLeg | null) => l != null && !bridgeOrderDone(l.status);
   const vsBuy = (p: number | null) => (p != null && avg != null && avg > 0 ? ` (${signedPct((p / avg - 1) * 100)} vs the buy)` : '');
-  // A stop entry (a buy that waited above the alert's price), and the price it waited for.
+  // A stop entry (a buy that waited above the alert's price), or a resting limit entry (at a chart level).
   const stopEntry = o.entry === 'stop';
+  const limitEntry = o.entry === 'limit';
   const trigger = stopEntry ? o.sent.trigger ?? null : null;
 
   // "929 @ 0.4301 (+1.0% vs the alert)" / "40 of 100 @ 2.52 (…)"; `short` leaves the alert out. A
@@ -1088,7 +1129,9 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
         ? `filled ${f} · ${Math.max(0, qty - filled)} still working at ${bridgePx(o.sent.limit)}${chases > 0 ? ` (moved ${chases}×, first ${bridgePx(moved.first)})` : ''}`
         : trigger != null
           ? waitingText({ ...o.sent, trigger })
-          : `sent: ${bracketText(o.sent, moved)}`;
+          : limitEntry
+            ? waitingLimitText(o.sent)
+            : `sent: ${bracketText(o.sent, moved)}`;
       tone = 'working';
     } else if (cancelling) {
       const f = fill(false);
@@ -1139,7 +1182,7 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
     note: !done || exitWorking ? o.note ?? null : null,
     loose: o.loose_exit === true,
     cancel: bridgeOrderCancellable(o) ? (filled > 0 ? 'Cancel the rest' : 'Cancel') : null,
-    chase: !stopEntry && !done && !cancelling && filled < qty && maxChases > 0 && chases < maxChases,
+    chase: !stopEntry && !limitEntry && !done && !cancelling && filled < qty && maxChases > 0 && chases < maxChases,
     sell: held > 0 ? { lower: exitWorking, label: exitWorking ? 'Sell lower' : held === qty ? 'Sell' : `Sell ${held}` } : null,
     auto: o.source === 'auto',
     watch,

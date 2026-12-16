@@ -32,9 +32,11 @@ export function roundUp(price: number): number {
 
 /**
  * How a buy enters: "now" is a limit buy at the alert (or the ask) plus `limitOffsetPct`; "stop"
- * is a stop-limit buy that waits above the alert's price and fills only if the price gets there.
+ * is a stop-limit buy that waits above the alert's price and fills only if the price gets there;
+ * "limit" is a resting GTD limit buy at a named chart level (`limit_price`, e.g. the 20 EMA) plus
+ * `entryLimitOffsetPct`, waiting for price to dip to the level.
  */
-export type Entry = "now" | "stop";
+export type Entry = "now" | "stop" | "limit";
 
 /** When a stop entry placed at `nowMs` stops waiting: `validSec` later, on a whole second (IB's time has no fractions). */
 export function stopEntryGoodUntil(nowMs: number, validSec: number): number {
@@ -89,6 +91,8 @@ export interface PlanInput {
   ask: number | null;
   /** "now" when not given. */
   entry?: Entry;
+  /** The chart level a resting `entry: "limit"` buy starts from (e.g. the alert's 20 EMA). */
+  limitPrice?: number | null;
   /**
    * Where a buy now's exits are measured from: its limit (the default, a click's), or the price
    * the limit was worked out from, the ask or the alert's (the BK channel's: its limit sits a few
@@ -178,6 +182,15 @@ export function planOrder(cfg: OrderConfig, input: PlanInput): OrderPlan {
     if (!(limit >= trigger - EPS)) {
       throw refuse("bad_prices", `the stop entry's limit (${formatPrice(limit)}) is under its trigger (${formatPrice(trigger)})`);
     }
+  } else if (entry === "limit") {
+    const level = input.limitPrice ?? null;
+    if (level === null || !(level > 0)) {
+      throw refuse("bad_prices", 'a limit entry needs limit_price above 0');
+    }
+    priceFrom = "alert";
+    basePrice = level;
+    limit = roundNearest(basePrice * (1 + cfg.entryLimitOffsetPct / 100));
+    if (!(limit > 0)) throw refuse("bad_prices", "the buy limit rounds to zero");
   } else {
     if (cfg.priceFrom === "ask") {
       if (input.ask === null || !(input.ask > 0)) throw refuse("no_ask", "no ask price to work from");
@@ -541,6 +554,7 @@ export function buildBracket(
     if (plan.trigger === null || goodTillDate === null) throw new Error("a stop entry needs its trigger and the time it is good till");
     buy = stopBuyOrder(plan.qty, plan.trigger, plan.limit, outsideRth, goodTillDate, transmitBuy);
   } else {
+    if (plan.entry === "limit" && goodTillDate === null) throw new Error("a limit entry needs the time it is good till");
     buy = buyOrder(plan.qty, plan.limit, outsideRth, transmitBuy, goodTillDate);
   }
   const legs: BracketLeg[] = [{ leg: "parent", orderId: firstOrderId, order: buy }];

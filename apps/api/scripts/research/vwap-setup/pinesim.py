@@ -4941,7 +4941,113 @@ def selftest_jump():
     return ok
 
 
+# ---------------------------------------------------------------- PULL (script v65, section 13)
+#
+# The operator's Option A setup (2026-12-16): on 1m candles, after a close over the 20 EMA Bollinger upper band,
+# the first candle that makes no new high and pulls back within `near` % above the rising 20 EMA — sent intrabar
+# with the exact `ema` level for a 1-click resting limit order in TWS.
+
+PULL_DEFAULTS = dict(len=20, mult=2.0, near=2.5, min_px=1.0, min_usd5=1000.0, slope_min=0.8,
+                     max_drop=5.0, vwap_on=True, gain_min=20.0, late=False)
+
+
+def simulate_pull(bars, p=None, svwap_of=None, prev_close_of=None, gainer_of=None, in_window_of=None):
+    """The script's PULL section (v65), statement for statement, on the chart's own candles.
+    → [{'t', 'close', 'ema', 'top', 'slope_pct', 'usd5_k', 'gain_pct', 'pull_n', 'weak'}]."""
+    p = dict(PULL_DEFAULTS, **(p or {}))
+    closes = [b['c'] for b in bars]
+    basis, upper = brk_band(closes, p['len'], p['mult'], 'ema')
+    ph, top, count, out, prev_day = 0, None, 0, [], None
+    for i, b in enumerate(bars):
+        new_day = prev_day is not None and b['t'].date() != prev_day
+        prev_day = b['t'].date()
+        if new_day:
+            count = 0
+            ph = 0
+        if basis[i] is None or upper[i] is None:
+            continue
+        usd5_now = sum(bars[j]['c'] * bars[j]['v'] for j in range(i - 4, i + 1)) if i >= 4 else None
+        usd5_prev = sum(bars[j]['c'] * bars[j]['v'] for j in range(i - 5, i)) if i >= 5 else 0.0
+        usd5 = max(usd5_now, usd5_prev) / 1000.0 if usd5_now is not None else None
+        slope = (basis[i] / basis[i - 5] - 1) * 100 if i >= 5 and basis[i - 5] is not None and basis[i - 5] > 0 else None
+        if ph == 1:
+            if b['h'] > top:
+                top = b['h']
+            elif b['l'] <= basis[i] * (1 + p['near'] / 100):
+                ph = 0
+                gainer = True if gainer_of is None else bool(gainer_of(b))
+                in_window = True if in_window_of is None else bool(in_window_of(b))
+                if _brk_hours(b['t'], p) and in_window and gainer:
+                    prev_close = None if prev_close_of is None else prev_close_of(b['t'].date())
+                    up = (b['c'] / prev_close - 1) * 100 if prev_close and prev_close > 0 else None
+                    drop = (b['o'] - b['c']) / b['o'] * 100 if b['o'] > 0 else 0.0
+                    knife = p['max_drop'] > 0 and (drop > p['max_drop'] or b['c'] < basis[i] * 0.985)
+                    sv = None if svwap_of is None else svwap_of(b)
+                    below_v = p['vwap_on'] and (sv is None or b['c'] < sv * 0.99)
+                    weak = (
+                        (p['min_px'] > 0 and not (basis[i] >= p['min_px']))
+                        or (p['min_usd5'] > 0 and not (usd5 is not None and usd5 >= p['min_usd5']))
+                        or (p['slope_min'] > 0 and not (slope is not None and slope >= p['slope_min']))
+                        or knife or below_v
+                        or (p['gain_min'] > 0 and not (up is not None and up >= p['gain_min']))
+                    )
+                    if not weak:
+                        count += 1
+                    out.append({
+                        't': b['t'], 'close': b['c'], 'ema': basis[i], 'top': top,
+                        'slope_pct': slope, 'usd5_k': usd5, 'gain_pct': up, 'pull_n': count, 'weak': weak,
+                    })
+        elif b['c'] > upper[i]:
+            ph = 1
+            top = b['h']
+    return out
+
+
+def selftest_pull():
+    """Synthetic check of v65 PULL: clean rising 20 EMA pullback above VWAP vs weak (sub-$1, thin, knife, below-VWAP, late)."""
+    import datetime as dt
+    t0 = dt.datetime(2026, 12, 16, 9, 30, tzinfo=ET)
+    def bar(n, o, h, l, c, v=60000):
+        return {'t': t0 + dt.timedelta(minutes=n), 'o': o, 'h': h, 'l': l, 'c': c, 'v': v}
+    # 25 flat base bars at 2.00, then push over upper BB to 2.50, then orderly pullback near rising EMA
+    hand = [bar(n, 2.00, 2.01, 1.99, 2.00, 10000) for n in range(25)]
+    hand += [
+        bar(25, 2.00, 2.15, 2.00, 2.14, 150000),
+        bar(26, 2.14, 2.30, 2.13, 2.28, 150000),
+        bar(27, 2.28, 2.45, 2.27, 2.42, 150000),
+        bar(28, 2.42, 2.50, 2.38, 2.40, 150000),
+        bar(29, 2.40, 2.42, 2.16, 2.30, 120000),   # approaches rising 20 EMA (~2.12 + 2.5% = 2.173) cleanly
+    ]
+    sv_high = lambda b: 2.05
+    sv_above = lambda b: 2.60
+    pc = lambda d: 1.50
+    one = simulate_pull(hand, None, sv_high, pc)
+    thin = simulate_pull(hand, dict(min_usd5=5000.0), sv_high, pc)
+    below_v = simulate_pull(hand, None, sv_above, pc)
+    # Knife variant: bar 29 crashes -10% straight through EMA
+    knife_bars = hand[:-1] + [bar(29, 2.40, 2.40, 2.05, 2.10, 120000)]
+    knife = simulate_pull(knife_bars, None, sv_high, pc)
+    # Sub-$1 variant
+    penny = [dict(b, o=b['o'] * 0.2, h=b['h'] * 0.2, l=b['l'] * 0.2, c=b['c'] * 0.2, v=b['v'] * 5) for b in hand]
+    sub1 = simulate_pull(penny, None, lambda b: 0.41, lambda d: 0.30)
+    # Intrabar early-tick variant: bar 29 has only 10 shares so far, but prior 5 completed bars traded >$1.3M
+    early_tick = hand[:-1] + [bar(29, 2.40, 2.42, 2.16, 2.30, 10)]
+    early = simulate_pull(early_tick, None, sv_high, pc)
+    ok = (
+        len(one) == 1 and one[0]['t'] == hand[29]['t'] and one[0]['weak'] is False and one[0]['pull_n'] == 1
+        and one[0]['top'] == 2.50 and one[0]['slope_pct'] > 0.8 and one[0]['usd5_k'] >= 1000.0
+        and len(thin) == 1 and thin[0]['weak'] is True and thin[0]['pull_n'] == 0
+        and len(below_v) == 1 and below_v[0]['weak'] is True
+        and len(knife) == 1 and knife[0]['weak'] is True
+        and len(sub1) == 1 and sub1[0]['weak'] is True
+        and len(early) == 1 and early[0]['weak'] is False and early[0]['usd5_k'] >= 1000.0
+    )
+    print(f"PULL (v65): clean front-side pullback ({one[0]['ema']:.3f}, slope +{one[0]['slope_pct']:.1f}%, usd5 {one[0]['usd5_k']:.0f}K) strong, "
+          f"thin/below-VWAP/knife/sub-$1 all weak → {'OK' if ok else 'UNEXPECTED'}")
+    return ok
+
+
 if __name__ == '__main__':
     raise SystemExit(0 if (selftest() & selftest_pullback() & selftest_breakout() & selftest_vb() & selftest_rsi() & selftest_ema()
                            & selftest_turn() & selftest_pop() & selftest_pop_band() & selftest_pop_touch() & selftest_pop_touch_close() & selftest_pop_high()
-                           & selftest_pop_body() & selftest_tap() & selftest_brk() & selftest_jump()) else 1)
+                           & selftest_pop_body() & selftest_tap() & selftest_brk() & selftest_jump() & selftest_pull()) else 1)

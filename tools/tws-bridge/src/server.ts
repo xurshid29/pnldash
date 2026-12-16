@@ -123,7 +123,7 @@ function logFields(body: unknown): JournalFields {
     if (typeof value === "string") out[key] = value.slice(0, 80);
     else if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
   }
-  for (const key of ["alert_price", "alert_stop", "qty", "order_id"]) {
+  for (const key of ["alert_price", "alert_stop", "limit_price", "qty", "order_id"]) {
     const value = source[key];
     if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
   }

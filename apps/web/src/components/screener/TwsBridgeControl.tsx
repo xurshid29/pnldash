@@ -49,12 +49,19 @@ function orderRows(s: BridgeStatus): Array<[string, string]> {
   // sends none of its settings, and the row is left out.
   const stopEntry: Array<[string, string]> = o.entryStopPct == null ? []
     : [['Buy if above', o.entryStopPct > 0 ? stopEntryText(o.entryStopPct, o.entryStopLimitPct, o.entryValidSec) : 'off']];
+  const limitEntry: Array<[string, string]> = o.entryLimitOffsetPct == null ? []
+    : [[
+      'Limit @ level',
+      `level + ${o.entryLimitOffsetPct}%, waits ${waitText(o.entryLimitValidSec ?? 600)}`
+      + `${o.entryLimitMaxBelowPct != null && o.entryLimitMaxBelowPct > 0 ? ` · skips if ask > ${o.entryLimitMaxBelowPct}% below` : ''}`,
+    ]];
   return [
     size,
     ['Limit', `${from} · no order over ${o.maxChasePct}% past the alert`],
     ['Take-profit', o.takeProfitPct > 0 ? `limit + ${o.takeProfitPct}%` : 'none'],
     ['Stop', stop],
     ...stopEntry,
+    ...limitEntry,
     ...chase,
     ...sell,
     ['Max per order', `$${l.maxNotionalUsd.toLocaleString('en-US')} · ${l.maxShares} shares`],

@@ -29,7 +29,10 @@
     "askFallback": "alert",
     "entryStopPct": 3.0,
     "entryStopLimitPct": 1.0,
-    "entryValidSec": 300
+    "entryValidSec": 300,
+    "entryLimitOffsetPct": 0.5,
+    "entryLimitValidSec": 600,
+    "entryLimitMaxBelowPct": 3.0
   },
   "limits": {
     "maxShares": 500,

@@ -3,7 +3,7 @@
 A small program that runs on this Mac, next to TWS. It lets the dashboard in the browser do four things in the TWS you are already logged in to:
 
 1. **Focus**: make the TWS windows linked to one display group jump to an alert's ticker.
-2. **Order**: place your usual bracket (limit buy + take-profit + stop-limit) with one click; or, as a **stop entry**, the same bracket with a buy that waits above the alert's price and fills only if the price gets there (see "Stop entry").
+2. **Order**: place your usual bracket (limit buy + take-profit + stop-limit) with one click; as a **stop entry** (`entry: "stop"`), the same bracket with a buy that waits above the alert's price (see "Stop entry"); or as a **resting limit entry** (`entry: "limit"`), a GTD limit buy resting at a specific alert level such as the 20 EMA (see "Resting limit entry").
 3. **Chase**: move a buy that has not filled up to the ask, with one click (see "Chase").
 4. **Sell**: get out of what an order bought, at the bid, with one click (see "Sell").
 
@@ -98,6 +98,9 @@ Read once, at the start: after an edit, restart the bridge. A missing or unknown
 | `order.entryStopPct` | `3.0` | *Optional.* A stop entry's trigger = the alert's price + this %. 0 to 50; `0` = no stop entries (`entry: "stop"` is refused, `stop_entry_off`). |
 | `order.entryStopLimitPct` | `1.0` | *Optional.* A stop entry's limit = its trigger + this %: the most it pays once triggered. 0.1 to 20. |
 | `order.entryValidSec` | `300` | *Optional.* How long a stop entry waits, in whole seconds, before IB cancels it. 10 to 3600. |
+| `order.entryLimitOffsetPct` | `0.5` | *Optional.* A resting limit entry's buy limit = `limit_price` + this % (nearest tick; 0 to 10). Lets the buy fill slightly above a fast-moving EMA/level. |
+| `order.entryLimitValidSec` | `600` | *Optional.* How long a resting limit entry waits, in whole seconds, before IB cancels it (`GTD`). 10 to 3600. |
+| `order.entryLimitMaxBelowPct` | `3.0` | *Optional.* Anti-knife guard for `entry: "limit"`: if TWS's live ask is already more than this % *below* `limit_price` when clicked, the order is refused (`422 below_level`). `0` = off; skipped cleanly if no live quote arrives. |
 | `limits.maxShares` | `500` | Most shares in one order. |
 | `limits.maxNotionalUsd` | `1000` | Most dollars in one order (shares × limit). |
 | `limits.maxOrdersPerDay` | `20` | Orders per New York date. Counted from the log, so a restart does not reset it. |
@@ -189,6 +192,23 @@ A buy that waits above the alert's price: if the price keeps going up it is caug
 - When IB cancels it at its time with nothing filled, `/orders` shows it `Cancelled` with `note` "expired unfilled at 10:05:00 New York" (the time is its `good_until`). That is worked out, not said by TWS: `Cancelled`, nothing filled, at or after `good_until` (2 s of slack for the two clocks), and no cancel asked for by the bridge (`/cancel`, a `/sell` that had to, or a clean-up). A notice from TWS about it afterwards does not replace that note.
 - What the bridge cannot see: an expiry that happens while the bridge is not running. TWS's list of open orders at a connection holds only working orders, so after such a restart the order may go on reading as working (and holding its alert) until TWS says something about it. Look at it in TWS.
 
+## Resting limit entry (2026-12-16)
+
+For Option A `PULL` alerts (and any setup card that carries a target level): a resting `BUY LMT` placed at a level *below* the
+current price so you buy the pullback cleanly without chasing green candles. Triggered by a human click only (`POST /order` or
+`POST /preview` with `"entry": "limit"` and a positive `"limit_price"`, e.g. the alert's 20 EMA); never used by automation and
+not available on `quick: true` orders.
+
+- **Limit & exits:** Buy limit = `limit_price × (1 + entryLimitOffsetPct / 100)` (default `+0.5%`, nearest US tick). Take-profit
+  and stop are measured from that buy limit (`takeProfitPct` / `stopPct`, `GTC`, `useAlertStop` applies as usual).
+- **Anti-knife crash guard:** Before placing (on `/order`), the bridge checks TWS's live ask. If the ask is already more than
+  `entryLimitMaxBelowPct` (`3.0%`) *below* `limit_price`, price has already crashed through the level and the order is refused
+  with `422 below_level` (if TWS returns no live quote in time, the check does not block the order).
+- **Time in force:** `GTD`, expiring after `entryLimitValidSec` (default `600` seconds = 10 minutes), `outsideRth` as configured.
+  When IB cancels it unfilled at `good_until`, `/orders` labels it `"expired unfilled at HH:MM:SS New York"` and frees the alert.
+- **No chase:** `/chase` refuses a resting limit entry with `409 not_chaseable` ("cancel it and buy now instead"), so a resting
+  EMA bid can never accidentally be turned into a market chase. `/cancel` and `/sell` (once filled) work identically to any click order.
+
 ## Chase
 
 For a buy that has not filled because the price ran away from it. `POST /chase { order_id }` moves it, once per click:
@@ -201,7 +221,7 @@ For a buy that has not filled because the price ran away from it. `POST /chase {
 - At most `order.maxChases` chases per order (`chase_limit`), and none within 300 ms of the last change to the order (`too_soon`).
 - It needs what an order needs: TWS connected and online, not halted, `enabled`, `paperOnly`. The daily order count, the ticker's duplicate window and `maxNotionalUsd` do not apply: it is the same order and the same shares.
 
-Which buys: one the bridge placed today (New York date) that is still working with something left to fill. A filled buy is `already_filled`; a cancelled one, or one being cancelled, is `already_done`. A stop entry is never chased while it works (`not_chaseable`, before any other check): its buy is a stop-limit, and a chase would put a limit buy in its place.
+Which buys: one the bridge placed today (New York date) that is still working with something left to fill. A filled buy is `already_filled`; a cancelled one, or one being cancelled, is `already_done`. A stop entry or resting limit entry (`entry: "stop"` / `"limit"`) is never chased while it works (`not_chaseable`, before any other check).
 
 How it is sent: a change to an order is the whole order again under its own id, with the new price. A chase is up to three such messages, in this order: **the buy, then the take-profit, then the stop**. The buy goes first because its price is what the click is for, and because of what a failure part-way leaves: the buy at its new limit with an exit still at its old, lower price, which is a bracket with a wider stop or a nearer target than intended, never one whose stop sits above the buy.
 

@@ -370,8 +370,10 @@ export type OpportunityKind = 'grade_aplus' | 'fast_move' | 'news' | 'tv_setup';
 // candle or one of the next few is the first to close back over the band's basis (the alert, at that close);
 // the upper band is where the jump aims. An alert for the eyes. One out of a band wider than the script's limit
 // is weak like a weak TAP. Its own ⚙ switch.
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump';
-export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump'];
+// PULL (script v65): Option A pullback toward rising 20 EMA above session VWAP (intrabar when within near-band,
+// so the operator can click a resting limit buy at the 20 EMA before the touch). Weak when any Option A gate fails.
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull';
+export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull'];
 // The ⚙ switch a stage answers to (server: tv-setups.ts stageSwitch).
 export function stageSwitch(stage: TvStage): TvStage {
   return stage === 'bounce' ? 'ema' : stage;
@@ -491,6 +493,12 @@ export interface TvSetupInfo {
   band_wide_pct?: number | null;  // the band's width: upper − lower over the basis, %
   wait_n?: number | null;         // candles from the touch to the JUMP (0 = the same candle)
   jump_n?: number | null;         // the day's JUMPs on the ticker, this one included (a weak one isn't counted)
+  // PULL (script v65): Option A pullback toward rising 20 EMA above session VWAP; ema_len / ema = the EMA,
+  // brk_top = recent swing high, gain_pct = day gain vs prior close, weak = any Option A gate failed.
+  ema_pct?: number | null;        // price vs the EMA, %
+  slope_pct?: number | null;      // 5-bar EMA slope, %
+  usd5_k?: number | null;         // 5-bar dollar volume, $K (1000 = $1M)
+  pull_n?: number | null;         // the day's PULLs on the ticker, this one included (a weak one isn't counted)
   on_screen: boolean;
   notified: boolean;          // false = same stage already announced from another timeframe
 }

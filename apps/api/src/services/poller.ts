@@ -21,7 +21,7 @@ import { fetchHalts, type TradeHalt } from './halts.js';
 import { broadcast } from './sse.js';
 import { sendTelegram, telegramEnabled, escapeHtml, alertDisabled, type AlertComponent } from './telegram.js';
 import { telegramHiddenTickers } from './telegram-hidden.js';
-import { BRK_STAGES, brkFields, emaByBand, emaFields, formatTvSetupAlert, gradeAtLeast, jumpFields, lineTokens, pastCap, popBandFields, popFields, popFreeOfList, tapFields, turnFields, TV_SETUP, TV_STAGE_LABEL, type TvSetupSignal, vbFields, VB_STAGES } from './tv-setups.js';
+import { BRK_STAGES, brkFields, emaByBand, emaFields, formatTvSetupAlert, gradeAtLeast, jumpFields, lineTokens, pastCap, popBandFields, popFields, popFreeOfList, pullFields, tapFields, turnFields, TV_SETUP, TV_STAGE_LABEL, type TvSetupSignal, vbFields, VB_STAGES } from './tv-setups.js';
 import { scoreRunner, type RunnerScoreBreakdown } from './runner-score.js';
 import { EMA_CROSS } from './ema-cross.js';
 import type { TickEvent } from './tick-detect.js';
@@ -4026,6 +4026,7 @@ class PollerService {
         ...tapFields(sig),       // v57
         ...brkFields(sig),       // v59
         ...jumpFields(sig),      // v64
+        ...pullFields(sig),      // v65
         vwap_src: sig.vwap_src ?? null,
         on_screen: row != null, notified: mode === 'notify',
       },
@@ -4068,6 +4069,7 @@ class PollerService {
       ...tapFields(sig),
       ...brkFields(sig),
       ...jumpFields(sig),
+      ...pullFields(sig),
       vwap_src: sig.vwap_src ?? null,
     });
     if (sig.stage === 'ema' || sig.stage === 'band') {
@@ -4163,6 +4165,14 @@ class PollerService {
         `${row ? ` · on screen, grade ${row.grade ?? '?'}` : ' · off screen'}` +
         (mode === 'quiet' ? (why === 'weak' ? ' · quiet (the script calls the band too wide)'
           : why === 'capped' ? ` · quiet (past the cap: jump ${sig.jump_n} today)` : ' · quiet (stage switched off)') : ''));
+    } else if (sig.stage === 'pull') {
+      console.log(`[tv-setup] PULL ${sig.ticker} $${sig.price ?? '?'} · ema ${sig.ema_len ?? 20} ${sig.ema ?? '?'} (${sig.ema_pct ?? '?'}%)` +
+        ` · ${sig.candle_tf ?? '?'} candle · top ${sig.brk_top ?? '?'} · slope ${sig.slope_pct ?? '?'}% · usd5 ${sig.usd5_k ?? '?'}K` +
+        ` · up ${sig.gain_pct ?? '?'}% on the day · sVWAP ${sig.svwap ?? '?'} (${sig.spx_pct ?? '?'}%)` +
+        ` · pulls ${sig.pull_n ?? '?'} · day ${sig.day_gain ?? '?'}% · tf ${sig.tf ?? '?'}` +
+        `${row ? ` · on screen, grade ${row.grade ?? '?'}` : ' · off screen'}` +
+        (mode === 'quiet' ? (why === 'weak' ? ' · quiet (failed Option A gate)'
+          : why === 'capped' ? ` · quiet (past the cap: pulls ${sig.pull_n} today)` : ' · quiet (stage switched off)') : ''));
     } else if (VB_STAGES.has(sig.stage)) {
       console.log(`[tv-setup] ${TV_STAGE_LABEL[sig.stage]} ${sig.ticker} $${sig.price ?? '?'} · ${sig.line ?? 'session'} line · ${sig.candle_tf ?? '?'} candle / ${sig.bb_tf ?? '?'} BB` +
         ` · sVWAP ${sig.svwap ?? '?'} (${sig.spx_pct ?? '?'}%)` +
@@ -4202,8 +4212,8 @@ class PollerService {
         // A pullback's outcome (BROKEN / HELD) is never a buzzing push.
         const outcome = sig.stage === 'broken' || sig.stage === 'held';
         const text = formatTvSetupAlert(sig, tvSymbol(sig.ticker), row);
-        // v57: a TAP that is announced passed the script's strength tests, so it buzzes off the list too (v59: and a BRK; v60: and its LINE; v64: and a JUMP).
-        const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump');
+        // v57: a TAP that is announced passed the script's strength tests, so it buzzes off the list too (v59: BRK; v60: LINE; v64: JUMP; v65: PULL).
+        const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull');
         // A ticker hidden on the dashboard today is skipped on the phone too (2026-10-07).
         void telegramHiddenTickers().then((hidden) => {
           if (hidden.has(sig.ticker)) {

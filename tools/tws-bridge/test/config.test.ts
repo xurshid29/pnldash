@@ -79,6 +79,9 @@ test("the defaults are a valid config with the documented values", () => {
     entryStopPct: 3,
     entryStopLimitPct: 1,
     entryValidSec: 300,
+    entryLimitOffsetPct: 0.5,
+    entryLimitValidSec: 600,
+    entryLimitMaxBelowPct: 3,
     quickLimitOffsetPct: 1,
   });
   assert.deepEqual(config.limits, { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 });
@@ -101,6 +104,12 @@ test("nonsense is refused, each with its own line", () => {
   assertRefused(withChange((c) => (c.order.stopPct = 100)), /order\.stopPct must be below 100/);
   assertRefused(withChange((c) => (c.order.stopLimitOffsetPct = -1)), /order\.stopLimitOffsetPct must be at least 0/);
   assertRefused(withChange((c) => (c.order.maxChasePct = -3)), /order\.maxChasePct must be at least 0/);
+  assertRefused(withChange((c) => (c.order.entryLimitOffsetPct = -0.1)), /order\.entryLimitOffsetPct must be at least 0/);
+  assertRefused(withChange((c) => (c.order.entryLimitOffsetPct = 6)), /order\.entryLimitOffsetPct must be at most 5/);
+  assertRefused(withChange((c) => (c.order.entryLimitValidSec = 5)), /order\.entryLimitValidSec must be at least 10/);
+  assertRefused(withChange((c) => (c.order.entryLimitValidSec = 60.5)), /order\.entryLimitValidSec must be a whole number/);
+  assertRefused(withChange((c) => (c.order.entryLimitMaxBelowPct = -1)), /order\.entryLimitMaxBelowPct must be at least 0/);
+  assertRefused(withChange((c) => (c.order.entryLimitMaxBelowPct = 60)), /order\.entryLimitMaxBelowPct must be at most 50/);
   assertRefused(withChange((c) => (c.order.priceFrom = "bid")), /order\.priceFrom must be "alert" or "ask"/);
   assertRefused(withChange((c) => (c.order.outsideRth = "yes")), /order\.outsideRth must be true or false/);
   assertRefused(withChange((c) => (c.limits.maxShares = 0)), /limits\.maxShares must be at least 1/);
@@ -248,6 +257,9 @@ const NEWER = {
   entryStopPct: 3,
   entryStopLimitPct: 1,
   entryValidSec: 300,
+  entryLimitOffsetPct: 0.5,
+  entryLimitValidSec: 600,
+  entryLimitMaxBelowPct: 3,
   quickLimitOffsetPct: 1,
 } as const;
 

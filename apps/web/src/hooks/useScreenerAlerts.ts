@@ -198,7 +198,7 @@ function fmtAlertPrice(p: number | null): string {
 
 const TV_STAGE_TITLE: Record<TvStage, string> = {
   pullback: 'PULLBACK', broken: 'BROKEN', held: 'HELD', cross: 'CROSS', retest: 'RETEST', ema: 'EMA',
-  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE', jump: 'JUMP',
+  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE', jump: 'JUMP', pull: 'PULL',
 };
 // "5" → "5m", "60" → "1h", "30S" → "30s"
 function shortTf(tf: string | null | undefined): string {
@@ -280,6 +280,14 @@ export function opportunityTitle(a: OpportunityAlert): string {
       return `${s.on_screen ? '⭐ ' : ''}📐 JUMP ${a.ticker} — back over the basis off the BB lower band: the upper band${s.jump_roof != null ? ` ${fmtAlertPrice(s.jump_roof)}` : ''} is the aim`
         + `${s.gain_pct != null ? ` · up ${fmtSignedPct(Math.round(s.gain_pct)).replace('.0%', '%')} on the day` : ''}${s.jump_n != null ? ` · #${s.jump_n}` : ''}`;
     }
+    // v65: "📐 PULL NWGL — approaching 20 EMA $4.95 (+2.0%) · $3.4M/5m · up +82% · #1"
+    if (s.stage === 'pull') {
+      const usd5 = s.usd5_k != null ? (s.usd5_k >= 1000 ? `$${(s.usd5_k / 1000).toFixed(1)}M/5m` : `$${Math.round(s.usd5_k)}K/5m`) : null;
+      return `${s.on_screen ? '⭐ ' : ''}📐 PULL ${a.ticker} — approaching ${s.ema_len ?? 20} EMA${s.ema != null ? ` ${fmtAlertPrice(s.ema)}` : ''}`
+        + `${s.ema_pct != null ? ` (${fmtSignedPct(s.ema_pct)})` : ''}`
+        + `${usd5 ? ` · ${usd5}` : ''}`
+        + `${s.gain_pct != null ? ` · up ${fmtSignedPct(Math.round(s.gain_pct)).replace('.0%', '%')}` : ''}${s.pull_n != null ? ` · #${s.pull_n}` : ''}`;
+    }
     // PULLBACK / BROKEN / HELD (the reclaim setup's stages went with script v27)
     const tokens = lineTokens(s.stage, s.line);
     const lineName = tokens.length > 0 ? `${tokens.join(' + ')} VWAP` : 'VWAP';
@@ -323,6 +331,11 @@ export function opportunityBody(a: OpportunityAlert): string {
     if (s.stage === 'jump' && s.jump_floor != null) bits.push(`low ${fmtAlertPrice(s.jump_floor)}`);
     if (s.stage === 'jump' && s.band_wide_pct != null) bits.push(`band ${s.band_wide_pct.toFixed(1)}% wide`);
     if (s.stage === 'jump' && s.wait_n != null) bits.push(s.wait_n === 0 ? 'on the candle of the touch' : `${s.wait_n} candle${s.wait_n === 1 ? '' : 's'} after the touch`);
+    // v65 PULL (Option A): 20 EMA level, 5m dollar liquidity, EMA slope, recent high
+    if (s.stage === 'pull' && s.ema != null) bits.push(`EMA ${s.ema_len ?? 20} ${fmtAlertPrice(s.ema)}${s.ema_pct != null ? ` (${fmtSignedPct(s.ema_pct)})` : ''}`);
+    if (s.stage === 'pull' && s.usd5_k != null) bits.push(`5m ${s.usd5_k >= 1000 ? `$${(s.usd5_k / 1000).toFixed(1)}M` : `$${Math.round(s.usd5_k)}K`}`);
+    if (s.stage === 'pull' && s.slope_pct != null) bits.push(`slope ${fmtSignedPct(s.slope_pct)}`);
+    if (s.stage === 'pull' && s.brk_top != null) bits.push(`top ${fmtAlertPrice(s.brk_top)}`);
     // v47 TURN: how far the basis fell before it turned, the basis, how long after the close above it
     if (s.stage === 'turn' && s.fall_pct != null) bits.push(`fall ${fmtSignedPct(-Math.abs(s.fall_pct))}`);
     if (s.stage === 'turn' && s.sma != null) bits.push(`basis ${fmtAlertPrice(s.sma)}`);
@@ -367,7 +380,7 @@ export function tvFullPriority(a: OpportunityAlert): boolean {
 // 📐 BROKEN / HELD never arrive here while switched off: the server stores them quietly
 // (TV_SETUP.quiet_stages in tv-setups.ts).
 export type OpportunitySound = 'bright' | 'radar' | 'ready' | 'chime' | 'soft';
-const BRIGHT_STAGES: readonly TvStage[] = ['cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump'];
+const BRIGHT_STAGES: readonly TvStage[] = ['cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull'];
 export function opportunitySound(audible: OpportunityAlert[]): OpportunitySound {
   const tvStage = (st: TvStage) => audible.some((a) => a.kinds.includes('tv_setup') && a.setup?.stage === st && tvFullPriority(a));
   if (audible.some((a) => a.kinds.includes('grade_aplus')) || BRIGHT_STAGES.some(tvStage)) return 'bright';

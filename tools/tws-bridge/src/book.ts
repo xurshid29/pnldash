@@ -87,10 +87,12 @@ export interface OrderRecord {
     alert_id: string | null;
     /** A quick order: no alert stood behind it, and `alert_price` is the live ask it was priced from. */
     quick: boolean;
+    /** The chart level asked for on a resting `entry: "limit"` click (e.g. 20 EMA); omitted on other orders. */
+    limit_price?: number;
   };
   /** How the quantity was arrived at: `amountUsd` dollars' worth, or a number of shares. */
   sizing: Sizing;
-  /** "now": a limit buy. "stop": a stop-limit buy that waits above the alert's price until `sent.good_until`. */
+  /** "now": a limit buy. "stop": a stop-limit buy above the alert. "limit": a resting GTD limit buy at a chart level. */
   entry: Entry;
   /**
    * What went to TWS. The prices are the current ones: a chase, a sell through the take-profit
@@ -904,10 +906,11 @@ export function recordFromJournal(event: JournalFields): OrderRecord | null {
       alert_at: str(asked["alert_at"]),
       alert_id: str(asked["alert_id"]),
       quick: asked["quick"] === true,
+      ...(num(asked["limit_price"]) !== null ? { limit_price: num(asked["limit_price"])! } : {}),
     },
     sizing: sizingFromJournal(event["sizing"]),
-    // A line written before stop entries existed is a buy now.
-    entry: event["entry"] === "stop" ? "stop" : "now",
+    // A line written before stop / limit entries existed is a buy now.
+    entry: event["entry"] === "stop" ? "stop" : event["entry"] === "limit" ? "limit" : "now",
     sent: {
       qty,
       limit,

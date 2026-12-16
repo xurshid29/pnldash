@@ -21,6 +21,7 @@ const STAGE_LABEL: Record<TvStage, string> = {
   pullback: 'PULLBACK', broken: 'BROKEN', held: 'HELD', cross: 'CROSS', retest: 'RETEST',
   ema: 'EMA + BOUNCE', bounce: 'BOUNCE', band: 'BAND (BB upper)', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE (before a BREAKOUT)',
   jump: 'JUMP (off the BB lower band)',
+  pull: 'PULL (Option A 20 EMA pullback)',
 };
 
 // Click-to-open switches for which opportunity alerts make a sound and a

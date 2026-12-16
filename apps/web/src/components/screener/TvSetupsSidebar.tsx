@@ -11,7 +11,7 @@ import { setTvMomoOnly, useTvMomoOnly } from '../../hooks/useTvMomoOnly';
 import { useSelection } from '../../context/SelectionContext';
 import { TickerLink } from '../common/TickerLink';
 import { TickerLinks } from '../common/TickerLinks';
-import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, brkLineLeadText, jumpLeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
+import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, brkLineLeadText, jumpLeadText, pullLeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, pullEventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
@@ -29,7 +29,7 @@ const LOCAL_TZ = 'Asia/Tashkent'; // UTC+5, the operator's clock
 // v37 BOUNCE like a RETEST. Everything else is "earlier". A v48 POP stays live for the 20
 // minutes its BACK can come in (the script's default wait: 20 candles of 1m) unless a BACK or a
 // newer POP takes its place first; a BACK like a RETEST.
-const LIVE_MIN = { pullback: 60, cross: 15, retest: 15, ema: 15, bounce: 15, band: 15, turn: 15, pop: 20, back: 15, tap: 15, brk: 15, line: 30, jump: 15 } as const;   // v64: a JUMP like a BRK; v60: a LINE waits for its break, so it stays live longer;   // a BAND cross like the EMA's; a v47 TURN like a BOUNCE
+const LIVE_MIN = { pullback: 60, cross: 15, retest: 15, ema: 15, bounce: 15, band: 15, turn: 15, pop: 20, back: 15, tap: 15, brk: 15, line: 30, jump: 15, pull: 15 } as const;   // v65: PULL stays live 15m; v64: JUMP like BRK; v60: LINE waits for break
 // The 1m and 2m alerts report the same stage separately; within this window
 // they are one event.
 const MERGE_MS = 5 * 60_000;
@@ -105,6 +105,7 @@ function threadOf(s: TvSetupInfo): string {
   if (s.stage === 'tap') return `tp:${s.candle_tf ?? ''}`;    // v57: a setup of its own, one thread whatever line it touched
   if (s.stage === 'brk' || s.stage === 'line') return `br:${s.candle_tf ?? ''}`;    // v59: a setup of its own too; v60: its LINE is in its thread, and the BRK takes the LINE's place like a BACK its POP
   if (s.stage === 'jump') return `jp:${s.candle_tf ?? ''}`;   // v64: a setup of its own, one thread per candle timeframe
+  if (s.stage === 'pull') return `pl:${s.candle_tf ?? ''}`;   // v65: Option A pullback toward rising 20 EMA, one thread per candle timeframe
   if (s.stage === 'turn') return `tn:${s.candle_tf ?? ''}`;   // v47: a setup of its own, one thread per basis timeframe (it has no VWAP line)
   if (isBandCross(s)) return `bd:${lineTokens(s.stage, s.line).join('+')}`;   // v40: the band's crosses, beside the EMA's
   if (s.stage === 'ema' || s.stage === 'bounce') return `em:${lineTokens(s.stage, s.line).join('+')}`;   // v35: its own thread per line, with its v37 BOUNCE
@@ -134,7 +135,8 @@ function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvSt
       && (s.stage !== 'tap' || tapEventKey(e.setup) === tapEventKey(s))     // v57: a TAP by its day's number
       && (s.stage !== 'brk' || brkEventKey(e.setup) === brkEventKey(s))     // v59: a BRK the same
       && (s.stage !== 'line' || brkLineEventKey(e.setup) === brkLineEventKey(s))   // v60: and its LINE
-      && (s.stage !== 'jump' || jumpEventKey(e.setup) === jumpEventKey(s)));     // v64: a JUMP by its day's number
+      && (s.stage !== 'jump' || jumpEventKey(e.setup) === jumpEventKey(s))     // v64: a JUMP by its day's number
+      && (s.stage !== 'pull' || pullEventKey(e.setup) === pullEventKey(s)));   // v65: a PULL by its day's number
     if (dup) {
       if (s.tf && !dup.tfs.includes(s.tf)) dup.tfs.push(s.tf);
       if (!dup.ids.includes(a.id)) dup.ids.push(a.id);
@@ -175,7 +177,7 @@ function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvSt
     const closer = latest.get(threadOf(current.setup));
     const closed = st === 'pullback' && closer != null && closer !== current
       && (closer.setup.stage === 'broken' || closer.setup.stage === 'held');
-    const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'line' || st === 'jump' || st === 'held' || st === 'broken' || closed;
+    const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'line' || st === 'jump' || st === 'pull' || st === 'held' || st === 'broken' || closed;
     const outcome = closed ? { stage: closer!.setup.stage as 'broken' | 'held', at: closer!.at } : null;
     cards.push({ ticker, events, current, live: live != null, resolved, outcome });
   }
@@ -461,14 +463,23 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   const buyRow = (c: TickerCard, entry: BridgeEntry) => {
     const e = c.current;
     if (setupOver(c)) return;   // no button there; a second look costs nothing
-    if (heldBack(`${entry === 'stop' ? 'stop' : 'buy'}:${e.id}`, c.ticker, entry === 'stop' ? '“Buy if ≥”' : 'Buy')) return;
+    const holdKey = entry === 'stop' ? `stop:${e.id}` : entry === 'limit' ? `limit:${e.id}` : `buy:${e.id}`;
+    const what = entry === 'stop' ? '“Buy if ≥”' : entry === 'limit' ? 'Limit @ EMA' : 'Buy';
+    if (heldBack(holdKey, c.ticker, what)) return;
     const click = clickTime();
     if (click.at - e.at > BRIDGE_ALERT_MAX_AGE_MS) {
       tws.note(c.ticker, 'This alert is older than 10 minutes: nothing was sent.');
       return;
     }
     const req = bridgeOrderRequest({ ticker: c.ticker, price: e.price, stop: e.setup.stop, stage: e.setup.stage, at: e.at, id: e.id });
-    if (req) tws.buy(e.id, entry === 'stop' ? { ...req, entry: 'stop' } : req);
+    if (!req) return;
+    if (entry === 'limit') {
+      const ema = e.setup.ema;
+      if (typeof ema !== 'number' || !Number.isFinite(ema) || !(ema > 0)) return;
+      tws.buy(e.id, { ...req, entry: 'limit', limit_price: ema });
+      return;
+    }
+    tws.buy(e.id, entry === 'stop' ? { ...req, entry: 'stop' } : req);
   };
 
   const withList = async (use: (list: TvWatchlist) => Promise<void> | void) => {
@@ -611,13 +622,36 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       </>
     );
   };
-  // …and an alert's two Buy buttons there: "Buy", then the stop entry (outlined) as its trigger, "≥ 2.22". While
-  // either's call is in flight both take no click and that one reads "…" (its width stays, so nothing slides).
+  // …and an alert's Buy buttons there: on a PULL card with an EMA level, the primary button is the 1-click
+  // resting limit ("@ 4.97", GTD at EMA + 0.5%) with a secondary outlined "Buy" (now) beside it; on every other
+  // card, solid "Buy" then outlined stop entry ("≥ 2.22"). While any call is in flight both disable.
   const headBuy = (
-    keys: { buy: string; stop: string }, buy: BridgeButtonText | null, stop: BridgeButtonText | null,
-    sending: BridgeEntry | null, click: (entry: BridgeEntry) => void,
+    keys: { buy: string; stop: string; limit?: string },
+    buy: BridgeButtonText | null,
+    stop: BridgeButtonText | null,
+    limit: BridgeButtonText | null,
+    sending: BridgeEntry | null,
+    click: (entry: BridgeEntry) => void,
   ) => {
-    if (buy == null && stop == null) return null;
+    if (buy == null && stop == null && limit == null) return null;
+    if (limit != null) {
+      return (
+        <>
+          <span ref={holdRef(keys.limit ?? keys.buy)} style={{ display: 'inline-flex' }}>
+            <Button type="primary" danger={tws.view.live} disabled={sending != null} title={limit.detail} onClick={() => click('limit')} style={HEAD_BTN}>
+              {sending === 'limit' ? '…' : limit.short}
+            </Button>
+          </span>
+          {buy != null && (
+            <span ref={holdRef(keys.buy)} style={{ display: 'inline-flex' }}>
+              <Button type="primary" ghost danger={tws.view.live} disabled={sending != null} title={buy.detail} onClick={() => click('now')} style={HEAD_BTN}>
+                {sending === 'now' ? '…' : buy.short}
+              </Button>
+            </span>
+          )}
+        </>
+      );
+    }
     return (
       <>
         {buy != null && (
@@ -799,15 +833,16 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       : s.stage === 'brk' ? brkLeadText(s)   // v59: the level, the push and the pullback
       : s.stage === 'line' ? brkLineLeadText(s, e.price)   // v60: the level to break and how far away it is
       : s.stage === 'jump' ? jumpLeadText(s, e.price)   // v64: the upper band it aims at and how far away it is, the low, the band's width
+      : s.stage === 'pull' ? pullLeadText(s)   // v65: Option A pullback — EMA 20 level, 5m $ vol, slope, day gain
       : s.stage === 'retest' || s.stage === 'bounce' || s.stage === 'turn' || s.stage === 'back' ? retestStopText(s, e.price) : null;
     // TWS bridge: the Buy button of a fresh alert, the order it made, a refusal's text.
-    const t = twsOn ? bridgeCard(tws, { ticker: c.ticker, ids: e.ids, at: e.at, price: e.price, over: setupOver(c) }, now) : null;
+    const t = twsOn ? bridgeCard(tws, { ticker: c.ticker, ids: e.ids, at: e.at, price: e.price, limitPrice: s.stage === 'pull' ? s.ema : null, over: setupOver(c) }, now) : null;
     // The card's buttons, in its head row before the age: the alert's own order's while it works or holds shares
     // (Sell where Buy stood), else the two Buy buttons of an alert up to 10 minutes old.
     const ownOrder = t != null && t.order != null && !t.orderEnded ? t.order : null;
     const headBtns = t == null ? null
       : ownOrder != null ? headOrder(ownOrder, c.ticker)
-      : headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}` }, t.buyText, t.stopText, t.sending, (entry) => buyRow(c, entry));
+      : headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, t.buyText, t.stopText, t.limitText, t.sending, (entry) => buyRow(c, entry));
     // …and under the card's two lines, only what has words: an order's line, an error, a note.
     const hasLines = t != null && (t.order != null || t.error != null || t.others.length > 0 || t.note != null);
     return (

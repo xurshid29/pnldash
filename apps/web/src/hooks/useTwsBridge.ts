@@ -2,7 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_DEFAULT_URL, bridgeAutoMissing, bridgeBuyNumbers, bridgeGetAuto, bridgeOrderBusy,
   bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickNumbers,
-  bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeQuickText, bridgeQuickStopText,
+  bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeLimitText, bridgeQuickText, bridgeQuickStopText,
   bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
   type AutoMode, type AutoStatus, type BridgeButtonText, type BridgeConn, type BridgeEntry, type BridgeFailure, type BridgeOrder,
   type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderView, type BridgeStatus, type BridgeView,
@@ -475,8 +475,13 @@ export class TwsBridgeController {
           this.locks.delete(alertId);
           // A helper started before 2026-12-07 does not know a quick order: it says so in its own
           // words ("unknown field "quick""), which tell the operator nothing.
-          const old = req.quick === true && /^unknown field "quick"/.test(f.message);
-          const text = old ? 'This helper is older than the quick order: stop it (Ctrl-C) and start it again (npm start). Nothing was sent.' : f.message;
+          const oldQuick = req.quick === true && /^unknown field "quick"/.test(f.message);
+          const oldLimit = req.entry === 'limit' && (/^unknown field "limit_price"/.test(f.message) || /entry must be "now" or "stop"/.test(f.message));
+          const text = oldQuick
+            ? 'This helper is older than the quick order: stop it (Ctrl-C) and start it again (npm start). Nothing was sent.'
+            : oldLimit
+              ? 'This helper is older than the resting limit order: stop it (Ctrl-C) and start it again (npm start). Nothing was sent.'
+              : f.message;
           this.setClick(alertId, { phase: 'error', at: Date.now(), ticker: req.ticker, text });
           if (f.status > 0) void this.loadOrders();   // an order TWS refused is in the bridge's list
         }
@@ -700,6 +705,8 @@ export interface BridgeCardAlert {
   ids: string[];          // the alert's id, and those of the copies merged into it
   at: number;             // ms
   price: number | null;
+  // Chart level for a resting `entry: "limit"` click (PULL's 20 EMA); null/absent on other stages.
+  limitPrice?: number | null;
   // The setup is over — a BROKEN or HELD row, or a PULLBACK that already broke: no Buy button
   // (the TWS button stays).
   over?: boolean;
@@ -727,8 +734,9 @@ export interface BridgeCard {
   // and the rest in small text under it ("ask +1%", "$400 · +5% over the alert")
   buyText: BridgeButtonText | null;
   stopText: BridgeButtonText | null;
-  // which button's /order call is in flight ("now" = Buy, "stop" = the stop entry): both are
-  // shown, disabled, and that one reads "sending…"; null = none
+  // 2026-12-16: resting GTD limit at a chart level (PULL @ 20 EMA + entryLimitOffsetPct); null on other stages or older bridge.
+  limitText: BridgeButtonText | null;
+  // which button's /order call is in flight ("now", "stop", or "limit"): all are shown, disabled, and that one reads "…"
   sending: BridgeEntry | null;
   // the alert's own order, with its buttons
   order: BridgeOrderBlock | null;
@@ -889,6 +897,8 @@ export function bridgeCard(
     : { main: `${buyWord} ${t.main}`, detail: t.detail, short: t.short === '' ? buyWord : tws.view.live ? `LIVE ${t.short}` : t.short });
   const buyText = offered ? named(bridgeBuyText(orderSettings, price)) : null;
   const stopText = offered ? named(bridgeStopText(orderSettings, price)) : null;
+  const levelPx = typeof alert.limitPrice === 'number' && alert.limitPrice > 0 ? alert.limitPrice : null;
+  const limitText = offered && levelPx != null ? named(bridgeLimitText(orderSettings, levelPx)) : null;
   // Other alerts' orders on this ticker. One that is working or holds shares is always in view,
   // with its buttons: it can be cancelled or sold here whatever alert the card's row shows now.
   // Beside a Buy button, with no order of this alert's own in the way, the last one that filled
@@ -920,7 +930,7 @@ export function bridgeCard(
     order = block(rec);
   }
   const any = buyLabel != null || order != null || error != null || others.length > 0 || note != null;
-  return { note, buyLabel, stopLabel, buyText, stopText, sending, order, orderEnded: order != null && ended, error, others, any };
+  return { note, buyLabel, stopLabel, buyText, stopText, limitText, sending, order, orderEnded: order != null && ended, error, others, any };
 }
 
 export interface TwsBridge extends TwsBridgeState {

@@ -248,3 +248,37 @@ test("bracket: the stop from an alert goes out as the stop price, its limit unde
   assert.equal(stop?.lmtPrice, 2.39);
   assert.equal(stop?.orderType, "STP LMT");
 });
+
+test('plan & bracket: entry "limit" rests at limit_price + entryLimitOffsetPct as a GTD LMT', () => {
+  const orderCfg = cfg({
+    amountUsd: 300,
+    takeProfitPct: 12,
+    stopPct: 6,
+    stopLimitOffsetPct: 1,
+    entryLimitOffsetPct: 0.5,
+  });
+  const plan = planOrder(orderCfg, input(5.05, { qty: null, entry: "limit", limitPrice: 4.95 }));
+  assert.equal(plan.entry, "limit");
+  assert.equal(plan.trigger, null);
+  assert.equal(plan.basePrice, 4.95);
+  assert.equal(plan.priceFrom, "alert");
+  assert.equal(plan.limit, 4.97); // 4.95 * 1.005 = 4.97475 -> 4.97
+  assert.equal(plan.qty, 60); // floor(300 / 4.97) = 60
+  assert.equal(plan.takeProfit, 5.57); // 4.97 * 1.12 = 5.5664 -> 5.57
+  assert.equal(plan.stop, 4.67); // 4.97 * 0.94 = 4.6718 -> down 4.67
+  assert.equal(plan.stopLimit, 4.62); // 4.67 * 0.99 = 4.6233 -> down 4.62
+
+  assert.throws(
+    () => planOrder(orderCfg, input(5.05, { entry: "limit", limitPrice: null })),
+    refusal("bad_prices", /limit_price above 0/),
+  );
+
+  const legs = buildBracket(plan, 50, true, "20261216-14:10:00");
+  assert.equal(legs[0]?.order.orderType, "LMT");
+  assert.equal(legs[0]?.order.lmtPrice, 4.97);
+  assert.equal(legs[0]?.order.tif, "GTD");
+  assert.equal(legs[0]?.order.goodTillDate, "20261216-14:10:00");
+  assert.equal(legs[1]?.order.lmtPrice, 5.57);
+  assert.equal(legs[2]?.order.auxPrice, 4.67);
+  assert.throws(() => buildBracket(plan, 50, true, null), /good till/);
+});
