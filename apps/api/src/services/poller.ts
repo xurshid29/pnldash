@@ -3941,6 +3941,20 @@ class PollerService {
     return this.lastPayload?.rows.some((r) => r.ticker === ticker) ?? false;
   }
 
+  // Every Momentum ticker seen live today (current cycle first, then earlier today's seen names).
+  // Used by GET /api/tv/watchlist so Download .txt / Copy list never miss newly appeared stocks.
+  tvTodayTickers(): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const r of this.lastPayload?.rows ?? []) {
+      if (!seen.has(r.ticker)) { seen.add(r.ticker); out.push(r.ticker); }
+    }
+    for (const t of this.prevChange.keys()) {
+      if (!seen.has(t)) { seen.add(t); out.push(t); }
+    }
+    return out;
+  }
+
   // 📐 TradingView VWAP-setup signal (POST /api/tv/webhook → tv-setups.ts),
   // delivered like a cycle's opportunity alerts but immediately: a
   // tier_events row for grading, the engine's recent list (payload.alerts →

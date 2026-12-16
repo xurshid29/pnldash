@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { CaretDownOutlined, CaretRightOutlined, EllipsisOutlined } from '@ant-design/icons';
 import { stageSwitch, type CyclePayload, type OpportunityAlert, type TvSetupInfo, type TvStage } from '../../api/types';
 import { tvApi, type TvWatchlist } from '../../api/tv';
+import { tvSymbolSync } from '../../api/tvSymbols';
 import { useAlertLog } from '../../hooks/useAlertLog';
 import { useTvAlertStages } from '../../hooks/useTvAlertStages';
 import { useHiddenTickers } from '../../hooks/useHiddenTickers';
@@ -402,12 +403,35 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     refetchInterval: 5 * 60_000,
     staleTime: 60_000,
   });
+  // Newly appeared Momentum stocks not yet in the operator's TradingView watchlist:
+  // combine live SSE `payload.rows` (20s latency — instant!) with earlier-today `tvList`
+  // names so hot new movers show up immediately instead of waiting 5–15 min.
+  // Order live >= $1 movers (highest change_pct first) at the front so the best setups
+  // are always visible even when the banner truncates.
   const missing = useMemo(() => {
-    if (!tvList || !copied) return [];
+    if (!copied) return [];
     const have = new Set(copied.symbols);
-    return tvList.symbols.slice(0, tvList.today).filter((sym) => !have.has(bareSym(sym)) && !hidden.has(bareSym(sym)));
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const push = (sym: string) => {
+      const bare = bareSym(sym);
+      if (!bare || have.has(bare) || hidden.has(bare) || seen.has(bare)) return;
+      seen.add(bare);
+      out.push(sym.includes(':') ? sym : tvSymbolSync(bare));
+    };
+    const liveRows = [...(payload?.rows ?? [])].sort((a, b) => {
+      const aOk = (a.price ?? 0) >= 1 ? 1 : 0;
+      const bOk = (b.price ?? 0) >= 1 ? 1 : 0;
+      if (aOk !== bOk) return bOk - aOk;
+      return (b.change_pct ?? -Infinity) - (a.change_pct ?? -Infinity);
+    });
+    for (const r of liveRows) push(r.ticker);
+    if (tvList) {
+      for (const sym of tvList.symbols.slice(0, tvList.today)) push(sym);
+    }
+    return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- hiddenKey stands in for the Set
-  }, [tvList, copied, hiddenKey]);
+  }, [payload?.rows, tvList, copied, hiddenKey]);
 
   useEffect(() => {
     // 5 s (was 30 s): the 20-s "just rang" highlight below has to clear on time.
@@ -510,14 +534,17 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
         });
       } else if (key === 'download') {
         void withList((list) => {
-          const url = URL.createObjectURL(new Blob([list.symbols.join(',')], { type: 'text/plain' }));
+          const url = URL.createObjectURL(new Blob([list.symbols.join(',')], { type: 'text/plain;charset=utf-8' }));
           const a = document.createElement('a');
           a.href = url;
-          a.download = `pnldash-runners-${new Date().toISOString().slice(0, 10)}.txt`;
+          const etDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+          a.download = `pnldash-runners-${etDay}.txt`;
+          document.body.appendChild(a);
           a.click();
-          URL.revokeObjectURL(url);
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
           setCopied(saveCopied(list.symbols, null));
-          message.success(`Downloaded ${list.symbols.length} symbols — import it from the TradingView watchlist menu`);
+          message.success(`Downloaded ${list.symbols.length} symbols (${list.today} today + ${list.runners} runners) — import it from the TradingView watchlist menu`);
         });
       } else if (key === 'script') {
         navigator.clipboard.writeText(pineScript)
@@ -538,10 +565,11 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   };
 
   const copyNew = () => {
-    navigator.clipboard.writeText(missing.join(','))
+    const syms = missing.map((s) => (s.includes(':') ? s : tvSymbolSync(bareSym(s))));
+    navigator.clipboard.writeText(syms.join(','))
       .then(() => {
-        setCopied(saveCopied(missing, copied));
-        message.success(`Copied ${missing.length} new symbol${missing.length === 1 ? '' : 's'} — add them to the TradingView watchlist; the alerts pick them up by themselves`);
+        setCopied(saveCopied(syms, copied));
+        message.success(`Copied ${syms.length} new symbol${syms.length === 1 ? '' : 's'} — add them to the TradingView watchlist; the alerts pick them up by themselves`);
       })
       .catch(() => message.error('Clipboard blocked by the browser'));
   };
@@ -989,6 +1017,21 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
         </div>
       )}
       <TwsBridgeLine bridge={tws} />
+      {/* Newly appeared Momentum stocks not yet in the operator's TradingView list — shown across
+          both Setups and Orders tabs so fresh movers are never missed while managing an open trade. */}
+      {copied && missing.length > 0 && (
+        <div style={{ padding: '4px 8px', background: '#2b2111', borderBottom: '1px solid #614700', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontSize: 11, color: '#ffd666', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            ⚠ {missing.length} new, not in your TV list: {missing.map(bareSym).join(', ')}
+          </span>
+          <Button size="small" onClick={copyNew} style={{ marginLeft: 'auto', flexShrink: 0 }}>Copy</Button>
+        </div>
+      )}
+      {!copied && (
+        <div style={{ padding: '4px 8px', borderBottom: '1px solid #262626', fontSize: 11, color: '#8c8c8c' }}>
+          ⋯ → Copy list / Download .txt once, and new Momentum stocks missing from your TV list will flag here immediately.
+        </div>
+      )}
       {view === 'orders' && (
         <div ref={listRef} style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto' }}>
           <div style={{ padding: '4px 8px', fontSize: 10, color: '#8c8c8c', letterSpacing: 0.5, background: '#141414', marginTop: 2 }}>
@@ -1004,19 +1047,6 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           <div style={{ padding: '8px', fontSize: 10, color: '#595959' }}>
             The helper's orders of today, the automation's (tagged auto) and the ones you clicked. Shares sold by hand in TWS are not known here.
           </div>
-        </div>
-      )}
-      {view === 'setups' && copied && missing.length > 0 && (
-        <div style={{ padding: '4px 8px', background: '#2b2111', borderBottom: '1px solid #614700', display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span style={{ fontSize: 11, color: '#ffd666', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            ⚠ {missing.length} new, not in your TV list: {missing.map(bareSym).join(', ')}
-          </span>
-          <Button size="small" onClick={copyNew} style={{ marginLeft: 'auto', flexShrink: 0 }}>Copy</Button>
-        </div>
-      )}
-      {view === 'setups' && !copied && (
-        <div style={{ padding: '4px 8px', borderBottom: '1px solid #262626', fontSize: 11, color: '#8c8c8c' }}>
-          ⋯ → Copy list once, and new names missing from your TradingView list will show here.
         </div>
       )}
       {view === 'setups' && <div ref={listRef} style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto' }}>

@@ -220,15 +220,14 @@ router.put('/settings', authMiddleware, async (req, res) => {
 //   - every name ≥ recent_min_chg % in the last `recent_days` calendar days
 //     (≈ 3 sessions — the script's own gainer rule: +20% in the last 3
 //     sessions), so second-day names are on an overnight download too.
-// With today's names that's ~850–960 symbols, under TradingView's 1,000 per
-// list (WATCHLIST_MAX trims the oldest first). The script filters to gainers
-// itself, so a wide list costs nothing. Nasdaq names carry the NASDAQ: prefix
-// (the SPRO index-collision fix). History comes from screener_ticker_days
-// (one row per ticker per day, topped up here), today from screener_results.
-// Cached 10 min.
+// With today's names that's capped at 900 symbols (100 slots of headroom under
+// TradingView's 1,000-per-list ceiling so intraday Copy additions are never
+// dropped). Historical runners (screener_ticker_days) are cached 10 min; today's
+// Momentum names are always read fresh (live poller + today's screener_results)
+// so Download .txt / Copy list never miss a newly appeared stock.
 const WATCHLIST_TTL_MS = 10 * 60_000;
-const WATCHLIST_MAX = 1000;
-const watchlistCache = new Map<string, { at: number; data: unknown }>();
+const WATCHLIST_MAX = 900;
+const historyCache = new Map<string, { at: number; tickers: string[] }>();
 
 function etToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -281,56 +280,92 @@ router.get('/watchlist', authMiddleware, async (req, res) => {
   const recentMinChg = numParam(req.query.recent_min_chg, 20);
   const today = etToday();
   const cacheKey = `${today}|${days}|${minChg}|${recentDays}|${recentMinChg}`;
-  const hit = watchlistCache.get(cacheKey);
-  if (hit && Date.now() - hit.at < WATCHLIST_TTL_MS) return res.json({ data: hit.data });
 
-  await topUpTickerDays(today);
-  let rows: Array<{ ticker: string; today: boolean }>;
-  try {
-    rows = await getDb().transaction().execute(async (trx) => {
-      await sql`set local random_page_cost = 1.1`.execute(trx);
-      await sql`set local jit = off`.execute(trx);
-      const { rows: r } = await sql<{ ticker: string; today: boolean }>`
-        with t as (
-          select r.ticker, max(c.polled_at) as last_seen
-          from screener_results r
-          join screener_cycles c on c.id = r.cycle_id
-          where c.polled_at >= (${today}::date)::timestamp at time zone 'America/New_York'
-          group by r.ticker
-        ),
-        h as (
-          select ticker, max(et_date) as last_day
+  let histTickers: string[];
+  const hit = historyCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < WATCHLIST_TTL_MS) {
+    histTickers = hit.tickers;
+  } else {
+    await topUpTickerDays(today);
+    try {
+      histTickers = await getDb().transaction().execute(async (trx) => {
+        await sql`set local random_page_cost = 1.1`.execute(trx);
+        await sql`set local jit = off`.execute(trx);
+        const { rows: r } = await sql<{ ticker: string }>`
+          select ticker
           from screener_ticker_days
           where (et_date >= ${today}::date - ${days}::int and max_chg >= ${minChg}::numeric)
              or (et_date >= ${today}::date - ${recentDays}::int and max_chg >= ${recentMinChg}::numeric)
           group by ticker
-        )
-        select coalesce(t.ticker, h.ticker) as ticker, t.ticker is not null as today
-        from t full join h on h.ticker = t.ticker
-        order by (t.ticker is not null) desc, t.last_seen desc nulls last, h.last_day desc nulls last
-        limit ${WATCHLIST_MAX}::int
+          order by max(et_date) desc, max(max_chg) desc
+          limit ${WATCHLIST_MAX}::int
+        `.execute(trx);
+        return r.map((x) => x.ticker);
+      });
+      if (historyCache.size >= 16) historyCache.clear();
+      historyCache.set(cacheKey, { at: Date.now(), tickers: histTickers });
+    } catch (err) {
+      console.error('[tv-setup] watchlist history query failed:', err instanceof Error ? err.message : err);
+      return res.status(500).json({ error: 'Watchlist query failed' });
+    }
+  }
+
+  // Always read today's Momentum tickers fresh (live poller in-memory + today's screener_results).
+  let dbTodayTickers: string[] = [];
+  try {
+    dbTodayTickers = await getDb().transaction().execute(async (trx) => {
+      await sql`set local random_page_cost = 1.1`.execute(trx);
+      await sql`set local jit = off`.execute(trx);
+      const { rows: r } = await sql<{ ticker: string }>`
+        select r.ticker
+        from screener_results r
+        join screener_cycles c on c.id = r.cycle_id
+        where c.polled_at >= (${today}::date)::timestamp at time zone 'America/New_York'
+        group by r.ticker
+        order by max(c.polled_at) desc
       `.execute(trx);
-      return r;
+      return r.map((x) => x.ticker);
     });
   } catch (err) {
-    console.error('[tv-setup] watchlist query failed:', err instanceof Error ? err.message : err);
+    console.error('[tv-setup] watchlist today query failed:', err instanceof Error ? err.message : err);
     return res.status(500).json({ error: 'Watchlist query failed' });
   }
 
-  const nasdaq = await nasdaqTickerSet();
-  const symbols = rows.map((r) => (nasdaq.has(r.ticker.toUpperCase()) ? `NASDAQ:${r.ticker}` : r.ticker));
-  const data = {
-    symbols,
-    today: rows.filter((r) => r.today).length,
-    runners: rows.filter((r) => !r.today).length,
-    days,
-    min_chg: minChg,
-    recent_days: recentDays,
-    recent_min_chg: recentMinChg,
-    generated_at: new Date().toISOString(),
+  const seen = new Set<string>();
+  const todayList: string[] = [];
+  const pushToday = (t: string) => {
+    const u = t.trim().toUpperCase();
+    if (!u || seen.has(u) || todayList.length >= WATCHLIST_MAX) return;
+    seen.add(u);
+    todayList.push(u);
   };
-  watchlistCache.set(cacheKey, { at: Date.now(), data });
-  res.json({ data });
+  for (const t of poller.tvTodayTickers()) pushToday(t);
+  for (const t of dbTodayTickers) pushToday(t);
+
+  const runnerList: string[] = [];
+  for (const t of histTickers) {
+    if (todayList.length + runnerList.length >= WATCHLIST_MAX) break;
+    const u = t.trim().toUpperCase();
+    if (!u || seen.has(u)) continue;
+    seen.add(u);
+    runnerList.push(u);
+  }
+
+  const nasdaq = await nasdaqTickerSet();
+  const fmt = (t: string) => (nasdaq.has(t) ? `NASDAQ:${t}` : t);
+  const symbols = [...todayList.map(fmt), ...runnerList.map(fmt)];
+  res.json({
+    data: {
+      symbols,
+      today: todayList.length,
+      runners: runnerList.length,
+      days,
+      min_chg: minChg,
+      recent_days: recentDays,
+      recent_min_chg: recentMinChg,
+      generated_at: new Date().toISOString(),
+    },
+  });
 });
 
 export default router;

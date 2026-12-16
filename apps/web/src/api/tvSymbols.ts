@@ -32,6 +32,13 @@ export function tvChartUrl(ticker: string): string {
   return `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(tvSym(ticker))}`;
 }
 
+// Synchronous best-effort NASDAQ:-prefixed symbol (kicks off map load if not yet loaded).
+// Safe inside click handlers that write to clipboard without awaiting a network hop.
+export function tvSymbolSync(ticker: string): string {
+  ensureLoaded();
+  return tvSym(ticker);
+}
+
 // A list for a TradingView watchlist (Momentum's Copy, 2026-11-09), the same rule as the
 // 📐 sidebar's server-built list. Waits for the Nasdaq set; bare symbols if it can't load.
 export async function tvSymbols(tickers: string[]): Promise<string[]> {
