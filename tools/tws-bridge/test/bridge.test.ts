@@ -38,6 +38,7 @@ test("status: the shape the dashboard reads, with masked accounts", async (t) =>
       entryLimitOffsetPct: 0.5,
       entryLimitValidSec: 600,
       entryLimitMaxBelowPct: 3,
+      watchStop: false,
       quickLimitOffsetPct: 1,
     },
     limits: { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 },

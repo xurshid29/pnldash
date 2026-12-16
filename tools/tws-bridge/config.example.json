@@ -32,7 +32,8 @@
     "entryValidSec": 300,
     "entryLimitOffsetPct": 0.5,
     "entryLimitValidSec": 600,
-    "entryLimitMaxBelowPct": 3.0
+    "entryLimitMaxBelowPct": 3.0,
+    "watchStop": false
   },
   "limits": {
     "maxShares": 500,

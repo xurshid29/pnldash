@@ -4530,7 +4530,7 @@ Paste v64 → **no Reset settings** (ten new inputs and two new plots, all last)
 the band to match the chart (15 on a 3-minute chart is about 45 on the 1-minute alert), `jpLateOn` on for after-hours
 JUMPs, the width limit to taste (00:21 on GNLN was 8.1%) → edit the alert so that it runs v64.
 
-## 26. PULL: Option A front-side pullback to rising 20 EMA (script v65, 2026-12-16)
+## 26. PULL: Option A front-side pullback to rising 20 EMA (script v65–v66, 2026-12-16)
 
 After calibrating **Option A** ("First Pullback to Rising 20 EMA") on 12 days of 1m candles (`research/ema-vwap/README.md`:
 `+12% / −6%` bracket on `>= $1`, `>= $1M` 5m dollar-volume front-side runners delivered `51` trades, `47%` WR, `+2.07%` net/trade
@@ -4556,6 +4556,8 @@ On the chart's own candles (1-minute by default; no timeframe input — `candle`
   - **Above session VWAP (`plVwapOn`):** `close >= svwap * 0.99` (1% tolerance)
   - **Anti-knife guard:** red candle drop `(open - close) / open * 100 <= plMaxDrop` (`5.0%`) AND `close >= plBasis * 0.985`
   - **Day gain:** `(close / prevDayClose - 1) * 100 >= plGainMin` (`+20%`)
+  - **Front-side HOD proximity (v66):** `(dayHigh - plBasis) / dayHigh * 100 <= plMaxOffHod` (`12%`; uses the smooth 20 EMA rather than flickering intrabar `close`, filtering both back-side lower-high bounces and deep crashes off parabolic spikes)
+  - **2-pullback daily cap (v66):** `plN < plMaxPulls` (`2` strong PULLs per ticker per day; 3rd+ pullbacks are marked gray/`| weak` directly on the chart, matching the server's `TV_SETUP.pl_cap = 2`)
   - Any failure marks the candle gray (`"pull"`), adds `| weak`, skips `pulls N`, and is stored quietly (never announced).
 - **Hours:** 04:00–16:00 New York (`plLateOn = false` by default; `true` extends to 20:00 NY), behind `inWindow` and `plGainOn`.
 
@@ -4612,6 +4614,23 @@ Paste v65 into TradingView Pine Editor → **Save (NO Reset settings** — all 1
    - **Max 4 filled trades/day** (bridge hard-caps at `6` orders/day).
    - **2 full stops (`−6%`) in a day = done for the day** — close the dashboard and stop clicking.
    - **No after-hours trades** (`14:00–02:00` Tashkent / `04:00–16:00` NY only).
+
+### 26.5 Front-side HOD proximity & 2-pull cap (script v66, 2026-12-17)
+
+On Day 1 live testing (`2026-12-16`), `LIDR`'s 1st cyan `PULL` at `17:55` Tashkent (`ema` 9.5% off HOD) hit TP `+12%` (`+$35.10`), and its 2nd at `18:10` (`7.4%` off HOD) ran `+17%` — but `19:46` (`#3`, `20.9%` below HOD `$1.45` after 45 min below EMA) and `20:31` (`#4`, `21.2%` below HOD) still drew cyan `PULL` labels on the chart and triggered a losing back-side entry (`#358`).
+
+**Measured before building** across all **13 saved trading days** (`2026-11-30` → `2026-12-16`, `tools/tws-bridge/logs/candles/`, `$300`, `+12% / −6%`, `−0.6%` RT fee, conservative `SL0`):
+
+| Gate on strong v65 `PULL` (`13 days`) | Alerts | Same-bar fills | Same-bar WR / Avg / `$300` (H1 / H2) | Next-bar fills | Next-bar WR / Avg / `$300` |
+|---|---:|---:|---|---:|---|
+| Baseline (all strong v65 `PULL`) | 295 (~23/d) | 230 | 37.0% · −0.03% · −$20 (`−0.21%` / `+0.32%`) | 220 | 33.2% · −0.67% · −$443 |
+| Rejected: `pull_n >= 3` (3rd+ pullbacks) | 132 | 105 | 35.2% · −0.38% · −$120 (`−0.12%` / `−0.93%`) | 102 | 32.4% · −0.85% · −$259 |
+| Rejected: `close > 12%` below HOD | 125 | 105 | 34.3% · −0.53% · −$168 (`−0.60%` / `−0.39%`) | 102 | 31.4% · −1.01% · −$310 |
+| **v66: `EMA <= 12%` off HOD + `cap = 2`** | **82 (~6.3/d)** | **60** | **41.7% · +0.81% · +$145 (`+0.51%` / `+1.32%`)** | **56** | **37.5% · +0.10% · +$16** |
+
+- On `2026-12-16` (`HCAI` + `LIDR`), v66 keeps both winning `#1` setups (`HCAI 16:06 +11.4%`, `LIDR 17:55 +11.4%`) and `LIDR #2` (`18:10`, ran `+17%`), while turning **4 out of 4** back-side losers (`HCAI 19:04`, `HCAI 20:48`, `LIDR 19:46 #358`, `LIDR 20:31` — all `19–23%` below HOD and `#3`/`#4`) gray/weak automatically.
+- **Implementation:** Two new inputs placed strictly last (`plMaxOffHod = 12.0`, `plMaxPulls = 2`, both `0` = off); zero new plots; message format unchanged (no API/web deploy required); mirrored in `pinesim.py` and pinned in `verify-tv-setups.ts`.
+- **Operator steps:** Paste `apps/web/src/tv/mvwap-bb-setup.pine` **v66** into TradingView Pine Editor → **Save (NO Reset settings** — only 2 new inputs at the end) → edit `"mVWAP-BB 1 min"` watchlist alert so it runs v66.
 
 
 

@@ -97,13 +97,18 @@ import type { Clock } from "./time.js";
 // New York day takes the trade up as it finds it. A take-profit at any other price than those two
 // was moved by hand, and the rule leaves that order alone.
 //
-// What it leaves alone: an order that was clicked, not placed by the automation; an exit the
-// operator has cancelled in TWS (it chases only exits that exist); and anything while TWS is not
-// connected. It works while orders are halted and after the automation's hour: getting out is
-// never switched off. It needs a real-time quote for each position it watches (one stream per
-// order); without one it cannot see the take-profit's price trade, and says so in the log.
+// What it leaves alone: an order that was clicked, not placed by the automation — EXCEPT when
+// `order.watchStop` is enabled (`watchClickStops: true`), in which case clicked orders with a
+// working stop are monitored for rule 2 (stop rescue) alone, never take-profit, stop moves,
+// runOverBand, or earlyCut; an exit the operator has cancelled in TWS (it chases only exits that
+// exist); and anything while TWS is not connected. It works while orders are halted and after the
+// automation's hour: getting out is never switched off. It needs a real-time quote for each
+// position it watches (one stream per order); without one it cannot see the take-profit's or
+// stop's price trade, and says so in the log.
 
 const PRICE_EPS = 1e-9;
+/** Default grace period (ms) before rescuing a clicked order's stuck stop (`order.watchStop`). */
+const CLICK_STOP_GRACE_MS = 1500;
 /** A bid from the stream is used for a sell only while it is this fresh; else the sell reads one from TWS. */
 const BID_FRESH_MS = 5000;
 /** A quote stream TWS refused is asked for again after this long. */
@@ -212,6 +217,17 @@ export interface QuoteSource {
 
 export interface ExitWatchOptions {
   auto: AutoConfig;
+  /**
+   * When true (`order.watchStop`), clicked orders holding shares with a working stop are watched
+   * for stop rescue alone: never take-profit, never stop moves/trailing, never runOverBand or
+   * earlyCut. Default false.
+   */
+  watchClickStops?: boolean;
+  /**
+   * Grace period (ms) before rescuing a clicked order's stop. Defaults to
+   * `Math.max(auto.stopGraceMs, CLICK_STOP_GRACE_MS)` (1500 ms unless `auto.stopGraceMs` is larger).
+   */
+  clickStopGraceMs?: number;
   bridge: WatchHost;
   link: QuoteSource;
   journal: Journal;
@@ -315,6 +331,7 @@ interface Watched {
   silenceNoted: boolean;
   bid: number | null;
   bidAtMs: number;
+  ask: number | null;
   last: number | null;
   /** What was seen and when; null until then. Once set it stays: the watch sells until the order holds nothing. */
   due: { state: "tp_crossed" | "stop_due" | "band_exit" | "cut"; sinceMs: number } | null;
@@ -392,6 +409,8 @@ function same(a: number | null, b: number): boolean {
 
 export class ExitWatch {
   private readonly auto: AutoConfig;
+  private readonly watchClickStops: boolean;
+  private readonly clickStopGraceMs: number;
   private readonly bridge: WatchHost;
   private readonly link: QuoteSource;
   private readonly journal: Journal;
@@ -429,6 +448,8 @@ export class ExitWatch {
 
   constructor(options: ExitWatchOptions) {
     this.auto = options.auto;
+    this.watchClickStops = options.watchClickStops ?? false;
+    this.clickStopGraceMs = options.clickStopGraceMs ?? Math.max(this.auto.stopGraceMs, CLICK_STOP_GRACE_MS);
     this.bridge = options.bridge;
     this.link = options.link;
     this.journal = options.journal;
@@ -511,17 +532,34 @@ export class ExitWatch {
 
   // -------------------------------------------------------------- events
 
-  /** An order changed. One of the automation's that holds shares is watched; one that holds none is let go. */
+  private orderLabel(record: OrderRecord): string {
+    return record.source === "auto"
+      ? `auto order ${record.order_id} ${record.ticker}`
+      : `order ${record.order_id} ${record.ticker} (stop guard)`;
+  }
+
+  private hasWorkingStop(record: OrderRecord): boolean {
+    const leg = record.legs.stop;
+    return record.sent.stop !== null && leg !== null && (!isDone(leg.status) || leg.filled_qty > 0);
+  }
+
+  /**
+   * An order changed. One of the automation's that holds shares is watched; with `watchClickStops`,
+   * a clicked order holding shares with a working stop is watched for stop rescue alone. One that
+   * holds none is let go.
+   */
   private consider(record: OrderRecord): void {
-    if (this.closed || record.source !== "auto") return;
+    const isAuto = record.source === "auto";
+    if (this.closed || (!isAuto && !(this.watchClickStops && record.source === "click"))) return;
     const id = record.order_id;
     const known = this.watched.get(id);
     if (record.held_qty <= 0) {
       if (known !== undefined) this.finish(known);
-      else this.noteWaiting(record);
+      else if (isAuto) this.noteWaiting(record);
       return;
     }
     if (this.givenUp.has(id)) return;
+    if (known === undefined && !isAuto && !this.hasWorkingStop(record)) return;
     this.look(known ?? this.begin(record));
   }
 
@@ -552,6 +590,7 @@ export class ExitWatch {
   private forgetQuotes(watch: Watched): void {
     watch.bid = null;
     watch.bidAtMs = 0;
+    watch.ask = null;
     watch.last = null;
   }
 
@@ -564,6 +603,7 @@ export class ExitWatch {
       silenceNoted: false,
       bid: null,
       bidAtMs: 0,
+      ask: null,
       last: null,
       due: null,
       timer: null,
@@ -603,6 +643,7 @@ export class ExitWatch {
       held: record.held_qty,
       take_profit: record.sent.take_profit,
       stop: record.sent.stop,
+      ...(record.source === "auto" ? {} : { source: record.source, stop_only: true }),
       ...(watch.run === null ? {} : { run: { target: watch.run.target, stop: watch.run.floor, ceiling: watch.run.ceiling, kept: watch.run.keptMs !== null } }),
       ...(watch.cut === null ? {} : { cut: { mode: this.auto.earlyCut, under_pct: this.auto.earlyCutUnderPct, up_pct: this.auto.earlyCutUpPct, from: watch.cut.from } }),
     });
@@ -756,6 +797,7 @@ export class ExitWatch {
         what: "flat",
         after: watch.due.state,
         sells: watch.sells,
+        ...(record.source === "auto" ? {} : { source: record.source }),
       });
     }
     record.watch = null;
@@ -786,8 +828,11 @@ export class ExitWatch {
         // TWS ended the stream: it is asked for again later. Until then only the stop's own fills are seen.
         watch.streamId = null;
         this.forgetQuotes(watch);
-        this.journal.write("auto_watch", { order_id: record.order_id, ticker: record.ticker, what: "no_quotes", code, message });
-        this.say(`auto order ${record.order_id} ${record.ticker}: no live quotes from TWS (${message}); the take-profit cannot be watched`);
+        this.journal.write("auto_watch", { order_id: record.order_id, ticker: record.ticker, what: "no_quotes", code, message, ...(record.source === "auto" ? {} : { source: record.source }) });
+        this.say(
+          `${this.orderLabel(record)}: no live quotes from TWS (${message}); ` +
+            `${record.source === "auto" ? "the take-profit" : "the stop"} cannot be watched`,
+        );
       },
     };
     try {
@@ -804,6 +849,8 @@ export class ExitWatch {
       watch.bid = price;
       watch.bidAtMs = this.clock();
       if (watch.hiBid === null || price > watch.hiBid) watch.hiBid = price;
+    } else if (field === "ask") {
+      watch.ask = price;
     } else if (field === "last") {
       watch.last = price;
       if (watch.hi === null || price > watch.hi) watch.hi = price;
@@ -825,16 +872,20 @@ export class ExitWatch {
     return (watch.record.legs.stop?.filled_qty ?? 0) > 0;
   }
 
-  /** The stop is due: it has sold part, or a trade printed at or under its price (what triggers it in TWS too). */
+  /** The stop is due: it has sold part, a trade printed at or under its price, or both bid and ask stand at or under it. */
   private stopDue(watch: Watched): boolean {
-    const { record, last, bid } = watch;
+    const { record, last, bid, ask } = watch;
     const stop = record.sent.stop;
     const leg = record.legs.stop;
     // The rule's own level, where no order could be put (`tend`): the bid at or under it.
     if (watch.level !== null && bid !== null && bid <= watch.level + PRICE_EPS) return true;
     if (stop === null || leg === null) return false;
     if (leg.filled_qty > 0) return true;
-    if (isDone(leg.status) || last === null || last > stop + PRICE_EPS) return false;
+    if (isDone(leg.status)) return false;
+    // Both bid and ask at or under the stop: the whole market is below the stop (catches extended-hours
+    // odd-lot drops or fresh streams where consolidated `last` has not updated there yet).
+    if (bid !== null && ask !== null && bid <= stop + PRICE_EPS && ask <= stop + PRICE_EPS) return true;
+    if (last === null || last > stop + PRICE_EPS) return false;
     // That print was let go once, because the bid stood above the stop: it counts again only now
     // that the bid has come down to the stop too. (Trades that go on at the same price bring no
     // new "last" from TWS, so waiting for a new one alone could wait for ever.)
@@ -847,6 +898,7 @@ export class ExitWatch {
    */
   private takeProfitPassed(watch: Watched): boolean {
     const { record, last } = watch;
+    if (record.source !== "auto") return false;
     const takeProfit = record.sent.take_profit;
     const leg = record.legs.take_profit;
     return (
@@ -928,12 +980,27 @@ export class ExitWatch {
       this.finish(watch);
       return;
     }
+    // For clicked orders (`order.watchStop`), stop watching and free the quote stream if the
+    // operator cancelled the stop by hand while nothing is due/selling.
+    if (
+      record.source !== "auto" &&
+      watch.due === null &&
+      !watch.selling &&
+      !this.hasWorkingStop(record) &&
+      !this.bridge.stopOutForASell(record)
+    ) {
+      this.finish(watch);
+      return;
+    }
     const now = this.clock();
     this.openStream(watch, now);
     if (!watch.silenceNoted && !watch.heard && watch.streamId !== null && watch.streamAskedMs !== null && now - watch.streamAskedMs >= STREAM_SILENT_MS) {
       watch.silenceNoted = true;
-      this.journal.write("auto_watch", { order_id: record.order_id, ticker: record.ticker, what: "quotes_silent", ms: now - watch.streamAskedMs });
-      this.say(`auto order ${record.order_id} ${record.ticker}: no live price from TWS yet; the take-profit cannot be watched without one`);
+      this.journal.write("auto_watch", { order_id: record.order_id, ticker: record.ticker, what: "quotes_silent", ms: now - watch.streamAskedMs, ...(record.source === "auto" ? {} : { source: record.source }) });
+      this.say(
+        `${this.orderLabel(record)}: no live price from TWS yet; ` +
+          `${record.source === "auto" ? "the take-profit" : "the stop"} cannot be watched without one`,
+      );
     }
 
     // The take-profit that was passed over has sold now (by itself, or through the watch's sell):
@@ -990,12 +1057,20 @@ export class ExitWatch {
         last: watch.last,
         bid: watch.bid,
         held: record.held_qty,
+        ...(record.source === "auto" ? {} : { source: record.source }),
       });
-      const seen = watch.last === null ? "" : ` (last ${formatPrice(watch.last)})`;
+      const seen =
+        watch.last !== null && (state === "tp_crossed" || level === null || watch.last <= level + PRICE_EPS)
+          ? ` (last ${formatPrice(watch.last)})`
+          : watch.bid !== null && watch.ask !== null
+            ? ` (bid ${formatPrice(watch.bid)} / ask ${formatPrice(watch.ask)})`
+            : watch.last === null
+              ? ""
+              : ` (last ${formatPrice(watch.last)})`;
       this.say(
         state === "tp_crossed"
-          ? `auto order ${record.order_id} ${record.ticker}: the take-profit ${level === null ? "" : formatPrice(level)} traded${seen} and has not filled`
-          : `auto order ${record.order_id} ${record.ticker}: the stop ${level === null ? "" : formatPrice(level)} is due${seen} and has not sold everything`,
+          ? `${this.orderLabel(record)}: the take-profit ${level === null ? "" : formatPrice(level)} traded${seen} and has not filled`
+          : `${this.orderLabel(record)}: the stop ${level === null ? "" : formatPrice(level)} is due${seen} and has not sold everything`,
       );
     }
 
@@ -1004,7 +1079,14 @@ export class ExitWatch {
       if (!watch.moving) this.lookAgainIn(watch, soon === null ? this.idleLookMs : Math.min(this.idleLookMs, soon));
       return;
     }
-    const grace = watch.due.state === "tp_crossed" ? this.auto.tpGraceMs : watch.due.state === "band_exit" || watch.due.state === "cut" ? 0 : this.auto.stopGraceMs;
+    const grace =
+      watch.due.state === "tp_crossed"
+        ? this.auto.tpGraceMs
+        : watch.due.state === "band_exit" || watch.due.state === "cut"
+          ? 0
+          : record.source === "auto"
+            ? this.auto.stopGraceMs
+            : this.clickStopGraceMs;
     const sellAt = Math.max(watch.due.sinceMs + grace, watch.lastSellMs === null ? 0 : watch.lastSellMs + this.auto.resellMs);
     if (now < sellAt) {
       this.lookAgainIn(watch, sellAt - now);
@@ -1024,11 +1106,14 @@ export class ExitWatch {
         was: watch.due.state,
         last: watch.last,
         bid: watch.bid,
+        ...(record.source === "auto" ? {} : { source: record.source }),
       });
       this.say(
         watch.due.state === "tp_crossed"
-          ? `auto order ${record.order_id} ${record.ticker}: nothing sold: the take-profit is no longer there to chase, or the bid is back under what the shares cost`
-          : `auto order ${record.order_id} ${record.ticker}: nothing sold: the bid is back above the stop`,
+          ? `${this.orderLabel(record)}: nothing sold: the take-profit is no longer there to chase, or the bid is back under what the shares cost`
+          : !this.hasWorkingStop(record) && watch.level === null
+            ? `${this.orderLabel(record)}: nothing sold: the stop is no longer working`
+            : `${this.orderLabel(record)}: nothing sold: the bid is back above the stop`,
       );
       // The trade that started it is let go: standing there as the last one, it must not start
       // the wait over (see `stopLetGo`).
@@ -1037,6 +1122,10 @@ export class ExitWatch {
       watch.due = null;
       watch.level = null;
       record.watch = null;
+      if (record.source !== "auto" && !this.hasWorkingStop(record) && !this.bridge.stopOutForASell(record)) {
+        this.finish(watch);
+        return;
+      }
       this.lookAgainIn(watch, this.idleLookMs);
       return;
     }
@@ -1069,6 +1158,7 @@ export class ExitWatch {
   private tend(watch: Watched, now: number): number | null {
     const { auto } = this;
     const { record } = watch;
+    if (record.source !== "auto") return null;
     // A trade kept past its take-profit (`auto.runOverBand`) has its stop held at the rule's level.
     const keptAt = watch.run !== null && watch.run.keptMs !== null && !watch.run.off ? watch.run.floor : null;
     const tended = auto.stopToEntryAtPct > 0 || auto.takeProfitPortion < 1 || keptAt !== null;
@@ -1855,6 +1945,7 @@ export class ExitWatch {
         bid,
         bid_from: bid === null ? "tws" : "stream",
         sells: watch.sells,
+        ...(record.source === "auto" ? {} : { source: record.source }),
       });
     } catch (err) {
       const code = err instanceof BridgeError ? err.code : "internal";
@@ -1865,8 +1956,8 @@ export class ExitWatch {
         if (record.watch !== null) record.watch.last_error = message;
         // The same refusal every two seconds is one line, not thirty a minute.
         if (code !== watch.lastErrorCode) {
-          this.journal.write("auto_sell_failed", { order_id: record.order_id, ticker: record.ticker, why: due.state, code, message });
-          this.say(`auto order ${record.order_id} ${record.ticker}: the sell did not go out: ${message}`);
+          this.journal.write("auto_sell_failed", { order_id: record.order_id, ticker: record.ticker, why: due.state, code, message, ...(record.source === "auto" ? {} : { source: record.source }) });
+          this.say(`${this.orderLabel(record)}: the sell did not go out: ${message}`);
         }
         watch.lastErrorCode = code;
         if (!(err instanceof BridgeError)) console.error("tws-bridge: error in the exit watch:", err);
@@ -1905,8 +1996,8 @@ export class ExitWatch {
   private giveUp(watch: Watched, code: string, message: string): void {
     const { record } = watch;
     this.givenUp.add(record.order_id);
-    this.journal.write("auto_watch", { order_id: record.order_id, ticker: record.ticker, what: "gave_up", code, message });
-    this.say(`auto order ${record.order_id} ${record.ticker}: the exit watch has stopped (${message})`);
+    this.journal.write("auto_watch", { order_id: record.order_id, ticker: record.ticker, what: "gave_up", code, message, ...(record.source === "auto" ? {} : { source: record.source }) });
+    this.say(`${this.orderLabel(record)}: the exit watch has stopped (${message})`);
     record.run = null;
     this.release(watch);
     this.watched.delete(record.order_id);

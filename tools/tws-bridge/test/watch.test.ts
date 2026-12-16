@@ -46,7 +46,7 @@ function plain(c: Config): void {
 }
 
 /** A rig with the exit watch over it; the plain bracket unless `options.config` says otherwise. */
-async function watched(t: TestContext, options: RigOptions = {}): Promise<WatchRig> {
+async function watched(t: TestContext, options: RigOptions & { clickStopGraceMs?: number } = {}): Promise<WatchRig> {
   const r = await rig(t, {
     now: W0,
     ...options,
@@ -58,7 +58,16 @@ async function watched(t: TestContext, options: RigOptions = {}): Promise<WatchR
       options.config?.(c);
     },
   });
-  const watch = new ExitWatch({ auto: r.config.auto, bridge: r.bridge, link: r.link, journal: r.journal, clock: () => r.clock.now, idleLookMs: 5 });
+  const watch = new ExitWatch({
+    auto: r.config.auto,
+    watchClickStops: r.config.order.watchStop,
+    clickStopGraceMs: options.clickStopGraceMs ?? r.config.auto.stopGraceMs,
+    bridge: r.bridge,
+    link: r.link,
+    journal: r.journal,
+    clock: () => r.clock.now,
+    idleLookMs: 5,
+  });
   t.after(() => watch.close());
   // TWS confirms a cancel, as it does: the watch's stop sell takes the stop out first (one sell
   // order at a time), and goes on when TWS has said the stop is gone. A test that wants TWS to
@@ -955,4 +964,173 @@ test("watch: close() leaves no timer and no stream; not_auto ends the watch on t
   await until(() => once.watching().length === 0, "the end of the watch");
   assert.equal(asked.length, 1);
   assert.deepEqual(journal.ofType("auto_watch").map((line) => [line["what"], line["code"]]).at(-1), ["gave_up", "not_auto"]);
+});
+
+// ------------------------------------------------- click stop guard (order.watchStop)
+
+test("watch (click stop guard): watches only the stop — never touches TP, stop-to-entry, trailing, runOverBand, or earlyCut", async (t) => {
+  const r = await watched(t, {
+    config: (c) => {
+      c.order.watchStop = true;
+      // Turn on every automation exit feature to prove none of them ever touch a clicked order.
+      c.auto.stopToEntryAtPct = 5;
+      c.auto.takeProfitPortion = 0.5;
+      c.auto.trailPct = 10;
+      c.auto.earlyCut = "sell";
+    },
+  });
+  const click = await r.bridge.order(buy()); // 1000: limit 2.53, TP 2.78, stop 2.40 / 2.37
+  boughtAll(r, click.order_id, 2.52);
+  r.clock.now += 1000;
+  assert.deepEqual(r.watch.watching(), [1000]);
+  const watchingLine = r.journal.ofType("auto_watch").find((line) => line["what"] === "watching");
+  assert.deepEqual([watchingLine?.["source"], watchingLine?.["stop_only"]], ["click", true]);
+
+  // Price rips above take-profit and above stopToEntryAtPct: nothing is touched or chased.
+  quote(r, "bid", 2.85);
+  quote(r, "ask", 2.87);
+  quote(r, "last", 2.9);
+  r.clock.now += 5000;
+  await settle();
+  assert.deepEqual(r.world.allModified(), []);
+  assert.equal(r.world.allPlaced().length, 3);
+  assert.deepEqual(r.journal.ofType("auto_sell"), []);
+  const order = r.bridge.orders()[0];
+  assert.deepEqual([order?.watch, order?.exit, order?.sent.stop, order?.sent.take_profit], [null, null, 2.4, 2.78]);
+
+  // Normal take-profit fill ends the watch and closes its quote stream cleanly.
+  soldAtTarget(r, 1000, 2.78);
+  assert.deepEqual([r.watch.watching(), r.world.streams()], [[], []]);
+});
+
+test("watch (click stop guard): stuck stop on a clicked order is cancelled after grace and sold at the bid until flat", async (t) => {
+  const CLICK_GRACE = 35;
+  const r = await watched(t, {
+    clickStopGraceMs: CLICK_GRACE,
+    config: (c) => {
+      c.order.watchStop = true;
+    },
+  });
+  // Resting limit entry (PULL style): limit 2.51, TP 2.76, stop 2.38 / 2.35
+  const click = await r.bridge.order(buy({ entry: "limit", limit_price: 2.5 }));
+  boughtAll(r, click.order_id, 2.51);
+  r.clock.now += 1000;
+  const ib = r.world.current;
+
+  // Price drops through stop (2.38), while IBKR Paper leaves the stop stuck in PreSubmitted.
+  quote(r, "bid", 2.3);
+  quote(r, "ask", 2.32);
+  quote(r, "last", 2.32);
+  const since = r.clock.now;
+  assert.deepEqual(r.bridge.orders()[0]?.watch, { state: "stop_due", since: iso(since), sells: 0, last_error: null });
+
+  // Nothing sent before clickStopGraceMs elapses.
+  r.clock.now = since + CLICK_GRACE - 1;
+  await settle();
+  assert.deepEqual(ib.callsOf("cancelOrder"), []);
+  assert.deepEqual(ib.modified(), []);
+
+  // Grace ends: bridge cancels stuck stop first, confirms cancel, then moves TP down to bid - 2% (2.25).
+  r.clock.now = since + CLICK_GRACE;
+  await until(() => ib.modified().length === 1, "click stop guard sell");
+  assert.deepEqual(ib.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
+  assert.deepEqual(changes(ib), [[1001, 100, 2.25, undefined]]);
+  const sold = r.journal.ofType("auto_sell")[0];
+  assert.deepEqual([sold?.["why"], sold?.["source"], sold?.["via"], sold?.["limit"]], ["stop_due", "click", "take_profit", 2.25]);
+
+  // Bid drops further: walks down to bid - 2% (2.15) after resellMs, then fills and closes stream.
+  quote(r, "bid", 2.2);
+  quote(r, "ask", 2.21);
+  r.clock.now += 400;
+  await until(() => ib.modified().length === 2, "click stop guard re-sell");
+  assert.deepEqual(changes(ib).at(-1), [1001, 100, 2.15, undefined]);
+
+  r.world.positions.set(111, 0);
+  fill(ib, 1001, "s1", 100, 2.18, 100);
+  ib.emit("orderStatus", 1001, "Filled", 100, 0, 2.18);
+  await until(() => r.watch.watching().length === 0, "flat");
+  assert.deepEqual([r.watch.watching(), r.world.streams(), r.bridge.orders()[0]?.watch], [[], [], null]);
+});
+
+test("watch (click stop guard): wide spread never triggers it, but both bid and ask <= stop rescues even without a new last print", async (t) => {
+  const r = await watched(t, { config: (c) => (c.order.watchStop = true) });
+  const click = await r.bridge.order(buy()); // stop 2.40
+  boughtAll(r, click.order_id, 2.52);
+  r.clock.now += 1000;
+
+  // Wide pre-market spread (bid under stop, ask above stop, last above stop): must NOT trigger.
+  quote(r, "last", 2.5);
+  quote(r, "bid", 2.35);
+  quote(r, "ask", 2.55);
+  r.clock.now += 500;
+  await settle();
+  assert.equal(r.bridge.orders()[0]?.watch, null);
+  assert.deepEqual(r.world.allModified(), []);
+
+  // Whole market drops below stop (both bid and ask <= 2.40) without consolidated `last` updating yet (e.g. odd lots): rescues after grace.
+  quote(r, "bid", 2.34);
+  quote(r, "ask", 2.36);
+  assert.equal(r.bridge.orders()[0]?.watch?.state, "stop_due");
+  r.clock.now += STOP_GRACE;
+  await until(() => r.world.allModified().length === 1, "rescued on bid+ask <= stop");
+  assert.deepEqual(r.world.current.callsOf("cancelOrder").map((call) => call.args), [[1002]]);
+  assert.deepEqual(changes(r.world.current), [[1001, 100, 2.29, undefined]]);
+});
+
+test("watch (click stop guard): no-stop click is unwatched; normal stop fill, bounce-back, and manual stop cancel send nothing", async (t) => {
+  // (a) No stop configured: never watched, no quote stream opened.
+  const noStop = await watched(t, {
+    config: (c) => {
+      c.order.watchStop = true;
+      c.order.stopPct = 0;
+      c.order.useAlertStop = false;
+    },
+  });
+  const clickNoStop = await noStop.bridge.order(buy());
+  boughtAll(noStop, clickNoStop.order_id, 2.52);
+  assert.deepEqual([noStop.watch.watching(), noStop.world.streams()], [[], []]);
+
+  // (b) IBKR's own stop fills during grace: bridge sends nothing.
+  const filled = await watched(t, { config: (c) => (c.order.watchStop = true) });
+  const clickFilled = await filled.bridge.order(buy());
+  boughtAll(filled, clickFilled.order_id, 2.52);
+  filled.clock.now += 1000;
+  quote(filled, "bid", 2.35);
+  quote(filled, "last", 2.38);
+  fill(filled.world.current, 1002, "s1", 100, 2.38, 100);
+  filled.world.current.emit("orderStatus", 1002, "Filled", 100, 0, 2.38);
+  filled.world.current.emit("orderStatus", 1001, "Cancelled", 0, 100, 0);
+  filled.world.positions.set(111, 0);
+  filled.clock.now += 1000;
+  await settle();
+  assert.deepEqual([filled.world.allModified(), filled.watch.watching(), filled.world.streams()], [[], [], []]);
+
+  // (c) Bounce back above stop before grace ends: cleared, nothing sent, still watched.
+  const bounced = await watched(t, { config: (c) => (c.order.watchStop = true) });
+  const clickBounced = await bounced.bridge.order(buy()); // stop 2.40
+  boughtAll(bounced, clickBounced.order_id, 2.52);
+  bounced.clock.now += 1000;
+  quote(bounced, "bid", 2.45);
+  quote(bounced, "last", 2.39);
+  assert.equal(bounced.bridge.orders()[0]?.watch?.state, "stop_due");
+  bounced.clock.now += STOP_GRACE;
+  await until(() => watchLines(bounced).includes("cleared"), "bounce cleared");
+  assert.deepEqual([bounced.world.allModified(), bounced.bridge.orders()[0]?.watch, bounced.watch.watching()], [[], null, [1000]]);
+
+  // (d) Operator cancels the stop by hand in TWS (idle): watch ends and frees the stream.
+  bounced.world.current.emit("orderStatus", 1002, "Cancelled", 0, 100, 0);
+  assert.deepEqual([bounced.watch.watching(), bounced.world.streams()], [[], []]);
+
+  // (e) Operator cancels the stop by hand during grace: cleared, nothing sold, stream freed.
+  const cancelledInGrace = await watched(t, { config: (c) => (c.order.watchStop = true) });
+  const clickCancelled = await cancelledInGrace.bridge.order(buy());
+  boughtAll(cancelledInGrace, clickCancelled.order_id, 2.52);
+  cancelledInGrace.clock.now += 1000;
+  quote(cancelledInGrace, "bid", 2.35);
+  quote(cancelledInGrace, "last", 2.38);
+  cancelledInGrace.world.current.emit("orderStatus", 1002, "Cancelled", 0, 100, 0);
+  cancelledInGrace.clock.now += STOP_GRACE;
+  await until(() => watchLines(cancelledInGrace).includes("cleared"), "cancelled stop cleared");
+  await settle();
+  assert.deepEqual([cancelledInGrace.world.allModified(), cancelledInGrace.watch.watching(), cancelledInGrace.world.streams()], [[], [], []]);
 });

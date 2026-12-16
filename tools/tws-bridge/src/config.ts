@@ -68,6 +68,14 @@ export interface OrderConfig {
    */
   entryLimitMaxBelowPct: number;
   /**
+   * Stop guard for clicked orders: when true, the exit watch monitors clicked orders holding
+   * shares with a working stop, and ONLY if IBKR's stop fails to fill after price hits or drops
+   * under the stop (still <= stop after grace), cancels the stuck stop and sells at the bid until
+   * flat. Never touches take-profit, never moves/trails stops, never runs runOverBand or earlyCut.
+   * Optional in config.json (default false).
+   */
+  watchStop: boolean;
+  /**
    * Not a setting of config.json's `order`: set only for a buy of the automation
    * (`auto.takeProfitPortion`). The part of the position the take-profit order is for; left out
    * (a click), the take-profit is for all of it.
@@ -90,6 +98,7 @@ export const OPTIONAL_ORDER_DEFAULTS = {
   entryLimitOffsetPct: 0.5,
   entryLimitValidSec: 600,
   entryLimitMaxBelowPct: 3.0,
+  watchStop: false,
 } as const;
 
 export interface LimitsConfig {
@@ -603,6 +612,7 @@ export function defaultConfig(token: string): Config {
       entryLimitOffsetPct: OPTIONAL_ORDER_DEFAULTS.entryLimitOffsetPct,
       entryLimitValidSec: OPTIONAL_ORDER_DEFAULTS.entryLimitValidSec,
       entryLimitMaxBelowPct: OPTIONAL_ORDER_DEFAULTS.entryLimitMaxBelowPct,
+      watchStop: OPTIONAL_ORDER_DEFAULTS.watchStop,
     },
     limits: { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 },
     // Its own copy of the ranges: a config changed after it is made must not change the defaults.
@@ -825,6 +835,7 @@ export function validateConfig(raw: unknown): Config {
     { min: 0, max: 50 },
     OPTIONAL_ORDER_DEFAULTS.entryLimitMaxBelowPct,
   );
+  const watchStop = "watchStop" in order ? c.boolean(order, "order", "watchStop") : OPTIONAL_ORDER_DEFAULTS.watchStop;
   if (priceFrom === "alert" && limitOffsetPct > maxChasePct) {
     c.problems.push(
       `order.limitOffsetPct (${limitOffsetPct}) is above order.maxChasePct (${maxChasePct}): ` +
@@ -1124,6 +1135,7 @@ export function validateConfig(raw: unknown): Config {
       entryLimitOffsetPct,
       entryLimitValidSec,
       entryLimitMaxBelowPct,
+      watchStop,
     },
     limits: { maxShares, maxNotionalUsd, maxOrdersPerDay, duplicateWindowSec },
   };

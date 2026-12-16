@@ -2565,8 +2565,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v63 (2026-12-15): 'Script version: v62 (2026-12-15)' and '… (section 11, v59 / v60 / v61 / v62)' until then
     // v64 (2026-12-15): 'Script version: v63 (2026-12-15)' and 'Three setups run: POP with its BACK (section 9), TAP (section 10, v57)
     // and BRK with its LINE (section 11, v59 / v60 / v61 / v62 / v63)' until then
-    // v65 (2026-12-16): 'Script version: v64 (2026-12-15)' and 'Four setups run: ... and JUMP (section 12, v64)' until then
-    'Script version: v65 (2026-12-16)', 'Five setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59–v63), JUMP (section 12, v64) and PULL (section 13, v65)', '"RETEST "', '" | stop "', '" | retest "',
+    // v66 (2026-12-17): 'Script version: v65 (2026-12-16)' and 'PULL (section 13, v65)' until then
+    'Script version: v66 (2026-12-17)', 'Five setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59–v63), JUMP (section 12, v64) and PULL (section 13, v65–v66)', '"RETEST "', '" | stop "', '" | retest "',
     // v49's paragraph in the header: the POP's volume test, the weak POP and BACK, the reading in every POP / BACK message
     '// v49 gives the POP a volume test (section 9): a POP is weak (gray, `| weak`, not announced) when',
     '// the biggest of its candle and the two before it traded under 10 times the average of the 20',
@@ -2704,8 +2704,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
   // v64: the version is v64 (2026-12-15), and v64's paragraph (JUMP) comes after v63's (until v64 v63's paragraph, ending
   // 'it runs v63.', was followed directly by '// (Sections 1, 2, 4 and 8 below…').
   // v65: the version is v65 (2026-12-16), and v65's paragraph (PULL) comes after v64's.
-  check('v49 … v65: the header says v65 (2026-12-16), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v65\'s, right before the walkthrough of the setups',
-    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v65 (2026-12-16). ')
+  // v66: the version is v66 (2026-12-17), and v66's paragraph (PULL front-side HOD + 2-pull cap) comes after v65's.
+  check('v49 … v66: the header says v66 (2026-12-17), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v66\'s, right before the walkthrough of the setups',
+    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v66 (2026-12-17). ')
       && (pine.match(/Script version: v\d+/g) ?? []).length === 1 && !pine.includes('Script version: v49') && !pine.includes('Script version: v48')
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') > 0
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') < pine.indexOf('// v49 gives the POP a volume test (section 9)')
@@ -2769,6 +2770,12 @@ console.log('Contract — the Pine script still emits what the parser reads');
         + '// with the exact `ema` level so the dashboard\'s 1-click Limit @ EMA button can rest a limit order before the touch.\n'
         + '// Quality gates mark thin (<$1M in 5m), sub-$1, flat-EMA, below-VWAP, low-gain or falling-knife bars `| weak`\n'
         + '// (gray mark, stored quietly). Thirteen new inputs and two new plots, all last: no Reset settings; edit the alert to v65.\n'
+        + '// v66 tightens PULL\'s front-side filter (section 13, 2026-12-17): marks a pullback `| weak` (gray "pull") when the\n'
+        + '// 20 EMA stands more than `plMaxOffHod` % (12%) below the session high (`dayHigh` — back-side bounces / overextended\n'
+        + '// dumps) or after `plMaxPulls` (2) strong PULLs on the same ticker today (3rd+ pullbacks). Measured on 13 days of 1m\n'
+        + '// candles: cuts 72% of noise (295 → 82), turns both same-bar (+0.81%, H1 +0.51% / H2 +1.32%) and next-bar (+0.10%)\n'
+        + '// net positive, and turns 4/4 back-side losers on 2026-12-16 (incl. LIDR 19:46 #358) gray. Two new inputs, strictly\n'
+        + '// last; zero new plots; no message format change; no Reset settings — edit the alert to v66.\n'
         + '// (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)\n// 1) PULLBACK (v10): '));
   // v63 (2026-12-15). The operator, with the LINE's mark on a chart that drew a plain (SMA) Bollinger band, where it
   // looked detached from the basis: "even I use EMA for bbs, but it would be nice if we add it".
@@ -2880,20 +2887,21 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v63 (2026-12-15): one more at the end, brMa (the band's basis: EMA or SMA): 56. No Reset settings.
     // v64 (2026-12-15): JUMP's ten at the end: 66 (56 until then, ending with brMa). No Reset settings.
     // v65 (2026-12-16): PULL's thirteen at the end: 79 (66 until then, ending with jpShow). No Reset settings.
-    check('v57 / v59 / v60 / v61 / v62 / v63 / v64 / v65: the 79 inputs, in order (TradingView keeps a saved value by position; v57 took 67 out of the middle, so it needed Reset settings once): the gainer filter\'s three, the alert window, the two VWAP sources, the POP\'s sixteen, TAP\'s sixteen, BRK\'s fourteen, then (v60) the LINE\'s switch, (v61) the VWAP\'s, (v62) the late hours\', (v63) the basis\'s choice, (v64) JUMP\'s ten and (v65) PULL\'s thirteen',
+    // v66 (2026-12-17): two more at the end (plMaxOffHod, plMaxPulls): 81. No Reset settings.
+    check('v57 / v59 / v60 / v61 / v62 / v63 / v64 / v65 / v66: the 81 inputs, in order (TradingView keeps a saved value by position; v57 took 67 out of the middle, so it needed Reset settings once): the gainer filter\'s three, the alert window, the two VWAP sources, the POP\'s sixteen, TAP\'s sixteen, BRK\'s fourteen, then (v60) the LINE\'s switch, (v61) the VWAP\'s, (v62) the late hours\', (v63) the basis\'s choice, (v64) JUMP\'s ten, (v65) PULL\'s thirteen and (v66) PULL\'s two front-side gates',
       inputs.join(' ') === 'minDayGain runnerDays useAhGain alertWin vwSrc mvSrc'
         + ' ppOn ppTf ppLen ppUp ppTol ppWaitN ppMacdOn ppFast ppSlow ppSig ppGainOn ppShow'
         + ' ppVolOn ppVolMin ppBandMax ppBackAt'
         + ' tpOn tpTf tpSession tpMonth tpYear tpEst tpFlat tpTouch tpPause tpNear tpDipMin tpDipMax tpGainMin tpUsdMin tpGainOn tpShow'
         + ' brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn brVwapOn brLateOn brMa'
         + ' jpOn jpLen jpMult jpMa jpTol jpWait jpWideMax jpLateOn jpGainOn jpShow'
-        + ' plOn plLen plMult plNear plMinPx plMinUsd5 plSlopeMin plMaxDrop plVwapOn plGainMin plLateOn plGainOn plShow', `${inputs.length}: ${inputs.join(' ')}`);
-    check('v57 / v59 / v60 / v61 / v62 / v63 / v64 / v65: …79 of them: the POP\'s sixteen (v48\'s twelve, v49\'s two, v52\'s one, v53\'s one), then TAP\'s sixteen, then (v59) BRK\'s fourteen, (v60) its LINE\'s switch, (v61) the VWAP\'s, (v62) the late hours\' and (v63) the basis\'s choice, then (v64) JUMP\'s ten, then (v65) PULL\'s thirteen, the script\'s last', inputs.length === 79
+        + ' plOn plLen plMult plNear plMinPx plMinUsd5 plSlopeMin plMaxDrop plVwapOn plGainMin plLateOn plGainOn plShow plMaxOffHod plMaxPulls', `${inputs.length}: ${inputs.join(' ')}`);
+    check('v57 / v59 / v60 / v61 / v62 / v63 / v64 / v65 / v66: …81 of them: the POP\'s sixteen (v48\'s twelve, v49\'s two, v52\'s one, v53\'s one), then TAP\'s sixteen, then (v59) BRK\'s fourteen, (v60) its LINE\'s switch, (v61) the VWAP\'s, (v62) the late hours\' and (v63) the basis\'s choice, then (v64) JUMP\'s ten, then (v65–v66) PULL\'s fifteen, the script\'s last', inputs.length === 81
       && inputs.slice(6, 22).join(' ') === 'ppOn ppTf ppLen ppUp ppTol ppWaitN ppMacdOn ppFast ppSlow ppSig ppGainOn ppShow ppVolOn ppVolMin ppBandMax ppBackAt'
       && inputs.slice(22, 38).join(' ') === 'tpOn tpTf tpSession tpMonth tpYear tpEst tpFlat tpTouch tpPause tpNear tpDipMin tpDipMax tpGainMin tpUsdMin tpGainOn tpShow'
       && inputs.slice(38, 56).join(' ') === 'brOn brTf brLen brMult brTol brLoose brFail brWait brPushMin brPushVol brGainMin brBaseMin brGainOn brShow brLnOn brVwapOn brLateOn brMa'
       && inputs.slice(56, 66).join(' ') === 'jpOn jpLen jpMult jpMa jpTol jpWait jpWideMax jpLateOn jpGainOn jpShow'
-      && inputs.slice(-13).join(' ') === 'plOn plLen plMult plNear plMinPx plMinUsd5 plSlopeMin plMaxDrop plVwapOn plGainMin plLateOn plGainOn plShow'
+      && inputs.slice(-15).join(' ') === 'plOn plLen plMult plNear plMinPx plMinUsd5 plSlopeMin plMaxDrop plVwapOn plGainMin plLateOn plGainOn plShow plMaxOffHod plMaxPulls'
       && inputs.indexOf('ppShow') === 17, String(inputs.length));
     const hidden = lines.map((l) => /^([A-Za-z_]\w*)\s*=\s*(\S.*?)\s+\/\/ v57: a constant \(was input\.(?:bool|int|float|string|timeframe)/.exec(l)).filter((m): m is RegExpExecArray => m != null);
     check('v57: the four setups that are switched off keep their code, and their 67 inputs are constants holding the defaults, in the old order: the PULLBACK\'s twelve, the VB\'s seventeen, the EMA\'s nineteen, the two basis lines\' six, the TURN\'s thirteen',
@@ -3432,28 +3440,28 @@ console.log('Contract — the Pine script still emits what the parser reads');
     && at('tpNear    = input.float') < at('tpDipMin  = input.float') && at('tpDipMin  = input.float') < at('tpDipMax  = input.float')
     && at('tpDipMax  = input.float') < at('tpGainMin = input.float') && at('tpGainMin = input.float') < at('tpUsdMin  = input.float')
     && at('tpUsdMin  = input.float') < at('tpGainOn  = input.bool') && at('tpGainOn  = input.bool') < at('tpShow    = input.bool')
-    && (pine.slice(at('ppShow   = input.bool') + 'ppShow   = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 61
-    && (pine.slice(at('ppVolMin = input.float') + 'ppVolMin = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 59
-    && (pine.slice(at('ppBandMax = input.float') + 'ppBandMax = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 58
-    && (pine.slice(at('ppBackAt = input.string') + 'ppBackAt = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 57
+    && (pine.slice(at('ppShow   = input.bool') + 'ppShow   = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 63
+    && (pine.slice(at('ppVolMin = input.float') + 'ppVolMin = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 61
+    && (pine.slice(at('ppBandMax = input.float') + 'ppBandMax = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 60
+    && (pine.slice(at('ppBackAt = input.string') + 'ppBackAt = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 59
     // v59: BRK's fourteen follow TAP's last
-    && (pine.slice(at('tpShow    = input.bool') + 'tpShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 41
+    && (pine.slice(at('tpShow    = input.bool') + 'tpShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 43
     // v60: one follows brShow, the LINE's switch
-    && (pine.slice(at('brShow    = input.bool') + 'brShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 27
+    && (pine.slice(at('brShow    = input.bool') + 'brShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 29
     // v61: one follows brLnOn, the VWAP's switch
-    && (pine.slice(at('brLnOn    = input.bool') + 'brLnOn    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 26
+    && (pine.slice(at('brLnOn    = input.bool') + 'brLnOn    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 28
     // v62: one follows brVwapOn, the late hours' switch
-    && (pine.slice(at('brVwapOn  = input.bool') + 'brVwapOn  = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 25
+    && (pine.slice(at('brVwapOn  = input.bool') + 'brVwapOn  = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 27
     // v63: one follows brLateOn, the basis's choice
-    && (pine.slice(at('brLateOn  = input.bool') + 'brLateOn  = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 24
-    // v64: JUMP's ten follow brMa; v65: PULL's thirteen follow jpShow, none after plShow; 79 in all
-    && (pine.slice(at('brMa      = input.string') + 'brMa      = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 23
+    && (pine.slice(at('brLateOn  = input.bool') + 'brLateOn  = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 26
+    // v64: JUMP's ten follow brMa; v65: PULL's thirteen follow jpShow; v66: two more follow plShow; 81 in all
+    && (pine.slice(at('brMa      = input.string') + 'brMa      = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 25
     && at('brMa      = input.string') < at('jpOn      = input.bool') && at('jpOn      = input.bool') < at('jpLen     = input.int')
     && at('jpLen     = input.int') < at('jpMult    = input.float') && at('jpMult    = input.float') < at('jpMa      = input.string')
     && at('jpMa      = input.string') < at('jpTol     = input.float') && at('jpTol     = input.float') < at('jpWait    = input.int')
     && at('jpWait    = input.int') < at('jpWideMax = input.float') && at('jpWideMax = input.float') < at('jpLateOn  = input.bool')
     && at('jpLateOn  = input.bool') < at('jpGainOn  = input.bool') && at('jpGainOn  = input.bool') < at('jpShow    = input.bool')
-    && (pine.slice(at('jpShow    = input.bool') + 'jpShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 13
+    && (pine.slice(at('jpShow    = input.bool') + 'jpShow    = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 15
     && at('jpShow    = input.bool') < at('plOn       = input.bool') && at('plOn       = input.bool') < at('plLen      = input.int')
     && at('plLen      = input.int') < at('plMult     = input.float') && at('plMult     = input.float') < at('plNear     = input.float')
     && at('plNear     = input.float') < at('plMinPx    = input.float') && at('plMinPx    = input.float') < at('plMinUsd5  = input.float')
@@ -3461,8 +3469,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
     && at('plMaxDrop  = input.float') < at('plVwapOn   = input.bool') && at('plVwapOn   = input.bool') < at('plGainMin  = input.float')
     && at('plGainMin  = input.float') < at('plLateOn   = input.bool') && at('plLateOn   = input.bool') < at('plGainOn   = input.bool')
     && at('plGainOn   = input.bool') < at('plShow     = input.bool')
-    && (pine.slice(at('plShow     = input.bool') + 'plShow     = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 0
-    && (pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 79,
+    && at('plShow     = input.bool') < at('plMaxOffHod = input.float') && at('plMaxOffHod = input.float') < at('plMaxPulls  = input.int')
+    && (pine.slice(at('plMaxPulls  = input.int') + 'plMaxPulls  = input.int'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 0
+    && (pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 81,
     String((pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length));
   // New plots go last (TradingView keeps a plot's style by position too)
   // (Until v50 this check ended with v49's two: two plots after "BACK (v48)" and none after "BACK after a low-volume POP (v49)".)
@@ -4317,7 +4326,7 @@ console.log('JUMP: a low at the Bollinger lower band, then the first close back 
   // The script
   const pine = readFileSync(resolve(here, '../../web/src/tv/mvwap-bb-setup.pine'), 'utf8');
   const code = pine.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  const pullAt = pine.indexOf('\n// 13) PULL (v65)');
+  const pullAt = pine.indexOf('\n// 13) PULL (v65–v66)');
   const sec = pine.slice(pine.indexOf('\njpOn      = input.bool('), pullAt).split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   const examples = pine.split('\n').map((x) => /^\/\/\s+(JUMP [A-Z]+ [0-9.]+ \|.*)$/.exec(x)?.[1].trim()).filter((x): x is string => x != null);
   check('v64: the two JUMP examples in the script\'s comments are the messages pinned above, and the parser reads them to the same signals',
@@ -4492,9 +4501,13 @@ console.log('PULL: Option A front-side pullback approaching a rising 20 EMA abov
   check('v65: the two PULL examples in the script comments parse to the pinned signals',
     examples.join('\n') === [PULL_MSG, PULL_WEAK_MSG].join('\n')
       && JSON.stringify(examples.map((m) => parseTvMessage(m))) === JSON.stringify([p, w]), examples.join(' ¦ '));
-  check('v65: PULL section (13) is last — 13 inputs, intrabar `plUsd5` max-of-current-and-prior-5-bars, `once_per_bar` alert, 2 plots last, no extra request.*',
+  check('v65–v66: PULL section (13) is last — 15 inputs (13 v65 + 2 v66 front-side gates), intrabar `plUsd5`, `plMaxOffHod`/`plMaxPulls`, `once_per_bar` alert, 2 plots last, no extra request.*',
     sec.length > 1500
-      && sec.split('\n').filter((l) => /^pl\w+\s*=\s*input\./.test(l)).length === 13
+      && sec.split('\n').filter((l) => /^pl\w+\s*=\s*input\./.test(l)).length === 15
+      && sec.includes('plMaxOffHod = input.float(12.0,')
+      && sec.includes('plMaxPulls  = input.int(2,')
+      && sec.includes('bool  plOffHod = plMaxOffHod > 0 and (na(dayHigh) or dayHigh <= 0 or (dayHigh - plBasis) / dayHigh * 100 > plMaxOffHod)\n')
+      && sec.includes('bool  plCapped = plMaxPulls > 0 and plN >= plMaxPulls\n')
       && sec.includes('float plUsd5Raw = math.sum(close * volume, 5)\nfloat plUsd5    = math.max(plUsd5Raw, nz(plUsd5Raw[1])) / 1000.0\n')
       && sec.includes('\nif plFire\n    alert(plMsg(), alert.freq_once_per_bar)\n')
       && code.lastIndexOf('alert(') === code.indexOf('alert(plMsg(), alert.freq_once_per_bar)')

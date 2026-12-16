@@ -4941,29 +4941,34 @@ def selftest_jump():
     return ok
 
 
-# ---------------------------------------------------------------- PULL (script v65, section 13)
+# ---------------------------------------------------------------- PULL (script v65–v66, section 13)
 #
-# The operator's Option A setup (2026-12-16): on 1m candles, after a close over the 20 EMA Bollinger upper band,
-# the first candle that makes no new high and pulls back within `near` % above the rising 20 EMA — sent intrabar
-# with the exact `ema` level for a 1-click resting limit order in TWS.
+# The operator's Option A setup (2026-12-16, tightened v66 2026-12-17): on 1m candles, after a close over the 20 EMA
+# Bollinger upper band, the first candle that makes no new high and pulls back within `near` % above the rising 20 EMA
+# — sent intrabar with the exact `ema` level for a 1-click resting limit order in TWS. v66 adds `max_off_hod` (12%:
+# EMA must sit within 12% of session high) and `max_pulls` (2: 3rd+ strong pullbacks marked weak/gray).
 
 PULL_DEFAULTS = dict(len=20, mult=2.0, near=2.5, min_px=1.0, min_usd5=1000.0, slope_min=0.8,
-                     max_drop=5.0, vwap_on=True, gain_min=20.0, late=False)
+                     max_drop=5.0, vwap_on=True, gain_min=20.0, late=False,
+                     max_off_hod=12.0, max_pulls=2)
 
 
 def simulate_pull(bars, p=None, svwap_of=None, prev_close_of=None, gainer_of=None, in_window_of=None):
-    """The script's PULL section (v65), statement for statement, on the chart's own candles.
+    """The script's PULL section (v65–v66), statement for statement, on the chart's own candles.
     → [{'t', 'close', 'ema', 'top', 'slope_pct', 'usd5_k', 'gain_pct', 'pull_n', 'weak'}]."""
     p = dict(PULL_DEFAULTS, **(p or {}))
     closes = [b['c'] for b in bars]
     basis, upper = brk_band(closes, p['len'], p['mult'], 'ema')
-    ph, top, count, out, prev_day = 0, None, 0, [], None
+    ph, top, count, out, prev_day, day_high = 0, None, 0, [], None, None
     for i, b in enumerate(bars):
         new_day = prev_day is not None and b['t'].date() != prev_day
         prev_day = b['t'].date()
         if new_day:
             count = 0
             ph = 0
+            day_high = b['h']
+        else:
+            day_high = b['h'] if day_high is None else max(day_high, b['h'])
         if basis[i] is None or upper[i] is None:
             continue
         usd5_now = sum(bars[j]['c'] * bars[j]['v'] for j in range(i - 4, i + 1)) if i >= 4 else None
@@ -4984,12 +4989,15 @@ def simulate_pull(bars, p=None, svwap_of=None, prev_close_of=None, gainer_of=Non
                     knife = p['max_drop'] > 0 and (drop > p['max_drop'] or b['c'] < basis[i] * 0.985)
                     sv = None if svwap_of is None else svwap_of(b)
                     below_v = p['vwap_on'] and (sv is None or b['c'] < sv * 0.99)
+                    off_hod = p['max_off_hod'] > 0 and (day_high is None or day_high <= 0 or (day_high - basis[i]) / day_high * 100 > p['max_off_hod'])
+                    capped = p['max_pulls'] > 0 and count >= p['max_pulls']
                     weak = (
                         (p['min_px'] > 0 and not (basis[i] >= p['min_px']))
                         or (p['min_usd5'] > 0 and not (usd5 is not None and usd5 >= p['min_usd5']))
                         or (p['slope_min'] > 0 and not (slope is not None and slope >= p['slope_min']))
                         or knife or below_v
                         or (p['gain_min'] > 0 and not (up is not None and up >= p['gain_min']))
+                        or off_hod or capped
                     )
                     if not weak:
                         count += 1
@@ -5004,19 +5012,19 @@ def simulate_pull(bars, p=None, svwap_of=None, prev_close_of=None, gainer_of=Non
 
 
 def selftest_pull():
-    """Synthetic check of v65 PULL: clean rising 20 EMA pullback above VWAP vs weak (sub-$1, thin, knife, below-VWAP, late)."""
+    """Synthetic check of v65–v66 PULL: clean front-side pullback vs weak (sub-$1, thin, knife, below-VWAP, >12% off HOD, 3rd+ pull)."""
     import datetime as dt
     t0 = dt.datetime(2026, 12, 16, 9, 30, tzinfo=ET)
     def bar(n, o, h, l, c, v=60000):
         return {'t': t0 + dt.timedelta(minutes=n), 'o': o, 'h': h, 'l': l, 'c': c, 'v': v}
-    # 25 flat base bars at 2.00, then push over upper BB to 2.50, then orderly pullback near rising EMA
+    # 25 flat base bars at 2.00, then orderly push over upper BB to 2.34 (EMA ~2.11, ~9.8% off HOD <= 12%), then clean pullback
     hand = [bar(n, 2.00, 2.01, 1.99, 2.00, 10000) for n in range(25)]
     hand += [
-        bar(25, 2.00, 2.15, 2.00, 2.14, 150000),
-        bar(26, 2.14, 2.30, 2.13, 2.28, 150000),
-        bar(27, 2.28, 2.45, 2.27, 2.42, 150000),
-        bar(28, 2.42, 2.50, 2.38, 2.40, 150000),
-        bar(29, 2.40, 2.42, 2.16, 2.30, 120000),   # approaches rising 20 EMA (~2.12 + 2.5% = 2.173) cleanly
+        bar(25, 2.00, 2.12, 2.00, 2.10, 150000),
+        bar(26, 2.10, 2.22, 2.09, 2.20, 150000),
+        bar(27, 2.20, 2.30, 2.19, 2.28, 150000),
+        bar(28, 2.28, 2.34, 2.25, 2.30, 150000),
+        bar(29, 2.30, 2.31, 2.13, 2.22, 120000),   # approaches rising 20 EMA (~2.09 + 2.5% = 2.14) cleanly, ~10.5% off HOD
     ]
     sv_high = lambda b: 2.05
     sv_above = lambda b: 2.60
@@ -5025,25 +5033,54 @@ def selftest_pull():
     thin = simulate_pull(hand, dict(min_usd5=5000.0), sv_high, pc)
     below_v = simulate_pull(hand, None, sv_above, pc)
     # Knife variant: bar 29 crashes -10% straight through EMA
-    knife_bars = hand[:-1] + [bar(29, 2.40, 2.40, 2.05, 2.10, 120000)]
+    knife_bars = hand[:-1] + [bar(29, 2.30, 2.30, 2.00, 2.04, 120000)]
     knife = simulate_pull(knife_bars, None, sv_high, pc)
     # Sub-$1 variant
     penny = [dict(b, o=b['o'] * 0.2, h=b['h'] * 0.2, l=b['l'] * 0.2, c=b['c'] * 0.2, v=b['v'] * 5) for b in hand]
     sub1 = simulate_pull(penny, None, lambda b: 0.41, lambda d: 0.30)
     # Intrabar early-tick variant: bar 29 has only 10 shares so far, but prior 5 completed bars traded >$1.3M
-    early_tick = hand[:-1] + [bar(29, 2.40, 2.42, 2.16, 2.30, 10)]
+    early_tick = hand[:-1] + [bar(29, 2.30, 2.31, 2.13, 2.22, 10)]
     early = simulate_pull(early_tick, None, sv_high, pc)
+    # v66 back-side / >12% off-HOD variant: earlier bar spiked to 2.75 so EMA (~2.09) is ~24% below HOD -> weak; disabled with max_off_hod=0 -> strong
+    backside_bars = list(hand)
+    backside_bars[10] = bar(10, 2.00, 2.75, 2.00, 2.01, 10000)
+    backside = simulate_pull(backside_bars, None, sv_high, pc)
+    backside_off = simulate_pull(backside_bars, dict(max_off_hod=0.0), sv_high, pc)
+    # v66 cap variant: three clean front-side pullbacks -> #1 strong (1), #2 strong (2), #3 weak (stays 2)
+    three_bars = list(hand)
+    for n in range(30, 38):
+        three_bars.append(bar(n, 2.24, 2.27, 2.22, 2.25, 100000))
+    three_bars += [
+        bar(38, 2.25, 2.52, 2.24, 2.50, 150000),
+        bar(39, 2.50, 2.56, 2.48, 2.54, 150000),
+        bar(40, 2.54, 2.55, 2.26, 2.43, 120000),   # 2nd pullback (EMA ~2.25, ~12% off 2.56 -> keep HOD 2.55 so ~11.5%)
+    ]
+    three_bars[-2] = bar(39, 2.50, 2.55, 2.48, 2.54, 150000)
+    three_bars[-1] = bar(40, 2.54, 2.54, 2.26, 2.43, 120000)
+    for n in range(41, 49):
+        three_bars.append(bar(n, 2.44, 2.47, 2.42, 2.45, 100000))
+    three_bars += [
+        bar(49, 2.45, 2.74, 2.44, 2.72, 150000),
+        bar(50, 2.72, 2.77, 2.70, 2.76, 150000),
+        bar(51, 2.76, 2.76, 2.47, 2.64, 120000),   # 3rd pullback (EMA ~2.46, ~11.1% off 2.77) -> weak by cap
+    ]
+    three = simulate_pull(three_bars, None, sv_high, pc)
+    three_uncapped = simulate_pull(three_bars, dict(max_pulls=0), sv_high, pc)
     ok = (
         len(one) == 1 and one[0]['t'] == hand[29]['t'] and one[0]['weak'] is False and one[0]['pull_n'] == 1
-        and one[0]['top'] == 2.50 and one[0]['slope_pct'] > 0.8 and one[0]['usd5_k'] >= 1000.0
+        and one[0]['top'] == 2.34 and one[0]['slope_pct'] > 0.8 and one[0]['usd5_k'] >= 1000.0
         and len(thin) == 1 and thin[0]['weak'] is True and thin[0]['pull_n'] == 0
         and len(below_v) == 1 and below_v[0]['weak'] is True
         and len(knife) == 1 and knife[0]['weak'] is True
         and len(sub1) == 1 and sub1[0]['weak'] is True
         and len(early) == 1 and early[0]['weak'] is False and early[0]['usd5_k'] >= 1000.0
+        and len(backside) == 1 and backside[0]['weak'] is True and backside[0]['pull_n'] == 0
+        and len(backside_off) == 1 and backside_off[0]['weak'] is False and backside_off[0]['pull_n'] == 1
+        and len(three) == 3 and [(x['weak'], x['pull_n']) for x in three] == [(False, 1), (False, 2), (True, 2)]
+        and len(three_uncapped) == 3 and [(x['weak'], x['pull_n']) for x in three_uncapped] == [(False, 1), (False, 2), (False, 3)]
     )
-    print(f"PULL (v65): clean front-side pullback ({one[0]['ema']:.3f}, slope +{one[0]['slope_pct']:.1f}%, usd5 {one[0]['usd5_k']:.0f}K) strong, "
-          f"thin/below-VWAP/knife/sub-$1 all weak → {'OK' if ok else 'UNEXPECTED'}")
+    print(f"PULL (v65–v66): clean front-side pullback ({one[0]['ema']:.3f}, slope +{one[0]['slope_pct']:.1f}%, usd5 {one[0]['usd5_k']:.0f}K) strong, "
+          f"thin/below-VWAP/knife/sub-$1/off-HOD/3rd-pull all weak → {'OK' if ok else 'UNEXPECTED'}")
     return ok
 
 

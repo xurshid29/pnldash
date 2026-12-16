@@ -1,9 +1,9 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v65 (2026-12-16). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v66 (2026-12-17). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Five setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59–v63), JUMP (section 12, v64) and PULL (section 13, v65), all sent
+// Five setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59–v63), JUMP (section 12, v64) and PULL (section 13, v65–v66), all sent
 // from one watchlist alert on 3-minute candles. Four older ones are switched off and their settings are out
 // of the dialog since v57 (PULLBACK, the VWAP + BB cross, the EMA cross, TURN: sections 1, 2, 4 and 8;
 // the code is kept, their inputs are constants). Each running setup has its own "… setup on" switch:
@@ -118,6 +118,12 @@
 // with the exact `ema` level so the dashboard's 1-click Limit @ EMA button can rest a limit order before the touch.
 // Quality gates mark thin (<$1M in 5m), sub-$1, flat-EMA, below-VWAP, low-gain or falling-knife bars `| weak`
 // (gray mark, stored quietly). Thirteen new inputs and two new plots, all last: no Reset settings; edit the alert to v65.
+// v66 tightens PULL's front-side filter (section 13, 2026-12-17): marks a pullback `| weak` (gray "pull") when the
+// 20 EMA stands more than `plMaxOffHod` % (12%) below the session high (`dayHigh` — back-side bounces / overextended
+// dumps) or after `plMaxPulls` (2) strong PULLs on the same ticker today (3rd+ pullbacks). Measured on 13 days of 1m
+// candles: cuts 72% of noise (295 → 82), turns both same-bar (+0.81%, H1 +0.51% / H2 +1.32%) and next-bar (+0.10%)
+// net positive, and turns 4/4 back-side losers on 2026-12-16 (incl. LIDR 19:46 #358) gray. Two new inputs, strictly
+// last; zero new plots; no message format change; no Reset settings — edit the alert to v66.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -2809,7 +2815,7 @@ plotshape(jpShow and jpFire and not jpWeak, "JUMP (v64)", shape.labelup, locatio
 plotshape(jpShow and jpFire and jpWeak, "JUMP, a wide band (v64)", shape.labelup, location.belowbar, color.gray, text = "jump", textcolor = color.white, size = size.tiny)
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 13) PULL (v65): Option A front-side pullback to rising 20 EMA
+// 13) PULL (v65–v66): Option A front-side pullback to rising 20 EMA
 //
 // The operator, 2026-12-16, after calibrating Option A on 12 days of 1m candles (research/ema-vwap/README.md):
 // after a push above the 20 EMA Bollinger upper band, the first candle that makes no new high and comes within
@@ -2821,8 +2827,10 @@ plotshape(jpShow and jpFire and jpWeak, "JUMP, a wide band (v64)", shape.labelup
 //                and resets the wait (a fresh push over the upper band is needed for the next PULL)
 //   weak         any Option A quality gate failed: EMA under `plMinPx` ($1), 5-candle dollar volume under `plMinUsd5`
 //                ($1,000K = $1M), 5-candle EMA rise under `plSlopeMin` (0.8%), below session VWAP (`plVwapOn`, 1% tol),
-//                falling-knife candle (body drop > `plMaxDrop` 5% or close > 1.5% under EMA), or day gain under
-//                `plGainMin` (20%). Gray "pull" mark, `| weak`, stored quietly, not counted in `pulls N`.
+//                falling-knife candle (body drop > `plMaxDrop` 5% or close > 1.5% under EMA), day gain under
+//                `plGainMin` (20%), EMA more than `plMaxOffHod` (12%, v66) below session high (back-side bounce /
+//                overextended dump), or already `plMaxPulls` (2, v66) strong PULLs today. Gray "pull" mark, `| weak`,
+//                stored quietly, not counted in `pulls N`.
 //
 // Between 04:00 and 16:00 New York (20:00 with `plLateOn`), behind the alert window and the gainer filter (`plGainOn`).
 // Message (stage `pull` on the server; `ema` carries length, value and % distance so the dashboard reads `ema` cleanly):
@@ -2841,6 +2849,9 @@ plGainMin  = input.float(20.0,   "PULL: minimum day gain % (vs prior close) — 
 plLateOn   = input.bool(false,   "PULL: also after the regular session, until 20:00 New York (off = 04:00 to 16:00 New York only)", group = "PULL: Option A front-side pullback to rising 20 EMA (v65)")
 plGainOn   = input.bool(true,    "PULL: gainers only (the gainer filter at the top)", group = "PULL: Option A front-side pullback to rising 20 EMA (v65)")
 plShow     = input.bool(true,    "PULL: draw the markers", group = "PULL: Option A front-side pullback to rising 20 EMA (v65)")
+// v66 inputs go strictly last (no Reset settings): front-side HOD proximity and strong pullback cap.
+plMaxOffHod = input.float(12.0,  "PULL: maximum % the EMA may stand below session high (v66) — deeper back-side bounces are weak (0 = no test)", minval = 0.0, step = 1.0, group = "PULL: Option A front-side pullback to rising 20 EMA (v65)")
+plMaxPulls  = input.int(2,       "PULL: maximum strong PULLs per ticker per day (v66) — 3rd+ pullbacks are weak (0 = no limit)", minval = 0, maxval = 20, group = "PULL: Option A front-side pullback to rising 20 EMA (v65)")
 float plBasis = ta.ema(close, plLen)
 float plDev   = plMult * ta.stdev(close, plLen)
 float plUpper = plBasis + plDev
@@ -2871,7 +2882,9 @@ if plOn and not na(plBasis) and not na(plUpper)
                 float plDrop   = open > 0 ? (open - close) / open * 100 : 0.0
                 bool  plKnife  = plMaxDrop > 0 and (plDrop > plMaxDrop or close < plBasis * 0.985)
                 bool  plBelowV = plVwapOn and (na(svwap) or close < svwap * 0.99)
-                plWeak := (plMinPx > 0 and not (plBasis >= plMinPx)) or (plMinUsd5 > 0 and not (plUsd5 >= plMinUsd5)) or (plSlopeMin > 0 and not (plSlope >= plSlopeMin)) or plKnife or plBelowV or (plGainMin > 0 and not (plUp >= plGainMin))
+                bool  plOffHod = plMaxOffHod > 0 and (na(dayHigh) or dayHigh <= 0 or (dayHigh - plBasis) / dayHigh * 100 > plMaxOffHod)
+                bool  plCapped = plMaxPulls > 0 and plN >= plMaxPulls
+                plWeak := (plMinPx > 0 and not (plBasis >= plMinPx)) or (plMinUsd5 > 0 and not (plUsd5 >= plMinUsd5)) or (plSlopeMin > 0 and not (plSlope >= plSlopeMin)) or plKnife or plBelowV or (plGainMin > 0 and not (plUp >= plGainMin)) or plOffHod or plCapped
                 if not plWeak
                     plN += 1
     else if close > plUpper

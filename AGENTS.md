@@ -7,7 +7,7 @@ The web service runs a singleton `PollerService` that does the same Finviz + Yah
 **Continuing a session? Start with the top `START HERE` block of [`docs/HANDOVER.md`](docs/HANDOVER.md)** — the live "where we are + what's open" layer (current state, live alerts, active TWS bridge automation rules, and open items). Do not assume external memory files exist; keep durable facts in `docs/HANDOVER.md` and this file.
 
 **Reference docs:**
-- [`docs/vwap-setup.md`](docs/vwap-setup.md) — **read before touching** the TradingView Pine scripts (`apps/web/src/tv/mvwap-bb-setup.pine` v65, `rvol-delta.pine` v9), `routes/tv.ts`, `services/tv-setups.ts`, or the 📐 setups sidebar.
+- [`docs/vwap-setup.md`](docs/vwap-setup.md) — **read before touching** the TradingView Pine scripts (`apps/web/src/tv/mvwap-bb-setup.pine` v66, `rvol-delta.pine` v9), `routes/tv.ts`, `services/tv-setups.ts`, or the 📐 setups sidebar.
 - [`tools/tws-bridge/README.md`](tools/tws-bridge/README.md) — **read before touching** the local IBKR TWS helper (`tools/tws-bridge/`).
 - [`docs/web-dashboard.md`](docs/web-dashboard.md) — feature history, decisions, and roadmap.
 - [`docs/detection-layers.md`](docs/detection-layers.md) — early-detection chain (📰/🤫/📈/👀/🛰️) and `tier_events`.
@@ -71,7 +71,7 @@ Postgres, migrations via `dbmate` in `db/migrations/`.
 ## Operating Profile & TradingView Setups
 
 - **Default lean profile (`COMPONENTS_DISABLED`):** Momentum (with `A+ … D` grades) + Momentum History + Opportunity Alerts + 📐 TradingView setups sidebar. Older experiments (`ignition,momo,setups,ema,swing,outcomes,continuation,edge,vwap,ticks`) are parked at the backend by default.
-- **TradingView webhooks (`POST /api/tv/webhook`):** `mvwap-bb-setup.pine` (v65) currently runs **POP + BACK**, **TAP**, **BRK + LINE**, **JUMP**, and **PULL** (Option A 20 EMA pullback with 1-click resting limit entry; older setups are switched off in the script as constants). Stored in `tier_events` (`tier='alert'`, `event='tv_setup'`), broadcast to the dashboard over SSE, and streamed to the local TWS bridge via `GET /api/tv/feed` (scoped token via `POST /api/tv/feed-token`).
+- **TradingView webhooks (`POST /api/tv/webhook`):** `mvwap-bb-setup.pine` (v66) currently runs **POP + BACK**, **TAP**, **BRK + LINE**, **JUMP**, and **PULL** (Option A 20 EMA pullback with 1-click resting limit entry, v66 front-side HOD proximity `<=12%` & 2-pull cap; older setups are switched off in the script as constants). Stored in `tier_events` (`tier='alert'`, `event='tv_setup'`), broadcast to the dashboard over SSE, and streamed to the local TWS bridge via `GET /api/tv/feed` (scoped token via `POST /api/tv/feed-token`).
 
 ## Local TWS Bridge (`tools/tws-bridge`) & Safety Rails
 
@@ -80,7 +80,7 @@ Not part of the deployed server: a standalone Node/TypeScript service on the ope
 **Hard safety rules (ALWAYS FOLLOW):**
 - **Secrets:** `tools/tws-bridge/config.json`, `state.json`, and `logs/` are git-ignored. **NEVER read or print `config.json`'s `token` or `state.json`'s feed token into output, and NEVER commit those files.**
 - **No unauthorized orders or mode switches:** NEVER place orders, switch `auto` mode (`off` / `watch` / `on`), disable `paperOnly` / `auto.paperOnly`, or modify TWS settings yourself. Only edit automation rules/config when the operator asks.
-- **Live paper rails:** `paperOnly: true` and `auto.paperOnly: true` lock orders to paper accounts (`D…`) unless edited by hand. Automation orders are watched by `src/watch.ts` + `src/entry-guard.ts`; clicked orders are never touched by the exit watch.
+- **Live paper rails:** `paperOnly: true` and `auto.paperOnly: true` lock orders to paper accounts (`D…`) unless edited by hand. Automation orders are watched by `src/watch.ts` + `src/entry-guard.ts`; clicked orders are left alone by the exit watch unless opt-in `order.watchStop: true` is enabled (strictly stop-rescue only — cancels a stuck/jumped stop after 1.5 s grace and sells at the bid until flat; never touches TP, trails, or earlyCut).
 - **Sleep/wake sync:** `src/link.ts` re-syncs orders (`reqOpenOrders` + `reqExecutions({})`) on `tws_up` and `code 1101`/`1102` recovery, and `src/bridge.ts` conservatively reconciles holding orders closed (`order_reconciled`) when no exit legs are open in TWS and all accounts report `0` shares.
 - **Testing:** `npm run typecheck` and `npx tsx --test test/<file>.test.ts` run offline (note: tests binding loopback HTTP sockets like `feed.test.ts` / `server.test.ts` require network/port binding outside a strict sandbox).
 

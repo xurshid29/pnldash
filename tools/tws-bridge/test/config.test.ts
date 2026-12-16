@@ -82,6 +82,7 @@ test("the defaults are a valid config with the documented values", () => {
     entryLimitOffsetPct: 0.5,
     entryLimitValidSec: 600,
     entryLimitMaxBelowPct: 3,
+    watchStop: false,
     quickLimitOffsetPct: 1,
   });
   assert.deepEqual(config.limits, { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 });
@@ -112,6 +113,7 @@ test("nonsense is refused, each with its own line", () => {
   assertRefused(withChange((c) => (c.order.entryLimitMaxBelowPct = 60)), /order\.entryLimitMaxBelowPct must be at most 50/);
   assertRefused(withChange((c) => (c.order.priceFrom = "bid")), /order\.priceFrom must be "alert" or "ask"/);
   assertRefused(withChange((c) => (c.order.outsideRth = "yes")), /order\.outsideRth must be true or false/);
+  assertRefused(withChange((c) => (c.order.watchStop = "yes")), /order\.watchStop must be true or false/);
   assertRefused(withChange((c) => (c.limits.maxShares = 0)), /limits\.maxShares must be at least 1/);
   assertRefused(withChange((c) => (c.limits.maxNotionalUsd = -1000)), /limits\.maxNotionalUsd must be above 0/);
   assertRefused(withChange((c) => (c.limits.maxOrdersPerDay = -1)), /limits\.maxOrdersPerDay must be at least 0/);
@@ -260,6 +262,7 @@ const NEWER = {
   entryLimitOffsetPct: 0.5,
   entryLimitValidSec: 600,
   entryLimitMaxBelowPct: 3,
+  watchStop: false,
   quickLimitOffsetPct: 1,
 } as const;
 
@@ -300,7 +303,7 @@ test("a config.json written before the newer settings existed still loads, each 
   assert.deepEqual(Object.keys((JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, any>)["order"]), Object.keys(old["order"]));
 
   // Any one of them may be there without the others.
-  for (const [key, value] of [["maxChases", 3], ["sellOffsetPct", 1.5], ["amountUsd", 400], ["askFallback", "none"]] as const) {
+  for (const [key, value] of [["maxChases", 3], ["sellOffsetPct", 1.5], ["amountUsd", 400], ["askFallback", "none"], ["watchStop", true]] as const) {
     const some = JSON.parse(JSON.stringify(old)) as Record<string, any>;
     some["order"][key] = value;
     assert.deepEqual(validateConfig(some).order, { ...defaultConfig(TOKEN).order, [key]: value });

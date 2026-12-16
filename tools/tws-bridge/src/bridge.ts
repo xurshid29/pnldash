@@ -3061,12 +3061,14 @@ export class Bridge {
   ): Promise<{ record: OrderRecord; exit: ExitState; change: SentChange; filledBefore: number }> {
     const scope: SellScope = auto?.scope ?? "all";
     // A click sells an order of today. The exit watch follows an order for as long as it holds
-    // shares, so its sell goes by the book alone; and it sells only what the automation bought.
+    // shares, so its sell goes by the book alone; it sells automation orders, and — when
+    // `order.watchStop` is enabled — stop rescues (`scope === "all"`) on clicked orders.
     const record = auto === null ? this.todaysOrder(orderId) : this.book.get(orderId);
     if (record === undefined) {
       throw new BridgeError(404, "unknown_order", `order ${orderId} is not a buy order on this bridge's book`);
     }
-    if (auto !== null && record.source !== "auto") {
+    const clickStopAllowed = this.config.order.watchStop && scope === "all" && record.source === "click";
+    if (auto !== null && record.source !== "auto" && !clickStopAllowed) {
       throw new BridgeError(409, "not_auto", `order ${orderId} was not placed by the automation: its exit watch does not sell it`);
     }
     for (let pass = 0; pass < SELL_PASSES; pass += 1) {

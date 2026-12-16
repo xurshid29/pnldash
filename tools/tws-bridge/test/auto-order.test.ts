@@ -298,7 +298,7 @@ test("auto order: a buy that is not a whole one is refused before anything is as
   assert.deepEqual(r.world.allPlaced(), []);
 });
 
-test("auto order: autoSell sells only an order of the automation's", async (t) => {
+test("auto order: autoSell sells only an order of the automation's unless order.watchStop allows stop rescue (scope all)", async (t) => {
   const r = await rig(t, { now: W0, world: (w) => w.bids.set("ABCD", 2.4) });
   const click = await r.bridge.order(buy());
   boughtAll(r, click.order_id, 2.52);
@@ -308,6 +308,15 @@ test("auto order: autoSell sells only an order of the automation's", async (t) =
   assert.deepEqual(r.world.allModified(), []);
   // The click's own Sell works as always.
   assert.equal((await r.bridge.sell({ order_id: click.order_id })).via, "take_profit");
+
+  // With order.watchStop: true, scope "all" (stop rescue) is allowed on a click order, while scope "target" stays refused.
+  const g = await rig(t, { now: W0, config: (c) => (c.order.watchStop = true), world: (w) => w.bids.set("ABCD", 2.3) });
+  g.world.onCancel = (ib, id) => queueMicrotask(() => ib.emit("orderStatus", id, "Cancelled", 0, 0, 0));
+  const click2 = await g.bridge.order(buy());
+  boughtAll(g, click2.order_id, 2.52);
+  g.clock.now += SEC;
+  await refuses(g.bridge.autoSell(click2.order_id, 2.3, "target"), 409, "not_auto");
+  assert.equal((await g.bridge.autoSell(click2.order_id, 2.3, "all")).via, "take_profit");
 });
 
 // -------------------------------------------------------- expiry and cancels

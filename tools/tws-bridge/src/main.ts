@@ -88,8 +88,9 @@ async function main(): Promise<void> {
     saveHalted: (halted) => persistHalted(configFile, halted),
     say,
   });
-  // The automation's two halves: the watch sells what it bought, the trader decides what it buys.
-  const watch = new ExitWatch({ auto: config.auto, bridge, link, journal, say });
+  // The automation's two halves: the watch sells what it bought (and, with order.watchStop, rescues
+  // stuck stops on clicked orders), the trader decides what it buys.
+  const watch = new ExitWatch({ auto: config.auto, watchClickStops: config.order.watchStop, bridge, link, journal, say });
   // …and a buy of its that has triggered and does not fill is cancelled (auto.entryUnfilledSec; nothing with 0).
   const entryGuard = new EntryGuard({ unfilledSec: config.auto.entryUnfilledSec, bridge, journal, say });
   // For the data alone: TWS's own candles of every stock that had a yellow POP (auto.saveCandles).
@@ -156,6 +157,7 @@ async function main(): Promise<void> {
   console.log(`  TWS      ${config.tws.host}:${config.tws.port}${portKind}, client id ${config.tws.clientId}, display group ${config.displayGroup}`);
   console.log(
     `  orders   ${config.paperOnly ? "paper accounts only" : "LIVE ACCOUNTS ALLOWED (paperOnly is off)"}` +
+      `${config.order.watchStop ? ", stop guard ON" : ""}` +
       `${config.enabled ? "" : ", DISABLED"}${config.halted ? ", HALTED" : ""}`,
   );
   const a = config.auto;
