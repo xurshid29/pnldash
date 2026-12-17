@@ -54,6 +54,8 @@ export interface BridgeOrderSettings {
   entryLimitMaxBelowPct?: number;     // anti-knife guard: refuse if live ask is > this % below limit (default 3%)
   // Since the bridge's quick-order fixes (2026-12-11); an older bridge sends none, and the quick order then uses limitOffsetPct.
   quickLimitOffsetPct?: number;       // a quick order's limit = the live ask + this %
+  // Stop guard for clicked orders (2026-12-16): rescues stuck IBKR stops at bid without touching TP.
+  watchStop?: boolean;
 }
 
 // How a buy enters (2026-11-27, the operator after the first live morning: "if price's intention
@@ -270,68 +272,41 @@ export interface BridgeExitWatch {
 // watch = a dry run: it decides and logs, and places nothing.
 export type AutoMode = 'off' | 'watch' | 'on';
 
-// Why it would place no order right now (null = it would place the next strong POP).
+// Why it would place no order right now (null = ready for the next cyan PULL).
 export type AutoBlocked =
   | 'off' | 'watch' | 'disabled' | 'halted' | 'tws_down' | 'tws_offline' | 'not_paper'
-  | 'no_feed' | 'outside_hours' | 'day_full' | 'no_slot' | 'no_cash';
+  | 'no_feed' | 'stop_limit' | 'outside_hours' | 'day_full' | 'no_slot' | 'no_cash';
 
 export type AutoFeedState = 'off' | 'connecting' | 'connected' | 'retrying' | 'unauthorized';
 
 export interface AutoRule {
-  stage: 'pop';
+  stage: 'pull' | 'pop';
   strong_only: boolean;
   amount_usd: number;
   budget_usd: number;
   slots: number;
   max_trades: number;
   max_orders: number;
+  max_waiting?: number;
+  max_per_ticker?: number;
+  max_stops_per_day?: number;
+  // Option A PULL resting limit entry settings
+  entry_limit_offset_pct?: number;
+  entry_limit_max_below_pct?: number;
+  entry_valid_sec: number;
+  // Backward-compatible numeric fields kept by bridge
   entry_stop_pct: number;
   entry_limit_pct: number;
-  entry_valid_sec: number;
-  // 2026-12-08: a buy that has triggered and filled nothing this many seconds later is cancelled (0 or absent: never)
-  entry_unfilled_sec?: number;
-  // 2026-12-03 (an older bridge sends neither): the buy's trigger from the POP candle's close (entry_stop_pct over it) or
-  // its high (entry_over_high_pct over it)
-  entry_from?: 'close' | 'high';
-  entry_over_high_pct?: number;
   take_profit_pct: number;
   stop_pct: number;
   stop_limit_offset_pct: number;
   max_alert_age_sec: number;
-  // An alert under this price is not bought (0 = no floor). Missing on a bridge from before it.
+  candle_minutes?: number;
   min_price?: number;
-  // The most buys waiting at once (missing on a bridge from before the ranges).
-  max_waiting?: number;
-  // The two conditions of 2026-11-29 (0 or missing = not asked): the least a POP's run must be
-  // above its basis, in percent, and the least RVol 1m a stock of the Momentum list must show.
-  min_ran_pct?: number;
-  min_rvol1?: number;
-  // The Bollinger filter (2026-11-29; 0 / false or missing = not asked): the widest the band may
-  // have stood before the pop, in percent, and whether the POP candle must close over its upper line.
-  max_band_width_pct?: number;
-  need_close_over_band?: boolean;
-  max_spread_pct?: number;         // 2026-12-04: a POP across a wider bid/ask (% of their middle) is skipped; 0 = no such rule
-  // The exit rule since 2026-11-28 (missing on a bridge from before it: the take-profit sells
-  // everything and the stop stays where it was put): the part of the position the take-profit
-  // sells (0.5 = half), the gain at which the stop goes to the entry (0 = never), and how far
-  // under the high the stop of the rest trails once the take-profit has sold (0 = no trailing).
-  take_profit_portion?: number;
-  stop_to_entry_at_pct?: number;
-  trail_pct?: number;
-  // a stepped trail in place of trail_pct when it has steps (2026-12-02): from this gain on, this trail
-  trail_steps?: Array<{ from_pct: number; trail_pct: number }>;
-  // 2026-12-06: a trade is kept past its take-profit while the price runs over the 3-minute
-  // Bollinger band; its stop then stands this many percent over the buy's trigger
-  run_over_band?: boolean;
-  run_stop_pct?: number;
-  run_ceiling_pct?: number;
-  // 2026-12-08: the length of the band's candles in minutes (3 unless the helper's config says otherwise)
-  run_band_minutes?: number;
-  // 2026-12-08: the "never worked" cut: a trade never early_cut_up_pct up is sold ("sell") or only
-  // written down ("watch") at a 3-minute close early_cut_under_pct under the buy
-  early_cut?: 'off' | 'watch' | 'sell';
-  early_cut_under_pct?: number;
-  early_cut_up_pct?: number;
+  min_usd5_k?: number;
+  min_slope_pct?: number;
+  max_spread_pct?: number;
+  max_red_delta_pct?: number;
   paper_only: boolean;
   exit_watch: { tp_grace_ms: number; stop_grace_ms: number; resell_ms: number };
 }
@@ -370,13 +345,22 @@ export interface AutoStatus {
     last_event_at: string | null;
     error: string | null;
   };
-  today: { date: string; strong_pops: number; weak_pops: number; placed: number; trades: number; waiting: number; held: number; slots_free: number };
+  today: {
+    date: string;
+    strong_pulls?: number;
+    weak_pulls?: number;
+    strong_pops: number;
+    weak_pops: number;
+    stops?: number;
+    max_stops?: number;
+    placed: number;
+    trades: number;
+    waiting: number;
+    held: number;
+    slots_free: number;
+  };
   decisions: AutoDecision[];       // today's, newest first, at most 100
-  // The BK channel (2026-12-01): its rule, whether it buys, and its own counts, apart from the
-  // POPs' `today`. Null when the bridge has none (an older one) or sent it in another shape.
-  back: AutoBackStatus | null;
-  // The day's money (2026-12-03, auto.cashUsd / auto.checkCash): POPs and BKs together, by what filled; a
-  // position from an earlier day at cost. Null when the bridge sends none (an older one) or another shape.
+  back: null;
   money: AutoMoneyStatus | null;
 }
 
@@ -389,31 +373,6 @@ export interface AutoMoneyStatus {
   settled_cash: { usd: number | null; error: string | null; at: string } | null;   // the last reading
 }
 
-export interface AutoBackStatus {
-  watch: boolean;                  // the channel is on (auto.backWatch)
-  buy: boolean;                    // it buys with the automation On (auto.backBuy); else it only says what it would buy
-  max_candles: number;
-  max_band_width_pct: number;      // 0 = no band rule
-  need_green_pop: boolean;
-  // 2026-12-02 (an older bridge sends none of these four): BKs after gray POPs too; only a BACK sent at its
-  // candle's close above the basis (script v55), bought from that close; the exit ('pop' = the POP's, the
-  // rule's numbers); BKs of one stock a day, one after the other
-  any_pop?: boolean;
-  need_close?: boolean;
-  exit?: 'back' | 'pop';
-  per_ticker?: number;
-  trail_steps?: Array<{ from_pct: number; trail_pct: number }>;   // 2026-12-03: the BKs' own trail; empty = the POPs'
-  limit_pct: number;               // the buy's limit over the line (or over the ask under it), %
-  take_profit_pct: number;         // its exits from the line: the take-profit for all the shares, the stop
-  stop_pct: number;
-  valid_sec: number;
-  would_place: number;             // today's BKs it would have bought (Watch only, or On without buying)
-  placed: number;                  // today's BK buys placed
-  trades: number;                  // …of them filled
-  waiting: number;                 // …still waiting now
-  held: number;                    // positions of its buys, any day
-}
-
 export type AutoAction = 'placed' | 'would_place' | 'skipped' | 'failed';
 
 export interface AutoDecision {
@@ -421,7 +380,9 @@ export interface AutoDecision {
   alert_id: string;
   alert_at: string;
   ticker: string;
+  stage?: string;
   price: number | null;
+  ema?: number | null;
   vol_x: number | null;
   rvol1: number | null;
   mode: AutoMode;
@@ -429,7 +390,9 @@ export interface AutoDecision {
   reason: string;                  // a code
   text: string;                    // plain words from the bridge: shown as is
   order_id: number | null;
-  plan: { trigger: number; limit: number; qty: number; take_profit: number | null; stop: number | null; good_until: string | null } | null;
+  plan: { trigger?: number | null; ema?: number; limit: number; qty: number; take_profit: number | null; stop: number | null; good_until: string | null } | null;
+  spread_pct?: number | null;
+  delta_pct?: number | null;
 }
 
 // Every failure in one shape. `status` is the HTTP status, 0 when the bridge gave no answer;
@@ -677,7 +640,7 @@ function asAuto(d: unknown): AutoStatus {
       last_event_at: strOrNull(feed.last_event_at), error: typeof feed.error === 'string' && feed.error !== '' ? feed.error : null,
     },
     decisions: (d.decisions as unknown[]).map(asDecision).filter((x): x is AutoDecision => x != null).slice(0, 100),
-    back: asBack(d.back),
+    back: null,
     money: asMoney(d.money),
   };
 }
@@ -691,15 +654,6 @@ function asMoney(m: unknown): AutoMoneyStatus | null {
     ? { usd: isNum(c.usd) ? c.usd : null, error: typeof c.error === 'string' ? c.error : null, at: c.at }
     : null;
   return { cash_usd: m.cash_usd, spent_usd: m.spent_usd, held_usd: m.held_usd, free_usd: free, check_cash: m.check_cash, settled_cash: settled };
-}
-
-// /auto's `back`, with every field the panel prints checked; anything else (an older bridge sends
-// none, a newer one may send another shape) is null, and the panel says nothing of the BK channel.
-function asBack(b: unknown): AutoBackStatus | null {
-  if (!isObj(b) || typeof b.watch !== 'boolean' || typeof b.buy !== 'boolean' || typeof b.need_green_pop !== 'boolean') return null;
-  const nums = [b.max_candles, b.max_band_width_pct, b.limit_pct, b.take_profit_pct, b.stop_pct, b.valid_sec, b.would_place, b.placed, b.trades, b.waiting, b.held];
-  if (!nums.every((v) => isNum(v))) return null;
-  return b as unknown as AutoBackStatus;
 }
 
 function asChase(d: unknown): BridgeChase {

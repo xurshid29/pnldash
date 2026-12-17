@@ -11,7 +11,7 @@ import type { Candle } from "../src/link.js";
 import { TwsTimeoutError } from "../src/link.js";
 import { until } from "./fake-tws.js";
 import { rig } from "./harness.js";
-import { ABCD, autoRig, iso, pop, RecordingJournal, tempDir, W0 } from "./scenes.js";
+import { ABCD, autoRig, iso, pull, RecordingJournal, tempDir, W0 } from "./scenes.js";
 
 // The candle saver (`auto.saveCandles`, src/candles.ts): TWS's own one-minute candles of every
 // stock that had a yellow POP, kept in files for the data. A read and a file, nothing else.
@@ -218,11 +218,9 @@ test("candles: the bridge asks TWS for one-minute trades of every session, two t
   await assert.rejects(r.bridge.autoCandles("ABCD", end), (err: unknown) => err instanceof BridgeError && err.code === "tws_down");
 });
 
-test("candles: the automation tells of every yellow POP it decides, skipped ones too, and (apart) of every gray one; a listener that throws harms nothing", async (t) => {
+test("candles: the automation tells of every cyan PULL it decides, skipped ones too; a listener that throws harms nothing", async (t) => {
   const heard: string[] = [];
-  const grays: string[] = [];
-  const a = await autoRig(t, { mode: "watch" });
-  // autoRig makes its own AutoTrader; a second one over the same bridge shows the hook.
+  const a = await autoRig(t, { mode: "watch", spreadWaitMs: 20 });
   const { AutoTrader } = await import("../src/auto.js");
   const auto = new AutoTrader({
     config: a.config,
@@ -232,23 +230,19 @@ test("candles: the automation tells of every yellow POP it decides, skipped ones
     saveState: () => undefined,
     feed: () => a.feed,
     clock: () => a.clock.now,
+    spreadWaitMs: 20,
     onDecided: (decision) => {
       heard.push(`${decision.ticker} ${decision.action}`);
       throw new Error("a listener's own trouble");
     },
-    onGrayPop: (ticker, alertAt) => {
-      grays.push(`${ticker} ${alertAt}`);
-      throw new Error("a listener's own trouble");
-    },
   });
   t.after(() => auto.close());
-  auto.onSetup(pop(W0));
-  auto.onSetup(pop(W0, { ticker: "PENY", price: 0.3 }));
-  auto.onSetup(pop(W0, { ticker: "wxyz", setup: { weak: true } }));
-  auto.onSetup(pop(W0 + MIN, { ticker: "QQQQ", setup: { weak: true } }));
+  auto.onSetup(pull(W0));
+  auto.onSetup(pull(W0, { ticker: "PENY", price: 0.35, setup: { ema: 0.3 } }));
+  auto.onSetup(pull(W0, { ticker: "wxyz", setup: { weak: true } }));
+  auto.onSetup(pull(W0 + MIN, { ticker: "QQQQ", setup: { weak: true } }));
   await auto.idle();
   assert.deepEqual(heard, ["ABCD would_place", "PENY skipped"]);
-  assert.deepEqual(grays, [`WXYZ ${iso(W0)}`, `QQQQ ${iso(W0 + MIN)}`]);
-  assert.equal(auto.status().today.weak_pops, 2);
+  assert.equal(auto.status().today.weak_pulls, 2);
   assert.equal(auto.status().decisions.length, 2);
 });

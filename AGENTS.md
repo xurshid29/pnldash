@@ -75,12 +75,12 @@ Postgres, migrations via `dbmate` in `db/migrations/`.
 
 ## Local TWS Bridge (`tools/tws-bridge`) & Safety Rails
 
-Not part of the deployed server: a standalone Node/TypeScript service on the operator's Mac (own `package.json`, outside npm workspaces; `cd tools/tws-bridge && npm run typecheck && npm test`). Connects to local TWS socket API (`127.0.0.1:7497` paper / `7496` live) and serves a token-protected loopback API on `127.0.0.1:8765` for the dashboard's Buy / Quick Order / Chase / Sell / Cancel buttons and the **POP automation**.
+Not part of the deployed server: a standalone Node/TypeScript service on the operator's Mac (own `package.json`, outside npm workspaces; `cd tools/tws-bridge && npm run typecheck && npm test`). Connects to local TWS socket API (`127.0.0.1:7497` paper / `7496` live) and serves a token-protected loopback API on `127.0.0.1:8765` for the dashboard's Buy / Limit @ EMA / Quick Order / Chase / Sell / Cancel buttons and the **Option A `PULL` automation** (all old POP/BK automation removed).
 
 **Hard safety rules (ALWAYS FOLLOW):**
 - **Secrets:** `tools/tws-bridge/config.json`, `state.json`, and `logs/` are git-ignored. **NEVER read or print `config.json`'s `token` or `state.json`'s feed token into output, and NEVER commit those files.**
 - **No unauthorized orders or mode switches:** NEVER place orders, switch `auto` mode (`off` / `watch` / `on`), disable `paperOnly` / `auto.paperOnly`, or modify TWS settings yourself. Only edit automation rules/config when the operator asks.
-- **Live paper rails:** `paperOnly: true` and `auto.paperOnly: true` lock orders to paper accounts (`D…`) unless edited by hand. Automation orders are watched by `src/watch.ts` + `src/entry-guard.ts`; clicked orders are left alone by the exit watch unless opt-in `order.watchStop: true` is enabled (strictly stop-rescue only — cancels a stuck/jumped stop after 1.5 s grace and sells at the bid until flat; never touches TP, trails, or earlyCut).
+- **Live paper rails:** `paperOnly: true` and `auto.paperOnly: true` lock orders to paper accounts (`D…`) unless edited by hand. Automation orders are watched by `src/watch.ts` (TP + Stop rescue); clicked orders are left alone by the exit watch unless opt-in `order.watchStop: true` is enabled (strictly stop-rescue only — cancels a stuck/jumped stop after 1.5 s grace and sells at the bid until flat; never touches TP).
 - **Sleep/wake sync:** `src/link.ts` re-syncs orders (`reqOpenOrders` + `reqExecutions({})`) on `tws_up` and `code 1101`/`1102` recovery, and `src/bridge.ts` conservatively reconciles holding orders closed (`order_reconciled`) when no exit legs are open in TWS and all accounts report `0` shares.
 - **Testing:** `npm run typecheck` and `npx tsx --test test/<file>.test.ts` run offline (note: tests binding loopback HTTP sockets like `feed.test.ts` / `server.test.ts` require network/port binding outside a strict sandbox).
 

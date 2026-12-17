@@ -55,11 +55,14 @@ function orderRows(s: BridgeStatus): Array<[string, string]> {
       `level + ${o.entryLimitOffsetPct}%, waits ${waitText(o.entryLimitValidSec ?? 600)}`
       + `${o.entryLimitMaxBelowPct != null && o.entryLimitMaxBelowPct > 0 ? ` · skips if ask > ${o.entryLimitMaxBelowPct}% below` : ''}`,
     ]];
+  const stopGuard: Array<[string, string]> = o.watchStop == null ? []
+    : [['Stop guard', o.watchStop ? 'on (rescues stuck stops at bid)' : 'off']];
   return [
     size,
     ['Limit', `${from} · no order over ${o.maxChasePct}% past the alert`],
     ['Take-profit', o.takeProfitPct > 0 ? `limit + ${o.takeProfitPct}%` : 'none'],
     ['Stop', stop],
+    ...stopGuard,
     ...stopEntry,
     ...limitEntry,
     ...chase,
@@ -71,26 +74,21 @@ function orderRows(s: BridgeStatus): Array<[string, string]> {
   ];
 }
 
-// ---------------------------------------------------------------- the automation (2026-11-28)
-// The bridge buys every yellow (not weak) POP of its hour by itself, with a waiting buy, and
-// sells by itself. The panel switches it (Off / Watch only / On), says what it would do now, its
-// rule, today's counts, whether it hears the server's alerts, and what it decided today.
+// ---------------------------------------------------------------- Option A PULL automation
+// Trades cyan (strong) PULL alerts: rests a GTD limit buy slightly above the 20 EMA with a fixed
+// +TP / -Stop bracket, live TWS spread / anti-knife / 1s RVD red-crash-bar filters, per-ticker cap,
+// and daily stop kill-switch.
 
 const MODE_WORD: Record<AutoMode, string> = { off: 'Off', watch: 'Watch only', on: 'On' };
 const MODE_OPTIONS = (['off', 'watch', 'on'] as const).map((m) => ({ value: m, label: MODE_WORD[m] }));
 const ACTION_WORD: Record<AutoAction, string> = { placed: 'placed', would_place: 'would place', skipped: 'skipped', failed: 'failed' };
-// placed green, would place blue, skipped the default gray, failed red
 const ACTION_COLOR: Record<AutoAction, string> = { placed: '#95de64', would_place: '#69b1ff', skipped: '#8c8c8c', failed: '#ff4d4f' };
-// Reasons for placing nothing that are part of a normal day, not something to fix.
 const CALM_BLOCKS = new Set<string>(['outside_hours', 'day_full', 'no_slot', 'no_cash']);
 
-// "$400", "$2,000"
 function usd(n: number): string {
   return `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 }
 
-// Its hour on the operator's clock, from today's instants ("14:00", "15:00"); New York's own
-// times, so marked, if an instant cannot be read.
 function autoHours(a: AutoStatus): { start: string; end: string } {
   return {
     start: bridgeClock(a.window.start_at, false) ?? `${a.window.start} New York`,
@@ -98,24 +96,21 @@ function autoHours(a: AutoStatus): { start: string; end: string } {
   };
 }
 
-// The confirm before On, from the rule: what it will do, with what, and that it goes on with
-// this page closed.
 function autoConfirmText(a: AutoStatus, s: BridgeStatus): string {
   const r = a.rule;
   const account = r.paper_only || s.paper_only || s.tws.paper ? 'the paper account' : 'your LIVE account';
-  const floor = minPriceText(r.min_price);
   const ranges = autoRanges(a);
   const when = ranges.map((w) => `${w.start}–${w.end} (${usd(w.amount_usd)} each, until ${w.max_trades} have filled)`).join(' and ');
   const waiting = typeof r.max_waiting === 'number' ? `at most ${r.max_waiting} waiting at a time; ` : '';
-  const only = conditionsText(r);
-  return `The helper will place orders by itself on ${account}: every ${r.strong_only ? 'yellow ' : ''}POP in ${when}`
-    + `${floor != null ? `, priced ${floor} or more` : ''}${only.length > 0 ? `, with ${only.join(' and ')}` : ''}; `
-    + `a waiting buy ${entryWords(r)} (cancelled after ${waitText(r.entry_valid_sec)} if the price does not get there), `
-    + `${waiting}${exitsText(r)}. It runs while the helper runs, also with this page closed.`;
+  const stops = typeof r.max_stops_per_day === 'number' && r.max_stops_per_day > 0 ? ` · kill-switch after ${r.max_stops_per_day} stops` : '';
+  const filters = conditionsText(r);
+  const offset = r.entry_limit_offset_pct ?? 0.5;
+  return `The helper will place Option A PULL orders by itself on ${account}: every cyan PULL in ${when}`
+    + `${filters.length > 0 ? ` (${filters.join(', ')})` : ''}; `
+    + `resting limit @ 20 EMA + ${offset}% (cancelled after ${waitText(r.entry_valid_sec)} if unfilled), `
+    + `${waiting}take-profit +${r.take_profit_pct}% · stop −${r.stop_pct}%${stops}. It runs while the helper runs, also with this page closed.`;
 }
 
-// The ranges of the day on the operator's clock, with their money and today's counts. A bridge
-// from before the ranges has one, told by `window` and the rule.
 function autoRanges(a: AutoStatus): Array<{ start: string; end: string; open: boolean; amount_usd: number; budget_usd: number; max_trades: number; trades: number; waiting: number }> {
   if (Array.isArray(a.windows) && a.windows.length > 0) {
     return a.windows.map((w) => ({
@@ -133,75 +128,50 @@ function autoRanges(a: AutoStatus): Array<{ start: string; end: string; open: bo
   return [{ start: h.start, end: h.end, open: a.window.open, amount_usd: a.rule.amount_usd, budget_usd: a.rule.budget_usd, max_trades: a.rule.max_trades, trades: a.today.trades, waiting: a.today.waiting }];
 }
 
-// What it would do right now, in one line: the bridge's own reason when it would place nothing.
 function autoNowLine(a: AutoStatus, s: BridgeStatus, busy: AutoMode | null): { text: string; tone: BridgeTone } {
   if (busy != null) return { text: `Switching to ${MODE_WORD[busy]}…`, tone: 'muted' };
   if (a.mode === 'off') return { text: a.blocked_text ?? 'Off: the helper places nothing by itself', tone: 'muted' };
-  // Why it would place nothing now, beyond the mode itself.
   const why = a.blocked != null && a.blocked !== 'off' && a.blocked !== 'watch' ? a.blocked_text ?? a.blocked : null;
   if (a.mode === 'watch') {
-    return { text: `Watch only: it logs what it would do and places nothing${why != null ? ` · ${why}` : ''}`, tone: 'muted' };
+    return { text: `Watch only: Option A PULL logs what it would do and places nothing${why != null ? ` · ${why}` : ''}`, tone: 'muted' };
   }
-  if (why == null) return { text: `On: buying the next ${a.rule.strong_only ? 'yellow ' : ''}POP`, tone: s.tws.paper ? 'ok' : 'danger' };
+  if (why == null) return { text: 'On: trading the next cyan PULL', tone: s.tws.paper ? 'ok' : 'danger' };
   return { text: why, tone: CALM_BLOCKS.has(a.blocked ?? '') ? 'muted' : 'warn' };
 }
 
-// The price floor as text ("$0.50"), or null when there is none (0, or a bridge from before it).
 function minPriceText(min: number | undefined): string | null {
   return typeof min === 'number' && min > 0 ? `$${min.toFixed(2)}` : null;
 }
 
-// The conditions a POP must meet beyond being yellow, in words; empty when none is set:
-// ["the pop 12%+ above its basis", "RVol 1m 12,000%+ for a list stock"].
 function conditionsText(r: AutoStatus['rule']): string[] {
   const out: string[] = [];
-  if (typeof r.min_ran_pct === 'number' && r.min_ran_pct > 0) out.push(`the pop ${r.min_ran_pct}%+ above its basis`);
-  if (typeof r.min_rvol1 === 'number' && r.min_rvol1 > 0) out.push(`RVol 1m ${r.min_rvol1.toLocaleString('en-US')}%+ for a list stock`);
-  if (typeof r.max_band_width_pct === 'number' && r.max_band_width_pct > 0) out.push(`the band no wider than ${r.max_band_width_pct}% before the pop`);
-  if (r.need_close_over_band === true) out.push('the POP candle closed over the band');
-  if (typeof r.max_spread_pct === 'number' && r.max_spread_pct > 0) out.push(`bid and ask no further apart than ${r.max_spread_pct}%`);
+  const floor = minPriceText(r.min_price);
+  if (floor != null) out.push(`EMA ≥ ${floor}`);
+  if (typeof r.min_usd5_k === 'number' && r.min_usd5_k > 0) {
+    out.push(r.min_usd5_k >= 1000 ? `5m vol ≥ $${(r.min_usd5_k / 1000).toFixed(1).replace(/\.0$/, '')}M` : `5m vol ≥ $${r.min_usd5_k}K`);
+  }
+  if (typeof r.min_slope_pct === 'number' && r.min_slope_pct > 0) out.push(`slope ≥ +${r.min_slope_pct}%`);
+  if (typeof r.max_spread_pct === 'number' && r.max_spread_pct > 0) out.push(`spread ≤ ${r.max_spread_pct}%`);
+  if (typeof r.entry_limit_max_below_pct === 'number' && r.entry_limit_max_below_pct > 0) out.push(`anti-knife ≤ ${r.entry_limit_max_below_pct}% below`);
+  if (typeof r.max_red_delta_pct === 'number' && r.max_red_delta_pct > 0) out.push(`RVD skip red ≤ −${r.max_red_delta_pct}%`);
   return out;
 }
 
-// The exits in words, from the rule: "take-profit +20% on half, the rest trails 20% under the
-// high · stop −10%, to the entry at +10%". A bridge from before the rule: "take-profit +20% · stop −10%".
-// Where the waiting buy triggers: "7% above the alert's price", or (2026-12-03) "1% above the POP candle's high"
-function entryWords(r: AutoStatus['rule']): string {
-  return r.entry_from === 'high' ? `${r.entry_over_high_pct ?? '?'}% above the POP candle's high` : `${r.entry_stop_pct}% above the alert's price`;
-}
-
-function exitsText(r: AutoStatus['rule']): string {
-  const part = typeof r.take_profit_portion === 'number' && r.take_profit_portion < 1 ? r.take_profit_portion : null;
-  const share = part == null ? '' : part === 0.5 ? ' on half' : ` on ${Math.round(part * 100)}%`;
-  const steps = Array.isArray(r.trail_steps) ? r.trail_steps.filter((x) => typeof x?.from_pct === 'number' && typeof x?.trail_pct === 'number') : [];
-  // "the rest trails 15% under the high from +10%, 20% from +30%", or one flat trail
-  const trail = part == null ? ''
-    : steps.length > 0 ? `, the rest trails ${steps.map((x, i) => `${x.trail_pct}%${i === 0 ? ' under the high' : ''} from +${x.from_pct}%`).join(', ')}`
-      : typeof r.trail_pct === 'number' && r.trail_pct > 0 ? `, the rest trails ${r.trail_pct}% under the high` : '';
-  const even = typeof r.stop_to_entry_at_pct === 'number' && r.stop_to_entry_at_pct > 0 ? `, to the entry at +${r.stop_to_entry_at_pct}%` : '';
-  // 2026-12-06: "over the band: kept, stop +10%" (a trade running over the 3-minute Bollinger band is not sold at its take-profit)
-  const run = r.run_over_band === true ? ` · over the ${r.run_band_minutes ?? 3}-min band: kept, stop +${r.run_stop_pct ?? '?'}%` : '';
-  // 2026-12-08: "never +3%: cut at a close −3%", or "… (watching only)" while it only writes the sign down
-  const cut = r.early_cut === 'sell' || r.early_cut === 'watch'
-    ? ` · never +${r.early_cut_up_pct ?? '?'}%: cut at a close −${r.early_cut_under_pct ?? '?'}%${r.early_cut === 'watch' ? ' (watching only)' : ''}`
-    : '';
-  return `take-profit +${r.take_profit_pct}%${share}${trail} · stop −${r.stop_pct}%${even}${run}${cut}`;
-}
-
-// The rule that is the same in every range:
-// "buy if ≥ +5% (5 min) · 5 waiting at most · take-profit +20% on half, … · $0.50 and over"
 function autoRuleLine(a: AutoStatus): string {
   const r = a.rule;
-  const floor = minPriceText(r.min_price);
-  const waiting = typeof r.max_waiting === 'number' ? ` · ${r.max_waiting} waiting at most` : '';
-  const only = conditionsText(r).map((c) => ` · ${c}`).join('');
-  const trigger = r.entry_from === 'high' ? `the POP's high + ${r.entry_over_high_pct ?? '?'}%` : `+${r.entry_stop_pct}%`;
-  // 2026-12-08: "…, cancelled if unfilled 15 s after it triggers" (a triggered buy that does not fill is a breakout failing)
-  const unfilled = typeof r.entry_unfilled_sec === 'number' && r.entry_unfilled_sec > 0 ? `, cancelled if unfilled ${r.entry_unfilled_sec} s after it triggers` : '';
-  return `buy if ≥ ${trigger} (${waitText(r.entry_valid_sec)}${unfilled})${waiting} · ${exitsText(r)}${floor != null ? ` · ${floor} and over` : ''}${only}`;
+  const offset = r.entry_limit_offset_pct ?? 0.5;
+  const parts = [
+    `Option A PULL`,
+    `limit @ EMA + ${offset}% (${waitText(r.entry_valid_sec)})`,
+    `TP +${r.take_profit_pct}% · stop −${r.stop_pct}%`,
+  ];
+  if (typeof r.max_waiting === 'number') parts.push(`${r.max_waiting} waiting max`);
+  if (typeof r.max_per_ticker === 'number') parts.push(`max ${r.max_per_ticker}/ticker`);
+  if (typeof r.max_stops_per_day === 'number' && r.max_stops_per_day > 0) parts.push(`kill-switch ${r.max_stops_per_day} stops`);
+  parts.push(...conditionsText(r));
+  return parts.join(' · ');
 }
 
-// One line per range of the day: "14:00–15:00 · $400 × 5 = $2,000 · 2 of 5 filled, 3 waiting"
 function autoRangeLines(a: AutoStatus): Array<{ text: string; open: boolean }> {
   return autoRanges(a).map((w) => ({
     open: w.open,
@@ -210,39 +180,14 @@ function autoRangeLines(a: AutoStatus): Array<{ text: string; open: boolean }> {
   }));
 }
 
-// "Today: 1 held · 12 yellow and 30 gray POPs seen"
 function autoTodayLine(a: AutoStatus): string {
   const t = a.today;
-  const n = t.strong_pops + t.weak_pops;
-  const pops = `${t.strong_pops} yellow${t.weak_pops > 0 ? ` and ${t.weak_pops} gray` : ''} POP${n === 1 ? '' : 's'} seen`;
-  return `Today: ${t.held} held · ${pops}`;
-}
-
-// The BK channel, when it is on: "BK: buys at the line + 0.5% (1 min) when On, all at +7%, stop −5% ·
-// within 10 candles of a yellow POP, under it, its band ≤ 9.6%, a green POP · today 1 bought, 1
-// waiting · 1 held", or "BK: watches … · today 3 it would buy". Since 2026-12-02, the operator's
-// 3-minute BK: "BK: buys at the close + 0.5% (1 min) when On, the POP's exit (take-profit +10% on 25%,
-// …) · within 10 candles of a POP, under it, its candle closed above the basis, a green POP, up to 5 a
-// stock · …". Null when it is off or the bridge says nothing of it.
-function autoBackLine(a: AutoStatus): string | null {
-  const b = a.back;
-  if (b == null || !b.watch) return null;
-  const own = Array.isArray(b.trail_steps) ? b.trail_steps.filter((x) => typeof x?.from_pct === 'number' && typeof x?.trail_pct === 'number') : [];
-  const ownTrail = own.length > 0 ? `, its own trail ${own.map((x) => `${x.trail_pct}% from +${x.from_pct}%`).join(', ')}` : '';
-  const exits = b.exit === 'pop' ? `the POP's exit (${exitsText(a.rule)})${ownTrail}` : `all at +${b.take_profit_pct}%, stop −${b.stop_pct}%`;
-  const at = b.need_close === true ? 'the close' : 'the line';
-  const how = b.buy ? `buys at ${at} + ${b.limit_pct}% (${waitText(b.valid_sec)}) when On, ${exits}` : `watches (it buys nothing; ${exits})`;
-  const rule = [`within ${b.max_candles} candles of a ${b.any_pop === true ? '' : 'yellow '}POP, under it`]
-    .concat(b.need_close === true ? ['its candle closed above the basis'] : [])
-    .concat(b.max_band_width_pct > 0 ? [`its band ≤ ${b.max_band_width_pct}%`] : [])
-    .concat(b.need_green_pop ? ['a green POP'] : [])
-    .concat(typeof b.per_ticker === 'number' && b.per_ticker > 1 ? [`up to ${b.per_ticker} a stock`] : [])
-    .join(', ');
-  const counts = [`${b.trades} bought`]
-    .concat(b.waiting > 0 ? [`${b.waiting} waiting`] : [])
-    .concat(b.would_place > 0 ? [`${b.would_place} it would buy`] : [])
-    .join(', ');
-  return `BK: ${how} · ${rule} · today ${counts}${b.held > 0 ? ` · ${b.held} held` : ''}`;
+  const strong = t.strong_pulls ?? t.strong_pops;
+  const weak = t.weak_pulls ?? t.weak_pops;
+  const n = strong + weak;
+  const pulls = `${strong} cyan${weak > 0 ? ` and ${weak} gray` : ''} PULL${n === 1 ? '' : 's'} seen`;
+  const stops = typeof t.max_stops === 'number' && t.max_stops > 0 ? ` · stops ${t.stops ?? 0}/${t.max_stops}` : '';
+  return `Today: ${t.held} held${stops} · ${pulls}`;
 }
 
 // The day's money (2026-12-03, auto.cashUsd): "Money: $600 of $1,500 spent today, $900 left · settled cash $1,480.20 (TWS, 17:03)",
@@ -340,7 +285,6 @@ function AutomationBlock({ bridge, status }: { bridge: TwsBridge; status: Bridge
       ))}
       <div style={{ fontSize: 11 }}>{autoRuleLine(auto)}</div>
       <div style={{ fontSize: 11 }}>{autoTodayLine(auto)}</div>
-      {autoBackLine(auto) != null && <div style={{ fontSize: 11 }}>{autoBackLine(auto)}</div>}
       {autoMoneyLine(auto) != null && <div style={{ fontSize: 11 }}>{autoMoneyLine(auto)}</div>}
       {line(feed.text, feed.tone)}
       {linkError != null && auto.feed.state !== 'connected' && line(linkError, 'warn')}

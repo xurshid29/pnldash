@@ -40,5 +40,30 @@
     "maxNotionalUsd": 1000,
     "maxOrdersPerDay": 20,
     "duplicateWindowSec": 10
+  },
+  "auto": {
+    "windows": [
+      { "start": "04:00", "end": "16:00", "amountUsd": 500, "budgetUsd": 2000 }
+    ],
+    "maxWaiting": 2,
+    "maxOrdersPerDay": 12,
+    "maxPerTicker": 2,
+    "maxStopsPerDay": 2,
+    "entryLimitOffsetPct": 0.5,
+    "entryValidSec": 600,
+    "entryLimitMaxBelowPct": 3.0,
+    "takeProfitPct": 12.0,
+    "stopPct": 6.0,
+    "stopLimitOffsetPct": 3.0,
+    "maxAlertAgeSec": 60,
+    "candleMinutes": 1,
+    "minPrice": 1.0,
+    "minUsd5K": 1000,
+    "minSlopePct": 0.8,
+    "maxSpreadPct": 2.0,
+    "maxRedDeltaPct": 40,
+    "saveCandles": true,
+    "saveFineCandles": true,
+    "paperOnly": true
   }
 }

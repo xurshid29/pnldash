@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { OrderRecord } from "../src/book.js";
-import type { AutoBuy } from "../src/bridge.js";
+import type { AutoPullBuy } from "../src/bridge.js";
 import type { Config } from "../src/config.js";
 import { BridgeError } from "../src/errors.js";
 import { MemoryJournal } from "../src/journal.js";
@@ -35,14 +35,13 @@ interface WatchRig extends Rig {
   watch: ExitWatch;
 }
 
-/**
- * The plain bracket: the take-profit sells everything and the stop is never tended. The tests in
- * this file are about selling; the tended stop of the default rule has its own file (exit-rule).
- */
+/** Prices the test bracket to 150 shares, take-profit 3.16, stop 2.36 / 2.28. */
 function plain(c: Config): void {
-  c.auto.takeProfitPortion = 1;
-  c.auto.stopToEntryAtPct = 0;
-  c.auto.trailPct = 0;
+  c.auto.entryLimitOffsetPct = 0;
+  c.auto.entryLimitMaxBelowPct = 0;
+  c.auto.takeProfitPct = 20;
+  c.auto.stopPct = 10;
+  c.auto.stopLimitOffsetPct = 3;
 }
 
 /** A rig with the exit watch over it; the plain bracket unless `options.config` says otherwise. */
@@ -90,14 +89,24 @@ function confirmsCancelsAsFilled(r: Rig): void {
 
 let alerts = 0;
 
-function autoBuy(r: Rig, overrides: Partial<AutoBuy> = {}): AutoBuy {
+function autoBuy(r: Rig, overrides: Partial<AutoPullBuy> = {}): AutoPullBuy {
   alerts += 1;
-  return { ticker: "ABCD", alertPrice: 2.5, alertAt: iso(r.clock.now), alertId: `pop-w${alerts}`, validSec: 300, amountUsd: 400, notAfterMs: CLOSE, ...overrides };
+  return {
+    ticker: "ABCD",
+    alertPrice: 2.65,
+    limitPrice: 2.63,
+    alertAt: iso(r.clock.now),
+    alertId: `pull-w${alerts}`,
+    validSec: 600,
+    amountUsd: 396,
+    notAfterMs: CLOSE,
+    ...overrides,
+  };
 }
 
 /** The automation's order, placed, taken by TWS and bought in full at 2.64: the account holds 150 ABCD. */
 async function holding(r: Rig): Promise<OrderRecord> {
-  const record = await r.bridge.autoOrder(autoBuy(r));
+  const record = await r.bridge.autoPullOrder(autoBuy(r));
   taken(r, record.order_id);
   r.clock.now += 1000; // a change to the bracket is not "too soon" after it was placed
   boughtAll(r, record.order_id, 2.64);
@@ -127,7 +136,7 @@ function movedTakeProfit(qty: number, limit: number): Record<string, unknown> {
 
 test("watch: only the automation's order is watched, from its first share to its last, with a stream for that time", async (t) => {
   const r = await watched(t);
-  const record = await r.bridge.autoOrder(autoBuy(r));
+  const record = await r.bridge.autoPullOrder(autoBuy(r));
   taken(r, record.order_id);
   // A buy that only waits is not watched, and no quote is asked for.
   assert.deepEqual(r.watch.watching(), []);
@@ -860,7 +869,7 @@ test("watch: a quote stream TWS refuses is logged and breaks nothing; the stop's
 
 test("watch: a buy that filled while TWS was away (fills reported, no status after the reconnect) is watched and sold through its take-profit", async (t) => {
   const r = await watched(t);
-  const record = await r.bridge.autoOrder(autoBuy(r));
+  const record = await r.bridge.autoPullOrder(autoBuy(r));
   taken(r, record.order_id);
   r.clock.now += 1000;
   r.world.mode = "refuse";
@@ -915,18 +924,6 @@ test("watch: close() leaves no timer and no stream; not_auto ends the watch on t
       asked.push(bid);
       throw new BridgeError(409, "not_auto", "order 1000 was not placed by the automation");
     },
-    // The plain bracket: nothing here should ever move its stop.
-    autoMoveStop: async () => {
-      throw new Error("the stop of a plain bracket is not tended");
-    },
-    autoMoveTarget: async () => {
-      throw new Error("the take-profit of a plain bracket is not moved");
-    },
-    autoBandCandles: async () => {
-      throw new Error("a plain bracket reads no band");
-    },
-    stopQtyOf: () => null,
-    stopCleanedUp: () => false,
     stopOutForASell: () => false,
   };
   const quotes: QuoteSource = {
@@ -968,15 +965,10 @@ test("watch: close() leaves no timer and no stream; not_auto ends the watch on t
 
 // ------------------------------------------------- click stop guard (order.watchStop)
 
-test("watch (click stop guard): watches only the stop — never touches TP, stop-to-entry, trailing, runOverBand, or earlyCut", async (t) => {
+test("watch (click stop guard): watches only the stop — never touches take-profit", async (t) => {
   const r = await watched(t, {
     config: (c) => {
       c.order.watchStop = true;
-      // Turn on every automation exit feature to prove none of them ever touch a clicked order.
-      c.auto.stopToEntryAtPct = 5;
-      c.auto.takeProfitPortion = 0.5;
-      c.auto.trailPct = 10;
-      c.auto.earlyCut = "sell";
     },
   });
   const click = await r.bridge.order(buy()); // 1000: limit 2.53, TP 2.78, stop 2.40 / 2.37

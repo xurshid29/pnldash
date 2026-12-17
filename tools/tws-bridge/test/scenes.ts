@@ -4,9 +4,8 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { AutoTrader } from "../src/auto.js";
 import type { AutoDecision, FeedLike } from "../src/auto.js";
-import type { RecordedPop } from "../src/delta-entry.js";
 import type { OrderRecord } from "../src/book.js";
-import type { AutoBuy } from "../src/bridge.js";
+import type { AutoPullBuy } from "../src/bridge.js";
 import type { FeedSetup, FeedStatus } from "../src/feed.js";
 import type { Journal, JournalFields } from "../src/journal.js";
 import type { AutoMode, BridgeState } from "../src/state.js";
@@ -204,16 +203,10 @@ export interface AutoRigOptions extends RigOptions {
   paired?: boolean;
   /** What saving state.json does (default: a copy goes into `savedStates`). */
   saveState?: (state: BridgeState) => void;
-  /** How long the automation waits for a quote it reads for the log (`auto.logQuotes`). */
-  quoteWaitMs?: number;
   /** How long the spread rule waits for its quote (`auto.maxSpreadPct`). */
   spreadWaitMs?: number;
-  /** Told of every decision once it is written down, as the candle saver is. */
+  /** Told of every decision once it is written down, as the candle savers are. */
   onDecided?: (decision: AutoDecision) => void;
-  /** Told of every yellow POP of another candle once it is written down (`auto.popCandleMinutes`). */
-  onRecordedPop?: (ticker: string, alertAt: string, pop: RecordedPop) => void;
-  /** Told of every yellow POP of the candle the automation trades, before it is decided. */
-  onYellowPop?: (ticker: string, alertAt: string, pop: RecordedPop) => void;
 }
 
 export interface AutoRig extends Rig {
@@ -244,11 +237,8 @@ export async function autoRig(t: TestContext, options: AutoRigOptions = {}): Pro
     feed: () => feed,
     clock: () => r.clock.now,
     say: (message) => void r.said.push(message),
-    ...(options.quoteWaitMs === undefined ? {} : { quoteWaitMs: options.quoteWaitMs }),
-    ...(options.spreadWaitMs === undefined ? {} : { spreadWaitMs: options.spreadWaitMs }),
+    spreadWaitMs: options.spreadWaitMs ?? 30,
     ...(options.onDecided === undefined ? {} : { onDecided: options.onDecided }),
-    ...(options.onRecordedPop === undefined ? {} : { onRecordedPop: options.onRecordedPop }),
-    ...(options.onYellowPop === undefined ? {} : { onYellowPop: options.onYellowPop }),
   });
   t.after(() => auto.close());
   const send = async (setup: FeedSetup): Promise<AutoDecision | undefined> => {
@@ -259,13 +249,41 @@ export async function autoRig(t: TestContext, options: AutoRigOptions = {}): Pro
   return { ...r, auto, feed, state, savedStates, log, send };
 }
 
-let popCount = 0;
+let pullCount = 0;
 
-/** A yellow POP as the feed hands it over: ABCD at 2.50, received at `at`, with a fresh id. */
-export function pop(at: number, overrides: Partial<FeedSetup> = {}): FeedSetup {
-  popCount += 1;
+/** A strong (cyan) Option A PULL as the feed hands it over: ABCD at 2.55 (20 EMA 2.50), 1m candle, with a fresh id. */
+export function pull(at: number, overrides: Partial<FeedSetup> = {}): FeedSetup {
+  pullCount += 1;
+  const { setup, ...rest } = overrides;
   return {
-    id: `pop-${popCount}`,
+    id: `pull-${pullCount}`,
+    ticker: "ABCD",
+    at: iso(at),
+    stage: "pull",
+    price: 2.55,
+    mode: "notify",
+    why: null,
+    setup: {
+      ema_len: 20,
+      ema: 2.5,
+      ema_pct: 2.0,
+      brk_top: 2.7,
+      slope_pct: 1.5,
+      usd5_k: 2500,
+      gain_pct: 45,
+      pull_n: 1,
+      candle_tf: "1",
+      ...setup,
+    },
+    ...rest,
+  };
+}
+
+/** A yellow POP alert (ignored by Option A PULL automation). */
+export function pop(at: number, overrides: Partial<FeedSetup> = {}): FeedSetup {
+  pullCount += 1;
+  return {
+    id: `pop-${pullCount}`,
     ticker: "ABCD",
     at: iso(at),
     stage: "pop",
@@ -358,28 +376,49 @@ export function answering(
   };
 }
 
-/** 05:00 New York on the test day (10:00 UTC): the end of the automation's hour. */
-export const HOUR_END = Date.parse("2026-11-25T10:00:00Z");
+/** 16:00 New York on the test day (21:00 UTC): end of the default Option A PULL window. */
+export const HOUR_END = Date.parse("2026-11-25T21:00:00Z");
 
 let autoBuys = 0;
 
-/** One buy of the automation as `bridge.autoOrder` takes it: ABCD at 2.50, alerted now, a fresh alert id. */
-export function autoBuyNow(r: Rig, overrides: Partial<AutoBuy> = {}): AutoBuy {
+/** One Option A PULL buy as `bridge.autoPullOrder` takes it: ABCD @ 2.55 with 20 EMA 2.50, alerted now. */
+export function autoBuyNow(r: Rig, overrides: Partial<AutoPullBuy> = {}): AutoPullBuy {
   autoBuys += 1;
-  return { ticker: "ABCD", alertPrice: 2.5, alertAt: iso(r.clock.now), alertId: `pop-s${autoBuys}`, validSec: 300, amountUsd: 400, notAfterMs: HOUR_END, ...overrides };
+  return {
+    ticker: "ABCD",
+    alertPrice: 2.55,
+    limitPrice: 2.5,
+    alertAt: iso(r.clock.now),
+    alertId: `pull-s${autoBuys}`,
+    validSec: 600,
+    amountUsd: 300,
+    notAfterMs: HOUR_END,
+    ...overrides,
+  };
 }
 
 /**
- * The automation's order, placed, taken by TWS and (a second later, so a change to it is not
- * "too soon") bought in full at `price`. With the default rule: 150 ABCD, the take-profit 3.16
- * for 75 of them, the stop 2.36 / 2.28 for all 150; ids 1000, 1001, 1002.
+ * The automation's PULL order, placed, taken by TWS and (a second later) bought in full at `price`.
+ * With the default rule: 119 ABCD @ limit 2.51 ($300), TP 2.81 (+12%), stop 2.35 / 2.27 (-6% / -3%); ids 1000, 1001, 1002.
  */
-export async function autoHolding(r: Rig, price = 2.64, overrides: Partial<AutoBuy> = {}): Promise<OrderRecord> {
-  const record = await r.bridge.autoOrder(autoBuyNow(r, overrides));
+export async function autoHolding(r: Rig, price = 2.51, overrides: Partial<AutoPullBuy> = {}): Promise<OrderRecord> {
+  const record = await r.bridge.autoPullOrder(autoBuyNow(r, overrides));
   taken(r, record.order_id);
   r.clock.now += 1000;
   boughtAll(r, record.order_id, price);
   return record;
+}
+
+/** The stop leg fills all the order holds at `price`, and TWS cancels the take-profit with it. */
+export function soldAtStop(r: Rig, orderId: number, price?: number): void {
+  const record = recordOf(r, orderId);
+  const held = record.held_qty;
+  const at = price ?? record.sent.stop ?? 0;
+  const ib = r.world.current;
+  r.world.positions.set(record.conid, Math.max(0, (r.world.positions.get(record.conid) ?? 0) - held));
+  fill(ib, orderId + 2, `stp-${orderId}`, held, at, held);
+  ib.emit("orderStatus", orderId + 2, "Filled", held, 0, at);
+  ib.emit("orderStatus", orderId + 1, "Cancelled", 0, record.sent.qty, 0);
 }
 
 /**

@@ -2,16 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AutoTrader } from "./auto.js";
-import { CandleSaver } from "./candles.js";
-import { DeltaEntryWatch } from "./delta-entry.js";
-import { DeltaWatch } from "./delta-watch.js";
-import { EntryGuard } from "./entry-guard.js";
-import { FineCandleSaver } from "./fine-candles.js";
 import { Bridge } from "./bridge.js";
+import { CandleSaver } from "./candles.js";
 import { ConfigError, loadOrCreateConfig, minutesOfDay, persistHalted, windowTrades } from "./config.js";
 import type { Config } from "./config.js";
 import { errorMessage } from "./errors.js";
 import { AlertFeed } from "./feed.js";
+import { FineCandleSaver } from "./fine-candles.js";
 import { createIbApi } from "./ib.js";
 import { FileJournal } from "./journal.js";
 import { TwsLink } from "./link.js";
@@ -72,7 +69,6 @@ async function main(): Promise<void> {
   }
 
   const journal = new FileJournal(logsDir, systemClock, [config.token]);
-  // The alert stream's token is a secret too: the log replaces it wherever it would turn up.
   if (state.feed !== null) journal.addSecret(state.feed.token);
   const link = new TwsLink({
     factory: createIbApi,
@@ -88,19 +84,11 @@ async function main(): Promise<void> {
     saveHalted: (halted) => persistHalted(configFile, halted),
     say,
   });
-  // The automation's two halves: the watch sells what it bought (and, with order.watchStop, rescues
-  // stuck stops on clicked orders), the trader decides what it buys.
+  // Exit watch: TP + Stop rescue for automation orders; Stop rescue only for clicked orders when `order.watchStop` is on.
   const watch = new ExitWatch({ auto: config.auto, watchClickStops: config.order.watchStop, bridge, link, journal, say });
-  // …and a buy of its that has triggered and does not fill is cancelled (auto.entryUnfilledSec; nothing with 0).
-  const entryGuard = new EntryGuard({ unfilledSec: config.auto.entryUnfilledSec, bridge, journal, say });
-  // For the data alone: TWS's own candles of every stock that had a yellow POP (auto.saveCandles).
+  // Passive candle savers: save TWS 1-minute + 5-second candles for cyan PULL stocks so WatchOnly decisions can be graded.
   const candles = config.auto.saveCandles ? new CandleSaver({ bridge, journal, dir: path.join(logsDir, "candles") }) : null;
-  // …and its 5-second candles of the hour around each POP it buys or would buy, and each yellow POP of another candle (auto.saveFineCandles).
   const fineCandles = config.auto.saveFineCandles ? new FineCandleSaver({ bridge, journal, dir: path.join(logsDir, "candles-5s") }) : null;
-  // …and, watching only, the volume delta of every held position's 3-minute candles from the same 5-second candles (auto.deltaWatch).
-  const deltaWatch = config.auto.deltaWatch ? new DeltaWatch({ bridge, journal, dir: path.join(logsDir, "delta"), say }) : null;
-  // …and, watching only, the 1-minute POPs judged by their candle's delta (auto.deltaEntryWatch): what it would buy, written down.
-  const deltaEntry = config.auto.deltaEntryWatch ? new DeltaEntryWatch({ auto: config.auto, bridge, journal, dir: path.join(logsDir, "delta-entry"), say }) : null;
   const auto = new AutoTrader({
     config,
     bridge,
@@ -111,21 +99,7 @@ async function main(): Promise<void> {
     say,
     onDecided: (decision) => {
       candles?.note(decision.ticker, decision.alert_at);
-      if (decision.action === "placed" || decision.action === "would_place") fineCandles?.note(decision.ticker, decision.alert_at);
-    },
-    // 2026-12-02: a gray POP's stock too (on the 3-minute alert most POPs are gray)
-    onGrayPop: (ticker, alertAt) => candles?.note(ticker, alertAt),
-    // 2026-12-10: a yellow POP of another candle than the automation trades (auto.popCandleMinutes): the data is all it is for
-    onRecordedPop: (ticker, alertAt, pop) => {
-      candles?.note(ticker, alertAt);
-      fineCandles?.note(ticker, alertAt);
-      deltaEntry?.note(pop);
-    },
-    // 2026-12-12: …and a yellow POP of the candle it does trade: the same two follow it, whatever the plan decides
-    // (its stock's one-minute candles come with the decision, above). The delta entry watch takes 1-minute POPs only.
-    onYellowPop: (ticker, alertAt, pop) => {
-      fineCandles?.note(ticker, alertAt);
-      deltaEntry?.note(pop);
+      fineCandles?.note(decision.ticker, decision.alert_at);
     },
   });
   const server = createBridgeServer({
@@ -163,7 +137,6 @@ async function main(): Promise<void> {
   const a = config.auto;
   const autoMode =
     auto.mode === "on" ? "ON: it places orders by itself" : auto.mode === "watch" ? "WATCH ONLY: it places nothing" : "off";
-  // Each range in New York's time, as it is set, and on this computer's clock, as it is lived.
   const today = nyDate(Date.now());
   const here = (hhmm: string): string => new Date(nyInstant(today, minutesOfDay(hhmm) ?? 0)).toTimeString().slice(0, 5);
   const ranges = a.windows
@@ -174,54 +147,22 @@ async function main(): Promise<void> {
     )
     .join("; ");
   console.log(
-    `  auto     ${autoMode}. Yellow POPs, ${ranges}. At most ${a.maxWaiting} buys waiting at once, buy if >= ${a.entryFrom === "high" ? `the POP candle's high + ${a.entryOverHighPct}%` : `+${a.entryStopPct}%`} (${Math.round(a.entryValidSec / 60)} min${a.entryUnfilledSec > 0 ? `; cancelled when it has triggered and filled nothing in ${a.entryUnfilledSec} s` : ""}), ` +
-      `take-profit +${a.takeProfitPct}%${a.takeProfitPortion < 1 ? ` on ${Math.round(a.takeProfitPortion * 100)}% of the shares` : ""}, ` +
-      `stop -${a.stopPct}%` +
-      `${a.stopToEntryAtPct > 0 ? `, to the entry at +${a.stopToEntryAtPct}%` : ""}` +
-      `${
-        a.takeProfitPortion < 1 && a.trailSteps.length > 0
-          ? `, then trailing ${a.trailSteps.map((step) => `${step.trailPct}% from +${step.fromPct}%`).join(", ")}`
-          : a.takeProfitPortion < 1 && a.trailPct > 0
-            ? `, then trailing ${a.trailPct}%`
-            : ""
-      }` +
-      `${a.runOverBand ? `, kept past the take-profit while the price runs over the ${a.runBandMinutes}-minute Bollinger band (stop to +${a.runStopPct}%, sold at a close under the band)` : ""}` +
-      `${
-        a.earlyCut === "off"
-          ? ""
-          : `, a trade never ${a.earlyCutUpPct}% up ${a.earlyCut === "sell" ? "sold" : "written down (watching only, nothing sold)"} at a 3-minute close ${a.earlyCutUnderPct}% under the buy`
-      }` +
-      `${a.minPrice > 0 ? `, alerts from ${formatUsd(a.minPrice)}` : ""}` +
-      `${a.minRanPct > 0 ? `, pops from ${a.minRanPct}% above the basis` : ""}` +
-      `${a.minRvol1 > 0 ? `, list stocks from RVol 1m ${a.minRvol1.toLocaleString("en-US")}%` : ""}` +
-      `${a.maxBandWidthPct > 0 ? `, the band no wider than ${a.maxBandWidthPct}% before the pop` : ""}` +
-      `${a.needCloseOverBand ? ", the POP candle closed over the band" : ""}` +
-      `${a.popCandleMinutes > 0 ? `, only alerts of ${a.popCandleMinutes}-minute candles (a POP of another candle is written down${a.saveFineCandles ? ", its 5-second candles kept" : ""}, never bought)` : ""}` +
-      `${a.entryFrom === "high" && a.maxTriggerGapPct > 0 ? `, trigger at most ${a.maxTriggerGapPct}% over the alert` : ""}` +
-      `${a.maxSpreadPct > 0 ? `, bid and ask no further apart than ${a.maxSpreadPct}%` : ""}` +
-      `${a.cashUsd > 0 ? `, at most ${formatUsd(a.cashUsd)} spent a day (POPs and BKs together, by the fills)` : ""}` +
-      `${a.checkCash ? ", the account's settled cash read from TWS before each buy" : ""}` +
+    `  auto     ${autoMode}. Option A cyan PULLs, ${ranges}. ` +
+      `Limit @ 20 EMA + ${a.entryLimitOffsetPct}% (${Math.round(a.entryValidSec / 60)} min GTD), ` +
+      `TP +${a.takeProfitPct}%, stop -${a.stopPct}% (limit -${a.stopLimitOffsetPct}%), ` +
+      `max ${a.maxWaiting} waiting, max ${a.maxPerTicker}/ticker` +
+      `${a.maxStopsPerDay > 0 ? `, daily kill-switch ${a.maxStopsPerDay} stops` : ""}` +
+      `${a.candleMinutes > 0 ? `, ${a.candleMinutes}m candles` : ""}` +
+      `${a.minPrice > 0 ? `, EMA >= ${formatUsd(a.minPrice)}` : ""}` +
+      `${a.minUsd5K > 0 ? `, 5m vol >= $${a.minUsd5K}K` : ""}` +
+      `${a.minSlopePct > 0 ? `, slope >= +${a.minSlopePct}%` : ""}` +
+      `${a.maxSpreadPct > 0 ? `, spread <= ${a.maxSpreadPct}%` : ""}` +
+      `${a.entryLimitMaxBelowPct > 0 ? `, anti-knife <= ${a.entryLimitMaxBelowPct}% below limit` : ""}` +
+      `${a.maxRedDeltaPct > 0 ? `, RVD skip red <= -${a.maxRedDeltaPct}%` : ""}` +
+      `${a.cashUsd > 0 ? `, daily cash cap ${formatUsd(a.cashUsd)}` : ""}` +
+      `${a.checkCash ? ", TWS settled cash check ON" : ""}` +
       `${a.paperOnly ? ", paper accounts only" : ", LIVE ACCOUNTS ALLOWED (auto.paperOnly is off)"}` +
-      `${
-        a.backWatch
-          ? (a.backBuy
-              ? `; the BK channel BUYS when the automation is On (at the ${a.backNeedClose ? "close" : "line"} + ${a.backLimitPct}%, waiting ${a.backValidSec} s, ` +
-                (a.backExit === "pop"
-                  ? `the POP's exit: ${Math.round(a.takeProfitPortion * 100)}% at +${a.takeProfitPct}%, stop -${a.stopPct}%` +
-                    (a.backTrailSteps.length > 0 ? `, its own trail ${a.backTrailSteps.map((step) => `${step.trailPct}% from +${step.fromPct}%`).join(", ")}` : "") +
-                    ")"
-                  : `all at +${a.backTakeProfitPct}%, stop -${a.backStopPct}%)`)
-              : "; the BK channel WATCHES (it places nothing)") +
-            `: a BACK within ${a.backMaxCandles} candles of a ${a.backAnyPop ? "POP (gray ones too)" : "yellow POP"}, under the POP's price` +
-            (a.backNeedClose ? ", sent at its candle's close above the basis" : "") +
-            (a.backMaxBandWidthPct > 0 ? `, its POP's band no wider than ${a.backMaxBandWidthPct}%` : "") +
-            (a.backNeedGreenPop ? ", its POP's candle green" : "") +
-            (a.backPerTicker > 1 ? `, up to ${a.backPerTicker} a stock, one after the other` : "")
-          : ""
-      }` +
-      `${a.logQuotes || a.saveCandles || a.saveFineCandles ? `; for the data: ${[a.logQuotes ? "bid and ask at each POP" : "", a.saveCandles ? "the day's candles of each POP stock (gray POPs too) and BK stock" : "", a.saveFineCandles ? "5-second candles of the hour around each POP it buys or would buy" : ""].filter(Boolean).join(", ")}` : ""}` +
-      `${a.deltaWatch ? "; the delta of every held position's 3-minute candles is watched and written down (5-second candles; nothing is sold by it)" : ""}` +
-      `${a.deltaEntryWatch ? `; the 1-minute POPs are judged by their candle's delta and written down (at ${a.deltaEntryCutPct}% or more: would buy as now; under it: followed ${a.deltaEntryWaitMin} min for a bought candle closing over the POP's high; 1-second candles; nothing is bought by it)` : ""}` +
+      `${a.saveCandles || a.saveFineCandles ? `; saving ${[a.saveCandles ? "1m" : "", a.saveFineCandles ? "5s" : ""].filter(Boolean).join(" + ")} candles` : ""}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );
   journal.write("start", {
@@ -241,8 +182,6 @@ async function main(): Promise<void> {
   link.start();
   candles?.start();
   fineCandles?.start();
-  deltaWatch?.start();
-  deltaEntry?.start();
 
   let stopping = false;
   const shutdown = (signal: string): void => {
@@ -251,37 +190,15 @@ async function main(): Promise<void> {
     say(`${signal}: stopping. Orders already in TWS stay in TWS.`);
     journal.write("stop", { signal });
     auto.close();
-    entryGuard.close();
     candles?.stop();
     fineCandles?.stop();
-    deltaWatch?.stop();
-    deltaEntry?.close();
-    const finish = (): void => {
-      watch.close();
-      bridge.close();
-      link.stop();
-      server.close(() => process.exit(0));
-      server.closeAllConnections();
-      setTimeout(() => process.exit(0), 2000).unref();
-    };
-    // A take-profit the exit watch has moved out of the way for a trade it has not kept goes back
-    // first (`auto.runOverBand`): TWS gets a few seconds to take it, no more.
-    let settled = false;
-    const back = watch.putBack().then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
-    const wait = new Promise<void>((resolve) => setTimeout(resolve, 3000).unref());
-    void Promise.race([back, wait]).finally(() => {
-      if (!settled) say("stopping before TWS answered about a take-profit being put back: look at the automation's take-profits in TWS");
-      finish();
-    });
+    watch.close();
+    bridge.close();
+    link.stop();
+    server.close(() => process.exit(0));
+    server.closeAllConnections();
+    setTimeout(() => process.exit(0), 2000).unref();
   };
-  // A closed Terminal window is a stop like the others (SIGHUP).
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => shutdown(signal));
 }
 
