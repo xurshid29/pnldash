@@ -114,9 +114,10 @@ function threadOf(s: TvSetupInfo): string {
   return `pb:${lineTokens(s.stage, s.line).join('+') || 'none'}`;
 }
 
-// `shown`: the ⚙ menu's 📐 stage switches (2026-10-06). A switched-off stage
-// never becomes a card's current state, so a ticker with only such events has
-// no card; BROKEN / HELD still close a pullback even while hidden.
+// `shown`: the ⚙ menu's 📐 stage switches (2026-10-06). Every listed alert gets its own
+// chronological row (ungrouped by ticker so a newer POP or weak alert never hides a live
+// PULL or its Limit @ EMA button); exact multi-timeframe copies still merge via MERGE_MS,
+// and each row keeps its ticker's full day trail when expanded.
 function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvStage) => boolean): TickerCard[] {
   const byTicker = new Map<string, SetupEvent[]>();
   const sorted = alerts
@@ -148,49 +149,41 @@ function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvSt
     byTicker.set(a.ticker, list);
   }
   const cards: TickerCard[] = [];
+  const listed = (e: SetupEvent) => shown(e.setup.stage) && !isWeakSetup(e.setup);
   for (const [ticker, events] of byTicker) {
-    const latest = new Map<string, SetupEvent>();
-    for (const e of events) {
-      const th = threadOf(e.setup);
-      latest.set(th, e);
-      if (e.setup.stage === 'broken' || e.setup.stage === 'held') {
-        const lines = lineTokens(e.setup.stage, e.setup.line);
-        for (const [k, open] of latest) {
-          if (k !== th && open.setup.stage === 'pullback' && open.at < e.at
-            && lineTokens(open.setup.stage, open.setup.line).some((t) => lines.includes(t))) latest.set(k, e);
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (!listed(e)) continue;
+      const st = e.setup.stage;
+      let closer: SetupEvent | null = null;
+      if (st === 'pullback') {
+        const lines = lineTokens(st, e.setup.line);
+        for (let j = i + 1; j < events.length; j++) {
+          const x = events[j];
+          if ((x.setup.stage === 'broken' || x.setup.stage === 'held')
+            && lineTokens(x.setup.stage, x.setup.line).some((t) => lines.includes(t))) {
+            closer = x;
+            break;
+          }
         }
       }
+      const closed = closer != null;
+      const limit = (LIVE_MIN as Record<string, number | undefined>)[st];
+      const live = !closed && limit != null && now - e.at <= limit * 60_000;
+      const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'line' || st === 'jump' || st === 'pull' || st === 'held' || st === 'broken' || closed;
+      const outcome = closed ? { stage: closer!.setup.stage as 'broken' | 'held', at: closer!.at } : null;
+      cards.push({ ticker, events, current: e, live, resolved, outcome });
     }
-    // v36: an EMA cross the script's filter calls weak is never a ticker's row — it stays in the
-    // day trail (the expanded row) and in the history table. v49: a POP under the script's volume
-    // minimum and its BACK the same: neither starts a card nor takes a row's place. (A weak POP
-    // is a new run, so the run of an older POP in the thread has ended and it can have no BACK:
-    // that POP keeps the row but is no longer live.)
-    const listed = (e: SetupEvent) => shown(e.setup.stage) && !isWeakSetup(e.setup);
-    let live: SetupEvent | null = null;
-    for (const e of latest.values()) {
-      const limit = (LIVE_MIN as Record<string, number | undefined>)[e.setup.stage];
-      if (listed(e) && limit != null && now - e.at <= limit * 60_000 && (!live || e.at > live.at)) live = e;
-    }
-    const current = live ?? [...events].reverse().find(listed);
-    if (!current) continue;
-    const st = current.setup.stage;
-    const closer = latest.get(threadOf(current.setup));
-    const closed = st === 'pullback' && closer != null && closer !== current
-      && (closer.setup.stage === 'broken' || closer.setup.stage === 'held');
-    const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'line' || st === 'jump' || st === 'pull' || st === 'held' || st === 'broken' || closed;
-    const outcome = closed ? { stage: closer!.setup.stage as 'broken' | 'held', at: closer!.at } : null;
-    cards.push({ ticker, events, current, live: live != null, resolved, outcome });
   }
   return cards;
 }
 
 // 2026-11-27: a row that pinged on any name — an announced POP or BACK that passes the volume
-// rule (isFreePop: not weak, a reading of POP_FREE_VOL or more). The server announces it whether
-// or not the ticker is on the Momentum list, so off the list its card is not dimmed, reads "off
-// Momentum" where the ⭐ would be, and stays under "Show only Momentum tickers".
+// rule (isFreePop: not weak, a reading of POP_FREE_VOL or more), or any strong cyan PULL.
+// Off the Momentum list its card stays visible under "Show only Momentum tickers", is not dimmed,
+// and reads "off Momentum" where the ⭐ would be.
 function pingedOnAnyName(e: SetupEvent): boolean {
-  return e.notified && isFreePop(e.setup);
+  return (e.notified && isFreePop(e.setup)) || (e.setup.stage === 'pull' && !isWeakSetup(e.setup));
 }
 
 // "Show only Momentum tickers ⭐": the cards that stay — a ticker on the Momentum screen right
@@ -389,9 +382,15 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     }
     for (const id of moved) {
       buyHold.current.set(id, t + BUY_HOLD_MS);
-      // An alert's two buy buttons are held as one.
-      const pair = /^buy:/.test(id) ? id.replace(/^buy:/, 'stop:') : /^stop:/.test(id) ? id.replace(/^stop:/, 'buy:') : null;
-      if (pair != null && tops.has(pair)) buyHold.current.set(pair, t + BUY_HOLD_MS);
+      // An alert's two buy buttons are held as one (Buy + Stop, or Limit @ EMA + Buy).
+      const pairs = /^buy:/.test(id)
+        ? [id.replace(/^buy:/, 'stop:'), id.replace(/^buy:/, 'limit:')]
+        : /^stop:/.test(id)
+          ? [id.replace(/^stop:/, 'buy:')]
+          : /^limit:/.test(id)
+            ? [id.replace(/^limit:/, 'buy:')]
+            : [];
+      for (const pair of pairs) if (tops.has(pair)) buyHold.current.set(pair, t + BUY_HOLD_MS);
     }
     buyTops.current = tops;
     for (const id of [...buyHold.current.keys()]) if (!tops.has(id)) buyHold.current.delete(id);
@@ -839,7 +838,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     const nowPx = r?.price != null ? Number(r.price) : q?.price ?? null;
     const nowChg = r?.change_pct != null ? Number(r.change_pct) : q?.change_pct ?? null;
     const since = nowPx != null && e.price != null && e.price > 0 ? (nowPx / e.price - 1) * 100 : null;
-    const expanded = open.has(c.ticker);
+    const expanded = open.has(e.id);
     const resolved = c.resolved;
     const proven = provenLine(c, e);
     // 10-20: a setup that just rang is lit for 20 s, so the row behind the sound
@@ -875,8 +874,8 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     const hasLines = t != null && (t.order != null || t.error != null || t.others.length > 0 || t.note != null);
     return (
       <div
-        key={c.ticker}
-        onClick={() => { setSelected(c.ticker); toggleOpen(c.ticker); }}
+        key={e.id}
+        onClick={() => { setSelected(c.ticker); toggleOpen(e.id); }}
         style={{
           padding: '5px 8px', borderBottom: '1px solid #262626', cursor: 'pointer',
           borderLeft: `3px solid ${fresh ? '#faad14' : 'transparent'}`,
@@ -942,7 +941,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             {t.error && <span style={{ color: '#ff7875' }}>{t.error}</span>}
             {/* Other alerts' orders on this ticker that are working or hold shares (and, beside a
                 Buy button, the last one that filled): each keeps its Cancel and its Sell here. */}
-            {t.others.map((b) => orderBlock(b, c.ticker, `earlier order ${hhmm(Date.parse(b.placed_at))}: `, '', 'end'))}
+            {t.others.map((b) => orderBlock(b, c.ticker, `earlier order ${hhmm(Date.parse(b.placed_at))}: `, `${e.id}:`, 'end'))}
             {t.note && <span style={{ color: '#ff7875' }}>{t.note}</span>}
           </div>
         )}
