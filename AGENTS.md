@@ -7,7 +7,7 @@ The web service runs a singleton `PollerService` that does the same Finviz + Yah
 **Continuing a session? Start with the top `START HERE` block of [`docs/HANDOVER.md`](docs/HANDOVER.md)** — the live "where we are + what's open" layer (current state, live alerts, active TWS bridge automation rules, and open items). Do not assume external memory files exist; keep durable facts in `docs/HANDOVER.md` and this file.
 
 **Reference docs:**
-- [`docs/vwap-setup.md`](docs/vwap-setup.md) — **read before touching** the TradingView Pine scripts (`apps/web/src/tv/mvwap-bb-setup.pine` v66, `rvol-delta.pine` v9), `routes/tv.ts`, `services/tv-setups.ts`, or the 📐 setups sidebar.
+- [`docs/vwap-setup.md`](docs/vwap-setup.md) — **read before touching** the TradingView Pine scripts (`apps/web/src/tv/mvwap-bb-setup.pine` v67, `rvol-delta.pine` v9), `routes/tv.ts`, `services/tv-setups.ts`, or the 📐 setups sidebar.
 - [`tools/tws-bridge/README.md`](tools/tws-bridge/README.md) — **read before touching** the local IBKR TWS helper (`tools/tws-bridge/`).
 - [`docs/web-dashboard.md`](docs/web-dashboard.md) — feature history, decisions, and roadmap.
 - [`docs/detection-layers.md`](docs/detection-layers.md) — early-detection chain (📰/🤫/📈/👀/🛰️) and `tier_events`.
@@ -71,7 +71,7 @@ Postgres, migrations via `dbmate` in `db/migrations/`.
 ## Operating Profile & TradingView Setups
 
 - **Default lean profile (`COMPONENTS_DISABLED`):** Momentum (with `A+ … D` grades) + Momentum History + Opportunity Alerts + 📐 TradingView setups sidebar. Older experiments (`ignition,momo,setups,ema,swing,outcomes,continuation,edge,vwap,ticks`) are parked at the backend by default.
-- **TradingView webhooks (`POST /api/tv/webhook`):** `mvwap-bb-setup.pine` (v66) currently runs **POP + BACK**, **TAP**, **BRK + LINE**, **JUMP**, and **PULL** (Option A 20 EMA pullback with 1-click resting limit entry, v66 front-side HOD proximity `<=12%` & 2-pull cap; older setups are switched off in the script as constants). Stored in `tier_events` (`tier='alert'`, `event='tv_setup'`), broadcast to the dashboard over SSE, and streamed to the local TWS bridge via `GET /api/tv/feed` (scoped token via `POST /api/tv/feed-token`).
+- **TradingView webhooks (`POST /api/tv/webhook`):** `mvwap-bb-setup.pine` (v67) currently runs **POP + BACK**, **TAP**, **BRK + LINE**, **JUMP**, and **PULL** (Option A 20 EMA pullback with 1-click resting limit entry, v66 front-side HOD proximity `<=12%` & 2-pull cap, v67 strong-intrabar / weak-on-close alert split; older setups are switched off in the script as constants). Stored in `tier_events` (`tier='alert'`, `event='tv_setup'`), broadcast to the dashboard over SSE, and streamed to the local TWS bridge via `GET /api/tv/feed` (scoped token via `POST /api/tv/feed-token`).
 
 ## Local TWS Bridge (`tools/tws-bridge`) & Safety Rails
 

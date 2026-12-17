@@ -1,9 +1,9 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v66 (2026-12-17). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v67 (2026-12-17). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Five setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59–v63), JUMP (section 12, v64) and PULL (section 13, v65–v66), all sent
+// Five setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59–v63), JUMP (section 12, v64) and PULL (section 13, v65–v67), all sent
 // from one watchlist alert on 3-minute candles. Four older ones are switched off and their settings are out
 // of the dialog since v57 (PULLBACK, the VWAP + BB cross, the EMA cross, TURN: sections 1, 2, 4 and 8;
 // the code is kept, their inputs are constants). Each running setup has its own "… setup on" switch:
@@ -124,6 +124,12 @@
 // candles: cuts 72% of noise (295 → 82), turns both same-bar (+0.81%, H1 +0.51% / H2 +1.32%) and next-bar (+0.10%)
 // net positive, and turns 4/4 back-side losers on 2026-12-16 (incl. LIDR 19:46 #358) gray. Two new inputs, strictly
 // last; zero new plots; no message format change; no Reset settings — edit the alert to v66.
+// v67 fixes an intrabar alert burn bug in PULL (section 13, 2026-12-17; caught on XPON 14:32:59 Tashkent): v65–v66
+// called `alert(plMsg(), alert.freq_once_per_bar)` even when `plWeak` was true, so an early weak tick (e.g. drop > 5%
+// at a wick low before bouncing at close) fired `| weak` and locked out the bar even when the closed bar painted cyan.
+// Now `alert(plMsg(), alert.freq_once_per_bar)` is gated by `not plWeak or barstate.isconfirmed`: strong (`not plWeak`)
+// PULLs still fire immediately intrabar, while `| weak` PULLs wait for bar close without burning the bar's alert slot.
+// Zero new inputs, zero new plots, no message format change, no Reset settings — edit the alert to v67.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -2815,7 +2821,7 @@ plotshape(jpShow and jpFire and not jpWeak, "JUMP (v64)", shape.labelup, locatio
 plotshape(jpShow and jpFire and jpWeak, "JUMP, a wide band (v64)", shape.labelup, location.belowbar, color.gray, text = "jump", textcolor = color.white, size = size.tiny)
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 13) PULL (v65–v66): Option A front-side pullback to rising 20 EMA
+// 13) PULL (v65–v67): Option A front-side pullback to rising 20 EMA
 //
 // The operator, 2026-12-16, after calibrating Option A on 12 days of 1m candles (research/ema-vwap/README.md):
 // after a push above the 20 EMA Bollinger upper band, the first candle that makes no new high and comes within
@@ -2914,7 +2920,9 @@ plMsg() =>
     if not na(ahGain)
         msg += " | ah " + (ahGain >= 0 ? "+" : "") + str.tostring(ahGain, "#") + "%"
     msg + " | vwap " + (use30 ? "30s" : "chart") + " | tf " + timeframe.period
-if plFire
+// v67: fire strong (cyan) PULL immediately intrabar so limit orders can rest before the bounce,
+// and delay `| weak` alerts to bar close so an early weak tick never burns the bar if it recovers.
+if plFire and (not plWeak or barstate.isconfirmed)
     alert(plMsg(), alert.freq_once_per_bar)
 // v65 plots go last: PULL's mark under its candle, and the gray one when weak.
 plotshape(plShow and plFire and not plWeak, "PULL (v65)", shape.labelup, location.belowbar, #13c2c2, text = "PULL", textcolor = color.black, size = size.small)

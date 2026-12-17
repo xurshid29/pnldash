@@ -2566,7 +2566,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v64 (2026-12-15): 'Script version: v63 (2026-12-15)' and 'Three setups run: POP with its BACK (section 9), TAP (section 10, v57)
     // and BRK with its LINE (section 11, v59 / v60 / v61 / v62 / v63)' until then
     // v66 (2026-12-17): 'Script version: v65 (2026-12-16)' and 'PULL (section 13, v65)' until then
-    'Script version: v66 (2026-12-17)', 'Five setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59–v63), JUMP (section 12, v64) and PULL (section 13, v65–v66)', '"RETEST "', '" | stop "', '" | retest "',
+    // v67 (2026-12-17): 'Script version: v66 (2026-12-17)' and 'PULL (section 13, v65–v66)' until then
+    'Script version: v67 (2026-12-17)', 'Five setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59–v63), JUMP (section 12, v64) and PULL (section 13, v65–v67)', '"RETEST "', '" | stop "', '" | retest "',
     // v49's paragraph in the header: the POP's volume test, the weak POP and BACK, the reading in every POP / BACK message
     '// v49 gives the POP a volume test (section 9): a POP is weak (gray, `| weak`, not announced) when',
     '// the biggest of its candle and the two before it traded under 10 times the average of the 20',
@@ -2705,8 +2706,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
   // 'it runs v63.', was followed directly by '// (Sections 1, 2, 4 and 8 below…').
   // v65: the version is v65 (2026-12-16), and v65's paragraph (PULL) comes after v64's.
   // v66: the version is v66 (2026-12-17), and v66's paragraph (PULL front-side HOD + 2-pull cap) comes after v65's.
-  check('v49 … v66: the header says v66 (2026-12-17), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v66\'s, right before the walkthrough of the setups',
-    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v66 (2026-12-17). ')
+  // v67: the version is v67 (2026-12-17), and v67's paragraph (PULL strong intrabar / weak at bar close) comes after v66's.
+  check('v49 … v67: the header says v67 (2026-12-17), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v67\'s, right before the walkthrough of the setups',
+    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v67 (2026-12-17). ')
       && (pine.match(/Script version: v\d+/g) ?? []).length === 1 && !pine.includes('Script version: v49') && !pine.includes('Script version: v48')
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') > 0
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') < pine.indexOf('// v49 gives the POP a volume test (section 9)')
@@ -2776,6 +2778,12 @@ console.log('Contract — the Pine script still emits what the parser reads');
         + '// candles: cuts 72% of noise (295 → 82), turns both same-bar (+0.81%, H1 +0.51% / H2 +1.32%) and next-bar (+0.10%)\n'
         + '// net positive, and turns 4/4 back-side losers on 2026-12-16 (incl. LIDR 19:46 #358) gray. Two new inputs, strictly\n'
         + '// last; zero new plots; no message format change; no Reset settings — edit the alert to v66.\n'
+        + '// v67 fixes an intrabar alert burn bug in PULL (section 13, 2026-12-17; caught on XPON 14:32:59 Tashkent): v65–v66\n'
+        + '// called `alert(plMsg(), alert.freq_once_per_bar)` even when `plWeak` was true, so an early weak tick (e.g. drop > 5%\n'
+        + '// at a wick low before bouncing at close) fired `| weak` and locked out the bar even when the closed bar painted cyan.\n'
+        + '// Now `alert(plMsg(), alert.freq_once_per_bar)` is gated by `not plWeak or barstate.isconfirmed`: strong (`not plWeak`)\n'
+        + '// PULLs still fire immediately intrabar, while `| weak` PULLs wait for bar close without burning the bar\'s alert slot.\n'
+        + '// Zero new inputs, zero new plots, no message format change, no Reset settings — edit the alert to v67.\n'
         + '// (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)\n// 1) PULLBACK (v10): '));
   // v63 (2026-12-15). The operator, with the LINE's mark on a chart that drew a plain (SMA) Bollinger band, where it
   // looked detached from the basis: "even I use EMA for bbs, but it would be nice if we add it".
@@ -4326,7 +4334,7 @@ console.log('JUMP: a low at the Bollinger lower band, then the first close back 
   // The script
   const pine = readFileSync(resolve(here, '../../web/src/tv/mvwap-bb-setup.pine'), 'utf8');
   const code = pine.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  const pullAt = pine.indexOf('\n// 13) PULL (v65–v66)');
+  const pullAt = pine.indexOf('\n// 13) PULL (v65–v67)');
   const sec = pine.slice(pine.indexOf('\njpOn      = input.bool('), pullAt).split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   const examples = pine.split('\n').map((x) => /^\/\/\s+(JUMP [A-Z]+ [0-9.]+ \|.*)$/.exec(x)?.[1].trim()).filter((x): x is string => x != null);
   check('v64: the two JUMP examples in the script\'s comments are the messages pinned above, and the parser reads them to the same signals',
@@ -4501,7 +4509,7 @@ console.log('PULL: Option A front-side pullback approaching a rising 20 EMA abov
   check('v65: the two PULL examples in the script comments parse to the pinned signals',
     examples.join('\n') === [PULL_MSG, PULL_WEAK_MSG].join('\n')
       && JSON.stringify(examples.map((m) => parseTvMessage(m))) === JSON.stringify([p, w]), examples.join(' ¦ '));
-  check('v65–v66: PULL section (13) is last — 15 inputs (13 v65 + 2 v66 front-side gates), intrabar `plUsd5`, `plMaxOffHod`/`plMaxPulls`, `once_per_bar` alert, 2 plots last, no extra request.*',
+  check('v65–v67: PULL section (13) is last — 15 inputs (13 v65 + 2 v66 front-side gates), intrabar `plUsd5`, `plMaxOffHod`/`plMaxPulls`, v67 strong-intrabar/weak-on-close alert, 2 plots last, no extra request.*',
     sec.length > 1500
       && sec.split('\n').filter((l) => /^pl\w+\s*=\s*input\./.test(l)).length === 15
       && sec.includes('plMaxOffHod = input.float(12.0,')
@@ -4509,7 +4517,7 @@ console.log('PULL: Option A front-side pullback approaching a rising 20 EMA abov
       && sec.includes('bool  plOffHod = plMaxOffHod > 0 and (na(dayHigh) or dayHigh <= 0 or (dayHigh - plBasis) / dayHigh * 100 > plMaxOffHod)\n')
       && sec.includes('bool  plCapped = plMaxPulls > 0 and plN >= plMaxPulls\n')
       && sec.includes('float plUsd5Raw = math.sum(close * volume, 5)\nfloat plUsd5    = math.max(plUsd5Raw, nz(plUsd5Raw[1])) / 1000.0\n')
-      && sec.includes('\nif plFire\n    alert(plMsg(), alert.freq_once_per_bar)\n')
+      && sec.includes('\nif plFire and (not plWeak or barstate.isconfirmed)\n    alert(plMsg(), alert.freq_once_per_bar)\n')
       && code.lastIndexOf('alert(') === code.indexOf('alert(plMsg(), alert.freq_once_per_bar)')
       && (sec.match(/^(?:plot|plotshape)\(/gm) ?? []).length === 2
       && code.trimEnd().endsWith('plotshape(plShow and plFire and plWeak, "PULL, weak (v65)", shape.labelup, location.belowbar, color.gray, text = "pull", textcolor = color.white, size = size.tiny)')

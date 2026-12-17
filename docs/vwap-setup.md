@@ -4530,7 +4530,7 @@ Paste v64 → **no Reset settings** (ten new inputs and two new plots, all last)
 the band to match the chart (15 on a 3-minute chart is about 45 on the 1-minute alert), `jpLateOn` on for after-hours
 JUMPs, the width limit to taste (00:21 on GNLN was 8.1%) → edit the alert so that it runs v64.
 
-## 26. PULL: Option A front-side pullback to rising 20 EMA (script v65–v66, 2026-12-16)
+## 26. PULL: Option A front-side pullback to rising 20 EMA (script v65–v67, 2026-12-16)
 
 After calibrating **Option A** ("First Pullback to Rising 20 EMA") on 12 days of 1m candles (`research/ema-vwap/README.md`:
 `+12% / −6%` bracket on `>= $1`, `>= $1M` 5m dollar-volume front-side runners delivered `51` trades, `47%` WR, `+2.07%` net/trade
@@ -4631,6 +4631,15 @@ On Day 1 live testing (`2026-12-16`), `LIDR`'s 1st cyan `PULL` at `17:55` Tashke
 - On `2026-12-16` (`HCAI` + `LIDR`), v66 keeps both winning `#1` setups (`HCAI 16:06 +11.4%`, `LIDR 17:55 +11.4%`) and `LIDR #2` (`18:10`, ran `+17%`), while turning **4 out of 4** back-side losers (`HCAI 19:04`, `HCAI 20:48`, `LIDR 19:46 #358`, `LIDR 20:31` — all `19–23%` below HOD and `#3`/`#4`) gray/weak automatically.
 - **Implementation:** Two new inputs placed strictly last (`plMaxOffHod = 12.0`, `plMaxPulls = 2`, both `0` = off); zero new plots; message format unchanged (no API/web deploy required); mirrored in `pinesim.py` and pinned in `verify-tv-setups.ts`.
 - **Operator steps:** Paste `apps/web/src/tv/mvwap-bb-setup.pine` **v66** into TradingView Pine Editor → **Save (NO Reset settings** — only 2 new inputs at the end) → edit `"mVWAP-BB 1 min"` watchlist alert so it runs v66.
+
+### 26.6 Intrabar strong / bar-close weak alert split (script v67, 2026-12-17)
+
+On `2026-12-17` (`XPON`, `14:32` Tashkent / `04:32` NY), every non-candle gate passed (`ema 1.2787`, `usd5 1339.3K`, `slope +5.7%`, `sVWAP +3.0%`, `gain +28.2%`, `offHOD 11.2%`, `pulls 0`), yet the webhook at `14:32:59` arrived tagged `| weak` while the closed `14:32` candle painted **cyan `PULL`** on the chart. Because v65–v66 called `alert(plMsg(), alert.freq_once_per_bar)` even when `plWeak` was `true`, a momentary `> 5%` intrabar drop at `14:32:59` (`open ~$1.39 → $1.3200`) fired `| weak` and burned TradingView's single alert slot for that bar — so when the candle closed ~0.5¢ higher (`< 5%` drop) and flipped to cyan, TradingView could not fire a second alert.
+
+- **Fix (v67):** Gate the single `alert(plMsg(), alert.freq_once_per_bar)` call with `if plFire and (not plWeak or barstate.isconfirmed)`:
+  - **Strong (`not plWeak`):** fires immediately **intrabar** — preserving the full `+0.81%` same-bar limit-fill advantage over `+0.10%` next-bar fills (§26.5).
+  - **Weak (`plWeak`):** waits until **bar close** (`barstate.isconfirmed`) and only triggers if `alert.freq_once_per_bar` did not already fire strong earlier in the bar. An early weak dip can no longer burn the bar if the candle recovers to cyan, and bars that flip to a new `high > plTop` before close stop emitting spurious weak alerts.
+- **No schema/settings impact:** Zero new inputs, zero new plots, unchanged message format (`no Reset settings`, no API/web/bridge deploy needed). Paste v67 into TradingView Pine Editor → **Save** → edit `"mVWAP-BB 1 min"` alert to run v67.
 
 
 
