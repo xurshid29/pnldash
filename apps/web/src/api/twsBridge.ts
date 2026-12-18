@@ -75,6 +75,20 @@ export interface BridgeEmaParams {
   offsetPct: number;
   takeProfitPct: number;
   stopPct: number;
+  followEma: boolean;
+}
+
+export interface BridgeEmaFollow {
+  active: boolean;
+  ema_len: number;
+  ema_tf: BridgeEmaTimeframe;
+  offset_pct: number;
+  take_profit_pct: number;
+  stop_pct: number;
+  ema: number;
+  moves: number;
+  last_checked_at: string | null;
+  stopped_reason: string | null;
 }
 
 // How an order's quantity was arrived at: so many dollars' worth, or a number of shares.
@@ -127,6 +141,7 @@ export interface BridgeOrderRequest {
   ema_offset_pct?: number;
   take_profit_pct?: number;
   stop_pct?: number;
+  follow_ema?: boolean;
 }
 
 export interface BridgePreview {
@@ -265,6 +280,8 @@ export interface BridgeOrderRecord {
   // 2026-12-06, the bridge's auto.runOverBand: what its exit watch has done with this order's
   // take-profit while the price runs over the Bollinger band. Null otherwise, and on an older bridge.
   run?: BridgeRun | null;
+  // Auto-follow EMA state while a resting quick EMA buy trails upward; null/absent on other orders.
+  follow?: BridgeEmaFollow | null;
 }
 
 // "open": the take-profit order waits at a far price while its first price (`target`) stands over
@@ -601,7 +618,11 @@ function cleanRecord(o: BridgeOrderRecord): BridgeOrderRecord {
       }
       : null,
     run: isRun(raw.run) ? { state: raw.run.state, target: raw.run.target, stop: raw.run.stop } : null,
+    follow: isFollow(raw.follow) ? raw.follow : null,
   };
+}
+function isFollow(f: unknown): f is BridgeEmaFollow {
+  return isObj(f) && typeof f.active === 'boolean' && isNum(f.ema_len) && typeof f.ema_tf === 'string' && isNum(f.ema) && isNum(f.moves);
 }
 function isWatch(w: unknown): w is Obj & { state: BridgeExitWatch['state'] } {
   return isObj(w) && (w.state === 'tp_crossed' || w.state === 'stop_due' || w.state === 'band_exit' || w.state === 'cut');
@@ -832,9 +853,10 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const tp = params.takeProfitPct > 0 ? `TP +${params.takeProfitPct}%` : 'no TP';
   const sl = params.stopPct > 0 ? `SL −${params.stopPct}%` : 'no SL';
   const validMin = order.entryLimitValidSec != null ? ` · ${Math.round(order.entryLimitValidSec / 60)}m GTD` : '';
+  const follow = params.followEma ? ' · follow ↑' : '';
   return {
     main: `${bridgeSize(order)} @ ${params.emaTf} EMA${params.emaLen}${offset}`,
-    detail: `${tp} · ${sl}${validMin}`,
+    detail: `${tp} · ${sl}${validMin}${follow}`,
     short: `@ EMA${params.emaLen}${offset}`,
   };
 }
@@ -929,6 +951,7 @@ export function bridgeQuickEmaRequest(ticker: string, params: BridgeEmaParams): 
     ema_offset_pct: params.offsetPct,
     take_profit_pct: params.takeProfitPct,
     stop_pct: params.stopPct,
+    ...(params.followEma ? { follow_ema: true } : {}),
   };
 }
 
@@ -1036,6 +1059,8 @@ export interface BridgeOrderView {
   // The automation's exit watch while the order still holds shares: "take-profit crossed, selling
   // at the bid" / "stop due, selling at the bid", and its last error if it has one.
   watch: { text: string; error: string | null } | null;
+  // Auto-follow EMA status while a resting buy waits (or if stopped by notional cap).
+  follow: string | null;
 }
 
 // The line of one order:
@@ -1186,6 +1211,12 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
     sell: held > 0 ? { lower: exitWorking, label: exitWorking ? 'Sell lower' : held === qty ? 'Sell' : `Sell ${held}` } : null,
     auto: o.source === 'auto',
     watch,
+    follow: o.follow == null ? null
+      : o.follow.active
+        ? `following ${o.follow.ema_tf} EMA${o.follow.ema_len} (${bridgePx(o.follow.ema)}${o.follow.moves > 0 ? `, moved ${o.follow.moves}×` : ''})`
+        : !done && o.follow.stopped_reason != null
+          ? `follow stopped: ${o.follow.stopped_reason}`
+          : null,
   };
 }
 

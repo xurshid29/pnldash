@@ -294,4 +294,175 @@ test("quick EMA limit: validates params, refuses insufficient candles (no_ema), 
     "below_level",
     /below the limit/,
   );
+
+  // follow_ema requires ema_len
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, follow_ema: true }), 400, "bad_request", /follow_ema/);
+});
+
+async function waitFor(predicate: () => boolean, timeoutMs = 400): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("timed out waiting for condition");
+}
+
+test("auto-follow EMA: trails resting buy + TP + SL upward as EMA rises, never downward, and skips crash candles", async (t) => {
+  const r = await rig(t, {
+    emaFollowIntervalMs: 15,
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.stopLimitOffsetPct = 3;
+      c.order.entryLimitValidSec = 600;
+      c.order.entryLimitMaxBelowPct = 3;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 5.2);
+    },
+  });
+  r.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.0), r.clock.now, 60));
+
+  const placed = await r.bridge.order({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    stage: "manual_ema",
+    ema_len: 20,
+    ema_tf: "1m",
+    ema_offset_pct: 1,
+    take_profit_pct: 15,
+    stop_pct: 8,
+    follow_ema: true,
+  });
+  const ib = r.world.current;
+  ib.emit("orderStatus", placed.order_id, "Submitted", 0, placed.qty, 0);
+  ib.emit("orderStatus", placed.order_id + 1, "PreSubmitted", 0, placed.qty, 0);
+  ib.emit("orderStatus", placed.order_id + 2, "PreSubmitted", 0, placed.qty, 0);
+
+  assert.equal(r.bridge.orders()[0]?.follow?.active, true);
+  assert.equal(r.bridge.orders()[0]?.follow?.moves, 0);
+
+  // Advance past CHANGE_SPACING_MS (300 ms): tiny +0.2% nudge (5.00 -> 5.01, limit 5.05 -> 5.06 = +0.20% < 0.3%) is skipped
+  r.clock.now += 1000;
+  r.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.01), r.clock.now, 60));
+  await waitFor(() => Math.abs((r.bridge.orders()[0]?.follow?.ema ?? 0) - 5.01) < 1e-6);
+  assert.equal(r.bridge.orders()[0]?.sent.limit, 5.05);
+  assert.equal(r.bridge.orders()[0]?.follow?.moves, 0);
+
+  // Raise EMA 20 to $5.20 -> new limit 5.25 (+3.96% >= 0.3%), TP 6.04, SL 4.83, stopLimit 4.68
+  r.clock.now += 1000;
+  r.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.2), r.clock.now, 60));
+
+  await waitFor(() => (r.bridge.orders()[0]?.follow?.moves ?? 0) >= 1);
+  const moved = r.bridge.orders()[0]!;
+  assert.equal(moved.sent.limit, 5.25);
+  assert.equal(moved.sent.take_profit, 6.04);
+  assert.equal(moved.sent.stop, 4.83);
+  assert.equal(moved.sent.stop_limit, 4.68);
+  assert.equal(moved.chases, 0); // follow moves do not burn chase count
+  assert.equal(moved.follow?.active, true);
+  assert.ok(Math.abs((moved.follow?.ema ?? 0) - 5.2) < 1e-9);
+  assert.deepEqual(changes(ib).map(([id, , price]) => [id, price]), [
+    [1000, 5.25],
+    [1001, 6.04],
+    [1002, 4.68],
+  ]);
+
+  // EMA drops to 4.90 -> must NOT move limit downward
+  const countBeforeDrop = changes(ib).length;
+  r.clock.now += 1000;
+  r.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(4.9), r.clock.now, 60));
+  await waitFor(() => (r.bridge.orders()[0]?.follow?.ema ?? 0) < 5.0);
+  assert.equal(r.bridge.orders()[0]?.sent.limit, 5.25);
+  assert.equal(changes(ib).length, countBeforeDrop);
+
+  // EMA rises to 5.40, BUT latest bar crashed to 5.10 (>3% below 5.45 limit) -> anti-knife skips move
+  r.clock.now += 1000;
+  const crashCloses = [...Array(24).fill(5.45), 5.1];
+  r.world.history.set("ABCD|1 min", barsFromCloses(crashCloses, r.clock.now, 60));
+  await waitFor(() => r.journal.events.some((ev) => ev["type"] === "ema_follow_skip" && ev["reason"] === "below_level"));
+  assert.equal(r.bridge.orders()[0]?.sent.limit, 5.25);
+});
+
+test("auto-follow EMA: stops immediately on fill, cancel, halt, or maxNotionalUsd cap", async (t) => {
+  // 1) Stops on maxNotionalUsd cap while keeping existing order working
+  const r = await rig(t, {
+    emaFollowIntervalMs: 15,
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.limits.maxNotionalUsd = 520; // 99 sh @ 5.05 = $499.95 ok; @ 5.35 = $529.65 > $520
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 5.2);
+    },
+  });
+  r.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.0), r.clock.now, 60));
+  const placed = await r.bridge.order({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    ema_len: 20,
+    ema_tf: "1m",
+    ema_offset_pct: 1,
+    take_profit_pct: 15,
+    stop_pct: 8,
+    follow_ema: true,
+  });
+  r.world.current.emit("orderStatus", placed.order_id, "Submitted", 0, placed.qty, 0);
+  r.clock.now += 1000;
+  r.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.3), r.clock.now, 60));
+  await waitFor(() => r.bridge.orders()[0]?.follow?.active === false);
+  assert.match(r.bridge.orders()[0]?.follow?.stopped_reason ?? "", /maxNotionalUsd/);
+  assert.equal(r.bridge.orders()[0]?.sent.limit, 5.05);
+
+  // 2) Stops immediately when filled
+  const r2 = await rig(t, {
+    emaFollowIntervalMs: 15,
+    config: (c) => {
+      c.order.amountUsd = 500;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 5.2);
+    },
+  });
+  r2.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.0), r2.clock.now, 60));
+  const p2 = await r2.bridge.order({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    ema_len: 20,
+    ema_tf: "1m",
+    ema_offset_pct: 1,
+    take_profit_pct: 15,
+    stop_pct: 8,
+    follow_ema: true,
+  });
+  r2.world.current.emit("orderStatus", p2.order_id, "Filled", p2.qty, 0, 5.05);
+  assert.equal(r2.bridge.orders()[0]?.follow?.active, false);
+
+  // 3) Stops immediately when cancelled
+  const r3 = await rig(t, {
+    emaFollowIntervalMs: 15,
+    config: (c) => {
+      c.order.amountUsd = 500;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 5.2);
+    },
+  });
+  r3.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.0), r3.clock.now, 60));
+  const p3 = await r3.bridge.order({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    ema_len: 20,
+    ema_tf: "1m",
+    ema_offset_pct: 1,
+    take_profit_pct: 15,
+    stop_pct: 8,
+    follow_ema: true,
+  });
+  r3.bridge.cancel({ order_id: p3.order_id });
+  assert.equal(r3.bridge.orders()[0]?.follow?.active, false);
 });

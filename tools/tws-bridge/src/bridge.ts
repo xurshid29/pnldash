@@ -32,6 +32,7 @@ import {
   planChase,
   planOrder,
   roundDown,
+  roundNearest,
   sellLimit,
   inOcaGroup,
   sellOrder,
@@ -259,8 +260,8 @@ export interface SellData {
  * back to then.
  */
 interface SentChange {
-  /** "stop": held-exit repair placed a standalone stop order (`repairExits`). */
-  what: "chase" | "sell" | "stop";
+  /** "stop": held-exit repair placed a standalone stop order (`repairExits`). "ema_follow": auto-follow EMA trailed a waiting buy up. */
+  what: "chase" | "sell" | "stop" | "ema_follow";
   /** The order's quantity before the change, when the change carried another: put back if TWS refuses it. Null = it was not known. */
   backQty?: number | null;
   atMs: number;
@@ -326,6 +327,8 @@ interface OrderRequest {
   takeProfitPct: number | null;
   /** Optional stop-loss % override (0..50; 0 = none) for quick orders. */
   stopPct: number | null;
+  /** True when the bridge should periodically trail a waiting quick EMA limit upward as the live EMA rises. */
+  followEma: boolean;
 }
 
 /**
@@ -384,6 +387,10 @@ export const CANDLES_SPAN = "2 D";
 const SECOND_CANDLES_TIMEOUT_MS = 10_000;
 /** How long a quick EMA limit click waits for TWS historical candles before giving up. */
 const EMA_CANDLES_TIMEOUT_MS = 5_000;
+/** How often an auto-following resting EMA buy checks TWS's live EMA (ms). */
+const EMA_FOLLOW_INTERVAL_MS = 30_000;
+/** Minimum upward move (%) required before auto-follow modifies the resting bracket in TWS (avoids 1-cent chatter on $10+ stocks). */
+const EMA_FOLLOW_MIN_STEP_PCT = 0.3;
 /** What the fine candle saver asks for in one request: an hour of 5-second candles (the most TWS gives of them at once). */
 export const FINE_CANDLES_SPAN = "3600 S";
 
@@ -480,6 +487,8 @@ export interface BridgeOptions {
   secondCandlesTimeoutMs?: number;
   /** How long a quick EMA limit click waits for TWS candles (default 5 s). */
   emaCandlesTimeoutMs?: number;
+  /** How often an auto-following EMA buy checks TWS's live EMA (default 30 s; 0 = off). */
+  emaFollowIntervalMs?: number;
   /** How long a `/sell` waits for TWS to confirm a cancel it had to send first. */
   cancelWaitMs?: number;
   /** Once the buy's cancel is confirmed, how long a `/sell` gives TWS to say whether the exits went with it. */
@@ -610,6 +619,7 @@ const ORDER_FIELDS = [
   "ema_offset_pct",
   "take_profit_pct",
   "stop_pct",
+  "follow_ema",
 ] as const;
 
 function parsePctBound(value: unknown, name: string, min: number, max: number): number {
@@ -702,6 +712,12 @@ function parseOrderRequest(body: unknown): OrderAsk {
     if (!quick) throw badRequest("stop_pct override is only accepted on quick orders");
     stopPct = parsePctBound(f["stop_pct"], "stop_pct", 0, 50);
   }
+  let followEma = false;
+  if (given(f["follow_ema"])) {
+    if (typeof f["follow_ema"] !== "boolean") throw badRequest("follow_ema must be true or false");
+    if (f["follow_ema"] && emaLen === null) throw badRequest("follow_ema is only accepted with ema_len");
+    followEma = f["follow_ema"];
+  }
 
   if (emaLen !== null && (!quick || entry !== "limit")) {
     throw badRequest('ema_len is only accepted on a quick limit order (quick: true, entry: "limit")');
@@ -734,6 +750,7 @@ function parseOrderRequest(body: unknown): OrderAsk {
     emaOffsetPct,
     takeProfitPct,
     stopPct,
+    followEma,
   };
 }
 
@@ -804,6 +821,7 @@ export class Bridge {
   private readonly cashTimeoutMs: number;
   private readonly secondCandlesTimeoutMs: number;
   private readonly emaCandlesTimeoutMs: number;
+  private readonly emaFollowIntervalMs: number;
   /** The read of the settled cash in flight: a second buy meanwhile waits for the same answer. */
   private cashRead: Promise<SettledCash> | null = null;
   private readonly cancelWaitMs: number;
@@ -856,6 +874,10 @@ export class Bridge {
   private readonly stateWaiters = new Set<() => void>();
   /** Per bracket (its buy's id): it holds nothing and a sell order of its own still works. */
   private readonly flatWatches = new Map<number, FlatWatch>();
+  /** Per waiting EMA resting buy (`follow_ema: true`): its periodic upward-trail timer. */
+  private readonly emaFollowTimers = new Map<number, NodeJS.Timeout>();
+  /** Order ids whose EMA follow tick is currently awaiting TWS candles. */
+  private readonly emaFollowInFlight = new Set<number>();
   private closed = false;
   /** When the current connection to TWS came up; null while there is none. */
   private upSinceMs: number | null = null;
@@ -904,6 +926,7 @@ export class Bridge {
     this.cashTimeoutMs = options.cashTimeoutMs ?? 2000;
     this.secondCandlesTimeoutMs = options.secondCandlesTimeoutMs ?? SECOND_CANDLES_TIMEOUT_MS;
     this.emaCandlesTimeoutMs = options.emaCandlesTimeoutMs ?? EMA_CANDLES_TIMEOUT_MS;
+    this.emaFollowIntervalMs = options.emaFollowIntervalMs ?? EMA_FOLLOW_INTERVAL_MS;
     this.cancelWaitMs = options.cancelWaitMs ?? 1500;
     this.exitsSettleMs = options.exitsSettleMs ?? 250;
     this.exitGraceMs = options.exitGraceMs ?? 1000;
@@ -943,6 +966,7 @@ export class Bridge {
     this.closed = true;
     for (const timer of this.repairTimers) clearTimeout(timer);
     this.repairTimers.clear();
+    this.endEmaFollows();
     this.endFlatWatches();
     this.stateChanged();
     for (const done of [...this.wordWaiters.values()]) done();
@@ -1373,6 +1397,7 @@ export class Bridge {
       emaOffsetPct: null,
       takeProfitPct: null,
       stopPct: null,
+      followEma: false,
     };
   }
 
@@ -1432,6 +1457,7 @@ export class Bridge {
       throw new BridgeError(409, "already_done", `order ${orderId} is already ${record.status}`);
     }
     this.requireConnected();
+    this.stopEmaFollow(orderId, null);
     this.cancelBuy(record, false);
     return { order_id: orderId, status: record.status };
   }
@@ -1522,7 +1548,10 @@ export class Bridge {
     // A halt stops buying, and a buy of the automation that is still waiting would be a buy to
     // come: those are cancelled. Clicked orders stay as they are (theirs is the Cancel button),
     // and so does everything that holds shares.
-    if (halted) this.cancelAutoWaiting("halt");
+    if (halted) {
+      this.cancelAutoWaiting("halt");
+      this.stopAllEmaFollows("orders halted");
+    }
     try {
       this.saveHalted(halted);
     } catch (err) {
@@ -1645,7 +1674,8 @@ export class Bridge {
       checks.push({
         name: "entry",
         detail:
-          `EMA limit entry: a BUY LMT ${formatPct(offset)} above live ${request.emaTf} EMA ${request.emaLen}; ` +
+          `EMA limit entry: a BUY LMT ${formatPct(offset)} above live ${request.emaTf} EMA ${request.emaLen}` +
+          `${request.followEma ? " (auto-follow upward)" : ""}; ` +
           `it waits ${orderCfg.entryLimitValidSec} s, then IB cancels it if nothing has filled`,
       });
     } else if (limitEntry && request.limitPrice !== null) {
@@ -1911,7 +1941,7 @@ export class Bridge {
     nowMs: number,
     tf: EmaTimeframe,
     len: number,
-  ): Promise<{ ema: number; bars: number }> {
+  ): Promise<{ ema: number; bars: number; lastClose: number }> {
     const duration = emaHistoryDuration(tf, len);
     const barSize = EMA_TF_BAR_SIZE[tf];
     let bars: Candle[];
@@ -1928,6 +1958,7 @@ export class Bridge {
       usable.map((bar) => bar.c),
       len,
     );
+    const lastClose = usable.length > 0 ? usable[usable.length - 1]!.c : 0;
     if (ema === null) {
       throw new BridgeError(
         422,
@@ -1935,7 +1966,7 @@ export class Bridge {
         `TWS returned ${usable.length} ${tf} candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len} to compute EMA ${len}`,
       );
     }
-    return { ema, bars: usable.length };
+    return { ema, bars: usable.length, lastClose };
   }
 
   /** The click settings as a quick order is priced by them: its own offset over the ask, and no cap against an alert's price. */
@@ -2066,6 +2097,22 @@ export class Bridge {
       loose_exit: false,
       watch: null,
       run: null,
+      ...(request.followEma && request.emaLen !== null && request.limitPrice !== null
+        ? {
+            follow: {
+              active: true,
+              ema_len: request.emaLen,
+              ema_tf: request.emaTf,
+              offset_pct: request.emaOffsetPct ?? orderCfg.entryLimitOffsetPct,
+              take_profit_pct: request.takeProfitPct ?? orderCfg.takeProfitPct,
+              stop_pct: request.stopPct ?? orderCfg.stopPct,
+              ema: request.limitPrice,
+              moves: 0,
+              last_checked_at: new Date(now).toISOString(),
+              stopped_reason: null,
+            },
+          }
+        : {}),
       error: null,
       // Set when the price did not come from where the config says (no live ask: from the alert).
       note: priceNote,
@@ -2117,7 +2164,328 @@ export class Bridge {
           : `, stop ${formatPrice(plan.stop)} / ${formatPrice(plan.stopLimit)}`) +
         (priceNote === null ? "" : ` (${priceNote})`),
     );
+    if (record.follow?.active) this.startEmaFollow(record);
     return record;
+  }
+
+  // ----------------------------------------------------- auto-follow EMA (upward only)
+
+  private startEmaFollow(record: OrderRecord): void {
+    if (this.closed || !(this.emaFollowIntervalMs > 0)) return;
+    const id = record.order_id;
+    this.clearEmaFollowTimer(id);
+    const timer = setInterval(() => {
+      void this.tickEmaFollow(id);
+    }, this.emaFollowIntervalMs);
+    timer.unref();
+    this.emaFollowTimers.set(id, timer);
+  }
+
+  private clearEmaFollowTimer(orderId: number): void {
+    const timer = this.emaFollowTimers.get(orderId);
+    if (timer !== undefined) {
+      clearInterval(timer);
+      this.emaFollowTimers.delete(orderId);
+    }
+  }
+
+  private endEmaFollows(): void {
+    for (const timer of this.emaFollowTimers.values()) clearInterval(timer);
+    this.emaFollowTimers.clear();
+  }
+
+  private stopEmaFollow(orderId: number, reason: string | null): void {
+    this.clearEmaFollowTimer(orderId);
+    const record = this.book.get(orderId);
+    if (record?.follow === undefined || record.follow === null || !record.follow.active) return;
+    record.follow.active = false;
+    if (reason !== null) record.follow.stopped_reason = reason;
+    this.journal.write("ema_follow_stop", {
+      order_id: orderId,
+      ticker: record.ticker,
+      moves: record.follow.moves,
+      ...(reason === null ? {} : { reason }),
+    });
+    this.stateChanged();
+  }
+
+  private stopAllEmaFollows(reason: string): void {
+    for (const orderId of [...this.emaFollowTimers.keys()]) {
+      this.stopEmaFollow(orderId, reason);
+    }
+  }
+
+  private async tickEmaFollow(orderId: number): Promise<void> {
+    if (this.closed || this.emaFollowInFlight.has(orderId)) return;
+    const initial = this.book.get(orderId);
+    if (initial?.follow === undefined || initial.follow === null || !initial.follow.active) {
+      this.clearEmaFollowTimer(orderId);
+      return;
+    }
+    if (isDone(initial.status) || initial.status === "PendingCancel" || initial.filled_qty > 0) {
+      this.stopEmaFollow(orderId, null);
+      return;
+    }
+    if (!this.config.enabled || this.config.halted) {
+      this.stopEmaFollow(orderId, "orders halted");
+      return;
+    }
+    const nowBefore = this.clock();
+    if (initial.sent.good_until !== null) {
+      const untilMs = Date.parse(initial.sent.good_until);
+      if (Number.isFinite(untilMs) && nowBefore >= untilMs - EXPIRY_CLOCK_SLACK_MS) {
+        this.stopEmaFollow(orderId, null);
+        return;
+      }
+    }
+    if (!this.link.isReady() || this.link.isServerLinkLost()) return;
+    const lastSent = this.lastSentMs.get(initial.sent.order_ids.parent);
+    if (lastSent !== undefined && nowBefore - lastSent < CHANGE_SPACING_MS) return;
+
+    this.emaFollowInFlight.add(orderId);
+    try {
+      await this.managed(async () => {
+        const record = this.book.get(orderId);
+        const follow = record?.follow;
+        if (record === undefined || follow === undefined || follow === null || !follow.active) {
+          this.clearEmaFollowTimer(orderId);
+          return;
+        }
+        if (isDone(record.status) || record.status === "PendingCancel" || record.filled_qty > 0) {
+          this.stopEmaFollow(orderId, null);
+          return;
+        }
+        if (!this.config.enabled || this.config.halted) {
+          this.stopEmaFollow(orderId, "orders halted");
+          return;
+        }
+        if (!this.link.isReady() || this.link.isServerLinkLost()) return;
+
+        let reading: { ema: number; bars: number; lastClose: number };
+        try {
+          reading = await this.readEma(
+            record.ticker,
+            { conid: record.conid, symbol: record.ticker, primaryExch: null },
+            this.clock(),
+            follow.ema_tf,
+            follow.ema_len,
+          );
+        } catch (err) {
+          this.journal.write("ema_follow_skip", {
+            order_id: orderId,
+            ticker: record.ticker,
+            reason: "no_ema",
+            message: errorMessage(err),
+          });
+          return;
+        }
+
+        // Re-check every guard after awaiting TWS history: the buy may have filled, cancelled or halted.
+        if (this.closed || !follow.active) return;
+        if (isDone(record.status) || record.status === "PendingCancel" || record.filled_qty > 0) {
+          this.stopEmaFollow(orderId, null);
+          return;
+        }
+        if (!this.config.enabled || this.config.halted) {
+          this.stopEmaFollow(orderId, "orders halted");
+          return;
+        }
+        if (!this.link.isReady() || this.link.isServerLinkLost()) return;
+
+        const now = this.clock();
+        if (record.sent.good_until !== null) {
+          const untilMs = Date.parse(record.sent.good_until);
+          if (Number.isFinite(untilMs) && now >= untilMs - EXPIRY_CLOCK_SLACK_MS) {
+            this.stopEmaFollow(orderId, null);
+            return;
+          }
+        }
+
+        follow.ema = reading.ema;
+        follow.last_checked_at = new Date(now).toISOString();
+
+        const newLimit = roundNearest(reading.ema * (1 + follow.offset_pct / 100));
+        // Strictly upward ratchet with a minimum step (0.3%): never chase an EMA downward,
+        // and skip tiny 1-cent wobbles on higher-priced stocks.
+        const stepPct = ((newLimit - record.sent.limit) / record.sent.limit) * 100;
+        if (!(newLimit > record.sent.limit + PRICE_EPS) || stepPct < EMA_FOLLOW_MIN_STEP_PCT - 1e-9) {
+          this.stateChanged();
+          return;
+        }
+
+        // Anti-knife guard using the latest candle close (zero extra TWS requests).
+        const maxBelow = this.config.order.entryLimitMaxBelowPct;
+        if (maxBelow > 0 && reading.lastClose > 0) {
+          const belowPct = ((newLimit - reading.lastClose) / newLimit) * 100;
+          if (belowPct > maxBelow + 1e-9) {
+            this.journal.write("ema_follow_skip", {
+              order_id: orderId,
+              ticker: record.ticker,
+              reason: "below_level",
+              ema: reading.ema,
+              limit: newLimit,
+              last_close: reading.lastClose,
+            });
+            this.stateChanged();
+            return;
+          }
+        }
+
+        const { sent } = record;
+        const ids = sent.order_ids;
+        const qty = this.quantityFor(ids.parent, sent.qty);
+        const notional = qty * newLimit;
+        const maxNotional = this.config.limits.maxNotionalUsd;
+        if (notional > maxNotional + 1e-9) {
+          this.stopEmaFollow(orderId, `above maxNotionalUsd ($${maxNotional})`);
+          return;
+        }
+
+        const before = { limit: sent.limit, take_profit: sent.take_profit, stop: sent.stop, stop_limit: sent.stop_limit };
+        const newTakeProfit =
+          sent.take_profit !== null && follow.take_profit_pct > 0
+            ? roundNearest(newLimit * (1 + follow.take_profit_pct / 100))
+            : sent.take_profit;
+        if (newTakeProfit !== null && !(newTakeProfit > newLimit)) return;
+
+        let newStop = sent.stop;
+        let newStopLimit = sent.stop_limit;
+        if (newStop !== null && sent.stop_from === "pct" && follow.stop_pct > 0) {
+          newStop = roundDown(newLimit * (1 - follow.stop_pct / 100));
+          newStopLimit = roundDown(newStop * (1 - this.config.order.stopLimitOffsetPct / 100));
+        }
+        if (newStop !== null && (!(newStop > 0) || !(newStop < newLimit))) return;
+        if (newStop !== null && (newStopLimit === null || !(newStopLimit > 0) || newStopLimit > newStop)) return;
+
+        interface Step {
+          leg: LegName;
+          orderId: number;
+          order: Order;
+          prices: PriceChange;
+          back: PriceChange;
+          expect: SentChange["expect"];
+        }
+        const outsideRth = sent.outside_rth;
+        const steps: Step[] = [
+          {
+            leg: "parent",
+            orderId: ids.parent,
+            order: buyOrder(
+              qty,
+              newLimit,
+              outsideRth,
+              true,
+              sent.good_until === null ? null : ibUtcDateTime(Date.parse(sent.good_until)),
+            ),
+            prices: { limit: newLimit },
+            back: { limit: before.limit },
+            expect: { lmtPrice: newLimit, auxPrice: null },
+          },
+        ];
+        const takeProfit = record.legs.take_profit;
+        if (
+          ids.take_profit !== null &&
+          takeProfit !== null &&
+          !isDone(takeProfit.status) &&
+          newTakeProfit !== null &&
+          before.take_profit !== null &&
+          differs(newTakeProfit, before.take_profit)
+        ) {
+          steps.push({
+            leg: "take_profit",
+            orderId: ids.take_profit,
+            order: takeProfitOrder(
+              this.quantityFor(ids.take_profit, sent.take_profit_qty ?? sent.qty),
+              newTakeProfit,
+              outsideRth,
+              ids.parent,
+              true,
+            ),
+            prices: { take_profit: newTakeProfit },
+            back: { take_profit: before.take_profit },
+            expect: { lmtPrice: newTakeProfit, auxPrice: null },
+          });
+        }
+        const stop = record.legs.stop;
+        if (
+          ids.stop !== null &&
+          stop !== null &&
+          !isDone(stop.status) &&
+          newStop !== null &&
+          newStopLimit !== null &&
+          before.stop !== null &&
+          before.stop_limit !== null &&
+          (differs(newStop, before.stop) || differs(newStopLimit, before.stop_limit))
+        ) {
+          steps.push({
+            leg: "stop",
+            orderId: ids.stop,
+            order: stopOrder(this.quantityFor(ids.stop, sent.qty), newStop, newStopLimit, outsideRth, ids.parent, true),
+            prices: { stop: newStop, stop_limit: newStopLimit },
+            back: { stop: before.stop, stop_limit: before.stop_limit },
+            expect: { lmtPrice: newStopLimit, auxPrice: newStop },
+          });
+        }
+
+        const moves = follow.moves + 1;
+        const intended: PriceChange = {};
+        for (const step of steps) Object.assign(intended, step.prices);
+        try {
+          this.journal.writeOrThrow("ema_follow_move", {
+            order_id: orderId,
+            ticker: record.ticker,
+            ema: reading.ema,
+            ema_len: follow.ema_len,
+            ema_tf: follow.ema_tf,
+            moves,
+            legs: steps.map((s) => s.leg),
+            from: before,
+            prices: intended,
+          });
+        } catch (err) {
+          this.journal.write("internal_error", { where: "ema follow log", order_id: orderId, message: errorMessage(err) });
+          return;
+        }
+
+        const contract = this.contractOf(record);
+        const moved: Step[] = [];
+        for (const step of steps) {
+          try {
+            this.link.modifyOrder(step.orderId, contract, step.order);
+          } catch (err) {
+            this.journal.write("ema_follow_skip", {
+              order_id: orderId,
+              ticker: record.ticker,
+              reason: "send_failed",
+              message: errorMessage(err),
+              moved: moved.map((s) => s.leg),
+            });
+            return;
+          }
+          this.book.setPrices(orderId, step.prices);
+          this.lastSentMs.set(step.orderId, now);
+          this.sentChanges.set(step.orderId, {
+            what: "ema_follow",
+            atMs: now,
+            expect: step.expect,
+            fresh: false,
+            back: step.back,
+            refused: null,
+          });
+          moved.push(step);
+        }
+        follow.moves = moves;
+        this.say(
+          `follow ${orderId} ${record.ticker}: ${follow.ema_tf} EMA ${follow.ema_len} → ${formatPrice(reading.ema)}, ` +
+            `limit ${formatPrice(before.limit)} → ${formatPrice(newLimit)}` +
+            (newTakeProfit === null ? "" : `, TP ${formatPrice(newTakeProfit)}`) +
+            (newStop === null ? "" : `, stop ${formatPrice(newStop)}`),
+        );
+        this.stateChanged();
+      });
+    } finally {
+      this.emaFollowInFlight.delete(orderId);
+    }
   }
 
   // ----------------------------------------------------- chase and sell
@@ -4167,6 +4535,9 @@ export class Bridge {
         ...(leg === "parent" ? { alert_price: record.asked.alert_price, slip_pct: record.slip_pct } : {}),
       });
       if (leg === "parent") {
+        if (isDone(state.status) || state.status === "PendingCancel" || state.filled_qty > 0) {
+          this.stopEmaFollow(record.order_id, null);
+        }
         this.noteExpiry(record);
         this.ackWaiters.get(record.order_id)?.();
       }
@@ -4296,6 +4667,7 @@ export class Bridge {
     if (ref === null) return;
     this.stateChanged();
     const { record, leg, state } = ref;
+    if (leg === "parent" && state.filled_qty > 0) this.stopEmaFollow(record.order_id, null);
     this.watchFlat(record);
     this.journal.write("fill", {
       order_id: record.order_id,
@@ -4448,7 +4820,7 @@ export class Bridge {
     // a note on the order, not an error on a buy that did what it was for.
     const filledFirst = leg === "parent" && (record.status === "Filled" || record.filled_qty >= record.sent.qty);
     const text = filledFirst
-      ? `the chase came after the buy had filled: ${message}`
+      ? `${change.what === "ema_follow" ? "EMA follow update" : "the chase"} came after the buy had filled: ${message}`
       : `${change.what} refused by TWS: ${message}`;
     if (filledFirst) record.note = text;
     else record.error = text;

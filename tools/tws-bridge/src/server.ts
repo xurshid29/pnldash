@@ -129,6 +129,7 @@ function logFields(body: unknown): JournalFields {
   }
   if (typeof source["halted"] === "boolean") out["halted"] = source["halted"];
   if (typeof source["quick"] === "boolean") out["quick"] = source["quick"];
+  if (typeof source["follow_ema"] === "boolean") out["follow_ema"] = source["follow_ema"];
   // `/auto`'s switch and `/auto/feed`'s server. The feed's token is a body field too, and is never taken.
   for (const key of ["mode", "server"]) {
     const value = source[key];

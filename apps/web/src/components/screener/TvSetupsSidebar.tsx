@@ -62,7 +62,7 @@ const EMA_INPUT = {
 } as const;
 const EMA_BTN = { ...BUY_BTN, background: '#13c2c2', borderColor: '#13c2c2', color: '#141414', marginTop: 5 } as const;
 const EMA_STORAGE_KEY = 'twsBridge.emaQuick';
-const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8 };
+const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8, followEma: true };
 
 interface EmaDraft {
   emaLen: string;
@@ -70,6 +70,7 @@ interface EmaDraft {
   offsetPct: string;
   takeProfitPct: string;
   stopPct: string;
+  followEma: boolean;
 }
 
 function loadEmaParams(): BridgeEmaParams {
@@ -82,7 +83,8 @@ function loadEmaParams(): BridgeEmaParams {
     const offsetPct = typeof v.offsetPct === 'number' && Number.isFinite(v.offsetPct) && v.offsetPct >= 0 && v.offsetPct <= 10 ? v.offsetPct : EMA_DEFAULTS.offsetPct;
     const takeProfitPct = typeof v.takeProfitPct === 'number' && Number.isFinite(v.takeProfitPct) && v.takeProfitPct >= 0 && v.takeProfitPct <= 100 ? v.takeProfitPct : EMA_DEFAULTS.takeProfitPct;
     const stopPct = typeof v.stopPct === 'number' && Number.isFinite(v.stopPct) && v.stopPct >= 0 && v.stopPct <= 50 ? v.stopPct : EMA_DEFAULTS.stopPct;
-    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct };
+    const followEma = typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma;
+    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma };
   } catch {
     return EMA_DEFAULTS;
   }
@@ -99,6 +101,7 @@ function toEmaDraft(p: BridgeEmaParams): EmaDraft {
     offsetPct: String(p.offsetPct),
     takeProfitPct: String(p.takeProfitPct),
     stopPct: String(p.stopPct),
+    followEma: p.followEma,
   };
 }
 
@@ -111,7 +114,7 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
   if (d.offsetPct.trim() === '' || !Number.isFinite(offsetPct) || offsetPct < 0 || offsetPct > 10) return null;
   if (d.takeProfitPct.trim() === '' || !Number.isFinite(takeProfitPct) || takeProfitPct < 0 || takeProfitPct > 100) return null;
   if (d.stopPct.trim() === '' || !Number.isFinite(stopPct) || stopPct < 0 || stopPct > 50) return null;
-  return { emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct };
+  return { emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct, followEma: d.followEma };
 }
 // The same afternoon, with those buttons on screen (five cards filled half the sidebar): "maybe we remove the label
 // from buttons and place them before the minutes", and "leave QuickOrder button as-is". On a card the buttons now
@@ -806,6 +809,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     return (
       <div key={b.order_id} style={{ color: ORDER_TONE[b.tone], width: '100%' }}>
         {lead}{b.auto && <span style={AUTO_TAG}>auto</span>}{b.text}
+        {b.follow && <span style={{ color: '#5cdbd3' }}> · {b.follow}</span>}
         {b.watch && <span style={{ color: WATCH_TONE }}> · {b.watch.text}</span>}
         {b.watch?.error && <span style={{ color: '#ff7875' }}> · {b.watch.error}</span>}
         {b.note && <span style={{ color: '#8c8c8c' }}> · {b.note}</span>}
@@ -915,6 +919,11 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                   style={EMA_INPUT}
                 />
               </label>
+            </div>
+            <div style={{ marginTop: 4, display: 'flex', alignItems: 'center' }}>
+              <Checkbox checked={emaDraft.followEma} onChange={(e) => updateEmaDraft({ followEma: e.target.checked })}>
+                <span style={{ fontSize: 10, color: '#bfbfbf' }}>Follow EMA upward (30s)</span>
+              </Checkbox>
             </div>
             <span ref={holdRef(`limit:quick:${selected}`)} style={BTN_CELL}>
               <Button

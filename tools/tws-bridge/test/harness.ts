@@ -51,6 +51,8 @@ export interface RigOptions {
   quoteSettleMs?: number;
   /** How long a display group's ticker lookup may take (default here: 1 s). */
   groupLookupTimeoutMs?: number;
+  /** How often an auto-following EMA buy checks TWS candles (default here: 0 = off unless set). */
+  emaFollowIntervalMs?: number;
   now?: number;
   saveHalted?: (halted: boolean) => void;
 }
@@ -112,6 +114,7 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     positionTimeoutMs: options.positionTimeoutMs ?? 40,
     cashTimeoutMs: options.cashTimeoutMs ?? 40,
     secondCandlesTimeoutMs: options.secondCandlesTimeoutMs ?? 25,
+    emaFollowIntervalMs: options.emaFollowIntervalMs ?? 0,
     cancelWaitMs: options.cancelWaitMs ?? 300,
     exitsSettleMs: options.exitsSettleMs ?? 15,
     exitGraceMs: options.exitGraceMs ?? 60_000,

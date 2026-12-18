@@ -1,6 +1,6 @@
 import type { JournalFields } from "./journal.js";
 import type { ExecutionEvent, OrderStatusEvent } from "./link.js";
-import type { Entry, LegName, Sizing } from "./order.js";
+import type { EmaTimeframe, Entry, LegName, Sizing } from "./order.js";
 import { nyDate } from "./time.js";
 
 export interface LegState {
@@ -67,6 +67,20 @@ export interface RunState {
   target: number;
   /** Where a kept trade's stop stands (or will stand). */
   stop: number;
+}
+
+/** Live state of an auto-following EMA resting limit buy (`follow_ema: true`), as `GET /orders` shows it. */
+export interface EmaFollowState {
+  active: boolean;
+  ema_len: number;
+  ema_tf: EmaTimeframe;
+  offset_pct: number;
+  take_profit_pct: number;
+  stop_pct: number;
+  ema: number;
+  moves: number;
+  last_checked_at: string | null;
+  stopped_reason: string | null;
 }
 
 /** One bracket as `GET /orders` shows it. `order_id` is the parent's (the buy's) id. */
@@ -174,6 +188,8 @@ export interface OrderRecord {
    * a 3-minute candle closes under the band's upper line. Null otherwise, and for a clicked order.
    */
   run: RunState | null;
+  /** Live EMA trailing state on a resting quick EMA buy with `follow_ema: true`; omitted on other orders. */
+  follow?: EmaFollowState | null;
   /** The last message from TWS that stopped the order or a leg, or refused a change to one. */
   error: string | null;
   /** The last warning or notice from TWS about the order. */
@@ -253,6 +269,7 @@ export interface LegRef {
 const STATE_LINES = new Set([
   "chase",
   "chase_failed",
+  "ema_follow_move",
   "sell",
   "sell_failed",
   "change_refused",

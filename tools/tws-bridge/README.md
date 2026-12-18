@@ -162,11 +162,15 @@ and a positive `"limit_price"`, e.g. the alert's 20 EMA).
 
 - **Quick EMA resting limit (`quick: true, entry: "limit"`):** For any selected ticker in the dashboard's Quick order strip, send
   `ema_len` (`2..200`, e.g. `20` or `7`), optional `ema_tf` (`"1m" | "2m" | "3m" | "5m" | "15m"`, default `"1m"`), optional
-  `ema_offset_pct` (`0..10`, overrides `entryLimitOffsetPct`), and optional `take_profit_pct` (`0..100`, `0` = none) / `stop_pct`
-  (`0..50`, `0` = none). The bridge fetches TWS's extended-hours historical candles (`reqHistoricalData`, SMA-seeded EMA matching
-  TradingView's `ta.ema`), sets the limit to `EMA × (1 + ema_offset_pct / 100)`, attaches the custom TP/SL bracket (still protected
-  by Click Stop Guard when `order.watchStop: true`), and enforces all normal safety rails (`paperOnly`, `maxShares`, `maxNotionalUsd`,
-  `maxOrdersPerDay`, `duplicateWindowSec`, and `entryLimitMaxBelowPct`). `/status` advertises `ema_limit: true`.
+  `ema_offset_pct` (`0..10`, overrides `entryLimitOffsetPct`), optional `take_profit_pct` (`0..100`, `0` = none) / `stop_pct`
+  (`0..50`, `0` = none), and optional `follow_ema: true`. The bridge fetches TWS's extended-hours historical candles
+  (`reqHistoricalData`, SMA-seeded EMA matching TradingView's `ta.ema`), sets the limit to `EMA × (1 + ema_offset_pct / 100)`,
+  attaches the custom TP/SL bracket (still protected by Click Stop Guard when `order.watchStop: true`), and enforces all normal
+  safety rails (`paperOnly`, `maxShares`, `maxNotionalUsd`, `maxOrdersPerDay`, `duplicateWindowSec`, and `entryLimitMaxBelowPct`).
+  With `follow_ema: true`, while the resting buy is unfilled (`0` filled), every 30 s the bridge re-reads the live TWS EMA and
+  trails the buy limit + TP + SL **upward only** in place (minimum `0.3%` upward step to avoid tiny 1-cent chatter on `$10+`
+  stocks, never downward, skipping crash candles `> entryLimitMaxBelowPct` below the new limit, stopping automatically on fill,
+  cancel, GTD expiry, halt, or `maxNotionalUsd`). `/status` advertises `ema_limit: true`.
 
 - **Limit & exits:** Buy limit = `limit_price × (1 + entryLimitOffsetPct / 100)` (default `+0.5%`, nearest US tick). Take-profit
   and stop are measured from that buy limit (`takeProfitPct` / `stopPct`, `GTC`, `useAlertStop` applies as usual).

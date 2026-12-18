@@ -818,7 +818,7 @@ export function bridgeQuick(
       order_id: fresh.order_id, placed_at: new Date(click?.at ?? now).toISOString(),
       text: bridgeSentText(fresh), tone: 'working', error: null, note: fresh.note ?? null, loose: false,
       cancel: bridgeOrderCancellable(fresh) ? 'Cancel' : null, chase: false, sell: null,
-      auto: false, watch: null,
+      auto: false, watch: null, follow: null,
       busy: tws.busy[fresh.order_id] ?? null,
     });
   }
@@ -932,7 +932,7 @@ export function bridgeCard(
       order_id: fresh.order_id, placed_at: new Date(click?.at ?? now).toISOString(),
       text: bridgeSentText(fresh), tone: 'working', error: null, note: fresh.note ?? null, loose: false,
       cancel: bridgeOrderCancellable(fresh) ? 'Cancel' : null, chase: false, sell: null,
-      auto: false, watch: null,   // placed by a click on this page
+      auto: false, watch: null, follow: null,   // placed by a click on this page
       busy: tws.busy[fresh.order_id] ?? null,
     };
   } else if (rec != null && !(error != null && ended && rec.error != null)) {
