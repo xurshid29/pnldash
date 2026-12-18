@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_DEFAULT_URL, bridgeAutoMissing, bridgeBuyNumbers, bridgeGetAuto, bridgeOrderBusy,
-  bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickNumbers,
-  bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeLimitText, bridgeQuickText, bridgeQuickStopText,
-  bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
-  type AutoMode, type AutoStatus, type BridgeButtonText, type BridgeConn, type BridgeEntry, type BridgeFailure, type BridgeOrder,
-  type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderView, type BridgeStatus, type BridgeView,
+  bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickEmaRequest,
+  bridgeQuickNumbers, bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeLimitText,
+  bridgeQuickText, bridgeQuickStopText, bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
+  type AutoMode, type AutoStatus, type BridgeButtonText, type BridgeConn, type BridgeEmaParams, type BridgeEntry, type BridgeFailure,
+  type BridgeOrder, type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderSettings, type BridgeOrderView, type BridgeStatus,
+  type BridgeView,
 } from '../api/twsBridge';
 import { tvApi } from '../api/tv';
 
@@ -501,6 +502,9 @@ export class TwsBridgeController {
   // ticker's own key.
   quick = (ticker: string, entry: BridgeEntry): void => this.buy(quickKey(ticker), bridgeQuickRequest(ticker, entry));
 
+  // Quick EMA resting limit click: the bridge computes the live TWS EMA and rests a GTD limit bracket.
+  quickEma = (ticker: string, params: BridgeEmaParams): void => this.buy(quickKey(ticker), bridgeQuickEmaRequest(ticker, params));
+
   // Cancels a buy that has not filled, or what has not filled of it (TWS cancels its exits with
   // it, or keeps them for the shares that did fill).
   cancel = (orderId: number, ticker: string): void => this.ask('cancel', orderId, ticker);
@@ -786,7 +790,9 @@ export interface BridgeQuick {
   stopLabel: string | null;      // "Buy $400 if ≥ ask +5%"; only beside the first
   buyText: BridgeButtonText | null;    // 12-09: "Buy $400" over "ask +1%"
   stopText: BridgeButtonText | null;   // "Buy if ≥ ask +5%" over "$400"
-  sending: BridgeEntry | null;   // whose call is in flight: both are shown, disabled
+  emaLimit: boolean;             // true when the connected bridge supports quick EMA resting limits (`ema_limit`)
+  orderSettings: BridgeOrderSettings | null;
+  sending: BridgeEntry | null;   // whose call is in flight: all buy buttons are disabled
   orders: BridgeOrderBlock[];    // the ticker's orders that are working or hold shares, newest first
   error: string | null;          // the bridge's answer to a click it refused, for a minute
   note: string | null;           // why a click on an order's button did nothing
@@ -832,7 +838,11 @@ export function bridgeQuick(
   const error = click?.phase === 'unknown' ? click.text
     : click?.phase === 'error' && now - click.at < BUY_ERROR_MS ? click.text : null;
   const note = tws.notes[symbol] ?? null;
-  return { buyLabel, stopLabel, buyText, stopText, sending, orders, error, note, any: buyLabel != null || orders.length > 0 || error != null || note != null };
+  const emaLimit = tws.status?.ema_limit === true;
+  return {
+    buyLabel, stopLabel, buyText, stopText, emaLimit, orderSettings, sending, orders, error, note,
+    any: buyLabel != null || orders.length > 0 || error != null || note != null,
+  };
 }
 
 // The sidebar's Orders tab (2026-12-06, the operator: "maybe we should add a separate list for
@@ -941,6 +951,7 @@ export interface TwsBridge extends TwsBridgeState {
   update: (patch: Partial<TwsBridgeSettings>) => void;
   buy: (alertId: string, req: BridgeOrderRequest) => void;
   quick: (ticker: string, entry: BridgeEntry) => void;
+  quickEma: (ticker: string, params: BridgeEmaParams) => void;
   cancel: (orderId: number, ticker: string) => void;
   chase: (orderId: number, ticker: string) => void;
   sell: (orderId: number, ticker: string) => void;
@@ -973,7 +984,7 @@ export function useTwsBridge(): TwsBridge {
   const active = settings.enabled && settings.token !== '' && bridgeOrigin(settings.url) != null;
   return {
     ...state, active, view,
-    update: controller.update, buy: controller.buy, quick: controller.quick, cancel: controller.cancel,
+    update: controller.update, buy: controller.buy, quick: controller.quick, quickEma: controller.quickEma, cancel: controller.cancel,
     chase: controller.chase, sell: controller.sell, halt: controller.halt, note: controller.note,
     setAutoMode: controller.setAutoMode,
   };

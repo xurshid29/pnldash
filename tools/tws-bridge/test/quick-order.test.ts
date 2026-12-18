@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { computeEma } from "../src/order.js";
 import { buy, refuses, rig, type Rig } from "./harness.js";
 import { changes } from "./scenes.js";
 
@@ -151,4 +152,146 @@ test("quote read: the bid of a Sell is read the same way", async (t) => {
   await r.bridge.sell({ order_id: 1000 });
   const reads = r.journal.events.filter((event) => event["type"] === "quote_read" && event["side"] === "bid");
   assert.deepEqual(reads.map((read) => [read["price"], read["first"], read["ticks"]]), [[2.3, 2.49, 2]]);
+});
+
+/** Builds synthetic 1-minute (or N-minute) bars ending right at `endMs` with the given closes. */
+function barsFromCloses(closes: number[], endMs: number, stepSec = 60) {
+  const endSec = Math.floor(endMs / 1000);
+  const startSec = endSec - (closes.length - 1) * stepSec;
+  return closes.map((c, idx) => ({ t: startSec + idx * stepSec, o: c, h: c, l: c, c, v: 1000, n: 10 }));
+}
+
+test("computeEma: matches TradingView SMA-seeded EMA and rejects insufficient/bad inputs", () => {
+  assert.equal(computeEma([1, 2, 3], 4), null);
+  assert.equal(computeEma([1, 2, 3], 0), null);
+  assert.equal(computeEma([1, Number.NaN, 3], 2), null);
+  assert.equal(computeEma([5, 5, 5, 5, 5], 5), 5);
+  // Seed = SMA(1, 2, 3) = 2; k = 2/(3+1) = 0.5; next close 5 -> 5*0.5 + 2*0.5 = 3.5; next 7 -> 7*0.5 + 3.5*0.5 = 5.25
+  assert.equal(computeEma([1, 2, 3, 5, 7], 3), 5.25);
+});
+
+test("quick EMA limit: computes live TWS EMA (20 EMA +1%, TP +15%, SL -8%) and places GTD resting bracket", async (t) => {
+  // 25 flat bars at $5.00 -> EMA 20 is exactly $5.00.
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.takeProfitPct = 12;
+      c.order.stopPct = 6;
+      c.order.stopLimitOffsetPct = 3;
+      c.order.entryLimitOffsetPct = 0.5;
+      c.order.entryLimitValidSec = 600;
+      c.order.entryLimitMaxBelowPct = 3;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 5.2);
+    },
+  });
+  r.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.0), r.clock.now, 60));
+
+  assert.equal(r.bridge.status().ema_limit, true);
+
+  const placed = await r.bridge.order({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    stage: "manual_ema",
+    ema_len: 20,
+    ema_tf: "1m",
+    ema_offset_pct: 1,
+    take_profit_pct: 15,
+    stop_pct: 8,
+  });
+
+  // EMA 20 = 5.00; +1% = 5.05; qty = floor(500 / 5.05) = 99; TP = 5.05 * 1.15 = 5.81; SL = roundDown(5.05 * 0.92) = 4.64; stopLimit = roundDown(4.64 * 0.97) = 4.50
+  assert.equal(placed.entry, "limit");
+  assert.equal(placed.limit, 5.05);
+  assert.equal(placed.qty, 99);
+  assert.equal(placed.take_profit, 5.81);
+  assert.equal(placed.stop, 4.64);
+  assert.equal(placed.stop_limit, 4.5);
+  assert.ok(placed.good_until !== null);
+  assert.match(placed.note ?? "", /1m EMA 20 = 5\.00 \(25 bars\)/);
+
+  // Verify reqHistoricalData asked TWS for 1 min / 2 D
+  const histCall = r.world.current.callsOf("reqHistoricalData")[0];
+  assert.ok(histCall !== undefined);
+  assert.equal(histCall.args[3], "2 D");
+  assert.equal(histCall.args[4], "1 min");
+
+  // Book records computed EMA in asked.limit_price
+  assert.equal(r.bridge.orders()[0]?.asked.limit_price, 5);
+});
+
+test("quick EMA limit: supports custom length/timeframe (7 EMA on 3m) and zero TP/SL overrides", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0.5;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 10.5);
+    },
+  });
+  const closes = [9.0, 9.2, 9.4, 9.6, 9.8, 10.0, 10.2, 10.4, 10.6, 10.8];
+  const expectedEma = computeEma(closes, 7)!;
+  r.world.history.set("ABCD|3 mins", barsFromCloses(closes, r.clock.now, 180));
+
+  const preview = await r.bridge.preview({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    ema_len: 7,
+    ema_tf: "3m",
+    ema_offset_pct: 0,
+    take_profit_pct: 0,
+    stop_pct: 5,
+  });
+
+  assert.equal(preview.entry, "limit");
+  assert.equal(preview.limit, Math.round(expectedEma * 100) / 100);
+  assert.equal(preview.take_profit, null);
+  assert.ok(preview.stop !== null && preview.stop < preview.limit);
+  const histCall = r.world.current.callsOf("reqHistoricalData")[0];
+  assert.equal(histCall?.args[3], "3 D");
+  assert.equal(histCall?.args[4], "3 mins");
+});
+
+test("quick EMA limit: validates params, refuses insufficient candles (no_ema), and enforces anti-knife guard", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.entryLimitMaxBelowPct = 3;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 4.7); // >3% below 5.05 limit
+      w.asks.set("WXYZ", 5.2);
+    },
+  });
+  r.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.0), r.clock.now, 60));
+  r.world.history.set("WXYZ|1 min", barsFromCloses(Array(5).fill(5.0), r.clock.now, 60));
+
+  // Validation errors
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 1 }), 400, "bad_request", /ema_len/);
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 201 }), 400, "bad_request", /ema_len/);
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 20, ema_tf: "4m" }), 400, "bad_request", /ema_tf/);
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 20, ema_offset_pct: 12 }), 400, "bad_request", /ema_offset_pct/);
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 20, take_profit_pct: 120 }), 400, "bad_request", /take_profit_pct/);
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 20, stop_pct: 60 }), 400, "bad_request", /stop_pct/);
+  await refuses(r.bridge.preview(buy({ entry: "limit", limit_price: 5, ema_len: 20 })), 400, "bad_request", /quick limit order/);
+  await refuses(r.bridge.preview(buy({ take_profit_pct: 15 })), 400, "bad_request", /quick orders/);
+
+  // Too few candles -> 422 no_ema
+  await refuses(
+    r.bridge.preview({ ticker: "WXYZ", quick: true, entry: "limit", ema_len: 20, ema_tf: "1m" }),
+    422,
+    "no_ema",
+    /need at least 20/,
+  );
+
+  // Anti-knife guard: ask 4.70 is 6.9% below limit 5.05 -> 422 below_level
+  await refuses(
+    r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 20, ema_tf: "1m", ema_offset_pct: 1, take_profit_pct: 15, stop_pct: 8 }),
+    422,
+    "below_level",
+    /below the limit/,
+  );
 });

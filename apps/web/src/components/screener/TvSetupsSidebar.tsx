@@ -16,7 +16,7 @@ import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceTex
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
-import { BRIDGE_ALERT_MAX_AGE_MS, bridgeOrderRequest, type BridgeButtonText, type BridgeEntry } from '../../api/twsBridge';
+import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_TIMEFRAMES, bridgeOrderRequest, bridgeQuickEmaText, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
@@ -53,6 +53,66 @@ const BUY_BTN = { height: 28, padding: '0 8px', fontSize: 12, lineHeight: '26px'
 const ORDER_BTN = { height: 28, padding: '0 8px', fontSize: 12, lineHeight: '26px', borderRadius: 4, width: '100%', overflow: 'hidden' } as const;
 const SELL_BTN = { ...ORDER_BTN, fontWeight: 600 } as const;
 const BTN_NOTE = { fontSize: 10, lineHeight: '13px', color: '#8c8c8c', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 1 } as const;
+const EMA_GRID = { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 4, marginTop: 6, paddingTop: 6, borderTop: '1px solid #262626' } as const;
+const EMA_FIELD = { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } as const;
+const EMA_LABEL = { fontSize: 9, lineHeight: '11px', color: '#8c8c8c', textTransform: 'uppercase', letterSpacing: 0.3 } as const;
+const EMA_INPUT = {
+  width: '100%', height: 22, padding: '0 4px', fontSize: 11, lineHeight: '20px', color: '#f0f0f0',
+  background: '#1f1f1f', border: '1px solid #3a3a3a', borderRadius: 4, outline: 'none', boxSizing: 'border-box',
+} as const;
+const EMA_BTN = { ...BUY_BTN, background: '#13c2c2', borderColor: '#13c2c2', color: '#141414', marginTop: 5 } as const;
+const EMA_STORAGE_KEY = 'twsBridge.emaQuick';
+const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8 };
+
+interface EmaDraft {
+  emaLen: string;
+  emaTf: BridgeEmaTimeframe;
+  offsetPct: string;
+  takeProfitPct: string;
+  stopPct: string;
+}
+
+function loadEmaParams(): BridgeEmaParams {
+  try {
+    const raw = localStorage.getItem(EMA_STORAGE_KEY);
+    if (!raw) return EMA_DEFAULTS;
+    const v = JSON.parse(raw) as Partial<Record<keyof BridgeEmaParams, unknown>>;
+    const emaLen = typeof v.emaLen === 'number' && Number.isInteger(v.emaLen) && v.emaLen >= 2 && v.emaLen <= 200 ? v.emaLen : EMA_DEFAULTS.emaLen;
+    const emaTf = typeof v.emaTf === 'string' && (BRIDGE_EMA_TIMEFRAMES as readonly string[]).includes(v.emaTf) ? (v.emaTf as BridgeEmaTimeframe) : EMA_DEFAULTS.emaTf;
+    const offsetPct = typeof v.offsetPct === 'number' && Number.isFinite(v.offsetPct) && v.offsetPct >= 0 && v.offsetPct <= 10 ? v.offsetPct : EMA_DEFAULTS.offsetPct;
+    const takeProfitPct = typeof v.takeProfitPct === 'number' && Number.isFinite(v.takeProfitPct) && v.takeProfitPct >= 0 && v.takeProfitPct <= 100 ? v.takeProfitPct : EMA_DEFAULTS.takeProfitPct;
+    const stopPct = typeof v.stopPct === 'number' && Number.isFinite(v.stopPct) && v.stopPct >= 0 && v.stopPct <= 50 ? v.stopPct : EMA_DEFAULTS.stopPct;
+    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct };
+  } catch {
+    return EMA_DEFAULTS;
+  }
+}
+
+function saveEmaParams(p: BridgeEmaParams): void {
+  try { localStorage.setItem(EMA_STORAGE_KEY, JSON.stringify(p)); } catch { /* private mode */ }
+}
+
+function toEmaDraft(p: BridgeEmaParams): EmaDraft {
+  return {
+    emaLen: String(p.emaLen),
+    emaTf: p.emaTf,
+    offsetPct: String(p.offsetPct),
+    takeProfitPct: String(p.takeProfitPct),
+    stopPct: String(p.stopPct),
+  };
+}
+
+function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
+  const emaLen = Number(d.emaLen);
+  const offsetPct = Number(d.offsetPct);
+  const takeProfitPct = Number(d.takeProfitPct);
+  const stopPct = Number(d.stopPct);
+  if (d.emaLen.trim() === '' || !Number.isInteger(emaLen) || emaLen < 2 || emaLen > 200) return null;
+  if (d.offsetPct.trim() === '' || !Number.isFinite(offsetPct) || offsetPct < 0 || offsetPct > 10) return null;
+  if (d.takeProfitPct.trim() === '' || !Number.isFinite(takeProfitPct) || takeProfitPct < 0 || takeProfitPct > 100) return null;
+  if (d.stopPct.trim() === '' || !Number.isFinite(stopPct) || stopPct < 0 || stopPct > 50) return null;
+  return { emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct };
+}
 // The same afternoon, with those buttons on screen (five cards filled half the sidebar): "maybe we remove the label
 // from buttons and place them before the minutes", and "leave QuickOrder button as-is". On a card the buttons now
 // stand in its head row, before the alert's age, with a short word on each ("Buy", "≥ 2.22"; "Sell …" where Buy
@@ -344,6 +404,14 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   const [howTo, setHowTo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<CopiedList | null>(() => loadCopied());
+  const [emaDraft, setEmaDraft] = useState<EmaDraft>(() => toEmaDraft(loadEmaParams()));
+  const emaParams = useMemo(() => parseEmaDraft(emaDraft), [emaDraft]);
+  const updateEmaDraft = (patch: Partial<EmaDraft>) => setEmaDraft((prev) => {
+    const next = { ...prev, ...patch };
+    const valid = parseEmaDraft(next);
+    if (valid) saveEmaParams(valid);
+    return next;
+  });
   // TWS bridge (2026-11-26): off unless switched on in this browser. Then a fresh alert's row
   // has a Buy button that places the operator's bracket order — through a program on this
   // computer, never through our API — and the row shows that order with what can be asked of it:
@@ -758,12 +826,20 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (heldBack(`${entry === 'stop' ? 'stop' : 'buy'}:quick:${ticker}`, ticker, entry === 'stop' ? '“Buy if ≥”' : 'Buy')) return;
     tws.quick(ticker, entry);
   };
+  const quickEmaBuy = (ticker: string) => {
+    if (!emaParams) return;
+    if (heldBack(`limit:quick:${ticker}`, ticker, `Limit @ EMA${emaParams.emaLen}`)) return;
+    tws.quickEma(ticker, emaParams);
+  };
   const quickStrip = () => {
     if (quick == null || selected == null || !quick.any) return null;
     const r = rowByTicker.get(selected);
     const q = r ? null : payload?.tv_quotes?.[selected] ?? null;
     const nowPx = r?.price != null ? Number(r.price) : q?.price ?? null;
     const nowChg = r?.change_pct != null ? Number(r.change_pct) : q?.change_pct ?? null;
+    const emaText = quick.buyText != null && quick.orderSettings != null && emaParams != null
+      ? bridgeQuickEmaText(quick.orderSettings, emaParams)
+      : null;
     // 12-09: a box of its own under the tabs, with a gap over it: its name line first, the buttons a row lower,
     // so a click aimed at a tab lands on neither.
     return (
@@ -778,6 +854,92 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           )}
         </div>
         {buyPair({ buy: `buy:quick:${selected}`, stop: `stop:quick:${selected}` }, quick.buyText, quick.stopText, quick.sending, (entry) => quickBuy(selected, entry))}
+        {quick.buyText != null && (
+          <div>
+            <div style={EMA_GRID}>
+              <label style={EMA_FIELD}>
+                <span style={EMA_LABEL}>EMA</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={200}
+                  step={1}
+                  value={emaDraft.emaLen}
+                  onChange={(e) => updateEmaDraft({ emaLen: e.target.value })}
+                  style={EMA_INPUT}
+                />
+              </label>
+              <label style={EMA_FIELD}>
+                <span style={EMA_LABEL}>TF</span>
+                <select
+                  value={emaDraft.emaTf}
+                  onChange={(e) => updateEmaDraft({ emaTf: e.target.value as BridgeEmaTimeframe })}
+                  style={EMA_INPUT}
+                >
+                  {BRIDGE_EMA_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
+                </select>
+              </label>
+              <label style={EMA_FIELD}>
+                <span style={EMA_LABEL}>+%</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  step={0.5}
+                  value={emaDraft.offsetPct}
+                  onChange={(e) => updateEmaDraft({ offsetPct: e.target.value })}
+                  style={EMA_INPUT}
+                />
+              </label>
+              <label style={EMA_FIELD}>
+                <span style={EMA_LABEL}>TP%</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={emaDraft.takeProfitPct}
+                  onChange={(e) => updateEmaDraft({ takeProfitPct: e.target.value })}
+                  style={EMA_INPUT}
+                />
+              </label>
+              <label style={EMA_FIELD}>
+                <span style={EMA_LABEL}>SL%</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  step={1}
+                  value={emaDraft.stopPct}
+                  onChange={(e) => updateEmaDraft({ stopPct: e.target.value })}
+                  style={EMA_INPUT}
+                />
+              </label>
+            </div>
+            <span ref={holdRef(`limit:quick:${selected}`)} style={BTN_CELL}>
+              <Button
+                type="primary"
+                danger={tws.view.live}
+                disabled={quick.sending != null || !quick.emaLimit || emaParams == null}
+                onClick={() => quickEmaBuy(selected)}
+                style={tws.view.live ? { ...BUY_BTN, marginTop: 5 } : EMA_BTN}
+              >
+                {quick.sending === 'limit'
+                  ? 'calculating EMA…'
+                  : emaText != null
+                    ? `${tws.view.live ? 'Limit LIVE' : 'Limit'} ${emaText.main}`
+                    : 'Enter valid EMA / TP / SL'}
+              </Button>
+              <span style={BTN_NOTE}>
+                {!quick.emaLimit
+                  ? 'restart local tws-bridge to enable live EMA limit'
+                  : emaText != null
+                    ? emaText.detail
+                    : 'EMA 2–200 · +% 0–10 · TP 0–100 · SL 0–50'}
+              </span>
+            </span>
+          </div>
+        )}
         {quick.orders.length > 0 && (
           <div style={{ marginTop: 3, display: 'flex', flexDirection: 'column', gap: 4 }}>
             {quick.orders.map((b) => orderBlock(b, selected, null, 'q:'))}

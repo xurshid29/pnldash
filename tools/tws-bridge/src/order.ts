@@ -33,10 +33,37 @@ export function roundUp(price: number): number {
 /**
  * How a buy enters: "now" is a limit buy at the alert (or the ask) plus `limitOffsetPct`; "stop"
  * is a stop-limit buy that waits above the alert's price and fills only if the price gets there;
- * "limit" is a resting GTD limit buy at a named chart level (`limit_price`, e.g. the 20 EMA) plus
- * `entryLimitOffsetPct`, waiting for price to dip to the level.
+ * "limit" is a resting GTD limit buy at a named chart level (`limit_price`, e.g. the 20 EMA) or
+ * a live TWS EMA (`ema_len` + `ema_tf`) plus `entryLimitOffsetPct`, waiting for price to dip to the level.
  */
 export type Entry = "now" | "stop" | "limit";
+
+/** Supported candle timeframes for live TWS EMA resting-limit quick orders. */
+export const EMA_TIMEFRAMES = ["1m", "2m", "3m", "5m", "15m"] as const;
+export type EmaTimeframe = (typeof EMA_TIMEFRAMES)[number];
+
+/**
+ * Standard Exponential Moving Average matching TradingView's `ta.ema(close, length)`:
+ * seeds with the simple mean of the first `length` closes, then applies `k = 2 / (length + 1)`.
+ * Returns null when fewer than `length` finite positive closes are available.
+ */
+export function computeEma(closes: readonly number[], length: number): number | null {
+  if (!Number.isInteger(length) || length < 1 || closes.length < length) return null;
+  let sum = 0;
+  for (let i = 0; i < length; i++) {
+    const c = closes[i]!;
+    if (!Number.isFinite(c) || !(c > 0)) return null;
+    sum += c;
+  }
+  let ema = sum / length;
+  const k = 2 / (length + 1);
+  for (let i = length; i < closes.length; i++) {
+    const c = closes[i]!;
+    if (!Number.isFinite(c) || !(c > 0)) return null;
+    ema = c * k + ema * (1 - k);
+  }
+  return Number.isFinite(ema) && ema > 0 ? ema : null;
+}
 
 /** When a stop entry placed at `nowMs` stops waiting: `validSec` later, on a whole second (IB's time has no fractions). */
 export function stopEntryGoodUntil(nowMs: number, validSec: number): number {

@@ -10,11 +10,11 @@ detection chain** (📰/🤫/📈/👀/🛰️ — how each layer works, knobs, 
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-17, 17:20 Tashkent (12-17 07:20 New York).** The
+**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-19, 01:05 Tashkent (12-18 15:05 New York).** The
 snapshot further down describes v31; the dated bullets under this block have each step since, newest first.
 
-**Where things stand (2026-12-17 — Option A `PULL` Automation in `WatchOnly` + POP/BK Removed + v67 `PULL` + Click Stop Guard)**
-- **Direction:** The operator trades **manually on Paper** via the TWS helper's click path (`@ EMA` limit entry on `PULL` cards / `Quick Order` / `Buy` / `Sell` / `Chase`), while **Option A `PULL` automation stays on `WatchOnly`** (`auto.paperOnly: true`) shadowing every cyan `PULL` alert with real-time spread, anti-knife, and 1-second RVD red-crash-bar checks and saving 1m + 5s TWS candles for grading. All old POP / BK automation modules (`band`, `cut`, `entry-guard`, `delta-entry`, `delta-watch`) have been removed. Do NOT switch automation On or disable `paperOnly` / `auto.paperOnly` without the operator's explicit word.
+**Where things stand (2026-12-19 — Manual Paper Trading + Quick Live EMA Limit + Ungrouped Sidebar + Option A `WatchOnly`)**
+- **Direction:** The operator is trading **manually on Paper** with full discretion to gain screen-time experience (not restricting manual clicks to strict Option A rules), using Quick Order (instant buy, stop entry, and the new **Quick Live EMA Resting Limit** with editable EMA length, timeframe, `+%` offset, `TP%`, and `SL%`), while **Option A `PULL` automation continues running in `WatchOnly`** (`auto.paperOnly: true`) shadowing cyan `PULL`s and saving 1m + 5s candles. Do NOT switch automation On or disable `paperOnly` / `auto.paperOnly` without the operator's explicit word.
 - **Active `tools/tws-bridge/config.json` settings (updated & validated `2026-12-17 13:35` Tashkent):**
   - **Account:** Paper TWS (`tws.port: 7497`, `paperOnly: true`, `auto.paperOnly: true`) — running the 20-day Option A validation.
   - **Click orders & Stop Guard:** **`amountUsd: 500`**, **`takeProfitPct: 12`**, **`stopPct: 6`** (`stopLimitOffsetPct: 3`, `useAlertStop: false`), **`limits.maxOrdersPerDay: 6`**, **`order.watchStop: true`** (opt-in Stop Guard for clicked orders: rescues stuck/jumped IBKR stops after 1.5 s grace by cancelling the stuck stop and selling at the bid until flat; never touches TP), 1-click Limit @ EMA (`entryLimitOffsetPct: 0.5`, `entryLimitValidSec: 600`, `entryLimitMaxBelowPct: 3.0`).
@@ -43,6 +43,11 @@ snapshot further down describes v31; the dated bullets under this block have eac
 - POP alert latency (>15s on half of 12-08 alerts) still uninvestigated.
 
 **The steps since the snapshot, newest first**
+- **12-19 (01:05 Tashkent): Quick Live EMA Resting Limit Button with Custom Offset / TP / SL (`tools/tws-bridge`, `apps/web`)**
+  - Added live TWS EMA resting limit support to `tools/tws-bridge` (`POST /order` & `/preview` with `quick: true, entry: "limit"`, `ema_len: 2..200`, `ema_tf: "1m"|"2m"|"3m"|"5m"|"15m"`, `ema_offset_pct: 0..10`, `take_profit_pct: 0..100`, `stop_pct: 0..50`; `GET /status` advertises `ema_limit: true`). Computes SMA-seeded EMA (`computeEma` in `src/order.ts`, matches TradingView `ta.ema` within `~0.1%`) directly from TWS extended-hours candles (`reqHistoricalData`), places a GTD resting `BUY LMT` at `EMA × (1 + offset%)` with the custom TP/SL bracket (protected by Click Stop Guard when `watchStop: true`), and enforces all normal safety rails (`paperOnly`, `maxShares`, `maxNotionalUsd`, `maxOrdersPerDay`, `entryLimitMaxBelowPct`). `520/520` bridge tests passing.
+  - Added compact persisted EMA controls (`EMA`, `TF`, `+%`, `TP%`, `SL%`, default `20 / 1m / +1% / +15% / −8%`) and a **Limit @ EMA** button directly inside the Quick Order box in `TvSetupsSidebar.tsx`.
+- **12-17 (20:28 Tashkent): Setups Sidebar Ungrouped Chronologically (`926898c`, deployed)**
+  - Changed `TvSetupsSidebar.tsx` `buildCards()` from 1 row per ticker to 1 row per strong alert (`key={e.id}`) so newer `POP` or weak alerts never overwrite a live cyan `PULL` or hide its `@ EMA` button; kept cyan `PULL`s visible off-Momentum under `Show only Momentum tickers ★`.
 - **12-17 (17:20 Tashkent): Pine v67 `PULL` intrabar strong / bar-close weak fix (`docs/vwap-setup.md` §26.6)**
   - Caught live on `XPON` (`14:32:59` Tashkent): every non-candle gate passed (`ema 1.2787`, `usd5 1339.3K`, `slope +5.7%`, `gain +28.2%`, `offHOD 11.2%`), but an intrabar tick just past `-5%` drop fired `| weak` via `alert.freq_once_per_bar` and locked out the bar even though it closed ~0.5¢ higher and painted cyan `PULL`. Gated `alert(plMsg(), alert.freq_once_per_bar)` with `if plFire and (not plWeak or barstate.isconfirmed)`: cyan (`not plWeak`) still fires immediately intrabar, while `| weak` waits until bar close (`barstate.isconfirmed`) without burning the bar's alert slot. Zero new inputs/plots, no Reset settings, no API/web/bridge deploy needed.
 - **12-17 (13:35 Tashkent): Option A `PULL` Automation (`WatchOnly`) + Complete Removal of POP / BK Automation (`tools/tws-bridge`, `apps/web`)**

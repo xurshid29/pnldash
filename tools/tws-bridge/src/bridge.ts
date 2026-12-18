@@ -23,6 +23,8 @@ import type {
 import {
   buildBracket,
   buyOrder,
+  computeEma,
+  EMA_TIMEFRAMES,
   formatPct,
   formatPrice,
   formatUsd,
@@ -38,7 +40,7 @@ import {
   stopOrder,
   takeProfitOrder,
 } from "./order.js";
-import type { Entry, LegName, OrderPlan, Sizing } from "./order.js";
+import type { EmaTimeframe, Entry, LegName, OrderPlan, Sizing } from "./order.js";
 import { nyDate, nyTime, systemClock } from "./time.js";
 import type { Clock } from "./time.js";
 
@@ -181,6 +183,8 @@ export interface StatusData {
   order: OrderConfig;
   limits: LimitsConfig;
   today: { orders: number; filled: number };
+  /** True when this bridge supports quick resting limit orders priced from a live TWS EMA (`ema_len`). */
+  ema_limit: true;
 }
 
 export interface FocusData {
@@ -310,8 +314,18 @@ interface OrderRequest {
   entry: Entry;
   /** The chart level a resting `entry: "limit"` click rests at (e.g. 20 EMA); null for other entries. */
   limitPrice: number | null;
-  /** A quick order: no alert behind it, priced from the live ask. */
+  /** A quick order: no alert behind it, priced from the live ask (or a live TWS EMA when `emaLen` is set). */
   quick: boolean;
+  /** Optional EMA length (2..200) for a quick resting limit order computed from live TWS candles. */
+  emaLen: number | null;
+  /** Candle timeframe for `emaLen` ("1m", "2m", "3m", "5m", "15m"; defaults to "1m"). */
+  emaTf: EmaTimeframe;
+  /** Optional % above the computed EMA for the buy limit (0..10; overrides `order.entryLimitOffsetPct`). */
+  emaOffsetPct: number | null;
+  /** Optional take-profit % override (0..100; 0 = none) for quick orders. */
+  takeProfitPct: number | null;
+  /** Optional stop-loss % override (0..50; 0 = none) for quick orders. */
+  stopPct: number | null;
 }
 
 /**
@@ -368,8 +382,33 @@ const CANDLES_TIMEOUT_MS = 30_000;
 export const CANDLES_SPAN = "2 D";
 /** A few minutes of 1-second candles for the live PULL RVD red-crash-bar filter. */
 const SECOND_CANDLES_TIMEOUT_MS = 10_000;
+/** How long a quick EMA limit click waits for TWS historical candles before giving up. */
+const EMA_CANDLES_TIMEOUT_MS = 5_000;
 /** What the fine candle saver asks for in one request: an hour of 5-second candles (the most TWS gives of them at once). */
 export const FINE_CANDLES_SPAN = "3600 S";
+
+const EMA_TF_BAR_SIZE: Record<EmaTimeframe, BarSizeSetting> = {
+  "1m": BarSizeSetting.MINUTES_ONE,
+  "2m": BarSizeSetting.MINUTES_TWO,
+  "3m": BarSizeSetting.MINUTES_THREE,
+  "5m": BarSizeSetting.MINUTES_FIVE,
+  "15m": BarSizeSetting.MINUTES_FIFTEEN,
+};
+
+function emaHistoryDuration(tf: EmaTimeframe, len: number): string {
+  switch (tf) {
+    case "1m":
+      return "2 D";
+    case "2m":
+      return len > 100 ? "4 D" : "2 D";
+    case "3m":
+      return len > 100 ? "5 D" : "3 D";
+    case "5m":
+      return len > 100 ? "10 D" : "5 D";
+    case "15m":
+      return len > 80 ? "20 D" : "10 D";
+  }
+}
 
 export interface AutoBlocker {
   code: "disabled" | "halted" | "tws_down" | "tws_offline" | "not_paper";
@@ -439,6 +478,8 @@ export interface BridgeOptions {
   cashTimeoutMs?: number;
   /** How long live 1-second RVD history waits for TWS (default 10 s; tests shorten it). */
   secondCandlesTimeoutMs?: number;
+  /** How long a quick EMA limit click waits for TWS candles (default 5 s). */
+  emaCandlesTimeoutMs?: number;
   /** How long a `/sell` waits for TWS to confirm a cancel it had to send first. */
   cancelWaitMs?: number;
   /** Once the buy's cancel is confirmed, how long a `/sell` gives TWS to say whether the exits went with it. */
@@ -564,13 +605,26 @@ const ORDER_FIELDS = [
   "alert_id",
   "entry",
   "quick",
+  "ema_len",
+  "ema_tf",
+  "ema_offset_pct",
+  "take_profit_pct",
+  "stop_pct",
 ] as const;
+
+function parsePctBound(value: unknown, name: string, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw badRequest(`${name} must be a number from ${min} to ${max}`);
+  }
+  return value;
+}
 
 function parseOrderRequest(body: unknown): OrderAsk {
   const f = fields(body, ORDER_FIELDS);
   const ticker = parseTicker(f["ticker"]);
   // `quick: true` = a quick order: no alert stands behind it and it is priced from the live ask
-  // alone. It has to say so: a body that merely lacks `alert_price` is a bad request, as it always was.
+  // (or from a live TWS EMA when `entry: "limit"` and `ema_len` are given). It has to say so: a
+  // body that merely lacks `alert_price` is a bad request, as it always was.
   let quick = false;
   if (given(f["quick"])) {
     if (typeof f["quick"] !== "boolean") throw badRequest("quick must be true or false");
@@ -578,7 +632,7 @@ function parseOrderRequest(body: unknown): OrderAsk {
   }
   if (quick) {
     for (const key of ["alert_price", "alert_stop", "limit_price", "alert_at", "alert_id"] as const) {
-      if (given(f[key])) throw badRequest(`a quick order has no ${key}: it is priced from the live ask and belongs to no alert`);
+      if (given(f[key])) throw badRequest(`a quick order has no ${key}: it is priced from TWS and belongs to no alert`);
     }
   }
   const alertPrice = quick ? null : parsePrice(f["alert_price"], "alert_price");
@@ -615,11 +669,48 @@ function parseOrderRequest(body: unknown): OrderAsk {
     if (value !== "now" && value !== "stop" && value !== "limit") throw badRequest('entry must be "now", "stop", or "limit"');
     entry = value;
   }
-  if (quick && entry === "limit") {
-    throw badRequest('a quick order cannot use entry "limit": there is no chart level to rest at');
+
+  let emaLen: number | null = null;
+  if (given(f["ema_len"])) {
+    const value = f["ema_len"];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 2 || value > 200) {
+      throw badRequest("ema_len must be a whole number from 2 to 200");
+    }
+    emaLen = value;
   }
-  if (entry === "limit" && limitPrice === null) {
-    throw badRequest('entry "limit" requires limit_price');
+  let emaTf: EmaTimeframe = "1m";
+  if (given(f["ema_tf"])) {
+    const value = f["ema_tf"];
+    if (typeof value !== "string" || !(EMA_TIMEFRAMES as readonly string[]).includes(value)) {
+      throw badRequest(`ema_tf must be one of ${EMA_TIMEFRAMES.join(", ")}`);
+    }
+    if (emaLen === null) throw badRequest("ema_tf is only accepted with ema_len");
+    emaTf = value as EmaTimeframe;
+  }
+  let emaOffsetPct: number | null = null;
+  if (given(f["ema_offset_pct"])) {
+    if (emaLen === null) throw badRequest("ema_offset_pct is only accepted with ema_len");
+    emaOffsetPct = parsePctBound(f["ema_offset_pct"], "ema_offset_pct", 0, 10);
+  }
+  let takeProfitPct: number | null = null;
+  if (given(f["take_profit_pct"])) {
+    if (!quick) throw badRequest("take_profit_pct override is only accepted on quick orders");
+    takeProfitPct = parsePctBound(f["take_profit_pct"], "take_profit_pct", 0, 100);
+  }
+  let stopPct: number | null = null;
+  if (given(f["stop_pct"])) {
+    if (!quick) throw badRequest("stop_pct override is only accepted on quick orders");
+    stopPct = parsePctBound(f["stop_pct"], "stop_pct", 0, 50);
+  }
+
+  if (emaLen !== null && (!quick || entry !== "limit")) {
+    throw badRequest('ema_len is only accepted on a quick limit order (quick: true, entry: "limit")');
+  }
+  if (quick && entry === "limit" && emaLen === null) {
+    throw badRequest('a quick order cannot use entry "limit" without ema_len');
+  }
+  if (entry === "limit" && limitPrice === null && emaLen === null) {
+    throw badRequest('entry "limit" requires limit_price or ema_len');
   }
   if (entry !== "limit" && limitPrice !== null) {
     throw badRequest('limit_price is only accepted with entry "limit"');
@@ -638,6 +729,11 @@ function parseOrderRequest(body: unknown): OrderAsk {
     alertId,
     entry,
     quick,
+    emaLen,
+    emaTf,
+    emaOffsetPct,
+    takeProfitPct,
+    stopPct,
   };
 }
 
@@ -707,6 +803,7 @@ export class Bridge {
   private readonly positionTimeoutMs: number;
   private readonly cashTimeoutMs: number;
   private readonly secondCandlesTimeoutMs: number;
+  private readonly emaCandlesTimeoutMs: number;
   /** The read of the settled cash in flight: a second buy meanwhile waits for the same answer. */
   private cashRead: Promise<SettledCash> | null = null;
   private readonly cancelWaitMs: number;
@@ -806,6 +903,7 @@ export class Bridge {
     this.positionTimeoutMs = options.positionTimeoutMs ?? 1000;
     this.cashTimeoutMs = options.cashTimeoutMs ?? 2000;
     this.secondCandlesTimeoutMs = options.secondCandlesTimeoutMs ?? SECOND_CANDLES_TIMEOUT_MS;
+    this.emaCandlesTimeoutMs = options.emaCandlesTimeoutMs ?? EMA_CANDLES_TIMEOUT_MS;
     this.cancelWaitMs = options.cancelWaitMs ?? 1500;
     this.exitsSettleMs = options.exitsSettleMs ?? 250;
     this.exitGraceMs = options.exitGraceMs ?? 1000;
@@ -871,6 +969,7 @@ export class Bridge {
       order: { ...this.config.order },
       limits: { ...this.config.limits },
       today: { orders: this.book.countOn(today), filled: this.book.filledOn(today) },
+      ema_limit: true,
     };
   }
 
@@ -1269,6 +1368,11 @@ export class Bridge {
       entry: "limit",
       limitPrice: parsePrice(buy.limitPrice, "the alert's EMA"),
       quick: false,
+      emaLen: null,
+      emaTf: "1m",
+      emaOffsetPct: null,
+      takeProfitPct: null,
+      stopPct: null,
     };
   }
 
@@ -1536,6 +1640,14 @@ export class Bridge {
           `stop entry: a BUY STP LMT ${orderCfg.entryStopPct}% above the alert's price, priced from the alert alone; ` +
           `it waits ${orderCfg.entryValidSec} s, then IB cancels it if nothing has filled`,
       });
+    } else if (limitEntry && request.emaLen !== null) {
+      const offset = request.emaOffsetPct ?? orderCfg.entryLimitOffsetPct;
+      checks.push({
+        name: "entry",
+        detail:
+          `EMA limit entry: a BUY LMT ${formatPct(offset)} above live ${request.emaTf} EMA ${request.emaLen}; ` +
+          `it waits ${orderCfg.entryLimitValidSec} s, then IB cancels it if nothing has filled`,
+      });
     } else if (limitEntry && request.limitPrice !== null) {
       checks.push({
         name: "entry",
@@ -1625,7 +1737,26 @@ export class Bridge {
     let ask: number | null = null;
     let priceNote: string | null = null;
     let alertPrice = request.alertPrice;
-    if (alertPrice === null) {
+    let limitPrice = request.limitPrice;
+    if (limitEntry && request.emaLen !== null) {
+      // Quick EMA resting limit: fetch live candles from TWS, compute the exact EMA, and optionally check live ask.
+      const { ema, bars } = await this.readEma(ticker, contract, now, request.emaTf, request.emaLen);
+      limitPrice = ema;
+      checks.push({
+        name: "ema",
+        detail: `${request.emaTf} EMA ${request.emaLen} = ${formatPrice(ema)} (${bars} TWS bars)`,
+      });
+      priceNote = `${request.emaTf} EMA ${request.emaLen} = ${formatPrice(ema)} (${bars} bars)`;
+      if (orderCfg.entryLimitMaxBelowPct > 0) {
+        try {
+          ask = await this.readQuote("ask", ticker, this.ibContract(contract));
+        } catch (err) {
+          if (!(err instanceof BridgeError) || err.code !== "no_ask") throw err;
+          priceNote += "; no live ask from TWS: below-level guard skipped";
+        }
+      }
+      alertPrice = ask ?? ema;
+    } else if (alertPrice === null) {
       // A quick order: no alert stands behind it, so the live ask is the price it starts from, for
       // a buy now and for a stop entry alike (the trigger is then `entryStopPct` over that ask).
       // No ask, no order: there is nothing to fall back to.
@@ -1658,14 +1789,25 @@ export class Bridge {
     }
 
     // A quick buy now: the live ask plus its own offset, and no "past the alert" to measure: the ask is where it starts.
-    const pricing = asked.quick && !stopEntry && ask !== null ? this.quickPricing() : ask === null ? { ...orderCfg, priceFrom: "alert" as const } : orderCfg;
+    const basePricing =
+      asked.quick && !stopEntry && !limitEntry && ask !== null
+        ? this.quickPricing()
+        : ask === null
+          ? { ...orderCfg, priceFrom: "alert" as const }
+          : orderCfg;
+    const pricing: OrderConfig = {
+      ...basePricing,
+      ...(request.emaOffsetPct !== null ? { entryLimitOffsetPct: request.emaOffsetPct } : {}),
+      ...(request.takeProfitPct !== null ? { takeProfitPct: request.takeProfitPct } : {}),
+      ...(request.stopPct !== null ? { stopPct: request.stopPct } : {}),
+    };
     const plan = planOrder(pricing, {
       qty: request.qty,
       alertPrice,
       alertStop: request.alertStop,
       ask,
       entry: request.entry,
-      limitPrice: request.limitPrice,
+      limitPrice,
       exitsFrom: "limit",
       baseCap: null,
     });
@@ -1723,7 +1865,7 @@ export class Bridge {
       checks.push({
         name: "limit",
         detail:
-          `${formatPrice(plan.limit)} = the level ${formatPrice(plan.basePrice)} + ${orderCfg.entryLimitOffsetPct}%` +
+          `${formatPrice(plan.limit)} = the level ${formatPrice(plan.basePrice)} + ${pricing.entryLimitOffsetPct}%` +
           `; ${plan.chasePct.toFixed(1)}% vs alert ${formatPrice(alertPrice)}` +
           (priceNote === null ? "" : ` (${priceNote})`) +
           `; it waits until ${nyTime(goodUntilMs)} New York (${orderCfg.entryLimitValidSec} s), then IB cancels it if nothing has filled`,
@@ -1744,9 +1886,9 @@ export class Bridge {
       detail:
         plan.takeProfit === null
           ? "none (takeProfitPct is 0)"
-          : `${formatPrice(plan.takeProfit)}, ${orderCfg.takeProfitPct}% above the ${exitsWord(plan)}`,
+          : `${formatPrice(plan.takeProfit)}, ${pricing.takeProfitPct}% above the ${exitsWord(plan)}`,
     });
-    checks.push({ name: "stop", detail: this.describeStop(plan, orderCfg) });
+    checks.push({ name: "stop", detail: this.describeStop(plan, pricing) });
 
     if (plan.notional > limits.maxNotionalUsd + 1e-9) {
       throw new BridgeError(
@@ -1759,7 +1901,41 @@ export class Bridge {
     }
     checks.push({ name: "notional", detail: `$${plan.notional.toFixed(2)} of $${limits.maxNotionalUsd} allowed` });
 
-    return { request: { ...request, alertPrice }, plan, contract, checks, priceNote, goodUntilMs };
+    return { request: { ...request, alertPrice, limitPrice }, plan, contract, checks, priceNote, goodUntilMs };
+  }
+
+  /** Fetches live TWS candles (extended hours included) and computes the current EMA for quick EMA limit orders. */
+  private async readEma(
+    ticker: string,
+    contract: ResolvedContract,
+    nowMs: number,
+    tf: EmaTimeframe,
+    len: number,
+  ): Promise<{ ema: number; bars: number }> {
+    const duration = emaHistoryDuration(tf, len);
+    const barSize = EMA_TF_BAR_SIZE[tf];
+    let bars: Candle[];
+    try {
+      bars = await this.link.candles(this.ibContract(contract), nowMs, duration, this.emaCandlesTimeoutMs, barSize);
+    } catch (err) {
+      if (err instanceof TwsRequestError) {
+        throw new BridgeError(502, "no_ema", `TWS gave no ${tf} candles for ${ticker}: ${err.message} (code ${err.code})`);
+      }
+      throw this.linkError(err, ticker);
+    }
+    const usable = bars.filter((bar) => bar.t * 1000 <= nowMs);
+    const ema = computeEma(
+      usable.map((bar) => bar.c),
+      len,
+    );
+    if (ema === null) {
+      throw new BridgeError(
+        422,
+        "no_ema",
+        `TWS returned ${usable.length} ${tf} candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len} to compute EMA ${len}`,
+      );
+    }
+    return { ema, bars: usable.length };
   }
 
   /** The click settings as a quick order is priced by them: its own offset over the ask, and no cap against an alert's price. */

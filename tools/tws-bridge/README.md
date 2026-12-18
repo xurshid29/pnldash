@@ -154,12 +154,19 @@ A buy that waits above the alert's price: if the price keeps going up it is caug
 - When IB cancels it at its time with nothing filled, `/orders` shows it `Cancelled` with `note` "expired unfilled at 10:05:00 New York" (the time is its `good_until`). That is worked out, not said by TWS: `Cancelled`, nothing filled, at or after `good_until` (2 s of slack for the two clocks), and no cancel asked for by the bridge (`/cancel`, a `/sell` that had to, or a clean-up). A notice from TWS about it afterwards does not replace that note.
 - What the bridge cannot see: an expiry that happens while the bridge is not running. TWS's list of open orders at a connection holds only working orders, so after such a restart the order may go on reading as working (and holding its alert) until TWS says something about it. Look at it in TWS.
 
-## Resting limit entry (2026-12-16)
+## Resting limit entry (2026-12-16) & Quick EMA limit (2026-12-19)
 
 For Option A `PULL` alerts (and any setup card that carries a target level): a resting `BUY LMT` placed at a level *below* the
-current price so you buy the pullback cleanly without chasing green candles. Triggered by a human click only (`POST /order` or
-`POST /preview` with `"entry": "limit"` and a positive `"limit_price"`, e.g. the alert's 20 EMA); never used by automation and
-not available on `quick: true` orders.
+current price so you buy the pullback cleanly without chasing green candles (`POST /order` or `POST /preview` with `"entry": "limit"`
+and a positive `"limit_price"`, e.g. the alert's 20 EMA).
+
+- **Quick EMA resting limit (`quick: true, entry: "limit"`):** For any selected ticker in the dashboard's Quick order strip, send
+  `ema_len` (`2..200`, e.g. `20` or `7`), optional `ema_tf` (`"1m" | "2m" | "3m" | "5m" | "15m"`, default `"1m"`), optional
+  `ema_offset_pct` (`0..10`, overrides `entryLimitOffsetPct`), and optional `take_profit_pct` (`0..100`, `0` = none) / `stop_pct`
+  (`0..50`, `0` = none). The bridge fetches TWS's extended-hours historical candles (`reqHistoricalData`, SMA-seeded EMA matching
+  TradingView's `ta.ema`), sets the limit to `EMA × (1 + ema_offset_pct / 100)`, attaches the custom TP/SL bracket (still protected
+  by Click Stop Guard when `order.watchStop: true`), and enforces all normal safety rails (`paperOnly`, `maxShares`, `maxNotionalUsd`,
+  `maxOrdersPerDay`, `duplicateWindowSec`, and `entryLimitMaxBelowPct`). `/status` advertises `ema_limit: true`.
 
 - **Limit & exits:** Buy limit = `limit_price × (1 + entryLimitOffsetPct / 100)` (default `+0.5%`, nearest US tick). Take-profit
   and stop are measured from that buy limit (`takeProfitPct` / `stopPct`, `GTC`, `useAlertStop` applies as usual).

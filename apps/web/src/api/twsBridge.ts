@@ -66,6 +66,16 @@ export interface BridgeOrderSettings {
 //   limit — a resting GTD limit buy at a named chart level (`limit_price`, e.g. PULL's 20 EMA) +
 //           entryLimitOffsetPct; IB cancels it after entryLimitValidSec.
 export type BridgeEntry = 'now' | 'stop' | 'limit';
+export const BRIDGE_EMA_TIMEFRAMES = ['1m', '2m', '3m', '5m', '15m'] as const;
+export type BridgeEmaTimeframe = (typeof BRIDGE_EMA_TIMEFRAMES)[number];
+
+export interface BridgeEmaParams {
+  emaLen: number;
+  emaTf: BridgeEmaTimeframe;
+  offsetPct: number;
+  takeProfitPct: number;
+  stopPct: number;
+}
 
 // How an order's quantity was arrived at: so many dollars' worth, or a number of shares.
 export interface BridgeSizing {
@@ -91,6 +101,7 @@ export interface BridgeStatus {
   order: BridgeOrderSettings;
   limits: BridgeLimits;
   today: { orders: number; filled: number };
+  ema_limit?: boolean;
 }
 
 // The body of /preview and /order. The bridge answers 400 to an unknown field, so only these.
@@ -109,6 +120,13 @@ export interface BridgeOrderRequest {
   // Sent for a stop entry only; left out, the bridge places a buy now (an older bridge would
   // answer 400 to the field).
   entry?: BridgeEntry;
+  // Quick EMA resting limit fields (`quick: true, entry: "limit"`): the bridge computes the live
+  // EMA from TWS candles and overrides the offset / TP / SL percentages for this order.
+  ema_len?: number;
+  ema_tf?: BridgeEmaTimeframe;
+  ema_offset_pct?: number;
+  take_profit_pct?: number;
+  stop_pct?: number;
 }
 
 export interface BridgePreview {
@@ -450,6 +468,7 @@ export function tokenLooksRight(token: string): boolean {
 
 const SHORT_MS = 2500;   // status, preview, orders, cancel, halt
 const ORDER_MS = 6000;   // /order: the bridge answers within about a second, more when TWS is slow
+const EMA_ORDER_MS = 10000;   // /order with ema_len: includes a TWS historical candle read before placing
 // /chase reads the ask (0.8 s at most) and waits up to a second for TWS's word on the change.
 const CHASE_MS = 6000;
 // /sell reads the bid and the account's position, may wait for a cancel to be confirmed first
@@ -672,7 +691,8 @@ export const twsBridge = {
   preview: (conn: BridgeConn, req: BridgeOrderRequest) => call<BridgePreview>(conn, 'POST', '/preview', req, SHORT_MS),
   // Places the bracket: one call = one order. Never retried by this client. An answer that
   // cannot be read (`bad_answer` with a 2xx status) leaves the outcome unknown, like a timeout.
-  order: async (conn: BridgeConn, req: BridgeOrderRequest) => asOrder(await call<unknown>(conn, 'POST', '/order', req, ORDER_MS)),
+  order: async (conn: BridgeConn, req: BridgeOrderRequest) =>
+    asOrder(await call<unknown>(conn, 'POST', '/order', req, req.ema_len != null ? EMA_ORDER_MS : ORDER_MS)),
   orders: async (conn: BridgeConn) => asOrders(await call<unknown>(conn, 'GET', '/orders', undefined, SHORT_MS)),
   cancel: (conn: BridgeConn, orderId: number) =>
     call<{ order_id: number; status: string }>(conn, 'POST', '/cancel', { order_id: orderId }, SHORT_MS),
@@ -807,6 +827,17 @@ export function bridgeQuickStopText(order: BridgeOrderSettings): BridgeButtonTex
   if (typeof pct !== 'number' || !Number.isFinite(pct) || pct <= 0) return null;
   return { main: `if ≥ ask +${pct}%`, detail: bridgeSize(order), short: `≥ ask +${pct}%` };
 }
+export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEmaParams): BridgeButtonText {
+  const offset = params.offsetPct > 0 ? ` +${params.offsetPct}%` : '';
+  const tp = params.takeProfitPct > 0 ? `TP +${params.takeProfitPct}%` : 'no TP';
+  const sl = params.stopPct > 0 ? `SL −${params.stopPct}%` : 'no SL';
+  const validMin = order.entryLimitValidSec != null ? ` · ${Math.round(order.entryLimitValidSec / 60)}m GTD` : '';
+  return {
+    main: `${bridgeSize(order)} @ ${params.emaTf} EMA${params.emaLen}${offset}`,
+    detail: `${tp} · ${sl}${validMin}`,
+    short: `@ EMA${params.emaLen}${offset}`,
+  };
+}
 
 export function bridgeStopNumbers(order: BridgeOrderSettings, alertPrice: number): string | null {
   const trigger = bridgeStopTrigger(order, alertPrice);
@@ -884,6 +915,21 @@ export function bridgeQuickRequest(ticker: string, entry: BridgeEntry): BridgeOr
   const req: BridgeOrderRequest = { ticker: ticker.toUpperCase(), quick: true, stage: 'manual' };
   if (entry === 'stop') req.entry = 'stop';
   return req;
+}
+
+// Quick EMA resting limit order: asks the bridge to compute the live TWS EMA and place a GTD limit bracket.
+export function bridgeQuickEmaRequest(ticker: string, params: BridgeEmaParams): BridgeOrderRequest {
+  return {
+    ticker: ticker.toUpperCase(),
+    quick: true,
+    entry: 'limit',
+    stage: 'manual_ema',
+    ema_len: params.emaLen,
+    ema_tf: params.emaTf,
+    ema_offset_pct: params.offsetPct,
+    take_profit_pct: params.takeProfitPct,
+    stop_pct: params.stopPct,
+  };
 }
 
 // The body of /order for one alert row, or null when the row has no usable price. `alert_price`
