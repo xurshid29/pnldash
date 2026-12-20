@@ -1,0 +1,142 @@
+//@version=6
+// pnldash Projected EMA (v1, 2026-12-21) — zero-lookahead next-bar landing zone for fast rising EMAs.
+//
+// WHY THIS EXISTS:
+// Standard EMA(N) puts k = 2/(N+1) weight on the developing candle's live close (25% on EMA 7).
+// On a 15m chart, while a pullback candle drops, the live EMA runs away downward; then after the
+// candle bounces and the next candle opens higher, the EMA jumps up and visually touches the wick
+// in hindsight even though it was 5–9% lower in real time.
+//
+// WHAT THIS DRAWS (100% locked from bar open — ZERO lookahead, identical in Replay and history):
+//   - Standard EMA(N)        (green line, optional): TradingView's usual live EMA for reference.
+//   - Safe Proj (Closed+s)   (amber step): EMA[1] + capped upward slope (EMA[1] − EMA[2]).
+//                            Uses ONLY closed bars — never drops during a red candle.
+//   - Fast Proj (Open+s)     (cyan step):  EMA_at_open + capped upward slope, where
+//                            EMA_at_open = EMA[1]*(1−k) + open*k. Locked at the candle's open.
+//   - Shaded cyan band       between Safe and Fast: the projected pullback landing zone for that bar.
+//   - Dashed right rays      (last bar only): live preview of where the NEXT candle's Safe / Fast
+//                            zone will land if the current bar closes at the current price.
+//
+// Recommended test setup: add to your 15m chart with Length = 7 (or 20), Max projection = 6%,
+// Extra offset = 0–1%, and step through Replay on past runners (OMSW, JUNS, etc.).
+
+indicator("Projected EMA [pnldash]", shorttitle = "Proj EMA", overlay = true, max_lines_count = 10)
+
+// ── Inputs ───────────────────────────────────────────────────────────────────
+len         = input.int(7,     "EMA length", minval = 2, maxval = 200)
+src         = input.source(close, "Source")
+maxProjPct  = input.float(6.0, "Max slope projection (%)", minval = 0.0, maxval = 30.0, step = 0.5,
+                tooltip = "Caps how far above the EMA a huge 1-bar spike slope can project (6% prevents over-bidding right after +100% candles).")
+offsetPct   = input.float(0.0, "Extra offset above projection (%)", minval = 0.0, maxval = 10.0, step = 0.5,
+                tooltip = "Optional extra cushion above both Safe and Fast lines (e.g. 0.5–1% to match resting limit offset).")
+onlyRising  = input.bool(true, "Only show band when EMA is rising",
+                tooltip = "Hides the projected zone when closed EMA slope <= 0 (flat base or downtrend).")
+capBelowOp  = input.bool(true, "Cap Fast projection below bar open",
+                tooltip = "Keeps the Fast line under the bar open when a candle opens below the projected level.")
+showEma     = input.bool(true, "Show standard EMA")
+showNextRay = input.bool(true, "Show next-bar preview rays (right of current bar)")
+showTable   = input.bool(true, "Show readout table")
+tblPosStr   = input.string("Top right", "Table position", options = ["Top right", "Bottom right", "Top left", "Bottom left"])
+
+// ── Zero-lookahead current-bar projection (locked at bar open) ───────────────
+emaLive = ta.ema(src, len)
+emaPrev = emaLive[1]
+emaPrev2 = emaLive[2]
+k = 2.0 / (len + 1.0)
+
+// Locked closed-bar upward slope (known before this bar opens).
+rawSlope = (not na(emaPrev) and not na(emaPrev2)) ? math.max(0.0, emaPrev - emaPrev2) : na
+rising = not na(rawSlope) and rawSlope > 0.0
+
+// What live EMA actually stood at the exact second this bar opened (depends only on emaPrev and open).
+emaAtOpen = not na(emaPrev) ? (emaPrev * (1.0 - k) + open * k) : na
+
+// Cap slope step by maxProjPct of the base EMA so giant single-bar spikes never overshoot.
+safeBoost = (not na(emaPrev) and not na(rawSlope)) ? math.min(rawSlope, emaPrev * (maxProjPct / 100.0)) : na
+fastBoost = (not na(emaAtOpen) and not na(rawSlope)) ? math.min(rawSlope, emaAtOpen * (maxProjPct / 100.0)) : na
+
+mult = 1.0 + offsetPct / 100.0
+projSafeRaw = (not na(emaPrev) and not na(safeBoost)) ? (emaPrev + safeBoost) * mult : na
+projFastRaw = (not na(emaAtOpen) and not na(fastBoost)) ? (emaAtOpen + fastBoost) * mult : na
+
+// Optional cap so a pullback bid doesn't plot above the bar's opening price.
+projFastCapped = (capBelowOp and not na(projFastRaw)) ? math.min(projFastRaw, open * 0.999) : projFastRaw
+projSafeCapped = (capBelowOp and not na(projSafeRaw)) ? math.min(projSafeRaw, open * 0.999) : projSafeRaw
+
+showZone = not na(projSafeCapped) and not na(projFastCapped) and (not onlyRising or rising)
+plotSafe = showZone ? projSafeCapped : na
+plotFast = showZone ? math.max(projSafeCapped, projFastCapped) : na
+
+// ── Next-bar live estimate (updates live on the current bar for the UPCOMING candle) ──
+nextSlope = (not na(emaLive) and not na(emaPrev)) ? math.max(0.0, emaLive - emaPrev) : na
+nextRising = not na(nextSlope) and nextSlope > 0.0
+nextEmaAtClose = not na(emaLive) ? (emaLive * (1.0 - k) + close * k) : na
+nextSafeBoost = (not na(emaLive) and not na(nextSlope)) ? math.min(nextSlope, emaLive * (maxProjPct / 100.0)) : na
+nextFastBoost = (not na(nextEmaAtClose) and not na(nextSlope)) ? math.min(nextSlope, nextEmaAtClose * (maxProjPct / 100.0)) : na
+nextSafeRaw = (not na(emaLive) and not na(nextSafeBoost)) ? (emaLive + nextSafeBoost) * mult : na
+nextFastRaw = (not na(nextEmaAtClose) and not na(nextFastBoost)) ? (nextEmaAtClose + nextFastBoost) * mult : na
+nextSafe = (capBelowOp and not na(nextSafeRaw)) ? math.min(nextSafeRaw, close * 0.999) : nextSafeRaw
+nextFastTmp = (capBelowOp and not na(nextFastRaw)) ? math.min(nextFastRaw, close * 0.999) : nextFastRaw
+nextFast = (not na(nextSafe) and not na(nextFastTmp)) ? math.max(nextSafe, nextFastTmp) : nextFastTmp
+
+// ── Plots & shading ──────────────────────────────────────────────────────────
+plot(showEma ? emaLive : na, "Standard EMA", color = color.new(#52c41a, 20), linewidth = 1)
+pSafe = plot(plotSafe, "Proj Safe (Closed + slope)", color = color.new(#faad14, 15), linewidth = 1, style = plot.style_steplinebr)
+pFast = plot(plotFast, "Proj Fast (Open + slope)",   color = color.new(#13c2c2, 0),  linewidth = 2, style = plot.style_steplinebr)
+fill(pSafe, pFast, color = color.new(#13c2c2, 84), title = "Projected EMA landing zone")
+
+// Mark historical bars whose wick dipped into the projected zone and closed above Safe (visual audit helper).
+touchedZone = showZone and low <= plotFast and high >= plotSafe
+plotchar(touchedZone ? plotFast : na, "Zone touch", "·", location.absolute, color = color.new(#5cdbd3, 25), size = size.tiny)
+
+// ── Next-bar dashed preview rays to the right of the live candle ─────────────
+var line raySafe = na
+var line rayFast = na
+if barstate.islast
+    if showNextRay and nextRising and not na(nextSafe) and not na(nextFast)
+        if na(raySafe)
+            raySafe := line.new(bar_index, nextSafe, bar_index + 3, nextSafe, color = color.new(#faad14, 20), style = line.style_dashed, width = 1)
+        else
+            line.set_xy1(raySafe, bar_index, nextSafe)
+            line.set_xy2(raySafe, bar_index + 3, nextSafe)
+        if na(rayFast)
+            rayFast := line.new(bar_index, nextFast, bar_index + 3, nextFast, color = color.new(#13c2c2, 0), style = line.style_dashed, width = 2)
+        else
+            line.set_xy1(rayFast, bar_index, nextFast)
+            line.set_xy2(rayFast, bar_index + 3, nextFast)
+    else
+        if not na(raySafe)
+            line.delete(raySafe)
+            raySafe := na
+        if not na(rayFast)
+            line.delete(rayFast)
+            rayFast := na
+
+// ── Readout table ────────────────────────────────────────────────────────────
+pxFmt(float v) =>
+    na(v) ? "—" : (v >= 1.0 ? str.tostring(v, "#.00") : str.tostring(v, "#.0000"))
+
+tblPos = switch tblPosStr
+    "Top right"    => position.top_right
+    "Bottom right" => position.bottom_right
+    "Top left"     => position.top_left
+    => position.bottom_left
+
+var table info = table.new(tblPos, 2, 6, bgcolor = color.new(#141414, 15), border_color = color.new(#434343, 40), border_width = 1)
+
+if barstate.islast and showTable
+    slopePct = (not na(emaPrev2) and emaPrev2 > 0 and not na(rawSlope)) ? (rawSlope / emaPrev2) * 100.0 : na
+    slopeTxt = na(rawSlope) ? "—" : ("+" + pxFmt(rawSlope) + " (+" + str.tostring(nz(slopePct), "#.1") + "%)")
+    hdr = "Proj EMA " + str.tostring(len) + " (" + timeframe.period + ")"
+    table.cell(info, 0, 0, hdr, text_color = color.white, text_size = size.small, text_halign = text.align_left, bgcolor = color.new(#1f1f1f, 0))
+    table.cell(info, 1, 0, offsetPct > 0 ? ("+" + str.tostring(offsetPct, "#.#") + "% off") : "0% off", text_color = color.new(#bfbfbf, 0), text_size = size.small, text_halign = text.align_right, bgcolor = color.new(#1f1f1f, 0))
+    table.cell(info, 0, 1, "EMA closed / live", text_color = #8c8c8c, text_size = size.small, text_halign = text.align_left)
+    table.cell(info, 1, 1, pxFmt(emaPrev) + " / " + pxFmt(emaLive), text_color = #95de64, text_size = size.small, text_halign = text.align_right)
+    table.cell(info, 0, 2, "Locked slope", text_color = #8c8c8c, text_size = size.small, text_halign = text.align_left)
+    table.cell(info, 1, 2, rising ? slopeTxt : "flat / down", text_color = rising ? #d9d9d9 : #8c8c8c, text_size = size.small, text_halign = text.align_right)
+    table.cell(info, 0, 3, "This bar Safe", text_color = #faad14, text_size = size.small, text_halign = text.align_left)
+    table.cell(info, 1, 3, showZone ? pxFmt(plotSafe) : "—", text_color = #faad14, text_size = size.small, text_halign = text.align_right)
+    table.cell(info, 0, 4, "This bar Fast", text_color = #5cdbd3, text_size = size.small, text_halign = text.align_left)
+    table.cell(info, 1, 4, showZone ? pxFmt(plotFast) : "—", text_color = #5cdbd3, text_size = size.small, text_halign = text.align_right)
+    table.cell(info, 0, 5, "Next bar est.", text_color = #bfbfbf, text_size = size.small, text_halign = text.align_left)
+    table.cell(info, 1, 5, nextRising ? (pxFmt(nextSafe) + " – " + pxFmt(nextFast)) : "—", text_color = #ffffff, text_size = size.small, text_halign = text.align_right)
