@@ -334,6 +334,7 @@ test("flow: status, focus, preview, order, orders, cancel, halt over HTTP", asyn
     "limits",
     "today",
     "ema_limit",
+    "position_manage",
   ]);
   assert.deepEqual(status.body.data.tws, { connected: true, port: 7497, paper: true, accounts: ["DU…67"], offline: false });
 
@@ -781,4 +782,44 @@ test("the server listens on the loopback address only", async (t) => {
   assert.ok(typeof address === "object" && address !== null);
   assert.equal(address.address, "127.0.0.1");
   assert.equal(address.family, "IPv4");
+});
+
+test("position management HTTP routes: /sell (pct), /stop, and /target", async (t) => {
+  const s = await serve(t);
+  s.world.asks.set("ABCD", 2.95);
+  s.world.bids.set("ABCD", 2.9);
+  const from = { origin: DASHBOARD };
+
+  const order = await call(s.port, { ...from, path: "/order", json: { ticker: "ABCD", alert_price: 2.5 } });
+  const id = order.body.data.order_id as number;
+  const ib = s.world.current;
+  ib.emit("execDetails", -1, { symbol: "ABCD" }, { orderId: id, execId: "h1", shares: 100, price: 2.5, cumQty: 100, avgPrice: 2.5, time: "20261220 10:00:01" });
+  ib.emit("orderStatus", id, "Filled", 100, 0, 2.5);
+  ib.emit("orderStatus", id + 1, "Submitted", 0, 100, 0);
+  ib.emit("orderStatus", id + 2, "PreSubmitted", 0, 100, 0);
+  s.world.positions.set(111, 100);
+  s.clock.now += 1000;
+
+  // Move stop to breakeven
+  const stopRes = await call(s.port, { ...from, path: "/stop", json: { order_id: id, breakeven: true } });
+  assert.equal(stopRes.status, 200);
+  assert.equal(stopRes.body.data.stop, 2.5);
+  assert.equal(stopRes.body.data.stop_limit, 2.47);
+
+  // Move TP to 3.40
+  const tpRes = await call(s.port, { ...from, path: "/target", json: { order_id: id, price: 3.4 } });
+  assert.equal(tpRes.status, 200);
+  assert.equal(tpRes.body.data.take_profit, 3.4);
+
+  // Partial sell 50%
+  s.clock.now += 1000;
+  const sellRes = await call(s.port, { ...from, path: "/sell", json: { order_id: id, pct: 50 } });
+  assert.equal(sellRes.status, 200);
+  assert.equal(sellRes.body.data.qty, 50);
+  assert.equal(sellRes.body.data.via, "new_order");
+
+  // Unknown field rejected
+  const bad = await call(s.port, { ...from, path: "/stop", json: { order_id: id, nope: 1 } });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.code, "bad_request");
 });

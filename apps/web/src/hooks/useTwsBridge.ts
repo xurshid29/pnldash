@@ -6,7 +6,7 @@ import {
   bridgeQuickText, bridgeQuickStopText, bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
   type AutoMode, type AutoStatus, type BridgeButtonText, type BridgeConn, type BridgeEmaParams, type BridgeEntry, type BridgeFailure,
   type BridgeOrder, type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderSettings, type BridgeOrderView, type BridgeStatus,
-  type BridgeView,
+  type BridgeStopParams, type BridgeTargetParams, type BridgeView,
 } from '../api/twsBridge';
 import { tvApi } from '../api/tv';
 
@@ -94,7 +94,7 @@ const TIMING: BridgeTiming = {
 
 // What is being asked of an order right now. One thing at a time per order: while a call is in
 // flight its three buttons take no click.
-export type OrderAction = 'cancel' | 'chase' | 'sell';
+export type OrderAction = 'cancel' | 'chase' | 'sell' | 'stop' | 'target';
 
 // What a Buy click on one alert came to — either of its two buttons, Buy (entry "now") or the
 // stop entry (entry "stop"): one alert, one click at a time. Keyed by the alert's id.
@@ -513,28 +513,42 @@ export class TwsBridgeController {
   // The bridge reads the ask and holds the cap against the alert; the page sends the order's id.
   chase = (orderId: number, ticker: string): void => this.ask('chase', orderId, ticker);
 
-  // Sells what the order still holds just under the live bid; while that sell is working, a
-  // click moves it lower. One click, one sell or one move. A halt does not block it.
-  sell = (orderId: number, ticker: string): void => this.ask('sell', orderId, ticker);
+  // Sells what the order still holds (or `pct`% of it) just under the live bid; while a sell is
+  // working, a click moves it lower. One click, one sell or one move. A halt does not block it.
+  sell = (orderId: number, ticker: string, pct?: number): void =>
+    this.ask('sell', orderId, ticker, () => twsBridge.sell(this.conn(), orderId, pct));
+
+  // Moves (or places when no exits are open) the stop-loss of a held order.
+  moveStop = (orderId: number, ticker: string, params: BridgeStopParams): void =>
+    this.ask('stop', orderId, ticker, () => twsBridge.stop(this.conn(), { order_id: orderId, ...params }));
+
+  // Moves or removes (`cancel: true`) the take-profit of a held order.
+  moveTarget = (orderId: number, ticker: string, params: BridgeTargetParams): void =>
+    this.ask('target', orderId, ticker, () => twsBridge.target(this.conn(), { order_id: orderId, ...params }));
 
   // One call for one order, never retried and never repeated by the page: nothing here follows a
   // price. While it is in flight the order takes no other click. The outcome is read from
   // /orders (the line and its buttons follow from that); a refusal shows as the row's note, in
   // the bridge's words.
-  private ask(action: OrderAction, orderId: number, ticker: string): void {
+  private ask(action: OrderAction, orderId: number, ticker: string, run?: () => Promise<unknown>): void {
     if (!this.state.settings.enabled || this.inFlight.has(orderId)) return;
     this.setBusy(orderId, action);
     void (async () => {
       try {
-        if (action === 'cancel') await twsBridge.cancel(this.conn(), orderId);
+        if (run != null) await run();
+        else if (action === 'cancel') await twsBridge.cancel(this.conn(), orderId);
         else if (action === 'chase') await twsBridge.chase(this.conn(), orderId);
         else await twsBridge.sell(this.conn(), orderId);
       } catch (err) {
         const f = toBridgeFailure(err);
         const open = f.code === 'timeout' || (f.code === 'bad_answer' && f.status >= 200 && f.status < 300);
-        this.note(ticker, open && action !== 'cancel'
-          ? `${f.message}. The ${action === 'chase' ? 'move' : 'sell'} may still have gone out: the order's line shows what the bridge has. Check TWS.`
-          : f.message);
+        const oldBridge = (action === 'stop' || action === 'target') && (f.status === 404 || f.code === 'not_found');
+        const what = action === 'chase' ? 'move' : action === 'stop' ? 'stop update' : action === 'target' ? 'take-profit update' : 'sell';
+        this.note(ticker, oldBridge
+          ? 'This helper is older than position controls: stop it (Ctrl-C) and start it again (npm start).'
+          : open && action !== 'cancel'
+            ? `${f.message}. The ${what} may still have gone out: the order's line shows what the bridge has. Check TWS.`
+            : f.message);
       } finally {
         this.setBusy(orderId, null);
         void this.loadOrders();
@@ -818,7 +832,7 @@ export function bridgeQuick(
       order_id: fresh.order_id, placed_at: new Date(click?.at ?? now).toISOString(),
       text: bridgeSentText(fresh), tone: 'working', error: null, note: fresh.note ?? null, loose: false,
       cancel: bridgeOrderCancellable(fresh) ? 'Cancel' : null, chase: false, sell: null,
-      auto: false, watch: null, follow: null,
+      auto: false, watch: null, follow: null, manage: null,
       busy: tws.busy[fresh.order_id] ?? null,
     });
   }
@@ -932,7 +946,7 @@ export function bridgeCard(
       order_id: fresh.order_id, placed_at: new Date(click?.at ?? now).toISOString(),
       text: bridgeSentText(fresh), tone: 'working', error: null, note: fresh.note ?? null, loose: false,
       cancel: bridgeOrderCancellable(fresh) ? 'Cancel' : null, chase: false, sell: null,
-      auto: false, watch: null, follow: null,   // placed by a click on this page
+      auto: false, watch: null, follow: null, manage: null,   // placed by a click on this page
       busy: tws.busy[fresh.order_id] ?? null,
     };
   } else if (rec != null && !(error != null && ended && rec.error != null)) {
@@ -954,7 +968,9 @@ export interface TwsBridge extends TwsBridgeState {
   quickEma: (ticker: string, params: BridgeEmaParams) => void;
   cancel: (orderId: number, ticker: string) => void;
   chase: (orderId: number, ticker: string) => void;
-  sell: (orderId: number, ticker: string) => void;
+  sell: (orderId: number, ticker: string, pct?: number) => void;
+  moveStop: (orderId: number, ticker: string, params: BridgeStopParams) => void;
+  moveTarget: (orderId: number, ticker: string, params: BridgeTargetParams) => void;
   halt: (halted: boolean) => Promise<string | null>;
   note: (ticker: string, text: string) => void;
   // the automation's mode: links it to the server's alerts first when it needs that
@@ -985,7 +1001,7 @@ export function useTwsBridge(): TwsBridge {
   return {
     ...state, active, view,
     update: controller.update, buy: controller.buy, quick: controller.quick, quickEma: controller.quickEma, cancel: controller.cancel,
-    chase: controller.chase, sell: controller.sell, halt: controller.halt, note: controller.note,
+    chase: controller.chase, sell: controller.sell, moveStop: controller.moveStop, moveTarget: controller.moveTarget, halt: controller.halt, note: controller.note,
     setAutoMode: controller.setAutoMode,
   };
 }

@@ -16,7 +16,7 @@ import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceTex
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
-import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_TIMEFRAMES, bridgeOrderRequest, bridgeQuickEmaText, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry } from '../../api/twsBridge';
+import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_TIMEFRAMES, bridgeOrderRequest, bridgePx, bridgeQuickEmaText, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
@@ -63,6 +63,78 @@ const EMA_INPUT = {
 const EMA_BTN = { ...BUY_BTN, background: '#13c2c2', borderColor: '#13c2c2', color: '#141414', marginTop: 5 } as const;
 const EMA_STORAGE_KEY = 'twsBridge.emaQuick';
 const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8, followEma: true };
+const SL_EMA_STORAGE_KEY = 'twsBridge.slEma';
+
+interface SlEmaParams {
+  emaLen: number;
+  emaTf: BridgeEmaTimeframe;
+  offsetPct: number;
+}
+interface SlEmaDraft {
+  emaLen: string;
+  emaTf: BridgeEmaTimeframe;
+  offsetPct: string;
+}
+const SL_EMA_DEFAULTS: SlEmaParams = { emaLen: 7, emaTf: '1m', offsetPct: 0.5 };
+
+function loadSlEmaParams(): SlEmaParams {
+  try {
+    const raw = localStorage.getItem(SL_EMA_STORAGE_KEY);
+    if (!raw) return SL_EMA_DEFAULTS;
+    const v = JSON.parse(raw) as Partial<Record<keyof SlEmaParams, unknown>>;
+    const emaLen = typeof v.emaLen === 'number' && Number.isInteger(v.emaLen) && v.emaLen >= 2 && v.emaLen <= 200 ? v.emaLen : SL_EMA_DEFAULTS.emaLen;
+    const emaTf = typeof v.emaTf === 'string' && (BRIDGE_EMA_TIMEFRAMES as readonly string[]).includes(v.emaTf) ? (v.emaTf as BridgeEmaTimeframe) : SL_EMA_DEFAULTS.emaTf;
+    const offsetPct = typeof v.offsetPct === 'number' && Number.isFinite(v.offsetPct) && v.offsetPct >= 0 && v.offsetPct <= 10 ? v.offsetPct : SL_EMA_DEFAULTS.offsetPct;
+    return { emaLen, emaTf, offsetPct };
+  } catch {
+    return SL_EMA_DEFAULTS;
+  }
+}
+
+function saveSlEmaParams(p: SlEmaParams): void {
+  try { localStorage.setItem(SL_EMA_STORAGE_KEY, JSON.stringify(p)); } catch { /* private mode */ }
+}
+
+function parseSlEmaDraft(d: SlEmaDraft): SlEmaParams | null {
+  const emaLen = Number(d.emaLen);
+  const offsetPct = Number(d.offsetPct);
+  if (d.emaLen.trim() === '' || !Number.isInteger(emaLen) || emaLen < 2 || emaLen > 200) return null;
+  if (d.offsetPct.trim() === '' || !Number.isFinite(offsetPct) || offsetPct < 0 || offsetPct > 10) return null;
+  return { emaLen, emaTf: d.emaTf, offsetPct };
+}
+
+function parseLevelInput(
+  raw: string,
+  kind: 'sl' | 'tp',
+): { kind: 'price'; price: number; label: string } | { kind: 'pct'; pct: number; label: string } | null {
+  const s = raw.trim().replaceAll('−', '-');
+  if (s === '') return null;
+  const isPct = s.endsWith('%') || s.startsWith('+') || s.startsWith('-');
+  if (isPct) {
+    const cleaned = s.endsWith('%') ? s.slice(0, -1).trim() : s;
+    if (cleaned === '' || cleaned === '+' || cleaned === '-') return null;
+    const n = Number(cleaned);
+    const maxPct = kind === 'sl' ? 500 : 1000;
+    if (!Number.isFinite(n) || n < -50 || n > maxPct) return null;
+    const sign = n > 0 ? '+' : n < 0 ? '−' : '';
+    return { kind: 'pct', pct: n, label: `${sign}${Math.abs(n)}%` };
+  }
+  const cleaned = s.startsWith('$') ? s.slice(1).trim() : s;
+  if (cleaned === '') return null;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n) || n <= 0 || n >= 100_000) return null;
+  return { kind: 'price', price: n, label: bridgePx(n) };
+}
+
+const MANAGE_BOX = { display: 'flex', flexDirection: 'column', gap: 4, width: '100%', marginTop: 4, paddingTop: 4, borderTop: '1px solid #262626' } as const;
+const MANAGE_ROW = { display: 'flex', alignItems: 'center', gap: 4, width: '100%', minWidth: 0 } as const;
+const MINI_BTN = { height: 24, padding: '0 6px', fontSize: 11, lineHeight: '22px', borderRadius: 4, flexShrink: 0 } as const;
+const MINI_SELL_BTN = { ...MINI_BTN, height: 28, lineHeight: '26px', fontWeight: 600 } as const;
+const MINI_INPUT = {
+  height: 24, padding: '0 5px', fontSize: 11, lineHeight: '22px', color: '#f0f0f0',
+  background: '#1f1f1f', border: '1px solid #3a3a3a', borderRadius: 4, outline: 'none', boxSizing: 'border-box', minWidth: 0,
+} as const;
+const MANAGE_TAG = { fontSize: 10, color: '#8c8c8c', width: 18, flexShrink: 0, fontWeight: 600 } as const;
 
 interface EmaDraft {
   emaLen: string;
@@ -415,6 +487,22 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (valid) saveEmaParams(valid);
     return next;
   });
+  const [slEmaDraft, setSlEmaDraft] = useState<SlEmaDraft>(() => {
+    const p = loadSlEmaParams();
+    return { emaLen: String(p.emaLen), emaTf: p.emaTf, offsetPct: String(p.offsetPct) };
+  });
+  const slEmaParams = useMemo(() => parseSlEmaDraft(slEmaDraft), [slEmaDraft]);
+  const updateSlEmaDraft = (patch: Partial<SlEmaDraft>) => setSlEmaDraft((prev) => {
+    const next = { ...prev, ...patch };
+    const valid = parseSlEmaDraft(next);
+    if (valid) saveSlEmaParams(valid);
+    return next;
+  });
+  // Per-order inline drafts for partial sell %, custom SL level, and custom TP level.
+  const [orderDrafts, setOrderDrafts] = useState<Record<number, { pct: string; sl: string; tp: string }>>({});
+  const getOrderDraft = (orderId: number) => orderDrafts[orderId] ?? { pct: '33', sl: '', tp: '' };
+  const patchOrderDraft = (orderId: number, patch: Partial<{ pct: string; sl: string; tp: string }>) =>
+    setOrderDrafts((prev) => ({ ...prev, [orderId]: { ...(prev[orderId] ?? { pct: '33', sl: '', tp: '' }), ...patch } }));
   // TWS bridge (2026-11-26): off unless switched on in this browser. Then a fresh alert's row
   // has a Buy button that places the operator's bracket order — through a program on this
   // computer, never through our API — and the row shows that order with what can be asked of it:
@@ -653,41 +741,271 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (heldBack(`${scope}chase:${b.order_id}`, ticker, 'Chase')) return;
     tws.chase(b.order_id, ticker);
   };
-  const sellOrder = (b: BridgeOrderBlock, ticker: string, scope: string) => {
-    if (b.sell == null || heldBack(`${scope}sell:${b.order_id}:${b.sell.lower ? 'lower' : 'first'}`, ticker, b.sell.label)) return;
-    tws.sell(b.order_id, ticker);
+  const sellOrder = (b: BridgeOrderBlock, ticker: string, scope: string, pct?: number, holdTag?: string) => {
+    const key = pct != null && pct < 100
+      ? `${scope}sell:${b.order_id}:${holdTag ?? `p${pct}`}`
+      : `${scope}sell:${b.order_id}:${b.sell?.lower ? 'lower' : 'first'}`;
+    const label = pct != null && pct < 100 ? `Sell ${pct}%` : (b.sell?.label ?? 'Sell');
+    if (b.sell == null || heldBack(key, ticker, label)) return;
+    tws.sell(b.order_id, ticker, pct);
   };
-  // An order's buttons, in its text's own flow after the last word, so they cost no line of
-  // their own: Chase, Cancel (the buy, or "the rest" of one that part filled), Sell (in the
-  // danger style: it sells at the bid). While a call for the order is in flight none takes a click.
-  // 12-09: on a row of their own under the order's line, in the Buy buttons' two columns: Sell (red) first, in
-  // the place Buy stood, then Chase, then Cancel (a third button wraps to the next row).
+  const stopOrderClick = (b: BridgeOrderBlock, ticker: string, params: BridgeStopParams) => {
+    tws.moveStop(b.order_id, ticker, params);
+  };
+  const targetOrderClick = (b: BridgeOrderBlock, ticker: string, params: BridgeTargetParams) => {
+    tws.moveTarget(b.order_id, ticker, params);
+  };
+  const positionManage = tws.status?.position_manage === true;
+  // An order's buttons in the Orders tab and Quick Order strip. For a held position (when no sell
+  // is currently working), includes 1-click partial sells (50%, 25%, custom N%), SL moves (BE,
+  // live EMA, custom price/%), and TP moves / Remove TP alongside the full red Sell button.
   const orderButtons = (b: BridgeOrderBlock, ticker: string, scope = '') => {
     if (b.sell == null && !b.chase && b.cancel == null) return null;
+    const m = b.manage;
+    const showManage = b.sell != null && !b.sell.lower && m != null;
+    const draft = showManage ? getOrderDraft(b.order_id) : null;
+    const parsedPct = draft != null && draft.pct.trim() !== '' ? Number(draft.pct) : Number.NaN;
+    const validPct = Number.isFinite(parsedPct) && parsedPct >= 1 && parsedPct < 100 ? parsedPct : null;
+    const parsedSl = draft != null ? parseLevelInput(draft.sl, 'sl') : null;
+    const parsedTp = draft != null ? parseLevelInput(draft.tp, 'tp') : null;
+    const canPartial = m != null && m.heldQty >= 2;
+    const canMoveSl = m != null && (m.hasStop || !m.hasTp);
+    const canMoveTp = m != null && (m.hasTp || !m.hasStop);
+    const submitCustomPct = () => {
+      if (validPct == null || !canPartial || b.busy != null) return;
+      sellOrder(b, ticker, scope, validPct, 'pcustom');
+    };
+    const submitSl = () => {
+      if (parsedSl == null || !canMoveSl || b.busy != null) return;
+      stopOrderClick(b, ticker, parsedSl.kind === 'price' ? { price: parsedSl.price } : { pct: parsedSl.pct });
+      patchOrderDraft(b.order_id, { sl: '' });
+    };
+    const submitTp = () => {
+      if (parsedTp == null || !canMoveTp || b.busy != null) return;
+      targetOrderClick(b, ticker, parsedTp.kind === 'price' ? { price: parsedTp.price } : { pct: parsedTp.pct });
+      patchOrderDraft(b.order_id, { tp: '' });
+    };
     return (
-      <div style={BTN_ROW}>
-        {b.sell != null && (
-          <span ref={holdRef(`${scope}sell:${b.order_id}:${b.sell.lower ? 'lower' : 'first'}`)} style={BTN_CELL}>
-            <Button type="primary" danger disabled={b.busy != null} onClick={() => sellOrder(b, ticker, scope)} style={SELL_BTN}>
-              {b.busy === 'sell' ? 'selling…' : b.sell.label}
-            </Button>
-            <span style={BTN_NOTE}>at the bid</span>
-          </span>
-        )}
-        {b.chase && (
-          <span ref={holdRef(`${scope}chase:${b.order_id}`)} style={BTN_CELL}>
-            <Button disabled={b.busy != null} onClick={() => chaseOrder(b, ticker, scope)} style={ORDER_BTN}>
-              {b.busy === 'chase' ? 'moving…' : 'Chase'}
-            </Button>
-            <span style={BTN_NOTE}>up to the ask</span>
-          </span>
-        )}
-        {b.cancel != null && (
-          <span style={BTN_CELL}>
-            <Button disabled={b.busy != null} onClick={() => tws.cancel(b.order_id, ticker)} style={ORDER_BTN}>
-              {b.busy === 'cancel' ? 'cancelling…' : b.cancel}
-            </Button>
-          </span>
+      <div style={{ width: '100%' }}>
+        {showManage && positionManage ? (
+          <>
+            <div style={{ ...MANAGE_ROW, marginTop: 4 }}>
+              <span ref={holdRef(`${scope}sell:${b.order_id}:first`)} style={{ flex: 1.4, minWidth: 0, display: 'flex' }}>
+                <Button type="primary" danger disabled={b.busy != null} onClick={() => sellOrder(b, ticker, scope)} style={SELL_BTN}>
+                  {b.busy === 'sell' ? 'selling…' : b.sell!.label}
+                </Button>
+              </span>
+              <span ref={holdRef(`${scope}sell:${b.order_id}:p50`)} style={{ display: 'inline-flex' }}>
+                <Button
+                  danger
+                  disabled={b.busy != null || !canPartial}
+                  title={canPartial ? `Sell 50% (${Math.floor(m.heldQty * 0.5)} sh) at bid` : 'Only 1 share held — use Sell'}
+                  onClick={() => sellOrder(b, ticker, scope, 50)}
+                  style={MINI_SELL_BTN}
+                >
+                  50%
+                </Button>
+              </span>
+              <span ref={holdRef(`${scope}sell:${b.order_id}:p25`)} style={{ display: 'inline-flex' }}>
+                <Button
+                  danger
+                  disabled={b.busy != null || !canPartial}
+                  title={canPartial ? `Sell 25% (${Math.floor(m.heldQty * 0.25)} sh) at bid` : 'Only 1 share held — use Sell'}
+                  onClick={() => sellOrder(b, ticker, scope, 25)}
+                  style={MINI_SELL_BTN}
+                >
+                  25%
+                </Button>
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={99}
+                step={5}
+                value={draft!.pct}
+                onChange={(e) => patchOrderDraft(b.order_id, { pct: e.target.value })}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submitCustomPct(); } }}
+                aria-label="Partial sell percent"
+                title="Custom partial sell % (1–99)"
+                style={{ ...MINI_INPUT, height: 28, width: 38, textAlign: 'center', flexShrink: 0 }}
+              />
+              <span ref={holdRef(`${scope}sell:${b.order_id}:pcustom`)} style={{ display: 'inline-flex' }}>
+                <Button
+                  danger
+                  disabled={b.busy != null || !canPartial || validPct == null}
+                  title={validPct != null ? `Sell ${validPct}% (${Math.floor(m.heldQty * validPct / 100)} sh) at bid` : 'Enter 1–99%'}
+                  onClick={submitCustomPct}
+                  style={{ ...MINI_SELL_BTN, padding: '0 6px' }}
+                >
+                  %
+                </Button>
+              </span>
+            </div>
+            {(b.chase || b.cancel != null) && (
+              <div style={BTN_ROW}>
+                {b.chase && (
+                  <span ref={holdRef(`${scope}chase:${b.order_id}`)} style={BTN_CELL}>
+                    <Button disabled={b.busy != null} onClick={() => chaseOrder(b, ticker, scope)} style={ORDER_BTN}>
+                      {b.busy === 'chase' ? 'moving…' : 'Chase'}
+                    </Button>
+                    <span style={BTN_NOTE}>up to the ask</span>
+                  </span>
+                )}
+                {b.cancel != null && (
+                  <span style={BTN_CELL}>
+                    <Button disabled={b.busy != null} onClick={() => tws.cancel(b.order_id, ticker)} style={ORDER_BTN}>
+                      {b.busy === 'cancel' ? 'cancelling…' : b.cancel}
+                    </Button>
+                  </span>
+                )}
+              </div>
+            )}
+            <div style={MANAGE_BOX}>
+              <div style={MANAGE_ROW}>
+                <Button
+                  size="small"
+                  disabled={b.busy != null || !canMoveSl}
+                  title={canMoveSl ? `Move stop to breakeven (${bridgePx(m.entryPrice)})` : 'Remove TP first to place a new stop'}
+                  onClick={() => stopOrderClick(b, ticker, { breakeven: true })}
+                  style={{ ...MINI_BTN, borderColor: '#52c41a', color: '#95de64' }}
+                >
+                  {b.busy === 'stop' ? '…' : 'SL→BE'}
+                </Button>
+                <Button
+                  size="small"
+                  disabled={b.busy != null || !canMoveSl || slEmaParams == null}
+                  title={
+                    !canMoveSl
+                      ? 'Remove TP first to place a new stop'
+                      : slEmaParams != null
+                        ? `Move stop to live ${slEmaParams.emaTf} EMA${slEmaParams.emaLen} − ${slEmaParams.offsetPct}%`
+                        : 'Enter valid EMA length / offset'
+                  }
+                  onClick={() => {
+                    if (slEmaParams == null) return;
+                    stopOrderClick(b, ticker, { ema_len: slEmaParams.emaLen, ema_tf: slEmaParams.emaTf, ema_offset_pct: slEmaParams.offsetPct });
+                  }}
+                  style={{ ...MINI_BTN, borderColor: '#13c2c2', color: '#5cdbd3' }}
+                >
+                  {b.busy === 'stop' ? '…' : 'SL→EMA'}
+                </Button>
+                <input
+                  type="number"
+                  min={2}
+                  max={200}
+                  step={1}
+                  value={slEmaDraft.emaLen}
+                  onChange={(e) => updateSlEmaDraft({ emaLen: e.target.value })}
+                  title="EMA length (e.g. 7 or 20)"
+                  style={{ ...MINI_INPUT, width: 34, textAlign: 'center', flexShrink: 0 }}
+                />
+                <select
+                  value={slEmaDraft.emaTf}
+                  onChange={(e) => updateSlEmaDraft({ emaTf: e.target.value as BridgeEmaTimeframe })}
+                  title="EMA timeframe"
+                  style={{ ...MINI_INPUT, width: 46, padding: '0 2px', flexShrink: 0 }}
+                >
+                  {BRIDGE_EMA_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
+                </select>
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  step={0.5}
+                  value={slEmaDraft.offsetPct}
+                  onChange={(e) => updateSlEmaDraft({ offsetPct: e.target.value })}
+                  title="% buffer below live EMA"
+                  style={{ ...MINI_INPUT, width: 38, textAlign: 'center', flexShrink: 0 }}
+                />
+                <span style={{ fontSize: 10, color: '#8c8c8c', flexShrink: 0 }}>-%</span>
+              </div>
+              <div style={MANAGE_ROW}>
+                <span style={MANAGE_TAG}>SL</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={m.stopPrice != null ? `${bridgePx(m.stopPrice)} · $ or ±%` : '$ or ±% (e.g. 0.95 / +10%)'}
+                  value={draft!.sl}
+                  onChange={(e) => patchOrderDraft(b.order_id, { sl: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submitSl(); } }}
+                  style={{ ...MINI_INPUT, flex: 1 }}
+                />
+                <Button
+                  size="small"
+                  disabled={b.busy != null || !canMoveSl || parsedSl == null}
+                  title={canMoveSl ? 'Move stop to price (e.g. 0.95) or % vs entry (e.g. +10%, -5%)' : 'Remove TP first to place a new stop'}
+                  onClick={submitSl}
+                  style={{ ...MINI_BTN, minWidth: 68 }}
+                >
+                  {b.busy === 'stop' ? '…' : parsedSl != null ? `SL ${parsedSl.label}` : 'Set SL'}
+                </Button>
+              </div>
+              <div style={MANAGE_ROW}>
+                <span style={MANAGE_TAG}>TP</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={m.tpPrice != null ? `${bridgePx(m.tpPrice)} · $ or +%` : '$ or +% (e.g. 1.40 / +30%)'}
+                  value={draft!.tp}
+                  onChange={(e) => patchOrderDraft(b.order_id, { tp: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submitTp(); } }}
+                  style={{ ...MINI_INPUT, flex: 1 }}
+                />
+                <Button
+                  size="small"
+                  disabled={b.busy != null || !canMoveTp || parsedTp == null}
+                  title={canMoveTp ? 'Move take-profit to price (e.g. 1.40) or % vs entry (e.g. +30%)' : 'No working TP while stop is open'}
+                  onClick={submitTp}
+                  style={{ ...MINI_BTN, minWidth: 68 }}
+                >
+                  {b.busy === 'target' ? '…' : parsedTp != null ? `TP ${parsedTp.label}` : 'Set TP'}
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  disabled={b.busy != null || !m.hasTp}
+                  title={m.hasTp ? 'Remove take-profit leg only (keeps stop alive for a runner)' : 'No working take-profit'}
+                  onClick={() => targetOrderClick(b, ticker, { cancel: true })}
+                  style={{ ...MINI_BTN, padding: '0 6px' }}
+                >
+                  {b.busy === 'target' ? '…' : '× TP'}
+                </Button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={BTN_ROW}>
+              {b.sell != null && (
+                <span ref={holdRef(`${scope}sell:${b.order_id}:${b.sell.lower ? 'lower' : 'first'}`)} style={BTN_CELL}>
+                  <Button type="primary" danger disabled={b.busy != null} onClick={() => sellOrder(b, ticker, scope)} style={SELL_BTN}>
+                    {b.busy === 'sell' ? 'selling…' : b.sell.label}
+                  </Button>
+                  <span style={BTN_NOTE}>at the bid</span>
+                </span>
+              )}
+              {b.chase && (
+                <span ref={holdRef(`${scope}chase:${b.order_id}`)} style={BTN_CELL}>
+                  <Button disabled={b.busy != null} onClick={() => chaseOrder(b, ticker, scope)} style={ORDER_BTN}>
+                    {b.busy === 'chase' ? 'moving…' : 'Chase'}
+                  </Button>
+                  <span style={BTN_NOTE}>up to the ask</span>
+                </span>
+              )}
+              {b.cancel != null && (
+                <span style={BTN_CELL}>
+                  <Button disabled={b.busy != null} onClick={() => tws.cancel(b.order_id, ticker)} style={ORDER_BTN}>
+                    {b.busy === 'cancel' ? 'cancelling…' : b.cancel}
+                  </Button>
+                </span>
+              )}
+            </div>
+            {showManage && !positionManage && (
+              <div style={{ fontSize: 10, color: '#8c8c8c', marginTop: 3 }}>
+                restart local tws-bridge for partial sell / SL / TP controls
+              </div>
+            )}
+          </>
         )}
       </div>
     );

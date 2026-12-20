@@ -238,6 +238,21 @@ Each item of `/orders` has `held_qty` (what a sell would sell) and, once Sell wa
 
 What the bridge cannot know: shares you sold by hand in TWS. Its book still counts them as held, and the position check is what stops a second sale. If you close a position by hand, cancel that bracket's take-profit and stop in TWS too: an exit left working on a position that is gone is the one way this setup can go short, and the bridge cannot see that one (see the next section for the ones it can).
 
+## Position management: Partial Sell, Move SL & Move/Remove TP (2026-12-20)
+
+For actively managing a held position directly from the dashboard's **Orders** tab and **Quick Order** box (`/status` advertises `position_manage: true`; none of these are blocked by a halt):
+
+- **Partial sell (`POST /sell { order_id, pct }` with `1 <= pct < 100`):** Sells `floor(held × pct / 100)` shares at `bid − sellOffsetPct` while leaving the remaining shares protected. Before placing the standalone `SELL LMT`, any working take-profit and stop legs larger than the leftover share count are shrunk in place (**take-profit first, then stop**) and confirmed by TWS (`exits_resized`). If TWS refuses or does not confirm shrinking within `ackWaitMs`, nothing is sold (`502 tws_refused` / `504 resize_pending`). Refused if a sell is already working (`409 busy`), if the stop may be live or `bid <= stop` (`409 stop_live`), or if `< 2` shares are held (`422 too_small`).
+- **Move stop-loss (`POST /stop`):** Accepts `{ order_id }` plus exactly one of:
+  - `breakeven: true` — moves stop to `avg_fill_price`;
+  - `price` — exact trigger price (rounded down to tick);
+  - `pct` (`-50..500`) — % relative to `avg_fill_price`;
+  - `ema_len` (`2..200`), optional `ema_tf` (`1m|2m|3m|5m|15m`), optional `ema_offset_pct` (`0..10`, default `0.5`) — reads live TWS candles and sets the stop `ema_offset_pct`% below the live EMA.
+  Always checks live TWS bid and refuses placing a stop at or above the bid (`422 stop_above_bid`). Recalculates `stop_limit` from `stopLimitOffsetPct`, modifies the working stop in place (preserving bracket/OCA links and reduced post-partial size), or places a fresh standalone stop when no TP/stop is open (refuses adding an unlinked stop while TP is still open). **Click Stop Guard (`order.watchStop`) immediately tracks the new stop price.**
+- **Move or remove take-profit (`POST /target`):** Accepts `{ order_id }` plus exactly one of:
+  - `cancel: true` (`× TP`) — cancels *only* the working take-profit leg and waits for confirmation, keeping the stop alive for a runner;
+  - `price` or `pct` (`-50..1000`) — moves the working take-profit in place (refuses at or below live TWS ask, `422 target_below_ask`).
+
 ## Quick order (2026-12-07)
 
 The operator: "to be able to execute an order fastly, with any selected ticker, so I don't have to use TWS ui when

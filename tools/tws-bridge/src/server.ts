@@ -123,13 +123,15 @@ function logFields(body: unknown): JournalFields {
     if (typeof value === "string") out[key] = value.slice(0, 80);
     else if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
   }
-  for (const key of ["alert_price", "alert_stop", "limit_price", "qty", "order_id", "ema_len", "ema_offset_pct", "take_profit_pct", "stop_pct"]) {
+  for (const key of ["alert_price", "alert_stop", "limit_price", "qty", "order_id", "ema_len", "ema_offset_pct", "take_profit_pct", "stop_pct", "pct", "price"]) {
     const value = source[key];
     if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
   }
   if (typeof source["halted"] === "boolean") out["halted"] = source["halted"];
   if (typeof source["quick"] === "boolean") out["quick"] = source["quick"];
   if (typeof source["follow_ema"] === "boolean") out["follow_ema"] = source["follow_ema"];
+  if (typeof source["breakeven"] === "boolean") out["breakeven"] = source["breakeven"];
+  if (typeof source["cancel"] === "boolean") out["cancel"] = source["cancel"];
   // `/auto`'s switch and `/auto/feed`'s server. The feed's token is a body field too, and is never taken.
   for (const key of ["mode", "server"]) {
     const value = source[key];
@@ -156,6 +158,8 @@ export function createBridgeServer(options: ServerOptions): http.Server {
     "/cancel": { POST: (body) => bridge.cancel(body) },
     "/chase": { POST: (body) => bridge.chase(body) },
     "/sell": { POST: (body) => bridge.sell(body) },
+    "/stop": { POST: (body) => bridge.moveStop(body) },
+    "/target": { POST: (body) => bridge.moveTarget(body) },
     "/halt": { POST: (body) => bridge.halt(body) },
   };
   if (auto !== undefined) {

@@ -116,6 +116,7 @@ export interface BridgeStatus {
   limits: BridgeLimits;
   today: { orders: number; filled: number };
   ema_limit?: boolean;
+  position_manage?: boolean;
 }
 
 // The body of /preview and /order. The bridge answers 400 to an unknown field, so only these.
@@ -200,6 +201,35 @@ export interface BridgeSell {
   limit: number;
   status: string;
   via: 'take_profit' | 'new_order';
+}
+
+export type BridgeStopParams =
+  | { breakeven: true }
+  | { price: number }
+  | { pct: number }
+  | { ema_len: number; ema_tf?: BridgeEmaTimeframe; ema_offset_pct?: number };
+
+export type BridgeStopRequest = { order_id: number } & BridgeStopParams;
+
+export interface BridgeStop {
+  order_id: number;
+  stop: number;
+  stop_limit: number;
+  status: string;
+  ema?: number;
+}
+
+export type BridgeTargetParams =
+  | { cancel: true }
+  | { price: number }
+  | { pct: number };
+
+export type BridgeTargetRequest = { order_id: number } & BridgeTargetParams;
+
+export interface BridgeTarget {
+  order_id: number;
+  take_profit: number | null;
+  status: string;
 }
 
 export interface BridgeLeg {
@@ -706,6 +736,16 @@ function asSell(d: unknown): BridgeSell {
   throw notTheBridge('/sell');
 }
 
+function asStop(d: unknown): BridgeStop {
+  if (isObj(d) && isNum(d.order_id) && isNum(d.stop) && isNum(d.stop_limit) && typeof d.status === 'string') return d as unknown as BridgeStop;
+  throw notTheBridge('/stop');
+}
+
+function asTarget(d: unknown): BridgeTarget {
+  if (isObj(d) && isNum(d.order_id) && (d.take_profit == null || isNum(d.take_profit)) && typeof d.status === 'string') return d as unknown as BridgeTarget;
+  throw notTheBridge('/target');
+}
+
 export const twsBridge = {
   status: async (conn: BridgeConn) => asStatus(await call<unknown>(conn, 'GET', '/status', undefined, SHORT_MS)),
   // The order /order would send right now, or the error it would give. Sends nothing.
@@ -720,9 +760,18 @@ export const twsBridge = {
   // Moves a working buy up to the live ask + offset, and its exits with it: one call = one move.
   // The page sends the order's id and nothing else; the bridge reads the ask itself.
   chase: async (conn: BridgeConn, orderId: number) => asChase(await call<unknown>(conn, 'POST', '/chase', { order_id: orderId }, CHASE_MS)),
-  // Sells what that order still holds just under the live bid; a call while that sell is working
-  // moves it lower. One call = one sell or one move. Not blocked by a halt.
-  sell: async (conn: BridgeConn, orderId: number) => asSell(await call<unknown>(conn, 'POST', '/sell', { order_id: orderId }, SELL_MS)),
+  // Sells what that order still holds (or `pct`% of it) just under the live bid; a call while that
+  // sell is working moves it lower. One call = one sell or one move. Not blocked by a halt.
+  sell: async (conn: BridgeConn, orderId: number, pct?: number) => {
+    const body = pct != null && pct < 100 ? { order_id: orderId, pct } : { order_id: orderId };
+    return asSell(await call<unknown>(conn, 'POST', '/sell', body, SELL_MS));
+  },
+  // Moves (or places when no exits are open) the stop-loss of a held order: breakeven, price, %, or live TWS EMA.
+  stop: async (conn: BridgeConn, req: BridgeStopRequest) =>
+    asStop(await call<unknown>(conn, 'POST', '/stop', req, 'ema_len' in req ? EMA_ORDER_MS : SELL_MS)),
+  // Moves or removes (`cancel: true`) the take-profit leg of a held order.
+  target: async (conn: BridgeConn, req: BridgeTargetRequest) =>
+    asTarget(await call<unknown>(conn, 'POST', '/target', req, SELL_MS)),
   halt: (conn: BridgeConn, halted: boolean) => call<{ halted: boolean }>(conn, 'POST', '/halt', { halted }, SHORT_MS),
 };
 
@@ -1061,6 +1110,16 @@ export interface BridgeOrderView {
   watch: { text: string; error: string | null } | null;
   // Auto-follow EMA status while a resting buy waits (or if stopped by notional cap).
   follow: string | null;
+  // Live position-management state for held orders (partial sell, SL/TP moves). Null when nothing is held.
+  manage: {
+    heldQty: number;
+    entryPrice: number;
+    hasTp: boolean;
+    hasStop: boolean;
+    tpPrice: number | null;
+    stopPrice: number | null;
+    exitWorking: boolean;
+  } | null;
 }
 
 // The line of one order:
@@ -1142,7 +1201,7 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
       if (exit.filled_qty > 0) selling += ` · sold ${exit.filled_qty}${at}, ${Math.max(0, exit.qty - exit.filled_qty)} left`;
     } else {
       selling = exit.filled_qty >= exit.qty ? `sold ${exit.filled_qty}${at}` : `sold ${exit.filled_qty} of ${exit.qty}${at}`;
-      if (held > 0) selling += ` · ${held} still held`;
+      if (held > 0) selling += ` · ${holding()}`;
     }
     text = `bought ${fill(true) ?? `${qty}`} · ${selling}`;
     tone = exitWorking ? 'working' : held > 0 ? 'filled' : 'done';
@@ -1217,6 +1276,17 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
         : !done && o.follow.stopped_reason != null
           ? `follow stopped: ${o.follow.stopped_reason}`
           : null,
+    manage: held > 0
+      ? {
+        heldQty: held,
+        entryPrice: avg ?? o.sent.limit,
+        hasTp: alive(tp),
+        hasStop: alive(st),
+        tpPrice: alive(tp) ? o.sent.take_profit : null,
+        stopPrice: alive(st) ? o.sent.stop : null,
+        exitWorking,
+      }
+      : null,
   };
 }
 

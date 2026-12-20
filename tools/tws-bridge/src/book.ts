@@ -203,6 +203,7 @@ export interface PriceChange {
   /** A stop entry's trigger. */
   trigger?: number;
   take_profit?: number;
+  take_profit_qty?: number;
   stop?: number;
   stop_limit?: number;
 }
@@ -270,6 +271,7 @@ const STATE_LINES = new Set([
   "chase",
   "chase_failed",
   "ema_follow_move",
+  "exits_resized",
   "sell",
   "sell_failed",
   "change_refused",
@@ -452,7 +454,9 @@ export class OrderBook {
     let claimed = 0;
     for (const { record } of this.byParent.values()) {
       if (record.order_id === exceptParentId || record.conid !== conid) continue;
-      if (record.exit !== null && !isDone(record.exit.status)) claimed += record.held_qty;
+      if (record.exit !== null && !isDone(record.exit.status)) {
+        claimed += Math.min(record.held_qty, Math.max(0, record.exit.qty - record.exit.filled_qty));
+      }
     }
     return claimed;
   }
@@ -466,6 +470,7 @@ export class OrderBook {
     if (change.limit !== undefined) sent.limit = change.limit;
     if (change.trigger !== undefined && sent.trigger !== null) sent.trigger = change.trigger;
     if (change.take_profit !== undefined && sent.take_profit !== null) sent.take_profit = change.take_profit;
+    if (change.take_profit_qty !== undefined && sent.take_profit !== null) sent.take_profit_qty = change.take_profit_qty;
     if (change.stop !== undefined && sent.stop !== null) sent.stop = change.stop;
     if (change.stop_limit !== undefined && sent.stop_limit !== null) sent.stop_limit = change.stop_limit;
   }
@@ -677,14 +682,28 @@ export class OrderBook {
           break;
         }
         case "stop_placed": {
-          // The exit watch put a stop of its own in the place of the bracket's.
+          // A stop of the bridge's own put in the place of the bracket's (exit watch or manual /stop).
           const parent = event["order_id"];
           const orderId = event["leg_order_id"];
           const prices = obj(event["prices"]);
           const stop = num(prices?.["stop"]);
           const stopLimit = num(prices?.["stop_limit"]);
           if (typeof parent === "number" && typeof orderId === "number" && stop !== null && stopLimit !== null) {
-            this.replaceStop(parent, orderId, stop, stopLimit);
+            this.replaceStop(parent, orderId, stop, stopLimit, true);
+          }
+          break;
+        }
+        case "target_placed": {
+          // A take-profit of the bridge's own placed via manual /target when no exit was working.
+          const parent = event["order_id"];
+          const orderId = event["leg_order_id"];
+          const qty = num(event["qty"]);
+          const prices = obj(event["prices"]);
+          const takeProfit = num(prices?.["take_profit"]);
+          if (typeof parent === "number" && typeof orderId === "number" && qty !== null && takeProfit !== null) {
+            const record = this.get(parent);
+            if (record !== undefined) record.sent.take_profit = takeProfit;
+            this.replaceTakeProfit(parent, orderId, qty, true);
           }
           break;
         }
@@ -764,7 +783,7 @@ export class OrderBook {
     const prices = obj(event["prices"]);
     if (prices !== null) {
       const change: PriceChange = {};
-      for (const key of ["qty", "limit", "trigger", "take_profit", "stop", "stop_limit"] as const) {
+      for (const key of ["qty", "limit", "trigger", "take_profit", "take_profit_qty", "stop", "stop_limit"] as const) {
         const value = num(prices[key]);
         if (value !== null && value > 0) change[key] = value;
       }

@@ -186,6 +186,8 @@ export interface StatusData {
   today: { orders: number; filled: number };
   /** True when this bridge supports quick resting limit orders priced from a live TWS EMA (`ema_len`). */
   ema_limit: true;
+  /** True when this bridge supports partial sells (`POST /sell { pct }`), `POST /stop`, and `POST /target`. */
+  position_manage: true;
 }
 
 export interface FocusData {
@@ -254,19 +256,34 @@ export interface SellData {
   via: "take_profit" | "new_order";
 }
 
+export interface StopData {
+  order_id: number;
+  stop: number;
+  stop_limit: number;
+  status: string;
+  /** Live EMA value when moved via `ema_len`. */
+  ema?: number;
+}
+
+export interface TargetData {
+  order_id: number;
+  take_profit: number | null;
+  status: string;
+}
+
 /**
  * A change the bridge sent to an order (or a sell order it placed) that TWS has neither reported
  * back nor refused yet. It is what a refusal is matched against, and it knows what the book goes
  * back to then.
  */
 interface SentChange {
-  /** "stop": held-exit repair placed a standalone stop order (`repairExits`). "ema_follow": auto-follow EMA trailed a waiting buy up. */
-  what: "chase" | "sell" | "stop" | "ema_follow";
+  /** "stop": stop placement/move. "target": take-profit placement/move. "resize": shrinking exit legs before a partial sell. "ema_follow": auto-follow EMA trailed a waiting buy up. */
+  what: "chase" | "sell" | "stop" | "target" | "resize" | "ema_follow";
   /** The order's quantity before the change, when the change carried another: put back if TWS refuses it. Null = it was not known. */
   backQty?: number | null;
   atMs: number;
   /** How TWS will report the order once it has taken this. */
-  expect: { lmtPrice: number; auxPrice: number | null };
+  expect: { lmtPrice: number; auxPrice: number | null; qty?: number };
   /** A new order rather than a change to one: there is nothing to go back to. */
   fresh: boolean;
   /** The prices the book goes back to when TWS refuses the change. */
@@ -555,13 +572,103 @@ function given(value: unknown): boolean {
   return value !== undefined && value !== null;
 }
 
-/** The `{ order_id }` body of `/cancel`, `/chase` and `/sell`. */
+/** The `{ order_id }` body of `/cancel` and `/chase`. */
 function parseOrderId(body: unknown): number {
   const orderId = fields(body, ["order_id"])["order_id"];
   if (typeof orderId !== "number" || !Number.isInteger(orderId) || orderId < 1) {
     throw badRequest("order_id must be the order_id of one of the orders in /orders");
   }
   return orderId;
+}
+
+function parseOrderIdValue(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw badRequest("order_id must be the order_id of one of the orders in /orders");
+  }
+  return value;
+}
+
+/** The `{ order_id, pct? }` body of `/sell`: omitted or 100 = sell everything held; 1..<100 = partial sell. */
+function parseSellRequest(body: unknown): { orderId: number; pct: number | null } {
+  const f = fields(body, ["order_id", "pct"]);
+  const orderId = parseOrderIdValue(f["order_id"]);
+  if (!given(f["pct"])) return { orderId, pct: null };
+  const pct = parsePctBound(f["pct"], "pct", 1, 100);
+  return { orderId, pct: pct >= 100 - 1e-9 ? null : pct };
+}
+
+type StopMoveRequest =
+  | { orderId: number; mode: "breakeven" }
+  | { orderId: number; mode: "price"; price: number }
+  | { orderId: number; mode: "pct"; pct: number }
+  | { orderId: number; mode: "ema"; emaLen: number; emaTf: EmaTimeframe; emaOffsetPct: number };
+
+const STOP_FIELDS = ["order_id", "breakeven", "price", "pct", "ema_len", "ema_tf", "ema_offset_pct"] as const;
+const DEFAULT_STOP_EMA_OFFSET_PCT = 0.5;
+
+function parseStopRequest(body: unknown): StopMoveRequest {
+  const f = fields(body, STOP_FIELDS);
+  const orderId = parseOrderIdValue(f["order_id"]);
+  let breakeven = false;
+  if (given(f["breakeven"])) {
+    if (typeof f["breakeven"] !== "boolean") throw badRequest("breakeven must be true or false");
+    breakeven = f["breakeven"];
+  }
+  const hasPrice = given(f["price"]);
+  const hasPct = given(f["pct"]);
+  const hasEma = given(f["ema_len"]);
+  const modes = (breakeven ? 1 : 0) + (hasPrice ? 1 : 0) + (hasPct ? 1 : 0) + (hasEma ? 1 : 0);
+  if (modes !== 1) {
+    throw badRequest("provide exactly one of breakeven: true, price, pct, or ema_len");
+  }
+  if (!hasEma && (given(f["ema_tf"]) || given(f["ema_offset_pct"]))) {
+    throw badRequest("ema_tf and ema_offset_pct are only accepted with ema_len");
+  }
+  if (breakeven) return { orderId, mode: "breakeven" };
+  if (hasPrice) return { orderId, mode: "price", price: parsePrice(f["price"], "price") };
+  if (hasPct) return { orderId, mode: "pct", pct: parsePctBound(f["pct"], "pct", -50, 500) };
+  const lenVal = f["ema_len"];
+  if (typeof lenVal !== "number" || !Number.isInteger(lenVal) || lenVal < 2 || lenVal > 200) {
+    throw badRequest("ema_len must be a whole number from 2 to 200");
+  }
+  let emaTf: EmaTimeframe = "1m";
+  if (given(f["ema_tf"])) {
+    const tfVal = f["ema_tf"];
+    if (typeof tfVal !== "string" || !(EMA_TIMEFRAMES as readonly string[]).includes(tfVal)) {
+      throw badRequest(`ema_tf must be one of ${EMA_TIMEFRAMES.join(", ")}`);
+    }
+    emaTf = tfVal as EmaTimeframe;
+  }
+  const emaOffsetPct = given(f["ema_offset_pct"])
+    ? parsePctBound(f["ema_offset_pct"], "ema_offset_pct", 0, 10)
+    : DEFAULT_STOP_EMA_OFFSET_PCT;
+  return { orderId, mode: "ema", emaLen: lenVal, emaTf, emaOffsetPct };
+}
+
+type TargetMoveRequest =
+  | { orderId: number; mode: "cancel" }
+  | { orderId: number; mode: "price"; price: number }
+  | { orderId: number; mode: "pct"; pct: number };
+
+const TARGET_FIELDS = ["order_id", "cancel", "price", "pct"] as const;
+
+function parseTargetRequest(body: unknown): TargetMoveRequest {
+  const f = fields(body, TARGET_FIELDS);
+  const orderId = parseOrderIdValue(f["order_id"]);
+  let cancel = false;
+  if (given(f["cancel"])) {
+    if (typeof f["cancel"] !== "boolean") throw badRequest("cancel must be true or false");
+    cancel = f["cancel"];
+  }
+  const hasPrice = given(f["price"]);
+  const hasPct = given(f["pct"]);
+  const modes = (cancel ? 1 : 0) + (hasPrice ? 1 : 0) + (hasPct ? 1 : 0);
+  if (modes !== 1) {
+    throw badRequest("provide exactly one of cancel: true, price, or pct");
+  }
+  if (cancel) return { orderId, mode: "cancel" };
+  if (hasPrice) return { orderId, mode: "price", price: parsePrice(f["price"], "price") };
+  return { orderId, mode: "pct", pct: parsePctBound(f["pct"], "pct", -50, 1000) };
 }
 
 /** The name of the price a plan's exits were measured from, for the words. */
@@ -994,6 +1101,7 @@ export class Bridge {
       limits: { ...this.config.limits },
       today: { orders: this.book.countOn(today), filled: this.book.filledOn(today) },
       ema_limit: true,
+      position_manage: true,
     };
   }
 
@@ -1513,7 +1621,64 @@ export class Bridge {
    * click: it cannot open a short.
    */
   async sell(body: unknown): Promise<SellData> {
-    return this.runSell(parseOrderId(body), null);
+    const { orderId, pct } = parseSellRequest(body);
+    if (pct === null) return this.runSell(orderId, null);
+    return this.runPartialSell(orderId, pct);
+  }
+
+  /**
+   * Moves (or places, when no exits are open) the stop-loss of a held order: to breakeven,
+   * an exact price, a % relative to entry, or slightly under a live TWS EMA. Always checks live
+   * TWS bid so the new stop never sits at or above the bid. Click Stop Guard follows the new price.
+   */
+  async moveStop(body: unknown): Promise<StopData> {
+    const req = parseStopRequest(body);
+    const { record, legOrderId, change, emaValue } = await this.managed(() => this.moveStopNow(req));
+    await this.waitForWord(legOrderId, change);
+    if (change.refused !== null) {
+      throw new BridgeError(
+        502,
+        "tws_refused",
+        `TWS refused the stop update for order ${req.orderId}: ${change.refused}`,
+      );
+    }
+    const leg = record.legs.stop;
+    if (record.sent.stop === null || record.sent.stop_limit === null) {
+      throw new BridgeError(500, "internal", `order ${req.orderId} has no stop after update`);
+    }
+    return {
+      order_id: req.orderId,
+      stop: record.sent.stop,
+      stop_limit: record.sent.stop_limit,
+      status: leg?.status ?? "PendingSubmit",
+      ...(emaValue === null ? {} : { ema: emaValue }),
+    };
+  }
+
+  /**
+   * Moves or removes (`cancel: true`) the take-profit of a held order. Moving checks TWS live ask
+   * so the target never sits at or below the ask. Removing cancels only the TP leg, keeping the stop.
+   */
+  async moveTarget(body: unknown): Promise<TargetData> {
+    const req = parseTargetRequest(body);
+    if (req.mode === "cancel") {
+      return this.managed(() => this.cancelTargetNow(req.orderId));
+    }
+    const { record, legOrderId, change } = await this.managed(() => this.moveTargetNow(req));
+    await this.waitForWord(legOrderId, change);
+    if (change.refused !== null) {
+      throw new BridgeError(
+        502,
+        "tws_refused",
+        `TWS refused the take-profit update for order ${req.orderId}: ${change.refused}`,
+      );
+    }
+    const leg = record.legs.take_profit;
+    return {
+      order_id: req.orderId,
+      take_profit: record.sent.take_profit,
+      status: leg?.status ?? "PendingSubmit",
+    };
   }
 
   /** One sell, a click's (`auto` null) or the exit watch's. */
@@ -3393,6 +3558,750 @@ export class Bridge {
     return { record, exit, change, filledBefore };
   }
 
+  // ----------------------------------------------------- partial sell, stop & target controls
+
+  private async runPartialSell(orderId: number, pct: number): Promise<SellData> {
+    const { record, exit, change, filledBefore } = await this.managed(() => this.sellPartialNow(orderId, pct));
+    await this.waitForWord(exit.order_id, change);
+    if (change.refused !== null) {
+      throw new BridgeError(
+        502,
+        "tws_refused",
+        `TWS refused the partial sell of order ${orderId}: ${change.refused}. /orders shows what is still held`,
+      );
+    }
+    const now = record.exit !== null && record.exit.order_id === exit.order_id ? record.exit : exit;
+    if (now.status !== "Filled" && isDone(now.status) && now.filled_qty <= filledBefore) {
+      throw new BridgeError(
+        502,
+        "tws_refused",
+        `the partial sell of order ${orderId} did not go through: its order is ${now.status} in TWS`,
+      );
+    }
+    return { order_id: orderId, qty: now.qty, limit: now.limit, status: now.status, via: now.via };
+  }
+
+  /**
+   * Sells `pct`% (`1..<100`) of what a held order owns at TWS's live bid less `sellOffsetPct`.
+   *
+   * Safety against overselling / opening a short: before placing the standalone sell order, any
+   * working take-profit and stop legs larger than the leftover share count are shrunk in place
+   * (TP first, then Stop) and confirmed by TWS. If TWS refuses or does not confirm shrinking
+   * either leg, nothing is sold and the position keeps its original protection.
+   */
+  private async sellPartialNow(
+    orderId: number,
+    pct: number,
+  ): Promise<{ record: OrderRecord; exit: ExitState; change: SentChange; filledBefore: number }> {
+    const record = this.todaysOrder(orderId);
+    this.assertSellable(record);
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(
+        409,
+        "busy",
+        `a sell order is already working for order ${orderId}: use Sell lower or wait for it to fill`,
+      );
+    }
+    const buyOver = isDone(record.status) || record.filled_qty >= record.sent.qty;
+    if (!buyOver) {
+      await this.finishBuy(record);
+      this.assertSellable(record);
+    }
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(409, "busy", `a sell order is already working for order ${orderId}`);
+    }
+    const tpInit = record.legs.take_profit;
+    const stopInit = record.legs.stop;
+    if (tpInit?.status === "PendingCancel" || stopInit?.status === "PendingCancel") {
+      throw new BridgeError(409, "busy", `an exit leg of order ${orderId} is being cancelled: try again in a moment`);
+    }
+    if (stopInit !== null && !isDone(stopInit.status) && (stopInit.filled_qty > 0 || stopInit.status === "Submitted")) {
+      throw new BridgeError(
+        409,
+        "stop_live",
+        `the stop of order ${orderId} may already be triggered: use full Sell instead`,
+      );
+    }
+
+    const contract = this.contractOf(record);
+    const { bid, position } = await this.readBidAndPosition(record, contract);
+    this.assertSellable(record);
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(409, "busy", `a sell order is already working for order ${orderId}`);
+    }
+    const stopLegNow = record.legs.stop;
+    if (
+      stopLegNow !== null &&
+      !isDone(stopLegNow.status) &&
+      (stopLegNow.filled_qty > 0 ||
+        stopLegNow.status === "Submitted" ||
+        (record.sent.stop !== null && bid <= record.sent.stop + PRICE_EPS))
+    ) {
+      throw new BridgeError(
+        409,
+        "stop_live",
+        `the bid (${formatPrice(bid)}) is at or under the stop (${record.sent.stop === null ? "?" : formatPrice(record.sent.stop)}): use full Sell instead`,
+      );
+    }
+
+    const target = this.sellTarget(record, position);
+    if (target < 2) {
+      throw new BridgeError(
+        422,
+        "too_small",
+        `order ${orderId} holds only ${target} share: use full Sell instead`,
+      );
+    }
+    let sellQty = Math.floor((target * pct) / 100 + 1e-9);
+    if (sellQty < 1) {
+      throw new BridgeError(
+        422,
+        "too_small",
+        `${formatPct(pct)} of ${target} shares is less than 1 share`,
+      );
+    }
+    if (sellQty >= target) sellQty = target - 1;
+    const remQty = target - sellQty;
+
+    // Shrink take-profit FIRST, then stop: if either step fails before the partial sell goes out,
+    // the full stop still protects 100% of shares.
+    await this.resizeExitForPartial(record, "take_profit", contract, remQty);
+    await this.resizeExitForPartial(record, "stop", contract, remQty);
+
+    // Re-check after awaiting resize confirmations: a leg may have filled meanwhile.
+    this.assertSellable(record);
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(409, "busy", `a sell order is already working for order ${orderId}`);
+    }
+    const freshTarget = this.sellTarget(record, position);
+    const finalSellQty = Math.min(sellQty, freshTarget);
+    if (finalSellQty < 1) {
+      throw new BridgeError(409, "nothing_to_sell", `nothing left to sell on order ${orderId}`);
+    }
+
+    const cfg = this.config.order;
+    const limit = sellLimit(cfg, bid);
+    const from = `the bid ${formatPrice(bid)} − ${formatPct(cfg.sellOffsetPct)}`;
+    let exitId: number;
+    try {
+      exitId = this.link.allocateOrderIds(1);
+    } catch (err) {
+      throw this.linkError(err, record.ticker);
+    }
+    const now = this.clock();
+    const exit: ExitState = {
+      via: "new_order",
+      order_id: exitId,
+      qty: finalSellQty,
+      limit,
+      first_limit: limit,
+      bid,
+      reprices: 0,
+      sent_at: new Date(now).toISOString(),
+      status: "PendingSubmit",
+      filled_qty: 0,
+      avg_fill_price: null,
+      exit_pct: null,
+    };
+    try {
+      this.journal.writeOrThrow("sell", {
+        order_id: orderId,
+        ticker: record.ticker,
+        bid,
+        position,
+        held: record.held_qty,
+        via: exit.via,
+        qty: finalSellQty,
+        limit,
+        reprice: false,
+        partial: true,
+        pct,
+        remaining_qty: remQty,
+        exit: { ...exit },
+      });
+    } catch (err) {
+      throw new BridgeError(500, "log_failed", `nothing was sold: the log cannot be written (${errorMessage(err)})`);
+    }
+    this.book.setExit(orderId, exit);
+    const change: SentChange = {
+      what: "sell",
+      atMs: now,
+      expect: { lmtPrice: limit, auxPrice: null },
+      fresh: true,
+      back: {},
+      refused: null,
+    };
+    try {
+      this.link.placeOrder(exitId, contract, sellOrder(finalSellQty, limit, cfg.outsideRth));
+    } catch (err) {
+      const message = `the partial sell order ${exitId} for ${record.ticker} was not placed: ${errorMessage(err)}`;
+      record.error = message;
+      this.journal.write("sell_failed", { order_id: orderId, ticker: record.ticker, leg_order_id: exitId, message, error: message });
+      this.markNotWorking(exitId);
+      throw new BridgeError(502, "send_failed", `nothing was sold: ${message}`);
+    }
+    this.lastSentMs.set(exitId, now);
+    this.orderQty.set(exitId, finalSellQty);
+    this.sentChanges.set(exitId, change);
+    this.say(`partial sell ${orderId} ${record.ticker} (${formatPct(pct)}): order ${exitId}, ${finalSellQty} @ ${formatPrice(limit)} (${from}; ${remQty} left)`);
+    return { record, exit, change, filledBefore: 0 };
+  }
+
+  /**
+   * Shrinks one working exit leg (`take_profit` or `stop`) down to `filled + remQty` before a
+   * partial sell goes out, so total open sell orders can never exceed what the position holds.
+   */
+  private async resizeExitForPartial(
+    record: OrderRecord,
+    which: "take_profit" | "stop",
+    contract: Contract,
+    remQty: number,
+  ): Promise<void> {
+    const id = record.order_id;
+    const { sent } = record;
+    const leg = record.legs[which];
+    const legId = sent.order_ids[which];
+    if (leg === null || legId === null || isDone(leg.status)) return;
+    if (leg.status === "PendingCancel") {
+      throw new BridgeError(409, "busy", `the ${LEG_WORDS[which]} of order ${id} is being cancelled: try again in a moment`);
+    }
+    const bookTotal = which === "take_profit" ? (sent.take_profit_qty ?? sent.qty) : sent.qty;
+    const currentTotal = this.quantityFor(legId, bookTotal);
+    const newTotal = leg.filled_qty + remQty;
+    if (newTotal >= currentTotal) return;
+
+    this.assertSpacing(record, [legId]);
+
+    let order: Order;
+    let expect: SentChange["expect"];
+    let prices: PriceChange = {};
+    let back: PriceChange = {};
+    if (which === "take_profit") {
+      if (sent.take_profit === null) return;
+      const base = takeProfitOrder(newTotal, sent.take_profit, sent.outside_rth, sent.take_profit_own ? 0 : sent.order_ids.parent, true);
+      order = sent.take_profit_own && sent.exit_oca !== null ? inOcaGroup(base, sent.exit_oca) : base;
+      expect = { lmtPrice: sent.take_profit, auxPrice: null, qty: newTotal };
+      prices = { take_profit_qty: newTotal };
+      back = { take_profit_qty: sent.take_profit_qty ?? sent.qty };
+    } else {
+      if (sent.stop === null || sent.stop_limit === null) return;
+      const base = stopOrder(newTotal, sent.stop, sent.stop_limit, sent.outside_rth, sent.stop_own ? 0 : sent.order_ids.parent, true);
+      order = sent.stop_own && sent.exit_oca !== null ? inOcaGroup(base, sent.exit_oca) : base;
+      expect = { lmtPrice: sent.stop_limit, auxPrice: sent.stop, qty: newTotal };
+    }
+
+    try {
+      this.journal.writeOrThrow("exits_resized", {
+        order_id: id,
+        ticker: record.ticker,
+        leg: which,
+        leg_order_id: legId,
+        from_qty: currentTotal,
+        to_qty: newTotal,
+        prices,
+      });
+    } catch (err) {
+      throw new BridgeError(500, "log_failed", `nothing was sold: the log cannot be written (${errorMessage(err)})`);
+    }
+
+    const now = this.clock();
+    try {
+      this.link.modifyOrder(legId, contract, order);
+    } catch (err) {
+      throw new BridgeError(
+        502,
+        "send_failed",
+        `nothing was sold: could not resize ${LEG_WORDS[which]} ${legId} to ${newTotal} (${errorMessage(err)})`,
+      );
+    }
+    if (Object.keys(prices).length > 0) this.book.setPrices(id, prices);
+    this.lastSentMs.set(legId, now);
+    this.orderQty.set(legId, newTotal);
+    const change: SentChange = {
+      what: "resize",
+      backQty: currentTotal,
+      atMs: now,
+      expect,
+      fresh: false,
+      back,
+      refused: null,
+    };
+    this.sentChanges.set(legId, change);
+    await this.waitForWord(legId, change);
+    if (change.refused !== null) {
+      throw new BridgeError(
+        502,
+        "tws_refused",
+        `nothing was sold: TWS refused resizing ${LEG_WORDS[which]} to ${newTotal}: ${change.refused}`,
+      );
+    }
+    if (this.ackWaitMs > 0 && this.sentChanges.has(legId) && !isDone(leg.status)) {
+      const reported = this.reportedQty.get(legId);
+      if (reported === undefined || reported > newTotal) {
+        throw new BridgeError(
+          504,
+          "resize_pending",
+          `nothing was sold: TWS did not confirm shrinking ${LEG_WORDS[which]} to ${newTotal} within ${this.ackWaitMs} ms. Check TWS and try again`,
+        );
+      }
+    }
+  }
+
+  private async moveStopNow(
+    req: StopMoveRequest,
+  ): Promise<{ record: OrderRecord; legOrderId: number; change: SentChange; emaValue: number | null }> {
+    const id = req.orderId;
+    const record = this.todaysOrder(id);
+    this.assertOnline();
+    this.assertAccount();
+    if (record.held_qty <= 0) {
+      throw new BridgeError(409, "nothing_to_sell", `order ${id} holds no shares: there is no position to protect`);
+    }
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(409, "busy", `a sell order is already working for order ${id}`);
+    }
+
+    const stopLeg = record.legs.stop;
+    const stopId = record.sent.order_ids.stop;
+    const stopWorking = stopLeg !== null && stopId !== null && !isDone(stopLeg.status);
+    const tpLeg = record.legs.take_profit;
+    const tpWorking = tpLeg !== null && record.sent.order_ids.take_profit !== null && !isDone(tpLeg.status);
+
+    if (stopWorking) {
+      if (stopLeg.status === "PendingCancel") {
+        throw new BridgeError(409, "busy", `the stop of order ${id} is being cancelled`);
+      }
+      if (stopLeg.filled_qty > 0 || stopLeg.status === "Submitted") {
+        throw new BridgeError(409, "stop_live", `the stop of order ${id} may already be triggered`);
+      }
+      this.assertSpacing(record, [stopId]);
+    } else {
+      const buyOver = isDone(record.status) || record.filled_qty >= record.sent.qty;
+      if (!buyOver) {
+        throw new BridgeError(409, "buy_working", `buy ${id} is still working: cancel the rest before placing a new stop`);
+      }
+      if (tpWorking) {
+        throw new BridgeError(
+          409,
+          "no_working_stop",
+          `order ${id} has no working stop while take-profit is still open: remove TP first so exits cannot conflict`,
+        );
+      }
+    }
+
+    const contract = this.contractOf(record);
+    let emaValue: number | null = null;
+    let rawStop: number;
+    let reason: string;
+    const entryPrice = record.avg_fill_price ?? record.sent.limit;
+    if (req.mode === "breakeven") {
+      rawStop = entryPrice;
+      reason = `breakeven (${formatPrice(entryPrice)})`;
+    } else if (req.mode === "price") {
+      rawStop = req.price;
+      reason = `price ${formatPrice(req.price)}`;
+    } else if (req.mode === "pct") {
+      rawStop = entryPrice * (1 + req.pct / 100);
+      reason = `${req.pct >= 0 ? "+" : ""}${formatPct(req.pct)} vs entry ${formatPrice(entryPrice)}`;
+    } else {
+      const reading = await this.readEma(
+        record.ticker,
+        { conid: record.conid, symbol: record.ticker, primaryExch: null },
+        this.clock(),
+        req.emaTf,
+        req.emaLen,
+      );
+      emaValue = reading.ema;
+      rawStop = reading.ema * (1 - req.emaOffsetPct / 100);
+      reason = `${req.emaTf} EMA${req.emaLen} ${formatPrice(reading.ema)}` + (req.emaOffsetPct > 0 ? ` − ${formatPct(req.emaOffsetPct)}` : "");
+    }
+
+    const newStop = roundDown(rawStop);
+    if (!(newStop > 0)) {
+      throw new BridgeError(422, "bad_prices", `stop price (${reason}) rounds to zero`);
+    }
+    const newStopLimit = roundDown(newStop * (1 - this.config.order.stopLimitOffsetPct / 100));
+    if (!(newStopLimit > 0) || newStopLimit > newStop) {
+      throw new BridgeError(422, "bad_prices", `the stop's own limit under ${formatPrice(newStop)} is not usable`);
+    }
+
+    let bid: number;
+    let position: number | null = null;
+    if (stopWorking) {
+      bid = await this.readQuote("bid", record.ticker, contract);
+    } else {
+      const both = await this.readBidAndPosition(record, contract);
+      bid = both.bid;
+      position = both.position;
+    }
+
+    // Re-check state after awaiting quotes / candles.
+    this.assertOnline();
+    this.assertAccount();
+    if (record.held_qty <= 0) {
+      throw new BridgeError(409, "nothing_to_sell", `order ${id} no longer holds shares`);
+    }
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(409, "busy", `a sell order is already working for order ${id}`);
+    }
+    if (!(newStop < bid - PRICE_EPS)) {
+      throw new BridgeError(
+        422,
+        "stop_above_bid",
+        `stop ${formatPrice(newStop)} (${reason}) must be below the live bid ${formatPrice(bid)}`,
+      );
+    }
+
+    const now = this.clock();
+    const { sent } = record;
+    if (stopWorking && stopId !== null) {
+      if (isDone(stopLeg.status) || stopLeg.status === "PendingCancel" || stopLeg.filled_qty > 0 || stopLeg.status === "Submitted") {
+        throw new BridgeError(409, "busy", `the stop of order ${id} changed while reading the quote: try again`);
+      }
+      if (sent.stop !== null && !differs(newStop, sent.stop) && !differs(newStopLimit, sent.stop_limit)) {
+        throw new BridgeError(409, "no_change", `the stop is already at ${formatPrice(newStop)}`);
+      }
+      const qty = Math.min(this.quantityFor(stopId, sent.qty), stopLeg.filled_qty + record.held_qty);
+      if (qty <= stopLeg.filled_qty) {
+        throw new BridgeError(409, "nothing_to_sell", `the stop of order ${id} has nothing left to protect`);
+      }
+      const before = { stop: sent.stop, stop_limit: sent.stop_limit };
+      const prices: PriceChange = { stop: newStop, stop_limit: newStopLimit };
+      const back: PriceChange = {};
+      if (before.stop !== null) back.stop = before.stop;
+      if (before.stop_limit !== null) back.stop_limit = before.stop_limit;
+      try {
+        this.journal.writeOrThrow("stop_moved", {
+          order_id: id,
+          ticker: record.ticker,
+          leg_order_id: stopId,
+          qty,
+          bid,
+          reason,
+          ...(emaValue === null ? {} : { ema: emaValue }),
+          from: before,
+          prices,
+        });
+      } catch (err) {
+        throw new BridgeError(500, "log_failed", `stop was NOT moved: the log cannot be written (${errorMessage(err)})`);
+      }
+      const base = stopOrder(qty, newStop, newStopLimit, sent.outside_rth, sent.stop_own ? 0 : sent.order_ids.parent, true);
+      const order = sent.stop_own && sent.exit_oca !== null ? inOcaGroup(base, sent.exit_oca) : base;
+      try {
+        this.link.modifyOrder(stopId, contract, order);
+      } catch (err) {
+        const message = `stop ${stopId} of ${record.ticker} was not moved: ${errorMessage(err)}`;
+        this.journal.write("stop_move_failed", { order_id: id, ticker: record.ticker, leg_order_id: stopId, message, prices: back });
+        throw new BridgeError(502, "send_failed", message);
+      }
+      this.book.setPrices(id, prices);
+      this.lastSentMs.set(stopId, now);
+      this.orderQty.set(stopId, qty);
+      const change: SentChange = {
+        what: "stop",
+        atMs: now,
+        expect: { lmtPrice: newStopLimit, auxPrice: newStop },
+        fresh: false,
+        back,
+        refused: null,
+      };
+      this.sentChanges.set(stopId, change);
+      this.say(`stop ${id} ${record.ticker}: ${before.stop === null ? "none" : formatPrice(before.stop)} → ${formatPrice(newStop)} / ${formatPrice(newStopLimit)} (${reason})`);
+      this.changed(record);
+      return { record, legOrderId: stopId, change, emaValue };
+    }
+
+    // No working stop and no working TP: place a fresh standalone stop for held shares.
+    const tpNow = record.legs.take_profit;
+    if (tpNow !== null && !isDone(tpNow.status)) {
+      throw new BridgeError(409, "no_working_stop", `order ${id} has a working take-profit: remove TP first`);
+    }
+    const targetQty = this.sellTarget(record, position ?? 0);
+    let newStopId: number;
+    try {
+      newStopId = this.link.allocateOrderIds(1);
+    } catch (err) {
+      throw this.linkError(err, record.ticker);
+    }
+    const prices: PriceChange = { stop: newStop, stop_limit: newStopLimit };
+    try {
+      this.journal.writeOrThrow("stop_placed", {
+        order_id: id,
+        ticker: record.ticker,
+        leg_order_id: newStopId,
+        qty: targetQty,
+        bid,
+        reason,
+        ...(emaValue === null ? {} : { ema: emaValue }),
+        prices,
+      });
+    } catch (err) {
+      throw new BridgeError(500, "log_failed", `stop was NOT placed: the log cannot be written (${errorMessage(err)})`);
+    }
+    this.book.replaceStop(id, newStopId, newStop, newStopLimit, true);
+    const change: SentChange = {
+      what: "stop",
+      atMs: now,
+      expect: { lmtPrice: newStopLimit, auxPrice: newStop },
+      fresh: true,
+      back: {},
+      refused: null,
+    };
+    try {
+      this.link.placeOrder(newStopId, contract, stopOrder(targetQty, newStop, newStopLimit, sent.outside_rth, 0, true));
+    } catch (err) {
+      const message = `stop ${newStopId} for ${record.ticker} was not placed: ${errorMessage(err)}`;
+      record.error = message;
+      this.journal.write("stop_move_failed", { order_id: id, ticker: record.ticker, leg_order_id: newStopId, message, error: message });
+      this.markNotWorking(newStopId);
+      throw new BridgeError(502, "send_failed", message);
+    }
+    this.lastSentMs.set(newStopId, now);
+    this.orderQty.set(newStopId, targetQty);
+    this.sentChanges.set(newStopId, change);
+    this.say(`stop ${id} ${record.ticker}: placed ${newStopId} for ${targetQty} @ ${formatPrice(newStop)} / ${formatPrice(newStopLimit)} (${reason})`);
+    this.changed(record);
+    return { record, legOrderId: newStopId, change, emaValue };
+  }
+
+  private async cancelTargetNow(orderId: number): Promise<TargetData> {
+    const record = this.todaysOrder(orderId);
+    this.assertOnline();
+    this.assertAccount();
+    if (record.held_qty <= 0) {
+      throw new BridgeError(409, "nothing_to_sell", `order ${orderId} holds no shares`);
+    }
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(409, "busy", `a sell order is already working for order ${orderId}`);
+    }
+    const buyOver = isDone(record.status) || record.filled_qty >= record.sent.qty;
+    if (!buyOver) {
+      throw new BridgeError(409, "buy_working", `buy ${orderId} is still working: cancel the rest before removing take-profit`);
+    }
+    const tpLeg = record.legs.take_profit;
+    const tpId = record.sent.order_ids.take_profit;
+    if (tpLeg === null || tpId === null || isDone(tpLeg.status)) {
+      throw new BridgeError(409, "no_working_target", `order ${orderId} has no working take-profit to remove`);
+    }
+    if (tpLeg.status === "PendingCancel") {
+      throw new BridgeError(409, "busy", `the take-profit of order ${orderId} is already being cancelled`);
+    }
+    this.sentChanges.delete(tpId);
+    try {
+      this.cancelAtTws(tpId);
+    } catch (err) {
+      throw this.linkError(err, record.ticker);
+    }
+    this.journal.write("cancel", {
+      order_id: orderId,
+      ticker: record.ticker,
+      leg: "take_profit",
+      leg_order_id: tpId,
+      for: "remove_target",
+    });
+    this.onOrderStatus({
+      orderId: tpId,
+      status: "PendingCancel",
+      filled: tpLeg.filled_qty,
+      remaining: 0,
+      avgFillPrice: tpLeg.avg_fill_price ?? 0,
+    });
+    const confirmed = await this.waitUntil(() => isDone(tpLeg.status), this.cancelWaitMs);
+    if (!confirmed) {
+      throw new BridgeError(
+        504,
+        "cancel_pending",
+        `take-profit cancel was sent for order ${orderId}, but TWS did not confirm within ${this.cancelWaitMs} ms`,
+      );
+    }
+    this.say(`target ${orderId} ${record.ticker}: take-profit ${tpId} removed (stop kept)`);
+    return { order_id: orderId, take_profit: null, status: tpLeg.status };
+  }
+
+  private async moveTargetNow(
+    req: Extract<TargetMoveRequest, { mode: "price" | "pct" }>,
+  ): Promise<{ record: OrderRecord; legOrderId: number; change: SentChange }> {
+    const id = req.orderId;
+    const record = this.todaysOrder(id);
+    this.assertOnline();
+    this.assertAccount();
+    if (record.held_qty <= 0) {
+      throw new BridgeError(409, "nothing_to_sell", `order ${id} holds no shares`);
+    }
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(409, "busy", `a sell order is already working for order ${id}`);
+    }
+
+    const tpLeg = record.legs.take_profit;
+    const tpId = record.sent.order_ids.take_profit;
+    const tpWorking = tpLeg !== null && tpId !== null && !isDone(tpLeg.status);
+    const stopLeg = record.legs.stop;
+    const stopWorking = stopLeg !== null && record.sent.order_ids.stop !== null && !isDone(stopLeg.status);
+
+    if (tpWorking) {
+      if (tpLeg.status === "PendingCancel") {
+        throw new BridgeError(409, "busy", `the take-profit of order ${id} is being cancelled`);
+      }
+      this.assertSpacing(record, [tpId]);
+    } else {
+      const buyOver = isDone(record.status) || record.filled_qty >= record.sent.qty;
+      if (!buyOver) {
+        throw new BridgeError(409, "buy_working", `buy ${id} is still working: cancel the rest before placing a new take-profit`);
+      }
+      if (stopWorking) {
+        throw new BridgeError(
+          409,
+          "no_working_target",
+          `order ${id} has no working take-profit while a stop is open (to avoid unlinked exits, manage TP in TWS or trail the stop)`,
+        );
+      }
+    }
+
+    const entryPrice = record.avg_fill_price ?? record.sent.limit;
+    const rawTarget = req.mode === "price" ? req.price : entryPrice * (1 + req.pct / 100);
+    const reason = req.mode === "price" ? `price ${formatPrice(req.price)}` : `${req.pct >= 0 ? "+" : ""}${formatPct(req.pct)} vs entry ${formatPrice(entryPrice)}`;
+    const newTarget = roundNearest(rawTarget);
+    if (!(newTarget > 0)) {
+      throw new BridgeError(422, "bad_prices", `take-profit (${reason}) rounds to zero`);
+    }
+
+    const contract = this.contractOf(record);
+    let ask: number;
+    let position: number | null = null;
+    if (tpWorking) {
+      ask = await this.readQuote("ask", record.ticker, contract);
+    } else {
+      const posRead = this.readPosition(record);
+      posRead.catch(() => undefined);
+      ask = await this.readQuote("ask", record.ticker, contract);
+      position = await posRead;
+    }
+
+    this.assertOnline();
+    this.assertAccount();
+    if (record.held_qty <= 0) {
+      throw new BridgeError(409, "nothing_to_sell", `order ${id} no longer holds shares`);
+    }
+    if (record.exit !== null && !isDone(record.exit.status)) {
+      throw new BridgeError(409, "busy", `a sell order is already working for order ${id}`);
+    }
+    if (!(newTarget > ask + PRICE_EPS)) {
+      throw new BridgeError(
+        422,
+        "target_below_ask",
+        `take-profit ${formatPrice(newTarget)} (${reason}) must be above the live ask ${formatPrice(ask)} (use Sell to exit now)`,
+      );
+    }
+
+    const now = this.clock();
+    const { sent } = record;
+    if (tpWorking && tpId !== null) {
+      if (isDone(tpLeg.status) || tpLeg.status === "PendingCancel") {
+        throw new BridgeError(409, "busy", `the take-profit of order ${id} changed while reading the quote: try again`);
+      }
+      if (sent.take_profit !== null && !differs(newTarget, sent.take_profit)) {
+        throw new BridgeError(409, "no_change", `the take-profit is already at ${formatPrice(newTarget)}`);
+      }
+      const qty = Math.min(this.quantityFor(tpId, sent.take_profit_qty ?? sent.qty), tpLeg.filled_qty + record.held_qty);
+      if (qty <= tpLeg.filled_qty) {
+        throw new BridgeError(409, "nothing_to_sell", `the take-profit of order ${id} has nothing left to sell`);
+      }
+      const beforeTp = sent.take_profit;
+      const prices: PriceChange = { take_profit: newTarget };
+      const back: PriceChange = beforeTp !== null ? { take_profit: beforeTp } : {};
+      try {
+        this.journal.writeOrThrow("target_moved", {
+          order_id: id,
+          ticker: record.ticker,
+          leg_order_id: tpId,
+          qty,
+          ask,
+          reason,
+          from: { take_profit: beforeTp },
+          prices,
+        });
+      } catch (err) {
+        throw new BridgeError(500, "log_failed", `take-profit was NOT moved: the log cannot be written (${errorMessage(err)})`);
+      }
+      const base = takeProfitOrder(qty, newTarget, sent.outside_rth, sent.take_profit_own ? 0 : sent.order_ids.parent, true);
+      const order = sent.take_profit_own && sent.exit_oca !== null ? inOcaGroup(base, sent.exit_oca) : base;
+      try {
+        this.link.modifyOrder(tpId, contract, order);
+      } catch (err) {
+        const message = `take-profit ${tpId} of ${record.ticker} was not moved: ${errorMessage(err)}`;
+        this.journal.write("target_move_failed", { order_id: id, ticker: record.ticker, leg_order_id: tpId, message, prices: back });
+        throw new BridgeError(502, "send_failed", message);
+      }
+      this.book.setPrices(id, prices);
+      this.lastSentMs.set(tpId, now);
+      this.orderQty.set(tpId, qty);
+      const change: SentChange = {
+        what: "target",
+        atMs: now,
+        expect: { lmtPrice: newTarget, auxPrice: null },
+        fresh: false,
+        back,
+        refused: null,
+      };
+      this.sentChanges.set(tpId, change);
+      this.say(`target ${id} ${record.ticker}: ${beforeTp === null ? "none" : formatPrice(beforeTp)} → ${formatPrice(newTarget)} (${reason})`);
+      this.changed(record);
+      return { record, legOrderId: tpId, change };
+    }
+
+    // No working TP and no working stop: place a fresh standalone take-profit for held shares.
+    const stopNow = record.legs.stop;
+    if (stopNow !== null && !isDone(stopNow.status)) {
+      throw new BridgeError(409, "no_working_target", `order ${id} has a working stop: cannot add an unlinked take-profit`);
+    }
+    const targetQty = this.sellTarget(record, position ?? 0);
+    let newTpId: number;
+    try {
+      newTpId = this.link.allocateOrderIds(1);
+    } catch (err) {
+      throw this.linkError(err, record.ticker);
+    }
+    const prices: PriceChange = { take_profit: newTarget };
+    try {
+      this.journal.writeOrThrow("target_placed", {
+        order_id: id,
+        ticker: record.ticker,
+        leg_order_id: newTpId,
+        qty: targetQty,
+        ask,
+        reason,
+        prices,
+      });
+    } catch (err) {
+      throw new BridgeError(500, "log_failed", `take-profit was NOT placed: the log cannot be written (${errorMessage(err)})`);
+    }
+    record.sent.take_profit = newTarget;
+    this.book.replaceTakeProfit(id, newTpId, targetQty, true);
+    const change: SentChange = {
+      what: "target",
+      atMs: now,
+      expect: { lmtPrice: newTarget, auxPrice: null },
+      fresh: true,
+      back: {},
+      refused: null,
+    };
+    try {
+      this.link.placeOrder(newTpId, contract, takeProfitOrder(targetQty, newTarget, sent.outside_rth, 0, true));
+    } catch (err) {
+      const message = `take-profit ${newTpId} for ${record.ticker} was not placed: ${errorMessage(err)}`;
+      record.error = message;
+      this.journal.write("target_move_failed", { order_id: id, ticker: record.ticker, leg_order_id: newTpId, message, error: message });
+      this.markNotWorking(newTpId);
+      throw new BridgeError(502, "send_failed", message);
+    }
+    this.lastSentMs.set(newTpId, now);
+    this.orderQty.set(newTpId, targetQty);
+    this.sentChanges.set(newTpId, change);
+    this.say(`target ${id} ${record.ticker}: placed ${newTpId} for ${targetQty} @ ${formatPrice(newTarget)} (${reason})`);
+    this.changed(record);
+    return { record, legOrderId: newTpId, change };
+  }
+
   private waitForAck(record: OrderRecord): Promise<void> {
     if (this.ackWaitMs <= 0 || record.status !== "PendingSubmit" || record.error !== null) return Promise.resolve();
     return new Promise<void>((resolve) => {
@@ -4612,6 +5521,7 @@ export class Bridge {
       if (qty !== null && Number.isInteger(qty) && qty !== sent.qty) prices.qty = qty;
     } else if (leg === "take_profit") {
       if (limit !== null && sent.take_profit !== null && differs(limit, sent.take_profit)) prices.take_profit = limit;
+      if (qty !== null && Number.isInteger(qty) && sent.take_profit !== null && qty !== sent.take_profit_qty) prices.take_profit_qty = qty;
     } else if (leg === "stop") {
       if (aux !== null && sent.stop !== null && differs(aux, sent.stop)) prices.stop = aux;
       if (limit !== null && sent.stop_limit !== null && differs(limit, sent.stop_limit)) prices.stop_limit = limit;
@@ -4628,7 +5538,8 @@ export class Bridge {
       const taken =
         limit !== null &&
         !differs(limit, change.expect.lmtPrice) &&
-        (change.expect.auxPrice === null || (aux !== null && !differs(aux, change.expect.auxPrice)));
+        (change.expect.auxPrice === null || (aux !== null && !differs(aux, change.expect.auxPrice))) &&
+        (change.expect.qty === undefined || (qty !== null && qty === change.expect.qty));
       if (taken) {
         this.sentChanges.delete(event.orderId);
       } else {
@@ -4772,7 +5683,9 @@ export class Bridge {
       this.ownExitRefused(record, leg, event.orderId, message);
     }
     if (leg === "exit") this.cleanUpSell(record, event.orderId);
-    else this.cleanUp(record);
+    else if (!held && change?.fresh === true && (leg === "stop" || leg === "take_profit")) {
+      this.cleanUpStop(record, event.orderId);
+    } else this.cleanUp(record);
     this.ackWaiters.get(record.order_id)?.();
     this.heard(event.orderId);
     this.stateChanged();
