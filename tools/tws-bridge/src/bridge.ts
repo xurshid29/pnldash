@@ -24,6 +24,7 @@ import {
   buildBracket,
   buyOrder,
   computeEma,
+  computeProjectedEma,
   EMA_TIMEFRAMES,
   formatPct,
   formatPrice,
@@ -188,6 +189,8 @@ export interface StatusData {
   ema_limit: true;
   /** True when this bridge supports partial sells (`POST /sell { pct }`), `POST /stop`, and `POST /target`. */
   position_manage: true;
+  /** True when this bridge supports Fast Projected EMA (`project_ema: true`) on quick EMA limits. */
+  ema_project: true;
 }
 
 export interface FocusData {
@@ -346,6 +349,8 @@ interface OrderRequest {
   stopPct: number | null;
   /** True when the bridge should periodically trail a waiting quick EMA limit upward as the live EMA rises. */
   followEma: boolean;
+  /** True when quick EMA limit uses Fast Projected EMA (`emaAtOpen + capped closed-bar slope`). */
+  projectEma: boolean;
 }
 
 /**
@@ -417,6 +422,14 @@ const EMA_TF_BAR_SIZE: Record<EmaTimeframe, BarSizeSetting> = {
   "3m": BarSizeSetting.MINUTES_THREE,
   "5m": BarSizeSetting.MINUTES_FIVE,
   "15m": BarSizeSetting.MINUTES_FIFTEEN,
+};
+
+const EMA_TF_SECONDS: Record<EmaTimeframe, number> = {
+  "1m": 60,
+  "2m": 120,
+  "3m": 180,
+  "5m": 300,
+  "15m": 900,
 };
 
 function emaHistoryDuration(tf: EmaTimeframe, len: number): string {
@@ -727,6 +740,7 @@ const ORDER_FIELDS = [
   "take_profit_pct",
   "stop_pct",
   "follow_ema",
+  "project_ema",
 ] as const;
 
 function parsePctBound(value: unknown, name: string, min: number, max: number): number {
@@ -825,6 +839,12 @@ function parseOrderRequest(body: unknown): OrderAsk {
     if (f["follow_ema"] && emaLen === null) throw badRequest("follow_ema is only accepted with ema_len");
     followEma = f["follow_ema"];
   }
+  let projectEma = false;
+  if (given(f["project_ema"])) {
+    if (typeof f["project_ema"] !== "boolean") throw badRequest("project_ema must be true or false");
+    if (f["project_ema"] && emaLen === null) throw badRequest("project_ema is only accepted with ema_len");
+    projectEma = f["project_ema"];
+  }
 
   if (emaLen !== null && (!quick || entry !== "limit")) {
     throw badRequest('ema_len is only accepted on a quick limit order (quick: true, entry: "limit")');
@@ -858,6 +878,7 @@ function parseOrderRequest(body: unknown): OrderAsk {
     takeProfitPct,
     stopPct,
     followEma,
+    projectEma,
   };
 }
 
@@ -1102,6 +1123,7 @@ export class Bridge {
       today: { orders: this.book.countOn(today), filled: this.book.filledOn(today) },
       ema_limit: true,
       position_manage: true,
+      ema_project: true,
     };
   }
 
@@ -1506,6 +1528,7 @@ export class Bridge {
       takeProfitPct: null,
       stopPct: null,
       followEma: false,
+      projectEma: false,
     };
   }
 
@@ -1934,14 +1957,17 @@ export class Bridge {
     let alertPrice = request.alertPrice;
     let limitPrice = request.limitPrice;
     if (limitEntry && request.emaLen !== null) {
-      // Quick EMA resting limit: fetch live candles from TWS, compute the exact EMA, and optionally check live ask.
-      const { ema, bars } = await this.readEma(ticker, contract, now, request.emaTf, request.emaLen);
+      // Quick EMA resting limit: fetch live candles from TWS, compute the exact (or Fast Projected) EMA, and optionally check live ask.
+      const { ema, rawEma, bars } = await this.readEma(ticker, contract, now, request.emaTf, request.emaLen, request.projectEma);
       limitPrice = ema;
+      const emaLabel = request.projectEma
+        ? `${request.emaTf} Proj EMA ${request.emaLen} = ${formatPrice(ema)} (EMA ${formatPrice(rawEma)}, ${bars} bars)`
+        : `${request.emaTf} EMA ${request.emaLen} = ${formatPrice(ema)} (${bars} bars)`;
       checks.push({
         name: "ema",
-        detail: `${request.emaTf} EMA ${request.emaLen} = ${formatPrice(ema)} (${bars} TWS bars)`,
+        detail: emaLabel,
       });
-      priceNote = `${request.emaTf} EMA ${request.emaLen} = ${formatPrice(ema)} (${bars} bars)`;
+      priceNote = emaLabel;
       if (orderCfg.entryLimitMaxBelowPct > 0) {
         try {
           ask = await this.readQuote("ask", ticker, this.ibContract(contract));
@@ -2099,14 +2125,15 @@ export class Bridge {
     return { request: { ...request, alertPrice, limitPrice }, plan, contract, checks, priceNote, goodUntilMs };
   }
 
-  /** Fetches live TWS candles (extended hours included) and computes the current EMA for quick EMA limit orders. */
+  /** Fetches live TWS candles (extended hours included) and computes the current (or Fast Projected) EMA. */
   private async readEma(
     ticker: string,
     contract: ResolvedContract,
     nowMs: number,
     tf: EmaTimeframe,
     len: number,
-  ): Promise<{ ema: number; bars: number; lastClose: number }> {
+    project = false,
+  ): Promise<{ ema: number; rawEma: number; bars: number; lastClose: number }> {
     const duration = emaHistoryDuration(tf, len);
     const barSize = EMA_TF_BAR_SIZE[tf];
     let bars: Candle[];
@@ -2119,19 +2146,28 @@ export class Bridge {
       throw this.linkError(err, ticker);
     }
     const usable = bars.filter((bar) => bar.t * 1000 <= nowMs);
-    const ema = computeEma(
+    const rawEma = computeEma(
       usable.map((bar) => bar.c),
       len,
     );
     const lastClose = usable.length > 0 ? usable[usable.length - 1]!.c : 0;
-    if (ema === null) {
+    if (rawEma === null) {
       throw new BridgeError(
         422,
         "no_ema",
         `TWS returned ${usable.length} ${tf} candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len} to compute EMA ${len}`,
       );
     }
-    return { ema, bars: usable.length, lastClose };
+    if (!project) return { ema: rawEma, rawEma, bars: usable.length, lastClose };
+    const proj = computeProjectedEma(usable, len, Math.floor(nowMs / 1000), EMA_TF_SECONDS[tf]);
+    if (proj === null) {
+      throw new BridgeError(
+        422,
+        "no_ema",
+        `TWS returned ${usable.length} ${tf} candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len + 2} to compute Projected EMA ${len}`,
+      );
+    }
+    return { ema: proj.projected, rawEma, bars: usable.length, lastClose };
   }
 
   /** The click settings as a quick order is priced by them: its own offset over the ask, and no cap against an alert's price. */
@@ -2271,6 +2307,7 @@ export class Bridge {
               offset_pct: request.emaOffsetPct ?? orderCfg.entryLimitOffsetPct,
               take_profit_pct: request.takeProfitPct ?? orderCfg.takeProfitPct,
               stop_pct: request.stopPct ?? orderCfg.stopPct,
+              ...(request.projectEma ? { project_ema: true } : {}),
               ema: request.limitPrice,
               moves: 0,
               last_checked_at: new Date(now).toISOString(),
@@ -2426,7 +2463,7 @@ export class Bridge {
         }
         if (!this.link.isReady() || this.link.isServerLinkLost()) return;
 
-        let reading: { ema: number; bars: number; lastClose: number };
+        let reading: { ema: number; rawEma: number; bars: number; lastClose: number };
         try {
           reading = await this.readEma(
             record.ticker,
@@ -2434,6 +2471,7 @@ export class Bridge {
             this.clock(),
             follow.ema_tf,
             follow.ema_len,
+            follow.project_ema === true,
           );
         } catch (err) {
           this.journal.write("ema_follow_skip", {
@@ -2641,7 +2679,7 @@ export class Bridge {
         }
         follow.moves = moves;
         this.say(
-          `follow ${orderId} ${record.ticker}: ${follow.ema_tf} EMA ${follow.ema_len} → ${formatPrice(reading.ema)}, ` +
+          `follow ${orderId} ${record.ticker}: ${follow.ema_tf} ${follow.project_ema ? "Proj " : ""}EMA ${follow.ema_len} → ${formatPrice(reading.ema)}, ` +
             `limit ${formatPrice(before.limit)} → ${formatPrice(newLimit)}` +
             (newTakeProfit === null ? "" : `, TP ${formatPrice(newTakeProfit)}`) +
             (newStop === null ? "" : `, stop ${formatPrice(newStop)}`),

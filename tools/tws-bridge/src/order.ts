@@ -65,6 +65,68 @@ export function computeEma(closes: readonly number[], length: number): number | 
   return Number.isFinite(ema) && ema > 0 ? ema : null;
 }
 
+/** Default cap (%) on the 1-bar slope boost for projected EMA, matching `projected-ema.pine`. */
+export const EMA_PROJECT_MAX_PCT = 6.0;
+
+export interface ProjectedEmaReading {
+  /** Fast projected EMA (`emaAtOpen + capped upward slope`, locked at bar open). */
+  projected: number;
+  /** Previous closed candle's EMA (`EMA[1]`). */
+  emaPrev: number;
+  /** EMA value at the exact open of the current bar (`EMA[1]*(1-k) + open*k`). */
+  emaAtOpen: number;
+  /** Locked closed-bar upward slope (`max(0, EMA[1] - EMA[2])`). */
+  slope: number;
+  /** Applied boost after `maxProjPct` cap. */
+  boost: number;
+}
+
+/**
+ * Zero-lookahead Fast Projected EMA (`Open + capped upward slope`), matching `projected-ema.pine`:
+ * uses only closed bars (`EMA[1]`, `EMA[2]`) and the developing bar's `open` so the projected
+ * landing level stays locked throughout the candle and never runs away downward during a dip.
+ */
+export function computeProjectedEma(
+  bars: readonly { t: number; o: number; c: number }[],
+  length: number,
+  nowSec: number,
+  barSec: number,
+  maxProjPct = EMA_PROJECT_MAX_PCT,
+): ProjectedEmaReading | null {
+  if (!Number.isInteger(length) || length < 2 || bars.length === 0 || !(barSec > 0)) return null;
+  const last = bars[bars.length - 1]!;
+  const isDeveloping = nowSec - last.t < barSec;
+  const closed = isDeveloping ? bars.slice(0, -1) : bars;
+  if (closed.length < length + 1) return null;
+
+  let sum = 0;
+  for (let i = 0; i < length; i++) {
+    const c = closed[i]!.c;
+    if (!Number.isFinite(c) || !(c > 0)) return null;
+    sum += c;
+  }
+  let ema = sum / length;
+  let emaPrev2 = ema;
+  const k = 2 / (length + 1);
+  for (let i = length; i < closed.length; i++) {
+    const c = closed[i]!.c;
+    if (!Number.isFinite(c) || !(c > 0)) return null;
+    emaPrev2 = ema;
+    ema = c * k + ema * (1 - k);
+  }
+  const emaPrev = ema;
+  const openRef = isDeveloping ? last.o : last.c;
+  if (!Number.isFinite(openRef) || !(openRef > 0) || !Number.isFinite(emaPrev) || !(emaPrev > 0)) return null;
+
+  const slope = Math.max(0, emaPrev - emaPrev2);
+  const emaAtOpen = emaPrev * (1 - k) + openRef * k;
+  const boost = Math.min(slope, emaAtOpen * (maxProjPct / 100));
+  const cap = Math.max(emaAtOpen, openRef * 0.999);
+  const projected = Math.min(emaAtOpen + boost, cap);
+  if (!Number.isFinite(projected) || !(projected > 0)) return null;
+  return { projected, emaPrev, emaAtOpen, slope, boost };
+}
+
 /** When a stop entry placed at `nowMs` stops waiting: `validSec` later, on a whole second (IB's time has no fractions). */
 export function stopEntryGoodUntil(nowMs: number, validSec: number): number {
   return Math.floor((nowMs + validSec * 1000) / 1000) * 1000;

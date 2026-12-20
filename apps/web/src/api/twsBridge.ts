@@ -76,6 +76,7 @@ export interface BridgeEmaParams {
   takeProfitPct: number;
   stopPct: number;
   followEma: boolean;
+  projectEma: boolean;
 }
 
 export interface BridgeEmaFollow {
@@ -85,6 +86,7 @@ export interface BridgeEmaFollow {
   offset_pct: number;
   take_profit_pct: number;
   stop_pct: number;
+  project_ema?: boolean;
   ema: number;
   moves: number;
   last_checked_at: string | null;
@@ -117,6 +119,7 @@ export interface BridgeStatus {
   today: { orders: number; filled: number };
   ema_limit?: boolean;
   position_manage?: boolean;
+  ema_project?: boolean;
 }
 
 // The body of /preview and /order. The bridge answers 400 to an unknown field, so only these.
@@ -143,6 +146,7 @@ export interface BridgeOrderRequest {
   take_profit_pct?: number;
   stop_pct?: number;
   follow_ema?: boolean;
+  project_ema?: boolean;
 }
 
 export interface BridgePreview {
@@ -903,10 +907,11 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const sl = params.stopPct > 0 ? `SL −${params.stopPct}%` : 'no SL';
   const validMin = order.entryLimitValidSec != null ? ` · ${Math.round(order.entryLimitValidSec / 60)}m GTD` : '';
   const follow = params.followEma ? ' · follow ↑' : '';
+  const kind = params.projectEma ? `Proj EMA${params.emaLen}` : `EMA${params.emaLen}`;
   return {
-    main: `${bridgeSize(order)} @ ${params.emaTf} EMA${params.emaLen}${offset}`,
+    main: `${bridgeSize(order)} @ ${params.emaTf} ${kind}${offset}`,
     detail: `${tp} · ${sl}${validMin}${follow}`,
-    short: `@ EMA${params.emaLen}${offset}`,
+    short: `@ ${kind}${offset}`,
   };
 }
 
@@ -1001,6 +1006,7 @@ export function bridgeQuickEmaRequest(ticker: string, params: BridgeEmaParams): 
     take_profit_pct: params.takeProfitPct,
     stop_pct: params.stopPct,
     ...(params.followEma ? { follow_ema: true } : {}),
+    ...(params.projectEma ? { project_ema: true } : {}),
   };
 }
 
@@ -1272,7 +1278,7 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
     watch,
     follow: o.follow == null ? null
       : o.follow.active
-        ? `following ${o.follow.ema_tf} EMA${o.follow.ema_len} (${bridgePx(o.follow.ema)}${o.follow.moves > 0 ? `, moved ${o.follow.moves}×` : ''})`
+        ? `following ${o.follow.ema_tf} ${o.follow.project_ema ? 'Proj ' : ''}EMA${o.follow.ema_len} (${bridgePx(o.follow.ema)}${o.follow.moves > 0 ? `, moved ${o.follow.moves}×` : ''})`
         : !done && o.follow.stopped_reason != null
           ? `follow stopped: ${o.follow.stopped_reason}`
           : null,

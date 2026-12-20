@@ -1,4 +1,4 @@
-# Session Handover — updated 2026-12-20
+# Session Handover — updated 2026-12-21
 
 A running handover so a fresh session (Claude Code or `agy`) can continue without re-deriving context.
 **Read START HERE below first** — it is the current state in one place (do not depend on external `…/memory/` files; all active rules live here and in `AGENTS.md` / `tools/tws-bridge/README.md`).
@@ -43,6 +43,9 @@ snapshot further down describes v31; the dated bullets under this block have eac
 - POP alert latency (>15s on half of 12-08 alerts) still uninvestigated.
 
 **The steps since the snapshot, newest first**
+- **12-21 (01:35 Tashkent): Projected EMA Indicator + `Project +1 bar` in Quick EMA Limit (`apps/web`, `tools/tws-bridge`)**
+  - Built zero-lookahead TradingView overlay [projected-ema.pine](apps/web/src/tv/projected-ema.pine) (also 1-click copyable from `📐 Setups → ⋯ → Copy Projected EMA script`): plots `Safe (EMA[1] + capped upward slope)` and `Fast (EMA_at_open + capped upward slope, max 6%)` locked at bar open so higher-TF EMAs (`15m EMA 7`) never run away downward during pullback wicks (validated live in Replay on `OMSW` `18:00`: Fast locked at `0.7277`, wick bottomed at `$0.7299`).
+  - Wired `project_ema: true` (**Fast Projected EMA**, `computeProjectedEma` in `tools/tws-bridge/src/order.ts`, `/status` advertises `ema_project: true`) into `QuickEmaLimitOrder` and **Auto-follow EMA upward (30s)**, plus the persisted **`Project +1 bar`** checkbox right beside `Follow ↑ (30s)` in `TvSetupsSidebar.tsx`.
 - **12-20 (14:45 Tashkent): Position Management Controls — Partial Sell, Move SL (`BE`/`EMA`/`$`/`%`), Move & Remove TP (`tools/tws-bridge`, `apps/web`)**
   - Added IBKR-safe partial sell (`POST /sell { order_id, pct }`), stop-loss mover (`POST /stop` with `breakeven: true`, `price`, `pct`, or live TWS `ema_len` / `ema_tf` / `ema_offset_pct`), and take-profit mover / remover (`POST /target` with `price`, `pct`, or `cancel: true` to cancel TP while keeping Stop alive) to `tools/tws-bridge` (`GET /status` advertises `position_manage: true`).
   - **Safety rails:** Partial sell shrinks working TP first, then Stop, to the remaining share count (confirmed by TWS via `openOrder` qty check) *before* placing the standalone partial `SELL LMT` — preventing oversells/shorts while preserving runner stop protection. `POST /stop` refuses placing a stop `>=` live bid (`422 stop_above_bid`) and immediately updates Click Stop Guard (`watchStop`); `POST /target` refuses `<=` live ask (`422 target_below_ask`); all replay cleanly from disk JSONL (`exits_resized`, `stop_moved`, `stop_placed`, `target_moved`, `target_placed`). `533/533` bridge tests passing.

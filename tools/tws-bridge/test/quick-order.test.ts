@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { computeEma } from "../src/order.js";
+import { computeEma, computeProjectedEma } from "../src/order.js";
 import { buy, refuses, rig, type Rig } from "./harness.js";
 import { changes } from "./scenes.js";
 
@@ -465,4 +465,105 @@ test("auto-follow EMA: stops immediately on fill, cancel, halt, or maxNotionalUs
   });
   r3.bridge.cancel({ order_id: p3.order_id });
   assert.equal(r3.bridge.orders()[0]?.follow?.active, false);
+});
+
+test("computeProjectedEma: locks at bar open, caps slope at 6%, never runs away during red dips", () => {
+  // 10 closed 15m bars matching OMSW's rise into 18:00, plus developing 18:00 bar opened at 0.8131.
+  const baseSec = 1_700_000_000;
+  const closedCloses = [0.525, 0.525, 0.525, 0.525, 0.525, 0.525, 0.525, 0.60, 0.68, 0.815];
+  const makeBars = (devClose: number) => [
+    ...closedCloses.map((c, i) => ({ t: baseSec + i * 900, o: c, c })),
+    { t: baseSec + closedCloses.length * 900, o: 0.8131, c: devClose },
+  ];
+  const nowSec = baseSec + closedCloses.length * 900 + 300; // 5 min into 18:00 bar
+
+  const atOpen = computeProjectedEma(makeBars(0.8131), 7, nowSec, 900)!;
+  const atDip = computeProjectedEma(makeBars(0.73), 7, nowSec, 900)!;
+  assert.ok(atOpen !== null && atDip !== null);
+  // Locked at bar open: dipping from 0.8131 -> 0.73 does NOT move projected EMA by even 1e-12!
+  assert.equal(atDip.projected, atOpen.projected);
+  // Boost was capped at 6% of emaAtOpen (raw slope > 6%)
+  assert.ok(Math.abs(atOpen.boost - atOpen.emaAtOpen * 0.06) < 1e-9);
+  assert.ok(atOpen.projected > atOpen.emaAtOpen);
+
+  // Flat base: slope = 0, projected === emaAtOpen (no artificial drop or boost)
+  const flatBars = Array.from({ length: 12 }, (_, i) => ({ t: baseSec + i * 900, o: 5.0, c: 5.0 }));
+  const flat = computeProjectedEma(flatBars, 7, baseSec + 11 * 900 + 60, 900)!;
+  assert.equal(flat.slope, 0);
+  assert.equal(flat.projected, 5.0);
+
+  // Boundary when new bar hasn't appeared in TWS yet (nowSec - last.t >= barSec): projects from last.c
+  const closedOnly = closedCloses.map((c, i) => ({ t: baseSec + i * 900, o: c, c }));
+  const boundary = computeProjectedEma(closedOnly, 7, baseSec + closedCloses.length * 900 + 5, 900)!;
+  assert.ok(boundary.projected > boundary.emaPrev);
+});
+
+test("quick EMA limit: project_ema places order at Fast Projected EMA and auto-follows projected levels upward", async (t) => {
+  const r = await rig(t, {
+    emaFollowIntervalMs: 15,
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitMaxBelowPct = 5;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.82);
+    },
+  });
+  assert.equal(r.bridge.status().ema_project, true);
+
+  // Reject project_ema without ema_len
+  await refuses(
+    r.bridge.order({ ticker: "ABCD", quick: true, project_ema: true }),
+    400,
+    "bad_request",
+    /project_ema is only accepted with ema_len/,
+  );
+
+  // Build rising 15m bars (similar to JUNS 19:45 -> 20:00)
+  const stepSec = 900;
+  const nowSec = Math.floor(r.clock.now / 1000);
+  const startCloses = [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.4, 2.6, 2.8];
+  const make15m = (closes: number[], devOpen: number, devClose: number, curSec: number) => {
+    const devStart = curSec - 120; // 2 min into developing bar
+    return [
+      ...closes.map((c, i) => ({ t: devStart - (closes.length - i) * stepSec, o: c, h: c, l: c, c, v: 1000, n: 10 })),
+      { t: devStart, o: devOpen, h: Math.max(devOpen, devClose), l: Math.min(devOpen, devClose), c: devClose, v: 1000, n: 10 },
+    ];
+  };
+  const bars1 = make15m(startCloses, 2.8, 2.8, nowSec);
+  const expected1 = computeProjectedEma(bars1, 7, nowSec, stepSec)!;
+  r.world.history.set("ABCD|15 mins", bars1);
+
+  const placed = await r.bridge.order({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    ema_len: 7,
+    ema_tf: "15m",
+    ema_offset_pct: 0.5,
+    take_profit_pct: 15,
+    stop_pct: 8,
+    follow_ema: true,
+    project_ema: true,
+  });
+
+  // Limit is based on Fast Projected EMA (+0.5%), strictly above raw EMA
+  const rawEma1 = computeEma(bars1.map((b) => b.c), 7)!;
+  assert.ok(expected1.projected > rawEma1);
+  assert.ok(placed.limit > rawEma1 * 1.005);
+  assert.match(placed.note ?? "", /15m Proj EMA 7 =/);
+  assert.equal(r.bridge.orders()[0]?.follow?.project_ema, true);
+
+  // Mark Submitted; advance 15m so next bar opens higher at 3.10 (and then dips to 2.95)
+  r.world.current.emit("orderStatus", placed.order_id, "Submitted", 0, placed.qty, 0);
+  r.clock.now += 1000;
+  const nextSec = Math.floor(r.clock.now / 1000);
+  const bars2 = make15m([...startCloses, 3.05], 3.1, 2.95, nextSec);
+  const expected2 = computeProjectedEma(bars2, 7, nextSec, stepSec)!;
+  r.world.history.set("ABCD|15 mins", bars2);
+
+  await waitFor(() => (r.bridge.orders()[0]?.follow?.moves ?? 0) >= 1);
+  const updated = r.bridge.orders()[0]!;
+  assert.ok(updated.sent.limit > placed.limit);
+  assert.ok(Math.abs(updated.follow!.ema - expected2.projected) < 1e-6);
 });

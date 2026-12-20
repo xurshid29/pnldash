@@ -63,7 +63,7 @@ const EMA_INPUT = {
 } as const;
 const EMA_BTN = { ...BUY_BTN, background: '#13c2c2', borderColor: '#13c2c2', color: '#141414', marginTop: 5 } as const;
 const EMA_STORAGE_KEY = 'twsBridge.emaQuick';
-const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8, followEma: true };
+const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8, followEma: true, projectEma: false };
 const SL_EMA_STORAGE_KEY = 'twsBridge.slEma';
 
 interface SlEmaParams {
@@ -144,6 +144,7 @@ interface EmaDraft {
   takeProfitPct: string;
   stopPct: string;
   followEma: boolean;
+  projectEma: boolean;
 }
 
 function loadEmaParams(): BridgeEmaParams {
@@ -157,7 +158,8 @@ function loadEmaParams(): BridgeEmaParams {
     const takeProfitPct = typeof v.takeProfitPct === 'number' && Number.isFinite(v.takeProfitPct) && v.takeProfitPct >= 0 && v.takeProfitPct <= 100 ? v.takeProfitPct : EMA_DEFAULTS.takeProfitPct;
     const stopPct = typeof v.stopPct === 'number' && Number.isFinite(v.stopPct) && v.stopPct >= 0 && v.stopPct <= 50 ? v.stopPct : EMA_DEFAULTS.stopPct;
     const followEma = typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma;
-    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma };
+    const projectEma = typeof v.projectEma === 'boolean' ? v.projectEma : EMA_DEFAULTS.projectEma;
+    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma };
   } catch {
     return EMA_DEFAULTS;
   }
@@ -175,6 +177,7 @@ function toEmaDraft(p: BridgeEmaParams): EmaDraft {
     takeProfitPct: String(p.takeProfitPct),
     stopPct: String(p.stopPct),
     followEma: p.followEma,
+    projectEma: p.projectEma,
   };
 }
 
@@ -187,7 +190,7 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
   if (d.offsetPct.trim() === '' || !Number.isFinite(offsetPct) || offsetPct < 0 || offsetPct > 10) return null;
   if (d.takeProfitPct.trim() === '' || !Number.isFinite(takeProfitPct) || takeProfitPct < 0 || takeProfitPct > 100) return null;
   if (d.stopPct.trim() === '' || !Number.isFinite(stopPct) || stopPct < 0 || stopPct > 50) return null;
-  return { emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct, followEma: d.followEma };
+  return { emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct, followEma: d.followEma, projectEma: d.projectEma };
 }
 // The same afternoon, with those buttons on screen (five cards filled half the sidebar): "maybe we remove the label
 // from buttons and place them before the minutes", and "leave QuickOrder button as-is". On a card the buttons now
@@ -1244,16 +1247,24 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 />
               </label>
             </div>
-            <div style={{ marginTop: 4, display: 'flex', alignItems: 'center' }}>
+            <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 10px' }}>
               <Checkbox checked={emaDraft.followEma} onChange={(e) => updateEmaDraft({ followEma: e.target.checked })}>
-                <span style={{ fontSize: 10, color: '#bfbfbf' }}>Follow EMA upward (30s)</span>
+                <span style={{ fontSize: 10, color: '#bfbfbf' }}>Follow ↑ (30s)</span>
+              </Checkbox>
+              <Checkbox checked={emaDraft.projectEma} onChange={(e) => updateEmaDraft({ projectEma: e.target.checked })}>
+                <span
+                  style={{ fontSize: 10, color: '#5cdbd3' }}
+                  title="Fast Projected EMA (Open + capped upward slope, max 6%) — locked at candle open, matches Proj EMA indicator"
+                >
+                  Project +1 bar
+                </span>
               </Checkbox>
             </div>
             <span ref={holdRef(`limit:quick:${selected}`)} style={BTN_CELL}>
               <Button
                 type="primary"
                 danger={tws.view.live}
-                disabled={quick.sending != null || !quick.emaLimit || emaParams == null}
+                disabled={quick.sending != null || !quick.emaLimit || (emaDraft.projectEma && !quick.emaProject) || emaParams == null}
                 onClick={() => quickEmaBuy(selected)}
                 style={tws.view.live ? { ...BUY_BTN, marginTop: 5 } : EMA_BTN}
               >
@@ -1266,9 +1277,11 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               <span style={BTN_NOTE}>
                 {!quick.emaLimit
                   ? 'restart local tws-bridge to enable live EMA limit'
-                  : emaText != null
-                    ? emaText.detail
-                    : 'EMA 2–200 · +% 0–10 · TP 0–100 · SL 0–50'}
+                  : emaDraft.projectEma && !quick.emaProject
+                    ? 'restart local tws-bridge to enable Project +1 bar'
+                    : emaText != null
+                      ? emaText.detail
+                      : 'EMA 2–200 · +% 0–10 · TP 0–100 · SL 0–50'}
               </span>
             </span>
           </div>

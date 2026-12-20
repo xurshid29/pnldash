@@ -45,6 +45,7 @@ test("status: the shape the dashboard reads, with masked accounts", async (t) =>
     today: { orders: 0, filled: 0 },
     ema_limit: true,
     position_manage: true,
+    ema_project: true,
   });
   // The full account id is nowhere in the answer.
   assert.equal(JSON.stringify(r.bridge.status()).includes("DU1234567"), false);

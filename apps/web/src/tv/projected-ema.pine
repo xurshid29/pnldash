@@ -114,7 +114,7 @@ if barstate.islast
 
 // ── Readout table ────────────────────────────────────────────────────────────
 pxFmt(float v) =>
-    na(v) ? "—" : (v >= 1.0 ? str.tostring(v, "#.00") : str.tostring(v, "#.0000"))
+    na(v) ? "—" : (v >= 1.0 ? str.tostring(v, "0.00") : str.tostring(v, "0.0000"))
 
 tblPos = switch tblPosStr
     "Top right"    => position.top_right

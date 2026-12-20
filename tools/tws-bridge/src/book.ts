@@ -77,6 +77,7 @@ export interface EmaFollowState {
   offset_pct: number;
   take_profit_pct: number;
   stop_pct: number;
+  project_ema?: boolean;
   ema: number;
   moves: number;
   last_checked_at: string | null;

@@ -335,6 +335,7 @@ test("flow: status, focus, preview, order, orders, cancel, halt over HTTP", asyn
     "today",
     "ema_limit",
     "position_manage",
+    "ema_project",
   ]);
   assert.deepEqual(status.body.data.tws, { connected: true, port: 7497, paper: true, accounts: ["DU…67"], offline: false });
 
