@@ -170,8 +170,9 @@ and a positive `"limit_price"`, e.g. the alert's 20 EMA).
   `EMA × (1 + ema_offset_pct / 100)`, attaches the custom TP/SL bracket (still protected by Click Stop Guard when
   `order.watchStop: true`), and enforces all normal safety rails (`paperOnly`, `maxShares`, `maxNotionalUsd`,
   `maxOrdersPerDay`, `duplicateWindowSec`, and `entryLimitMaxBelowPct`). With `project_ema: true`, uses the zero-lookahead
-  **Fast Projected EMA** (`EMA_at_open + capped closed-bar upward slope`, max `6%`, matching `apps/web/src/tv/projected-ema.pine`)
-  so higher-TF EMAs (e.g. `15m EMA 7`) lock at candle open and do not drop away during a pullback wick. With `follow_ema: true`,
+  **Projected EMA** (`max(EMA_at_open, EMA[1] + capped closed-bar upward slope)`, max `6%`, matching `apps/web/src/tv/projected-ema.pine`
+  v2 without double-counting when a gapper opens far above `EMA[1]`) so higher-TF EMAs (e.g. `15m EMA 7`) lock at candle open and
+  do not drop away during a pullback wick. With `follow_ema: true`,
   while the resting buy is unfilled (`0` filled), every 30 s the bridge re-reads the live (or projected) TWS EMA and trails the
   buy limit + TP + SL **upward only** in place (minimum `0.3%` upward step to avoid tiny 1-cent chatter on `$10+` stocks, never
   downward, skipping crash candles `> entryLimitMaxBelowPct` below the new limit, stopping automatically on fill, cancel, GTD

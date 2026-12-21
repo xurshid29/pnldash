@@ -69,7 +69,7 @@ export function computeEma(closes: readonly number[], length: number): number | 
 export const EMA_PROJECT_MAX_PCT = 6.0;
 
 export interface ProjectedEmaReading {
-  /** Fast projected EMA (`emaAtOpen + capped upward slope`, locked at bar open). */
+  /** Projected EMA (`max(emaAtOpen, EMA[1] + capped upward slope)`, locked at bar open, no double-counting). */
   projected: number;
   /** Previous closed candle's EMA (`EMA[1]`). */
   emaPrev: number;
@@ -77,14 +77,15 @@ export interface ProjectedEmaReading {
   emaAtOpen: number;
   /** Locked closed-bar upward slope (`max(0, EMA[1] - EMA[2])`). */
   slope: number;
-  /** Applied boost after `maxProjPct` cap. */
+  /** Applied boost after `maxProjPct` cap (measured on `emaPrev`). */
   boost: number;
 }
 
 /**
- * Zero-lookahead Fast Projected EMA (`Open + capped upward slope`), matching `projected-ema.pine`:
- * uses only closed bars (`EMA[1]`, `EMA[2]`) and the developing bar's `open` so the projected
- * landing level stays locked throughout the candle and never runs away downward during a dip.
+ * Zero-lookahead Projected EMA (`max(emaAtOpen, EMA[1] + capped upward slope)`), matching
+ * `projected-ema.pine`: uses only closed bars (`EMA[1]`, `EMA[2]`) and the developing bar's
+ * `open` so the projected landing level stays locked throughout the candle and never runs away
+ * downward during a dip — while avoiding double-counting when a bar opens far above `EMA[1]`.
  */
 export function computeProjectedEma(
   bars: readonly { t: number; o: number; c: number }[],
@@ -120,9 +121,10 @@ export function computeProjectedEma(
 
   const slope = Math.max(0, emaPrev - emaPrev2);
   const emaAtOpen = emaPrev * (1 - k) + openRef * k;
-  const boost = Math.min(slope, emaAtOpen * (maxProjPct / 100));
+  const boost = Math.min(slope, emaPrev * (maxProjPct / 100));
+  const target = Math.max(emaAtOpen, emaPrev + boost);
   const cap = Math.max(emaAtOpen, openRef * 0.999);
-  const projected = Math.min(emaAtOpen + boost, cap);
+  const projected = Math.min(target, cap);
   if (!Number.isFinite(projected) || !(projected > 0)) return null;
   return { projected, emaPrev, emaAtOpen, slope, boost };
 }

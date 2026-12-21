@@ -5,8 +5,8 @@ import {
   bridgeQuickNumbers, bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeLimitText,
   bridgeQuickText, bridgeQuickStopText, bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
   type AutoMode, type AutoStatus, type BridgeButtonText, type BridgeConn, type BridgeEmaParams, type BridgeEntry, type BridgeFailure,
-  type BridgeOrder, type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderSettings, type BridgeOrderView, type BridgeStatus,
-  type BridgeStopParams, type BridgeTargetParams, type BridgeView,
+  type BridgeOrder, type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderSettings, type BridgeOrderView, type BridgePreview,
+  type BridgeStatus, type BridgeStopParams, type BridgeTargetParams, type BridgeView,
 } from '../api/twsBridge';
 import { tvApi } from '../api/tv';
 
@@ -505,6 +505,21 @@ export class TwsBridgeController {
   // Quick EMA resting limit click: the bridge computes the live TWS EMA and rests a GTD limit bracket.
   quickEma = (ticker: string, params: BridgeEmaParams): void => this.buy(quickKey(ticker), bridgeQuickEmaRequest(ticker, params));
 
+  /** Read-only `/preview` for a Quick EMA limit: returns exact TWS prices/shares without sending any order. */
+  previewQuickEma = async (
+    ticker: string,
+    params: BridgeEmaParams,
+  ): Promise<{ preview: BridgePreview; error: null } | { preview: null; error: string }> => {
+    const conn = this.conn();
+    if (conn == null) return { preview: null, error: 'TWS bridge is not configured' };
+    try {
+      const preview = await twsBridge.preview(conn, bridgeQuickEmaRequest(ticker, params));
+      return { preview, error: null };
+    } catch (err) {
+      return { preview: null, error: toBridgeFailure(err).message };
+    }
+  };
+
   // Cancels a buy that has not filled, or what has not filled of it (TWS cancels its exits with
   // it, or keeps them for the shares that did fill).
   cancel = (orderId: number, ticker: string): void => this.ask('cancel', orderId, ticker);
@@ -968,6 +983,10 @@ export interface TwsBridge extends TwsBridgeState {
   buy: (alertId: string, req: BridgeOrderRequest) => void;
   quick: (ticker: string, entry: BridgeEntry) => void;
   quickEma: (ticker: string, params: BridgeEmaParams) => void;
+  previewQuickEma: (
+    ticker: string,
+    params: BridgeEmaParams,
+  ) => Promise<{ preview: BridgePreview; error: null } | { preview: null; error: string }>;
   cancel: (orderId: number, ticker: string) => void;
   chase: (orderId: number, ticker: string) => void;
   sell: (orderId: number, ticker: string, pct?: number) => void;
@@ -1002,7 +1021,8 @@ export function useTwsBridge(): TwsBridge {
   const active = settings.enabled && settings.token !== '' && bridgeOrigin(settings.url) != null;
   return {
     ...state, active, view,
-    update: controller.update, buy: controller.buy, quick: controller.quick, quickEma: controller.quickEma, cancel: controller.cancel,
+    update: controller.update, buy: controller.buy, quick: controller.quick, quickEma: controller.quickEma,
+    previewQuickEma: controller.previewQuickEma, cancel: controller.cancel,
     chase: controller.chase, sell: controller.sell, moveStop: controller.moveStop, moveTarget: controller.moveTarget, halt: controller.halt, note: controller.note,
     setAutoMode: controller.setAutoMode,
   };

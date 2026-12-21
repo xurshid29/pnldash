@@ -468,32 +468,44 @@ test("auto-follow EMA: stops immediately on fill, cancel, halt, or maxNotionalUs
   assert.equal(r3.bridge.orders()[0]?.follow?.active, false);
 });
 
-test("computeProjectedEma: locks at bar open, caps slope at 6%, never runs away during red dips", () => {
-  // 10 closed 15m bars matching OMSW's rise into 18:00, plus developing 18:00 bar opened at 0.8131.
+test("computeProjectedEma: locks at bar open, caps slope at 6%, never double-counts gaps or runs away during dips", () => {
+  // 1) Stair-stepping runner: projected = max(emaAtOpen, emaPrev + capped slope) > emaAtOpen, locked during dips
   const baseSec = 1_700_000_000;
-  const closedCloses = [0.525, 0.525, 0.525, 0.525, 0.525, 0.525, 0.525, 0.60, 0.68, 0.815];
-  const makeBars = (devClose: number) => [
+  const closedCloses = [0.525, 0.525, 0.525, 0.525, 0.525, 0.525, 0.525, 0.60, 0.68, 0.75];
+  const makeBars = (devOpen: number, devClose: number) => [
     ...closedCloses.map((c, i) => ({ t: baseSec + i * 900, o: c, c })),
-    { t: baseSec + closedCloses.length * 900, o: 0.8131, c: devClose },
+    { t: baseSec + closedCloses.length * 900, o: devOpen, c: devClose },
   ];
-  const nowSec = baseSec + closedCloses.length * 900 + 300; // 5 min into 18:00 bar
+  const nowSec = baseSec + closedCloses.length * 900 + 300; // 5 min into developing bar
 
-  const atOpen = computeProjectedEma(makeBars(0.8131), 7, nowSec, 900)!;
-  const atDip = computeProjectedEma(makeBars(0.73), 7, nowSec, 900)!;
+  const atOpen = computeProjectedEma(makeBars(0.74, 0.74), 7, nowSec, 900)!;
+  const atDip = computeProjectedEma(makeBars(0.74, 0.68), 7, nowSec, 900)!;
   assert.ok(atOpen !== null && atDip !== null);
-  // Locked at bar open: dipping from 0.8131 -> 0.73 does NOT move projected EMA by even 1e-12!
+  // Locked at bar open: dipping from 0.74 -> 0.68 does NOT move projected EMA by even 1e-12!
   assert.equal(atDip.projected, atOpen.projected);
-  // Boost was capped at 6% of emaAtOpen (raw slope > 6%)
-  assert.ok(Math.abs(atOpen.boost - atOpen.emaAtOpen * 0.06) < 1e-9);
+  // Boost was capped at 6% of emaPrev (raw slope > 6%)
+  assert.ok(Math.abs(atOpen.boost - atOpen.emaPrev * 0.06) < 1e-9);
+  assert.ok(Math.abs(atOpen.projected - (atOpen.emaPrev + atOpen.boost)) < 1e-9);
   assert.ok(atOpen.projected > atOpen.emaAtOpen);
 
-  // Flat base: slope = 0, projected === emaAtOpen (no artificial drop or boost)
+  // 2) Fresh gapper (DXLG 15:00): open jumps far above emaPrev -> does NOT double-count slope on top of emaAtOpen
+  const gapperClosed = [0.48, 0.48, 0.48, 0.48, 0.48, 0.48, 0.48, 0.56, 0.54, 0.60, 0.618];
+  const gapperBars = [
+    ...gapperClosed.map((c, i) => ({ t: baseSec + i * 900, o: c, c })),
+    { t: baseSec + gapperClosed.length * 900, o: 0.618, c: 0.59 },
+  ];
+  const gapper = computeProjectedEma(gapperBars, 7, baseSec + gapperClosed.length * 900 + 600, 900)!;
+  // Projected equals max(emaAtOpen, emaPrev + boost) (~0.56-0.57), strictly below old double-counted emaAtOpen + boost (~0.59)
+  assert.ok(Math.abs(gapper.projected - Math.max(gapper.emaAtOpen, gapper.emaPrev + gapper.boost)) < 1e-9);
+  assert.ok(gapper.projected < gapper.emaAtOpen + gapper.boost - 0.01);
+
+  // 3) Flat base: slope = 0, projected === emaAtOpen (no artificial drop or boost)
   const flatBars = Array.from({ length: 12 }, (_, i) => ({ t: baseSec + i * 900, o: 5.0, c: 5.0 }));
   const flat = computeProjectedEma(flatBars, 7, baseSec + 11 * 900 + 60, 900)!;
   assert.equal(flat.slope, 0);
   assert.equal(flat.projected, 5.0);
 
-  // Boundary when new bar hasn't appeared in TWS yet (nowSec - last.t >= barSec): projects from last.c
+  // 4) Boundary when new bar hasn't appeared in TWS yet (nowSec - last.t >= barSec): projects from last.c
   const closedOnly = closedCloses.map((c, i) => ({ t: baseSec + i * 900, o: c, c }));
   const boundary = computeProjectedEma(closedOnly, 7, baseSec + closedCloses.length * 900 + 5, 900)!;
   assert.ok(boundary.projected > boundary.emaPrev);

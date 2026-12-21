@@ -16,7 +16,7 @@ import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceTex
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
-import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_TIMEFRAMES, bridgeOrderRequest, bridgePx, bridgeQuickEmaText, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
+import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_TIMEFRAMES, bridgeOrderRequest, bridgePx, bridgeQuickEmaText, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
@@ -491,6 +491,14 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (valid) saveEmaParams(valid);
     return next;
   });
+  const [emaPreview, setEmaPreview] = useState<{
+    key: string;
+    loading: boolean;
+    at: number;
+    data: BridgePreview | null;
+    error: string | null;
+  } | null>(null);
+  const emaPreviewReqRef = useRef(0);
   const [slEmaDraft, setSlEmaDraft] = useState<SlEmaDraft>(() => {
     const p = loadSlEmaParams();
     return { emaLen: String(p.emaLen), emaTf: p.emaTf, offsetPct: String(p.offsetPct) };
@@ -1157,9 +1165,24 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (heldBack(`${entry === 'stop' ? 'stop' : 'buy'}:quick:${ticker}`, ticker, entry === 'stop' ? '“Buy if ≥”' : 'Buy')) return;
     tws.quick(ticker, entry);
   };
+  const emaPreviewKey = selected && emaParams
+    ? `${selected}|${emaParams.emaLen}|${emaParams.emaTf}|${emaParams.offsetPct}|${emaParams.takeProfitPct}|${emaParams.stopPct}|${emaParams.projectEma ? 1 : 0}`
+    : '';
+  const activeEmaPreview = emaPreview != null && emaPreview.key === emaPreviewKey ? emaPreview : null;
+  const previewQuickEma = (ticker: string) => {
+    if (!emaParams) return;
+    const key = emaPreviewKey;
+    const seq = ++emaPreviewReqRef.current;
+    setEmaPreview({ key, loading: true, at: Date.now(), data: null, error: null });
+    void tws.previewQuickEma(ticker, emaParams).then((res) => {
+      if (emaPreviewReqRef.current !== seq) return;
+      setEmaPreview({ key, loading: false, at: Date.now(), data: res.preview, error: res.error });
+    });
+  };
   const quickEmaBuy = (ticker: string) => {
     if (!emaParams) return;
     if (heldBack(`limit:quick:${ticker}`, ticker, `Limit @ EMA${emaParams.emaLen}`)) return;
+    setEmaPreview(null);
     tws.quickEma(ticker, emaParams);
   };
   const quickStrip = () => {
@@ -1254,26 +1277,54 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               <Checkbox checked={emaDraft.projectEma} onChange={(e) => updateEmaDraft({ projectEma: e.target.checked })}>
                 <span
                   style={{ fontSize: 10, color: '#5cdbd3' }}
-                  title="Fast Projected EMA (Open + capped upward slope, max 6%) — locked at candle open, matches Proj EMA indicator"
+                  title="Projected EMA: max(EMA at open, EMA[1] + capped upward slope, max 6%) — locked at bar open, matches Proj EMA indicator"
                 >
                   Project +1 bar
                 </span>
               </Checkbox>
             </div>
-            <span ref={holdRef(`limit:quick:${selected}`)} style={BTN_CELL}>
-              <Button
-                type="primary"
-                danger={tws.view.live}
-                disabled={quick.sending != null || !quick.emaLimit || (emaDraft.projectEma && !quick.emaProject) || emaParams == null}
-                onClick={() => quickEmaBuy(selected)}
-                style={tws.view.live ? { ...BUY_BTN, marginTop: 5 } : EMA_BTN}
-              >
-                {quick.sending === 'limit'
-                  ? 'calculating EMA…'
-                  : emaText != null
-                    ? `${tws.view.live ? 'Limit LIVE' : 'Limit'} ${emaText.main}`
-                    : 'Enter valid EMA / TP / SL'}
-              </Button>
+            <div style={BTN_CELL}>
+              <div style={{ display: 'flex', alignItems: 'stretch', gap: 4, marginTop: 5 }}>
+                <span ref={holdRef(`limit:quick:${selected}`)} style={{ flex: 1, minWidth: 0 }}>
+                  <Button
+                    type="primary"
+                    danger={tws.view.live}
+                    disabled={quick.sending != null || !quick.emaLimit || (emaDraft.projectEma && !quick.emaProject) || emaParams == null}
+                    onClick={() => quickEmaBuy(selected)}
+                    style={tws.view.live ? BUY_BTN : { ...EMA_BTN, marginTop: 0 }}
+                  >
+                    {quick.sending === 'limit'
+                      ? 'calculating EMA…'
+                      : emaText != null
+                        ? `${tws.view.live ? 'Limit LIVE' : 'Limit'} ${emaText.main}`
+                        : 'Enter valid EMA / TP / SL'}
+                  </Button>
+                </span>
+                <Button
+                  disabled={
+                    quick.sending != null
+                    || !quick.emaLimit
+                    || (emaDraft.projectEma && !quick.emaProject)
+                    || emaParams == null
+                    || activeEmaPreview?.loading === true
+                  }
+                  title="Check exact TWS EMA, limit price, shares, TP & SL without placing an order"
+                  onClick={() => previewQuickEma(selected)}
+                  style={{
+                    height: 28,
+                    padding: '0 8px',
+                    fontSize: 11,
+                    lineHeight: '26px',
+                    borderRadius: 4,
+                    flexShrink: 0,
+                    borderColor: '#13c2c2',
+                    color: '#5cdbd3',
+                    background: '#141414',
+                  }}
+                >
+                  {activeEmaPreview?.loading ? '…' : 'Preview'}
+                </Button>
+              </div>
               <span style={BTN_NOTE}>
                 {!quick.emaLimit
                   ? 'restart local tws-bridge to enable live EMA limit'
@@ -1283,7 +1334,45 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                       ? emaText.detail
                       : 'EMA 2–200 · +% 0–10 · TP 0–100 · SL 0–50'}
               </span>
-            </span>
+              {activeEmaPreview != null && !activeEmaPreview.loading && activeEmaPreview.error != null && (
+                <div style={{ color: '#ff7875', fontSize: 10, marginTop: 3 }}>
+                  Preview: {activeEmaPreview.error}
+                </div>
+              )}
+              {activeEmaPreview != null && !activeEmaPreview.loading && activeEmaPreview.data != null && (
+                <div
+                  style={{
+                    marginTop: 4,
+                    padding: '4px 6px',
+                    borderRadius: 4,
+                    background: '#112123',
+                    border: '1px solid #134e4e',
+                    fontSize: 10,
+                    lineHeight: '14px',
+                  }}
+                >
+                  <div style={{ color: '#5cdbd3', fontWeight: 600 }}>
+                    Limit {bridgePx(activeEmaPreview.data.limit)} ({activeEmaPreview.data.qty} sh · ${activeEmaPreview.data.notional.toFixed(0)})
+                    {' · '}TP {activeEmaPreview.data.take_profit != null ? bridgePx(activeEmaPreview.data.take_profit) : 'off'}
+                    {' · '}SL {activeEmaPreview.data.stop != null ? bridgePx(activeEmaPreview.data.stop) : 'off'}
+                  </div>
+                  <div style={{ color: '#8c8c8c', display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {activeEmaPreview.data.note ?? ''}
+                    </span>
+                    <span style={{ flexShrink: 0 }}>
+                      {new Date(activeEmaPreview.at).toLocaleTimeString('en-GB', {
+                        timeZone: LOCAL_TZ,
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                        hour12: false,
+                      })}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
         {quick.orders.length > 0 && (

@@ -753,7 +753,8 @@ function asTarget(d: unknown): BridgeTarget {
 export const twsBridge = {
   status: async (conn: BridgeConn) => asStatus(await call<unknown>(conn, 'GET', '/status', undefined, SHORT_MS)),
   // The order /order would send right now, or the error it would give. Sends nothing.
-  preview: (conn: BridgeConn, req: BridgeOrderRequest) => call<BridgePreview>(conn, 'POST', '/preview', req, SHORT_MS),
+  preview: (conn: BridgeConn, req: BridgeOrderRequest) =>
+    call<BridgePreview>(conn, 'POST', '/preview', req, req.ema_len != null ? EMA_ORDER_MS : SHORT_MS),
   // Places the bracket: one call = one order. Never retried by this client. An answer that
   // cannot be read (`bad_answer` with a 2xx status) leaves the outcome unknown, like a timeout.
   order: async (conn: BridgeConn, req: BridgeOrderRequest) =>
