@@ -21,6 +21,7 @@ export const TV_STAGE_STYLE: Record<TvStage, { label: string; color: string; bg:
   brk: { label: 'BREAKOUT', color: '#ffffff', bg: '#eb2f96' },    // v59, magenta like its chart marker ("BRK"): over the first push's high after a pullback to the band's basis
   jump: { label: 'JUMP', color: '#ffffff', bg: '#2f54eb' },       // v64, blue (its chart marker is aqua; teal here is RETEST's): off the Bollinger lower band, back over its basis
   pull: { label: 'PULL', color: '#141414', bg: '#13c2c2' },       // v65, bright cyan: Option A pullback approaching rising 20 EMA above session VWAP
+  t2: { label: '2T', color: '#141414', bg: '#73d13d' },           // v68, bright lime: 15m 2-consecutive EMA 7 touch -> 3rd-candle Projected EMA heads-up (Momentum-only)
 };
 
 // The VWAP + BB cross's stages: CROSS (v21) and RETEST (v28).
@@ -93,8 +94,8 @@ export function fmtTf(tf: string | null | undefined): string {
 export function crossTfText(s: TvSetupInfo): string | null {
   // v47 TURN: "1m·15" — the basis's timeframe and its length (a v48 POP / BACK the same)
   if (s.stage === 'turn' || isPopBack(s.stage)) return s.candle_tf ? `${fmtTf(s.candle_tf)}·${s.sma_len ?? '?'}` : null;
-  // v57 TAP: "1m" — the timeframe of the candles it is judged on (v59: a BRK's, "3m")
-  if (s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line' || s.stage === 'jump' || s.stage === 'pull') return s.candle_tf ? fmtTf(s.candle_tf) : null;   // v64: JUMP; v65: PULL
+  // v57 TAP: "1m" — the timeframe of the candles it is judged on (v59: a BRK's, "3m"; v68: 2T's, "15m")
+  if (s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line' || s.stage === 'jump' || s.stage === 'pull' || s.stage === 't2') return s.candle_tf ? fmtTf(s.candle_tf) : null;   // v64: JUMP; v65: PULL; v68: 2T
   // v40, the band as the line: "3m/45s" — the judged candle's timeframe over the band's, like a CROSS
   if (isBandCross(s)) return s.candle_tf ? `${fmtTf(s.candle_tf)}/${fmtTf(s.bb_tf ?? null) || '?'}` : null;
   // v35 EMA cross: "3m/9" — the EMA's timeframe over its length (its v37 BOUNCE the same)
@@ -136,7 +137,7 @@ function bandMidText(s: TvSetupInfo): string | null {
 // traded). v64: a JUMP out of a band wider than the script's limit. Stored and listed in the history,
 // not announced, and never a ticker's live row in the 📐 sidebar.
 export function isWeakSetup(s: TvSetupInfo): boolean {
-  return (isLineCross(s.stage) || s.stage === 'bounce' || isPopBack(s.stage) || s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line' || s.stage === 'jump' || s.stage === 'pull') && s.weak === true;   // …and a weak band cross / v65 PULL
+  return (isLineCross(s.stage) || s.stage === 'bounce' || isPopBack(s.stage) || s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line' || s.stage === 'jump' || s.stage === 'pull' || s.stage === 't2') && s.weak === true;   // …and a weak band cross / v65 PULL / v68 2T
 }
 
 // What tells one EMA cross (or bounce) from the next when merging copies: a weak one doesn't take
@@ -181,6 +182,11 @@ export function pullEventKey(s: TvSetupInfo): string {
   return s.weak ? `w/${s.pull_n ?? ''}/${s.ema ?? ''}/${s.usd5_k ?? ''}/${s.slope_pct ?? ''}` : `${s.pull_n ?? ''}`;
 }
 
+// …and for a 2T (v68): the day's number, or a weak one's own EMA, 30m dollar volume and slope.
+export function t2EventKey(s: TvSetupInfo): string {
+  return s.weak ? `w/${s.t2_n ?? ''}/${s.ema ?? ''}/${s.usd30_k ?? ''}/${s.slope_pct ?? ''}` : `${s.t2_n ?? ''}`;
+}
+
 // The number beside a stage tag: a pullback's touch, a CROSS's or an EMA cross's number today, a
 // RETEST's, a BOUNCE's, a TURN's, a POP's, a BACK's. A weak EMA cross or bounce has none (the
 // script doesn't count it), and (v49) neither has a weak POP or BACK.
@@ -195,13 +201,14 @@ export function tagNumber(s: TvSetupInfo): number | null {
   if (s.stage === 'line') return s.weak ? null : s.line_n ?? null;   // v60: the day's LINEs on the ticker
   if (s.stage === 'jump') return s.weak ? null : s.jump_n ?? null;   // v64: the day's JUMPs on the ticker
   if (s.stage === 'pull') return s.weak ? null : s.pull_n ?? null;   // v65: the day's PULLs on the ticker
+  if (s.stage === 't2') return s.weak ? null : s.t2_n ?? null;       // v68: the day's 2Ts on the ticker
   if (s.stage === 'cross') return s.cross_n ?? null;
   if (s.stage === 'retest') return s.retest_n ?? null;
   return s.touch ?? null;
 }
 
 // Trail arrows: → while a setup advances, · when a new one starts.
-export const TV_STAGE_RANK: Record<TvStage, number> = { pullback: 1, broken: 2, held: 2, cross: 1, retest: 2, ema: 1, bounce: 2, band: 1, turn: 1, pop: 1, back: 2, tap: 1, brk: 2, line: 1, jump: 1, pull: 1 };   // v65: PULL is a setup of one stage; v64: JUMP; v60: BRK follows LINE
+export const TV_STAGE_RANK: Record<TvStage, number> = { pullback: 1, broken: 2, held: 2, cross: 1, retest: 2, ema: 1, bounce: 2, band: 1, turn: 1, pop: 1, back: 2, tap: 1, brk: 2, line: 1, jump: 1, pull: 1, t2: 1 };   // v68: 2T; v65: PULL; v64: JUMP; v60: BRK follows LINE
 
 export function fmtSignedPct(p: number | null | undefined): string {
   return p == null ? '—' : `${p > 0 ? '+' : ''}${p.toFixed(1)}%`;
@@ -338,6 +345,40 @@ function pullText(s: TvSetupInfo): string {
     lineDistanceText(s, 'session'),
     s.candle_tf ? `on ${fmtTf(s.candle_tf)} candles` : null,
     s.weak ? 'weak: failed Option A gates (price, 5m liquidity, EMA slope, knife drop, or hours)' : null,
+  ];
+  return parts.filter((p): p is string => p != null).join(' · ');
+}
+
+// v68 2T (15m 2-consecutive EMA 7 touch), the row's lead:
+// "Proj EMA 7 $2.74 · closes in 3m · $4.8M/30m · slope +4.2% · up +185%"
+export function t2LeadText(s: TvSetupInfo): string | null {
+  const parts: string[] = [];
+  if (s.proj_ema != null) {
+    const px = `$${s.proj_ema < 1 ? s.proj_ema.toFixed(4) : s.proj_ema.toFixed(2)}`;
+    parts.push(`Proj EMA ${s.ema_len ?? 7} ${px}`);
+  } else if (s.ema != null) {
+    const px = `$${s.ema < 1 ? s.ema.toFixed(4) : s.ema.toFixed(2)}`;
+    parts.push(`EMA ${s.ema_len ?? 7} ${px}`);
+  }
+  if (s.rem_min != null && s.rem_min > 0) parts.push(`closes in ${s.rem_min}m`);
+  if (s.usd30_k != null) parts.push(`${fmtUsd5(s.usd30_k)}/30m`);
+  if (s.slope_pct != null) parts.push(`slope ${fmtSignedPct(s.slope_pct).replace('-', '−')}`);
+  if (s.gain_pct != null) parts.push(`up ${fmtSignedPct(Math.round(s.gain_pct)).replace('.0%', '%').replace('-', '−')}`);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+// v68 2T expanded details.
+function t2Text(s: TvSetupInfo): string {
+  const parts: Array<string | null> = [
+    s.proj_ema != null ? `Proj EMA ${s.ema_len ?? 7} $${s.proj_ema < 1 ? s.proj_ema.toFixed(4) : s.proj_ema.toFixed(2)}` : null,
+    s.ema != null ? `EMA ${s.ema_len ?? 7} $${s.ema < 1 ? s.ema.toFixed(4) : s.ema.toFixed(2)}${s.ema_pct != null ? ` (${fmtSignedPct(s.ema_pct).replace('-', '−')})` : ''}` : null,
+    s.rem_min != null ? (s.rem_min > 0 ? `candle #2 closes in ~${s.rem_min}m` : 'candle #2 closed') : null,
+    s.usd30_k != null ? `30m vol ${fmtUsd5(s.usd30_k)}` : null,
+    s.slope_pct != null ? `slope ${fmtSignedPct(s.slope_pct).replace('-', '−')}` : null,
+    s.gain_pct != null ? `up ${fmtSignedPct(s.gain_pct).replace('-', '−')} on the day` : null,
+    lineDistanceText(s, 'session'),
+    s.candle_tf ? `on ${fmtTf(s.candle_tf)} candles` : null,
+    s.weak ? 'weak: failed 2T gate (price, 30m liquidity, slope, HOD distance, VWAP, gain, or cap)' : null,
   ];
   return parts.filter((p): p is string => p != null).join(' · ');
 }
@@ -515,6 +556,7 @@ export function tvLevelsText(s: TvSetupInfo, price?: number | null): string {
   if (s.stage === 'line') return brkLineText(s);
   if (s.stage === 'jump') return jumpText(s);
   if (s.stage === 'pull') return pullText(s);
+  if (s.stage === 't2') return t2Text(s);
   // v35 EMA cross: "+1.0% vs sVWAP · EMA 9 $8.03 · at the 3m close · 12 candles under · 1 flip" (v36: the filter's readings)
   if (isLineCross(s.stage)) {   // …and the band's cross, with its line in the EMA's place
     const parts = lineTokens(s.stage, s.line).map((t) => lineDistanceText(s, t));

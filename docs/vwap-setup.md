@@ -1160,6 +1160,9 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-12-15 | v63 | — | Operator, with the LINE's mark beside a plain (SMA) Bollinger band on the chart, where it looked detached: "even I use EMA for bbs, but it would be nice if we add it". **`brMa`**, the script's last input ("EMA" by default, as before, or "SMA"): the basis of the BRK's band, so the script can judge the band a chart draws. One new input, the last; no new plot; **no Reset settings**; the alert is edited so that it runs v63. §24.9. |
 | 2026-12-15 | v64 | — | Operator, with a 3-minute chart of GNLN 12-12 and three spots on it: "price is jumping from bottom bb line to upper line (sometime it slows down a little bit on the basis, then moves to upper line)", then "yes, let's build it" after the measurement. **JUMP** (stage `jump`, script section 12): on the chart's own candles, a low at the lower line of a Bollinger band of its own, then the first close back over its basis within 6 candles; sent at that close. Weak when the band is over 8% wide. Ten new inputs and two new plots, all last: **no Reset settings**; the alert is edited so that it runs v64. §25. |
 | 2026-12-16 | v65 | — | Operator, after Option A calibration on 12 days (`NWGL`, `AUUD`, `ATPC`, `GMEX`, `DCX`): "let's build a new tv alert to catch such moves. Because, it's too hard for me too catch them, plus, place an order at ema level, when stock is moveing quickly". **PULL** (stage `pull`, script section 13): on the chart's own candles (1m default), after a close over the 20 EMA Bollinger upper band, the first candle that makes no new high and pulls back within `plNear` (`2.5%`) above the rising 20 EMA — sent **intrabar** (`alert.freq_once_per_bar`) with the exact `ema` level so the dashboard's **1-click `@ $X.XX` Limit @ EMA** button (`entry: "limit"` in `tools/tws-bridge`) can rest a GTD limit buy at the EMA before the touch. Quality gates mark thin (`<$1M` / 5m), sub-`$1`, flat-EMA (`<0.8%`), below-VWAP, low-gain (`<20%`), or falling-knife bars `\| weak` (gray, quiet). Thirteen new inputs and two new plots, all last: **no Reset settings**; edit the alert to run v65. §26. |
+| 2026-12-17 | v66 | — | Tightened `PULL`'s front-side filter (section 13): added `plMaxOffHod` (`12.0%` max distance of 20 EMA below session high) and `plMaxPulls` (`2` strong PULLs/ticker/day) strictly last. Measured across 13 days: cuts 72% of noise (`295 → 82`), lifts same-bar net to `+0.81%` (both halves green) and turns 4/4 back-side losers gray. Zero new plots; **no Reset settings**; edit alert to v66. §26.5. |
+| 2026-12-17 | v67 | — | Fixed `PULL` intrabar alert burn bug caught on `XPON`: gated `alert(plMsg(), alert.freq_once_per_bar)` with `not plWeak or barstate.isconfirmed` so strong cyan `PULL`s fire intrabar while `\| weak` waits for bar close without burning the bar's alert slot. Zero new inputs/plots; **no Reset settings**; edit alert to v67. §26.6. |
+| 2026-12-21 | v68 | — | Operator, on 15m charts of `JUNS`, `OMSW`, `TKLF`, `WFF`: catch the 3rd 15m candle after 2 consecutive 15m candles touch & hold a rising 15m EMA 7, with an early heads-up before candle #2 closes, optional VWAP filter, sub-`$1` allowed (`t2MinPx = 0.0`), and Momentum-only delivery. **2T** (stage `t2`, script section 14): exact causal 15m bucket aggregator directly from chart bars (zero extra `request.*`), fires early heads-up at `t2EarlyMin = 12` (3 min before 15m close on the 1m watchlist alert) with live next-bar Projected EMA 7 (`proj`) and countdown (`rem Nm`), paints `2T` on both 1m and 15m charts, gated Momentum-only on server (`TV_SETUP.t2_cap = 2`, slug `tv_t2`). Also switched off & hid `TAP` (section 10), `BRK/LINE` (section 11) and `JUMP` (section 12) as constants + `// v68 (off):` plots (like v57–v58), leaving `POP + PULL + 2T` (53 inputs, 11 plots), and defaulted `ppTf` to `""` (Chart). **Needs Reset settings once** (inputs left the middle), then edit `"mVWAP-BB 1 min"` alert to v68. §27. |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -4640,6 +4643,49 @@ On `2026-12-17` (`XPON`, `14:32` Tashkent / `04:32` NY), every non-candle gate p
   - **Strong (`not plWeak`):** fires immediately **intrabar** — preserving the full `+0.81%` same-bar limit-fill advantage over `+0.10%` next-bar fills (§26.5).
   - **Weak (`plWeak`):** waits until **bar close** (`barstate.isconfirmed`) and only triggers if `alert.freq_once_per_bar` did not already fire strong earlier in the bar. An early weak dip can no longer burn the bar if the candle recovers to cyan, and bars that flip to a new `high > plTop` before close stop emitting spurious weak alerts.
 - **No schema/settings impact:** Zero new inputs, zero new plots, unchanged message format (`no Reset settings`, no API/web/bridge deploy needed). Paste v67 into TradingView Pine Editor → **Save** → edit `"mVWAP-BB 1 min"` alert to run v67.
+
+## 27. 2T: 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA (script v68, 2026-12-21)
+
+The operator, 2026-12-21, walking through 15-minute charts of `JUNS`, `OMSW`, `TKLF` and `WFF`: when a runner makes **2 consecutive 15m candles** that dip down to a rising 15m EMA 7 and close above it, the **3rd 15m candle** often pulls back briefly into the next-bar Projected 15m EMA 7 and launches.
+
+### 27.1 Empirical study (16 days `11-30` → `12-21`, 2,916 stock-days, strictly zero-lookahead 1m fills, `−0.6%` RT fee)
+
+| Variant (`15m EMA 7 > EMA 20`, rising, 1m sim, conservative SL-first ties) | Trades | WR | Avg net | PF | H1 / H2 avg |
+|---|---:|---:|---:|---:|---|
+| 1-touch only (`+20% / −8%`, `>=$1`) | 105 | 30.5% | −0.16% | 0.97 | negative |
+| **2-touch (`+20% / −8%`, `>=$1`, `Proj EMA 7 + 1%`)** | **135** | **36.3%** | **+1.45%** | **1.34** | **+1.08% / +1.92%** |
+| **2-touch Front-side (`slope >= 2%`, `offHOD <= 18%`, `+20% / −8%`)** | **63** | **39.7%** | **+2.24%** | **1.53** | **green / green** |
+| **2-touch Front-side (`+25% / −8%`)** | **63** | **44.4%** | **+2.67%** | **1.73** | **44.4% WR both halves** |
+| Early blind entry 2–3m before candle #2 close | — | — | negative | 0.84–0.89 | late breakdowns fail |
+
+- **Entry price:** `Proj EMA 7 + 1%` beats raw `EMA 7[1] + 0%` by `> 2×` (`+$1,335` / `PF 1.47` vs `+$477` / `PF 1.19`).
+- **Timing rule:** entering blindly 2–3 min before candle #2 closes loses (`PF 0.84–0.89`), whereas waiting for candle #2 to close `>= 15m EMA 7` gives `PF 1.37–1.59`. Therefore `2T` fires ~3 min early (`t2EarlyMin = 12` → `rem 3m`) strictly as a **heads-up** so you can open the 15m chart and place a resting Quick EMA limit (`15m / EMA 7 / +1% / Project +1 bar / Follow ↑ / GTD Auto 60m`) right at candle #2's close if it holds `>= 15m EMA 7`.
+- **VWAP filter:** identical on front-side setups (`PF 1.59` on/off), filters losing fakes on looser ones (`PF 1.37` vs `1.11`) → optional Pine toggle `t2VwapOn` (default `true`).
+
+### 27.2 Script implementation (v68, section 14)
+
+- **Zero extra `request.security*` calls:** builds exact causal 15m buckets (`t2Bucket = int(time / (t2TfSec * 1000))`) and SMA-seeded fast/slow EMAs (`7` / `20`) directly from chart bars (works on both the `1m` watchlist alert and `15m` visual charts; resets consecutive touch state on `newDay`).
+- **16 inputs (strictly last):** `t2On = true`, `t2TfMin = 15`, `t2FastLen = 7`, `t2SlowLen = 20`, `t2TouchPct = 2.5`, `t2EarlyMin = 12`, `t2MinPx = 0.0` (sub-$1 allowed like `OMSW` & `WFF`), `t2MinUsd = 1000.0` ($1M across the 2 touch candles / 30m), `t2SlopeMin = 2.0`, `t2MaxOffHod = 18.0`, `t2VwapOn = true` (optional), `t2GainMin = 15.0`, `t2MaxDay = 2`, `t2LateOn = false`, `t2GainOn = true`, `t2Show = true`.
+- **Next-bar Projected EMA (`proj`):** matches `tools/tws-bridge` `computeProjectedEma()` (`max(emaAtClose, EMA_live + min(max(0, EMA_live - EMA[1]), 6%))`).
+- **Strong intrabar / weak at bar close:** `if t2Fire and (not t2Weak or barstate.isconfirmed)` fires strong `#73d13d` `2T` heads-ups immediately at minute `12+` (`rem 3m`), while `| weak` waits until the final sub-bar closes (`rem 0m`) without burning the bucket's alert slot.
+- **Hidden legacy setups (v68 cleanup):** `TAP` (section 10), `BRK/LINE` (section 11), and `JUMP` (section 12) are switched off & hidden as constants + `// v68 (off):` plots (like v57–v58), leaving **POP + BACK**, **PULL**, and **2T** (`53` inputs, `11` plots in Style tab) and defaulting `ppTf` to `""` (Chart).
+
+Message:
+
+```
+2T JUNS 2.75 | sVWAP 2.65 (+3.8%) | mVWAP 2.10 (+31.0%) | yVWAP 2.40 (+14.6%) | ema 7 2.60 (+5.8%) | proj 2.74 | slope +4.2% | usd30 4820.0K | gain +185.0% | rem 3m | candle 15 | t2 1 | day high +240% | vwap 30s | tf 1
+```
+
+### 27.3 Server, dashboard, and operator steps
+
+- **Server (`apps/api/src/services/tv-setups.ts`, `poller.ts`, `telegram.ts`):** Stage `t2`, right after `pull` in `TV_STAGE_ORDER` (auto-enabled on pre-v68 stored lists), **Momentum-only** (off-Momentum `2T`s are stored quiet, never pinged), capped at `TV_SETUP.t2_cap = 2`/day, Telegram slug `tv_t2`. Option A `tools/tws-bridge` automation ignores `t2` cleanly (`stage !== "pull"`).
+- **Dashboard (`apps/web`):** Bright lime `#73d13d` `2T` pill (`15m #1`), 20-minute live window, lead line `Proj EMA 7 $2.74 · closes in 3m · $4.8M/30m · slope +4.2% · up +185%`, Momentum-only under `Show only Momentum tickers ★`, toast/sound/history filter wired.
+- **Operator steps (once deployed):**
+  1. Copy `mvwap-bb-setup.pine` **v68** (`📐 Setups → ⋯ → Copy Pine script`) → paste into TradingView Pine Editor → **Save**.
+  2. Open indicator **Settings → Defaults → Reset settings** **ONCE** (inputs left the middle when TAP/BRK/JUMP were hidden; defaults already land on `POP (Chart)` + `PULL` + `2T`).
+  3. Edit your existing **`"mVWAP-BB 1 min"`** watchlist alert to run v68 (still only 1 alert slot).
+  4. When a `2T` heads-up chimes on a `⭐` Momentum name: open its **15m chart**, wait the ~3 min for candle #2 to close `>= 15m EMA 7`, then use Quick Order **`Preview`** / **`Limit $500 @ 15m Proj EMA 7 +1%`** (`TP 20–25% / SL 8% / Follow ↑ / Project +1 bar / GTD Auto 60m`).
+
 
 
 

@@ -372,8 +372,10 @@ export type OpportunityKind = 'grade_aplus' | 'fast_move' | 'news' | 'tv_setup';
 // is weak like a weak TAP. Its own ⚙ switch.
 // PULL (script v65): Option A pullback toward rising 20 EMA above session VWAP (intrabar when within near-band,
 // so the operator can click a resting limit buy at the 20 EMA before the touch). Weak when any Option A gate fails.
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull';
-export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull'];
+// 2T (script v68): 15m 2-consecutive EMA 7 touch -> 3rd-candle Projected EMA heads-up (Momentum-only, fires
+// early ~3 min before candle #2 closes so the operator can verify the close and rest a limit at Proj EMA 7).
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2';
+export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull', 't2'];
 // The ⚙ switch a stage answers to (server: tv-setups.ts stageSwitch).
 export function stageSwitch(stage: TvStage): TvStage {
   return stage === 'bounce' ? 'ema' : stage;
@@ -499,6 +501,11 @@ export interface TvSetupInfo {
   slope_pct?: number | null;      // 5-bar EMA slope, %
   usd5_k?: number | null;         // 5-bar dollar volume, $K (1000 = $1M)
   pull_n?: number | null;         // the day's PULLs on the ticker, this one included (a weak one isn't counted)
+  // 2T (script v68): 15m 2-consecutive EMA 7 touch -> 3rd-candle Projected EMA heads-up (Momentum-only).
+  proj_ema?: number | null;       // projected next-bar EMA
+  usd30_k?: number | null;        // 2-candle (30m) dollar volume, $K (1000 = $1M)
+  rem_min?: number | null;        // minutes left until candle #2 closes (0 on close)
+  t2_n?: number | null;           // the day's 2Ts on the ticker, this one included (a weak one isn't counted)
   on_screen: boolean;
   notified: boolean;          // false = same stage already announced from another timeframe
 }

@@ -129,9 +129,14 @@ export interface TvSetupInfo {
   jump_n?: number | null;         // the day's JUMPs sent on the ticker, this one included (a weak one: the count so far)
   // PULL (script v65; tv-setups.ts pullFields): Option A front-side pullback approaching a rising 20 EMA above VWAP
   ema_pct?: number | null;        // price vs EMA, %
-  slope_pct?: number | null;      // 5-candle EMA rise, %
+  slope_pct?: number | null;      // 5-candle EMA rise, % (v68 2T: 15m EMA 7 1-bar slope)
   usd5_k?: number | null;         // 5-candle dollar volume traded, $K
   pull_n?: number | null;         // the day's strong PULLs sent on the ticker
+  // 2T (script v68; tv-setups.ts t2Fields): 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA heads-up
+  proj_ema?: number | null;       // next-bar Projected 15m EMA 7
+  usd30_k?: number | null;        // 2-candle (30m) dollar volume traded, $K
+  rem_min?: number | null;        // minutes left until candle #2 closes
+  t2_n?: number | null;           // the day's strong 2T alerts sent on the ticker
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

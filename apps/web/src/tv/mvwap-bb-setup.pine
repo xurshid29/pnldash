@@ -1,13 +1,13 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v67 (2026-12-17). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v68 (2026-12-21). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Five setups run: POP with its BACK (section 9), TAP (section 10, v57), BRK with its LINE (section 11, v59–v63), JUMP (section 12, v64) and PULL (section 13, v65–v67), all sent
-// from one watchlist alert on 3-minute candles. Four older ones are switched off and their settings are out
-// of the dialog since v57 (PULLBACK, the VWAP + BB cross, the EMA cross, TURN: sections 1, 2, 4 and 8;
-// the code is kept, their inputs are constants). Each running setup has its own "… setup on" switch:
-// off = no markers and no alerts from it, and a VWAP line no setup uses isn't drawn.
+// Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68),
+// all sent from one watchlist alert on 1-minute candles. Seven older ones are switched off and their
+// settings/plots are hidden (PULLBACK, VWAP + BB cross, EMA cross, TURN since v57–v58; TAP, BRK/LINE,
+// JUMP since v68 — code kept, inputs are constants, plots commented out). Each running setup has its own
+// "… setup on" switch: off = no markers and no alerts from it, and a VWAP line no setup uses isn't drawn.
 // v27 removed the RECLAIM setup (FORMING / READY / GO, v1–v26) and the BB breakout
 // (TOUCH / BREAKOUT / TRIGGERED, v17–v26): the operator tested all four and kept these
 // two (10-28 ET). Both are in git history (v26, e38c06b) and docs/vwap-setup.md.
@@ -130,6 +130,13 @@
 // Now `alert(plMsg(), alert.freq_once_per_bar)` is gated by `not plWeak or barstate.isconfirmed`: strong (`not plWeak`)
 // PULLs still fire immediately intrabar, while `| weak` PULLs wait for bar close without burning the bar's alert slot.
 // Zero new inputs, zero new plots, no message format change, no Reset settings — edit the alert to v67.
+// v68 adds 2T (section 14, at the end; the operator's 15m 2-consecutive EMA 7 touch setup, 2026-12-21): builds exact
+// causal 15m buckets from chart bars (zero extra requests), fires an early heads-up at `t2EarlyMin` (default 12 = 3m
+// before candle #2 closes) with live next-bar Projected EMA 7 (`proj`) and countdown (`rem Nm`), optional session VWAP
+// filter (`t2VwapOn`), $0 default min price (allows sub-$1 runners like OMSW/WFF), and paints `2T` on both 1m and 15m
+// charts; Momentum-only on the server (`stage = 't2'`). Also switches off & hides TAP (section 10), BRK/LINE (section
+// 11) and JUMP (section 12) as constants + commented `// v68 (off):` plots (like v57–v58), leaving POP + PULL + 2T
+// (53 inputs, 11 plots), and defaults `ppTf` to "" (Chart). Needs Reset settings once, then edit the alert to v68.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -1952,7 +1959,7 @@ if tnFire
 // which is the case the operator means, so this is their filter to try; the rows will say.
 // Its two inputs are the script's last (shown in this group); its two plots are the script's last.
 ppOn     = input.bool(true,      "POP setup on (v48): a run pops well above its basis (POP, a heads-up), then comes back to the basis and bounces (BACK, the entry)", group = "POP and BACK: a pop off the basis and its first pullback (v48)")
-ppTf     = input.timeframe("3",  "POP: the basis's timeframe — its candles are the ones judged; the markers show on that chart, the alerts come from the alert on it", group = "POP and BACK: a pop off the basis and its first pullback (v48)")
+ppTf     = input.timeframe("",   "POP: the basis's timeframe — its candles are the ones judged; empty = Chart (markers show on that chart, alerts come from the alert on it)", group = "POP and BACK: a pop off the basis and its first pullback (v48)")
 ppLen    = input.int(15,         "POP: the basis's length (the closes it averages)", minval = 2, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
 ppUp     = input.float(10.0,     "POP: a candle's high at least this % above the basis, in a run of closes above it", minval = 0.5, step = 0.5, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
 ppTol    = input.float(0.0,      "BACK: a low within this % above the basis counts as the pullback reaching it", minval = 0, step = 0.1, group = "POP and BACK: a pop off the basis and its first pullback (v48)")
@@ -2278,23 +2285,23 @@ plot(ppOn ? ppRv5 : na, "RVol 5m, % (v50)", color.gray, display = display.data_w
 // `since` candles after the touch; no stop and no `vwap` piece):
 //   TAP EVRL 1.45 | sVWAP 1.5 (-3.3%) | mVWAP 1.26 (+15.1%) | yVWAP 1.6 (-9.4%) | line session | mid 1.43 (+1.4%) | drop 4.1% | gain +45.0% | usd 35.2K | candle 1 | tap 1 | since 3 | day high +52% | tf 3
 //   TAP GDHG 0.82 | sVWAP 0.85 (-3.5%) | mVWAP 0.86 (-4.7%) | line session+month | mid 0.81 (+1.2%) | drop 3.0% | gain +12.4% | usd 6.1K | candle 1 | tap 0 | since 2 | weak | day high +31% | tf 3
-// v57 inputs go last.
-tpOn      = input.bool(true,     "TAP setup on (v57): the price climbs to a VWAP line that has stood over it, touches it without closing over it, falls back toward the Bollinger middle and turns up (the alert)", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpTf      = input.timeframe("1", "TAP: its candles' timeframe, also the Bollinger middle's (the chart must be a whole multiple of it: a 3-minute chart reads the 1-minute candles inside its own)", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpSession = input.bool(true,     "TAP lines: session VWAP", inline = "tpl", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpMonth   = input.bool(true,     "month VWAP", inline = "tpl", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpYear    = input.bool(true,     "year VWAP", inline = "tpl", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpEst     = input.int(30,        "TAP: the line stood over the price for this many candles (each closed under it)", minval = 2, maxval = 240, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpFlat    = input.float(2.0,     "TAP: …and moved no more than this % in them", minval = 0, step = 0.1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpTouch   = input.float(0.5,     "TAP: the touch: a candle's high within this % under the line (and no more than 1% over it), the candle closing under the line", minval = 0, step = 0.1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpPause   = input.int(8,         "TAP: the turn up comes within this many candles after the touch", minval = 2, maxval = 60, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpNear    = input.float(2.0,     "TAP: the fall comes within this % above the Bollinger middle (the average of the last 20 closes)", minval = 0, step = 0.5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpDipMin  = input.float(1.5,     "TAP: the fall from the touch's high is at least this %", minval = 0, step = 0.5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpDipMax  = input.float(20.0,    "TAP: …and at most this % (a deeper fall ends the setup)", minval = 1, step = 1, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpGainMin = input.float(20.0,    "TAP: a stock up less than this % on the day (the price against the prior close) is weak: a gray mark, sent quietly (0 = no test)", minval = 0, step = 5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpUsdMin  = input.float(20.0,    "TAP: …and so is one that traded under this many thousand dollars a minute in the ten candles up to the touch, or missed a minute among them (0 = no test)", minval = 0, step = 5, group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpGainOn  = input.bool(true,     "TAP: gainers only (the gainer filter at the top)", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
-tpShow    = input.bool(true,     "TAP: draw the markers", group = "TAP: a touch of a VWAP line from below, then the turn up off the Bollinger middle (v57)")
+// v68: TAP switched off & hidden (constants holding v57–v58 defaults; plots commented out below).
+tpOn      = false
+tpTf      = "1"
+tpSession = true
+tpMonth   = true
+tpYear    = true
+tpEst     = 30
+tpFlat    = 2.0
+tpTouch   = 0.5
+tpPause   = 8
+tpNear    = 2.0
+tpDipMin  = 1.5
+tpDipMax  = 20.0
+tpGainMin = 20.0
+tpUsdMin  = 20.0
+tpGainOn  = true
+tpShow    = false
 tpSec = timeframe.in_seconds(tpTf)
 tpRun = tpOn and timeframe.isintraday and chartSec >= tpSec and chartSec % tpSec == 0
 [tpT, tpO, tpH, tpL, tpC, tpV] = request.security_lower_tf(syminfo.tickerid, tpRun ? tpTf : timeframe.period, [time, open, high, low, close, volume])
@@ -2484,12 +2491,11 @@ tpMsg() =>
     msg + " | tf " + timeframe.period
 if tpFire
     alert(tpMsg(), alert.freq_once_per_bar)
-// v57 plots go last: the VWAP lines for TAP (the setups that drew them are switched off), then its marks.
-plot(tpOn and tpSession ? svwap : na, "sVWAP (TAP, v57)", color.purple)
-plot(tpOn and tpMonth ? mvwap : na, "mVWAP (TAP, v57)", color.yellow)
-plot(tpOn and tpYear ? yvwap : na, "yVWAP (TAP, v57)", color.blue)
-plotshape(tpShow and tpFire and not tpWeak, "TAP (v57)", shape.labelup, location.belowbar, color.lime, text = "TAP", textcolor = color.black, size = size.small)
-plotshape(tpShow and tpFire and tpWeak, "TAP, a weak stock (v57)", shape.labelup, location.belowbar, color.gray, text = "tap", textcolor = color.white, size = size.tiny)
+// v68 (off): plot(tpOn and tpSession ? svwap : na, "sVWAP (TAP, v57)", color.purple)
+// v68 (off): plot(tpOn and tpMonth ? mvwap : na, "mVWAP (TAP, v57)", color.yellow)
+// v68 (off): plot(tpOn and tpYear ? yvwap : na, "yVWAP (TAP, v57)", color.blue)
+// v68 (off): plotshape(tpShow and tpFire and not tpWeak, "TAP (v57)", shape.labelup, location.belowbar, color.lime, text = "TAP", textcolor = color.black, size = size.small)
+// v68 (off): plotshape(tpShow and tpFire and tpWeak, "TAP, a weak stock (v57)", shape.labelup, location.belowbar, color.gray, text = "tap", textcolor = color.white, size = size.tiny)
 
 // ── 11) BRK (v59) ─────────────────────────────────────────────────────────────
 // The operator, 2026-12-05, with four 3-minute charts of TWG (a white line at the first push's high,
@@ -2539,29 +2545,25 @@ plotshape(tpShow and tpFire and tpWeak, "TAP, a weak stock (v57)", shape.labelup
 // (the chart keeps no trace of it) and the level is the new high. No BRK can come in a LINE's candle.
 //   LINE TWG 1.71 | sVWAP 1.7 (+0.6%) | mVWAP 1.5 (+14.0%) | yVWAP 2.4 (-28.8%) | top 1.9 | push 20.3% | pvol 11.5x | pull 11.8% | off basis | gain +127.0% | candle 3 | lines 1 | day high +131% | vwap 30s | tf 3
 //   LINE SXTP 3.41 | sVWAP 3.44 (-0.9%) | top 3.46 | push 1.2% | pvol 2.1x | pull 1.8% | off vwap | gain +3.0% | candle 3 | lines 0 | weak | day high +12% | vwap 30s | tf 3
-// v59 inputs go last.
-brOn      = input.bool(true,     "BRK setup on (v59): the price pushes through the Bollinger upper band, pulls back to the band's basis, then trades over the push's high (the alert)", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brTf      = input.timeframe("3", "BRK: its candles' timeframe — the chart's own candles are judged; the markers show on that chart, the alerts come from the alert on it", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brLen     = input.int(20,        "BRK: the Bollinger band's length (its basis is the EMA of the closes, or their SMA: the last input)", minval = 2, maxval = 200, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brMult    = input.float(2.0,     "BRK: …and its StdDev", minval = 0.1, step = 0.1, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brTol     = input.float(1.0,     "BRK: the pullback: a candle's low within this % over the basis (or over the session VWAP, when that line lies between the basis and the upper band)", minval = 0, step = 0.5, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brLoose   = input.float(5.0,     "BRK: …or a fall of this % from the push's high, short of both (0 = the basis or the VWAP only)", minval = 0, step = 1, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brFail    = input.float(3.0,     "BRK: the setup is off when a candle closes more than this % under the basis", minval = 0, step = 0.5, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brWait    = input.int(60,        "BRK: …or this many candles after the pullback began", minval = 1, maxval = 500, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brPushMin = input.float(10.0,    "BRK: a first push smaller than this % (the close before its first candle → its high) is weak: a gray mark, sent quietly (0 = no test)", minval = 0, step = 1, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brPushVol = input.float(5.0,     "BRK: …and so is one whose biggest candle traded under this many times the average of the 20 candles before the push (0 = no test)", minval = 0, step = 0.5, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brGainMin = input.float(20.0,    "BRK: …and a stock up less than this % on the day (the push's high against the prior close) (0 = no test)", minval = 0, step = 5, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brBaseMin = input.int(0,         "BRK: …and a pullback shorter than this many candles (0 = no test; 10 is what did best when measured)", minval = 0, maxval = 500, group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brGainOn  = input.bool(true,     "BRK: gainers only (the gainer filter at the top)", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-brShow    = input.bool(true,     "BRK: draw the markers, and the push's high while a pullback waits for its break", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-// v60 input goes last.
-brLnOn    = input.bool(true,     "BRK: also send LINE (v60), a heads-up the moment the white line appears (the pullback is in and the push's high is the level to break); a line that fails the tests above is drawn gray and sent quietly", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-// v61 input goes last.
-brVwapOn  = input.bool(true,     "BRK: the pullback may also be to the session VWAP, when that line lies between the basis and the upper band (off = to the basis only: the LINE then marks the touch of the basis itself)", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-// v62 input goes last.
-brLateOn  = input.bool(false,    "BRK: also after the regular session, until 20:00 New York (off = 04:00 to 16:00 New York only); the LINE with it", group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
-// v63 input goes last.
-brMa      = input.string("EMA",  "BRK: the band's basis: the EMA of the closes, or their SMA (the plain Bollinger band)", options = ["EMA", "SMA"], group = "BRK: through the Bollinger upper band, back to its basis, then over the push's high (v59)")
+// v68: BRK & LINE switched off & hidden (constants holding v59–v63 defaults; plots commented out below).
+brOn      = false
+brTf      = "3"
+brLen     = 20
+brMult    = 2.0
+brTol     = 1.0
+brLoose   = 5.0
+brFail    = 3.0
+brWait    = 60
+brPushMin = 10.0
+brPushVol = 5.0
+brGainMin = 20.0
+brBaseMin = 0
+brGainOn  = true
+brShow    = false
+brLnOn    = false
+brVwapOn  = true
+brLateOn  = false
+brMa      = "EMA"
 brRun   = brOn and timeframe.in_seconds(brTf) == chartSec
 float brEmaB = ta.ema(close, brLen)   // v63: both are worked out on every candle, the input picks one
 float brSmaB = ta.sma(close, brLen)
@@ -2708,14 +2710,11 @@ if brFire
     alert(brMsg(false), alert.freq_once_per_bar)
 if brLnFire
     alert(brMsg(true), alert.freq_once_per_bar)
-// v59 plots go last: the push's high while its pullback waits for the break (the operator's white line), then BRK's marks.
-// v60: the line is gray while it is a weak one's (its LINE and its BRK are sent quietly), white otherwise.
-plot(brRun and brShow and brPh == 2 ? brLevel : na, "BRK: the push's high (v59)", brLnWk ? color.gray : color.white, style = plot.style_linebr)
-plotshape(brShow and brFire and not brWeak, "BRK (v59)", shape.labelup, location.belowbar, color.fuchsia, text = "BRK", textcolor = color.white, size = size.small)
-plotshape(brShow and brFire and brWeak, "BRK, a weak push or stock (v59)", shape.labelup, location.belowbar, color.gray, text = "brk", textcolor = color.white, size = size.tiny)
-// v61 plots go last: the LINE's own mark, under the candle whose low brought the pullback in (white; a weak one's gray).
-plotshape(brShow and brLnFire and not brLnWk, "LINE: the pullback is in (v61)", shape.labelup, location.belowbar, color.white, text = "LINE", textcolor = color.black, size = size.small)
-plotshape(brShow and brLnFire and brLnWk, "LINE, a weak push or stock (v61)", shape.labelup, location.belowbar, color.gray, text = "line", textcolor = color.white, size = size.tiny)
+// v68 (off): plot(brRun and brShow and brPh == 2 ? brLevel : na, "BRK: the push's high (v59)", brLnWk ? color.gray : color.white, style = plot.style_linebr)
+// v68 (off): plotshape(brShow and brFire and not brWeak, "BRK (v59)", shape.labelup, location.belowbar, color.fuchsia, text = "BRK", textcolor = color.white, size = size.small)
+// v68 (off): plotshape(brShow and brFire and brWeak, "BRK, a weak push or stock (v59)", shape.labelup, location.belowbar, color.gray, text = "brk", textcolor = color.white, size = size.tiny)
+// v68 (off): plotshape(brShow and brLnFire and not brLnWk, "LINE: the pullback is in (v61)", shape.labelup, location.belowbar, color.white, text = "LINE", textcolor = color.black, size = size.small)
+// v68 (off): plotshape(brShow and brLnFire and brLnWk, "LINE, a weak push or stock (v61)", shape.labelup, location.belowbar, color.gray, text = "line", textcolor = color.white, size = size.tiny)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 12) JUMP (v64): a low at the Bollinger lower band, then the first close back over its basis
@@ -2743,16 +2742,17 @@ plotshape(brShow and brLnFire and brLnWk, "LINE, a weak push or stock (v61)", sh
 // `floor` = the lowest low since the touch, `roof` = the band's upper line at the JUMP (where the jump aims),
 // `wide` = the band's width, `wait` = candles from the touch to the JUMP (0 = the same candle), `gain` = the price
 // against the prior close, `jump N` = the day's JUMPs on the ticker, this one included (a weak one is not counted).
-jpOn      = input.bool(true,     "JUMP setup on (v64): a candle's low at the Bollinger lower band, then the first close back over the band's basis (the alert, at that close)", group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
-jpLen     = input.int(15,        "JUMP: the Bollinger band's length, on the chart's own candles (15 on a 3-minute chart is about 45 on a 1-minute one)", minval = 2, maxval = 500, group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
-jpMult    = input.float(2.0,     "JUMP: …and its StdDev", minval = 0.1, step = 0.1, group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
-jpMa      = input.string("EMA",  "JUMP: the band's basis: the EMA of the closes, or their SMA (the plain Bollinger band)", options = ["EMA", "SMA"], group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
-jpTol     = input.float(0.0,     "JUMP: the touch: a candle's low within this % over the lower band (0 = at or under it)", minval = 0, step = 0.5, group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
-jpWait    = input.int(6,         "JUMP: the close back over the basis comes within this many candles of the touch", minval = 0, maxval = 100, group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
-jpWideMax = input.float(8.0,     "JUMP: a band wider than this % (upper − lower over the basis) is weak: a gray mark, sent quietly (0 = no test)", minval = 0, step = 1, group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
-jpLateOn  = input.bool(false,    "JUMP: also after the regular session, until 20:00 New York (off = 04:00 to 16:00 New York only)", group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
-jpGainOn  = input.bool(true,     "JUMP: gainers only (the gainer filter at the top)", group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
-jpShow    = input.bool(true,     "JUMP: draw the markers", group = "JUMP: a low at the Bollinger lower band, then the first close back over its basis (v64)")
+// v68: JUMP switched off & hidden (constants holding v64 defaults; plots commented out below).
+jpOn      = false
+jpLen     = 15
+jpMult    = 2.0
+jpMa      = "EMA"
+jpTol     = 0.0
+jpWait    = 6
+jpWideMax = 8.0
+jpLateOn  = false
+jpGainOn  = true
+jpShow    = false
 float jpEmaB = ta.ema(close, jpLen)   // both are worked out on every candle, the input picks one
 float jpSmaB = ta.sma(close, jpLen)
 jpBasis = jpMa == "SMA" ? jpSmaB : jpEmaB
@@ -2816,9 +2816,8 @@ jpMsg() =>
     msg + " | vwap " + (use30 ? "30s" : "chart") + " | tf " + timeframe.period
 if jpFire
     alert(jpMsg(), alert.freq_once_per_bar_close)
-// v64 plots go last: the JUMP's mark under its candle, and the gray one of a wide band.
-plotshape(jpShow and jpFire and not jpWeak, "JUMP (v64)", shape.labelup, location.belowbar, color.aqua, text = "JUMP", textcolor = color.black, size = size.small)
-plotshape(jpShow and jpFire and jpWeak, "JUMP, a wide band (v64)", shape.labelup, location.belowbar, color.gray, text = "jump", textcolor = color.white, size = size.tiny)
+// v68 (off): plotshape(jpShow and jpFire and not jpWeak, "JUMP (v64)", shape.labelup, location.belowbar, color.aqua, text = "JUMP", textcolor = color.black, size = size.small)
+// v68 (off): plotshape(jpShow and jpFire and jpWeak, "JUMP, a wide band (v64)", shape.labelup, location.belowbar, color.gray, text = "jump", textcolor = color.white, size = size.tiny)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 13) PULL (v65–v67): Option A front-side pullback to rising 20 EMA
@@ -2924,6 +2923,194 @@ plMsg() =>
 // and delay `| weak` alerts to bar close so an early weak tick never burns the bar if it recovers.
 if plFire and (not plWeak or barstate.isconfirmed)
     alert(plMsg(), alert.freq_once_per_bar)
-// v65 plots go last: PULL's mark under its candle, and the gray one when weak.
+// v65 plots: PULL's mark under its candle, and the gray one when weak.
 plotshape(plShow and plFire and not plWeak, "PULL (v65)", shape.labelup, location.belowbar, #13c2c2, text = "PULL", textcolor = color.black, size = size.small)
 plotshape(plShow and plFire and plWeak, "PULL, weak (v65)", shape.labelup, location.belowbar, color.gray, text = "pull", textcolor = color.white, size = size.tiny)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 14) 2T (v68): 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA setup
+//
+// The operator, 2026-12-21, on 15m charts of JUNS, OMSW, TKLF and WFF: two consecutive 15m candles
+// dip down to a rising 15m EMA 7 and close above it, coiling for the 3rd 15m candle to launch.
+// Measured across 16 saved trading days (2,916 stock-days, strictly zero-lookahead, 1m fills, -0.6% RT fee):
+//   - 1-touch only (+20% / -8%, >=$1): PF 0.97 (-0.16%/trade) — break-even
+//   - 2-touch (+20% / -8%, >=$1): PF 1.34 (+1.45%/trade, both halves green); Front-side (slope >=2%,
+//     offHOD <=18%): PF 1.53 (+2.24%/trade; +25%/-8%: PF 1.73, 44.4% WR in both H1 and H2)
+//   - Proj EMA 7 + 1% beats Raw EMA 7 + 0% by >2x (+$1,335 vs +$477) by catching strong runners
+//
+// Builds exact causal 15m buckets directly from chart bars (zero request.security, zero repaint):
+//   - On the 1m watchlist alert: fires a heads-up at minute `t2EarlyMin` (default 12 = 3 min before candle #2
+//     closes) once candle #1 closed touching & holding 15m EMA 7 AND candle #2 has dipped to 15m EMA 7 and
+//     holds >= 15m EMA 7, carrying the live next-bar Projected 15m EMA 7 (`proj`) and `rem Nm` left in candle #2.
+//     Wait for candle #2 to finish holding >= 15m EMA 7 before resting the limit buy (entering blind before
+//     close drops PF to 0.84–0.89 because late breakdowns fail in the final 2 minutes).
+//   - On a 15m chart: paints the `2T` marker directly on candle #2 so you can visually audit past setups.
+//   - Momentum-only on the server (`stage = 't2'`): off-Momentum names stay quiet.
+//
+// Message (stage `t2` on the server):
+//   2T JUNS 2.75 | sVWAP 2.65 (+3.8%) | mVWAP 2.10 (+31.0%) | yVWAP 2.40 (+14.6%) | ema 7 2.60 (+5.8%) | proj 2.74 | slope +4.2% | usd30 4820.0K | gain +185.0% | rem 3m | candle 15 | t2 1 | day high +240% | vwap 30s | tf 1
+//   2T DCX 0.55 | sVWAP 0.60 (-8.3%) | ema 7 0.54 (+1.9%) | proj 0.55 | slope +1.1% | usd30 320.0K | gain +25.0% | rem 0m | candle 15 | t2 0 | weak | day high +45% | vwap 30s | tf 1
+t2On        = input.bool(true,    "2T setup on (v68): 2 consecutive 15m candles touch & hold rising 7 EMA — heads-up before candle #2 closes so you can rest a limit at 15m Proj EMA 7", group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2TfMin     = input.int(15,       "2T: higher-timeframe candle length in minutes (15 = 15m; works from 1m alert or 15m chart)", minval = 2, maxval = 60, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2FastLen   = input.int(7,        "2T: fast EMA length (7 = 15m EMA 7)", minval = 2, maxval = 50, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2SlowLen   = input.int(20,       "2T: slow EMA length (20 = 15m EMA 20; requires fast EMA > slow EMA)", minval = 5, maxval = 200, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2TouchPct  = input.float(2.5,    "2T: touch tolerance — candle low within this % above fast EMA", minval = 0.0, step = 0.5, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2EarlyMin  = input.int(12,       "2T: heads-up minute inside candle #2 on 1m chart (12 = 3 min before 15m close; 14 = final minute)", minval = 0, maxval = 59, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2MinPx     = input.float(0.0,    "2T: minimum price ($) — below this is weak (0 = allow sub-$1 like OMSW/WFF)", minval = 0.0, step = 0.5, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2MinUsd    = input.float(1000.0, "2T: minimum 2-candle (30m) dollar volume, $K (1000 = $1M; 0 = no test)", minval = 0.0, step = 100.0, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2SlopeMin  = input.float(2.0,    "2T: minimum fast EMA rise per 15m candle, % (0 = any rise > 0%)", minval = 0.0, step = 0.5, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2MaxOffHod = input.float(18.0,   "2T: maximum % fast EMA may stand below session high — deeper back-side is weak (0 = no test)", minval = 0.0, step = 1.0, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2VwapOn    = input.bool(true,    "2T: require price at/above session VWAP (within 2%) — uncheck to make VWAP optional", group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2GainMin   = input.float(15.0,   "2T: minimum day gain % (vs prior close) — below this is weak (0 = no test)", minval = 0.0, step = 5.0, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2MaxDay    = input.int(2,        "2T: maximum strong 2T alerts per ticker per day (0 = no limit)", minval = 0, maxval = 20, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2LateOn    = input.bool(false,   "2T: also after regular hours, until 20:00 New York (off = 04:00 to 16:00 NY only)", group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2GainOn    = input.bool(true,    "2T: gainers only (the gainer filter at the top)", group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2Show      = input.bool(true,    "2T: draw the markers", group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+
+int   t2TfSec  = t2TfMin * 60
+bool  t2Run    = t2On and timeframe.isintraday and chartSec <= t2TfSec and t2TfSec % chartSec == 0
+int   t2Bucket = int(time / (t2TfSec * 1000))
+float t2Kf     = 2.0 / (t2FastLen + 1.0)
+float t2Ks     = 2.0 / (t2SlowLen + 1.0)
+
+var int          t2CurBk      = na
+var float        t2O          = na
+var float        t2H          = na
+var float        t2L          = na
+var float        t2C          = na
+var float        t2Usd        = 0.0
+var float        t2PrevUsd    = 0.0
+var bool         t2PrevTouch  = false
+var array<float> t2SeedF      = array.new<float>()
+var array<float> t2SeedS      = array.new<float>()
+var float        t2EmaF1      = na
+var float        t2EmaS1      = na
+var bool         t2FiredBk    = false
+var int          t2N          = 0
+
+bool  t2Fire     = false
+bool  t2Weak     = false
+float t2EmaOut   = na
+float t2ProjOut  = na
+float t2SlopeOut = na
+float t2UsdOut   = na
+float t2UpOut    = na
+int   t2RemOut   = 0
+
+if newDay
+    t2N         := 0
+    t2PrevTouch := false
+    t2PrevUsd   := 0.0
+
+if t2Run
+    bool t2NewBar = na(t2CurBk) or t2Bucket != t2CurBk
+    if t2NewBar
+        if not na(t2CurBk) and not na(t2C)
+            // Finalise the just-closed higher-TF candle (SMA-seeded EMA matching ta.ema).
+            if na(t2EmaF1)
+                array.push(t2SeedF, t2C)
+                if array.size(t2SeedF) == t2FastLen
+                    t2EmaF1 := array.avg(t2SeedF)
+            else
+                t2EmaF1 := t2C * t2Kf + t2EmaF1 * (1.0 - t2Kf)
+            if na(t2EmaS1)
+                array.push(t2SeedS, t2C)
+                if array.size(t2SeedS) == t2SlowLen
+                    t2EmaS1 := array.avg(t2SeedS)
+            else
+                t2EmaS1 := t2C * t2Ks + t2EmaS1 * (1.0 - t2Ks)
+            t2PrevTouch := newDay ? false : (not na(t2EmaF1) and t2L <= t2EmaF1 * (1.0 + t2TouchPct / 100.0) and t2C >= t2EmaF1)
+            t2PrevUsd   := newDay ? 0.0 : t2Usd
+        t2CurBk   := t2Bucket
+        t2O       := open
+        t2H       := high
+        t2L       := low
+        t2C       := close
+        t2Usd     := close * volume
+        t2FiredBk := false
+    else
+        t2H   := math.max(t2H, high)
+        t2L   := math.min(t2L, low)
+        t2C   := close
+        t2Usd += close * volume
+
+    float t2EmaFLive = not na(t2EmaF1) ? (t2EmaF1 * (1.0 - t2Kf) + t2C * t2Kf) : na
+    float t2EmaSLive = not na(t2EmaS1) ? (t2EmaS1 * (1.0 - t2Ks) + t2C * t2Ks) : na
+    bool  t2TrendOk  = not na(t2EmaFLive) and not na(t2EmaSLive) and t2EmaFLive > t2EmaF1 and t2EmaFLive > t2EmaSLive
+    bool  t2CurTouch = not na(t2EmaFLive) and t2L <= t2EmaFLive * (1.0 + t2TouchPct / 100.0) and t2C >= t2EmaFLive
+    int   t2SecIn    = int((time % (t2TfSec * 1000)) / 1000)
+    int   t2MinIn    = int(t2SecIn / 60)
+    int   t2RemMin   = chartSec == t2TfSec ? 0 : math.max(0, t2TfMin - t2MinIn)
+    bool  t2LastSub  = chartSec == t2TfSec ? true : t2SecIn >= t2TfSec - chartSec
+    bool  t2TimeOk   = chartSec == t2TfSec ? true : (t2MinIn >= t2EarlyMin or t2LastSub)
+
+    if not t2FiredBk and t2TimeOk and t2TrendOk and t2PrevTouch and t2CurTouch
+        int t2Mins = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
+        if t2Mins >= 240 and t2Mins < (t2LateOn ? 1200 : 960) and inWindow and (not t2GainOn or gainer)
+            float t2Slope  = t2EmaF1 > 0 ? (t2EmaFLive / t2EmaF1 - 1.0) * 100.0 : na
+            float t2Usd30  = (t2PrevUsd + t2Usd) / 1000.0
+            float t2Up     = prevDayClose > 0 ? (t2C / prevDayClose - 1.0) * 100.0 : na
+            float t2OffHod = not na(dayHigh) and dayHigh > 0 ? (dayHigh - t2EmaFLive) / dayHigh * 100.0 : na
+            bool  t2BelowV = t2VwapOn and (na(svwap) or t2C < svwap * 0.98)
+            bool  t2Capped = t2MaxDay > 0 and t2N >= t2MaxDay
+            bool  t2IsWeak = (t2MinPx > 0 and not (t2C >= t2MinPx)) or (t2MinUsd > 0 and not (t2Usd30 >= t2MinUsd)) or (t2SlopeMin > 0 and not (t2Slope >= t2SlopeMin)) or (t2MaxOffHod > 0 and not (t2OffHod <= t2MaxOffHod)) or t2BelowV or (t2GainMin > 0 and not (t2Up >= t2GainMin)) or t2Capped
+            // Next-bar Projected EMA (non-double-counting: max(emaAtOpen, EMA[1] + capped slope), matching tws-bridge).
+            float t2NextSlope   = math.max(0.0, t2EmaFLive - t2EmaF1)
+            float t2NextAtClose = t2EmaFLive * (1.0 - t2Kf) + t2C * t2Kf
+            float t2NextBoost   = math.min(t2NextSlope, t2EmaFLive * 0.06)
+            float t2ProjRaw     = math.max(t2NextAtClose, t2EmaFLive + t2NextBoost)
+            float t2ProjCap     = math.max(t2NextAtClose, t2C * 0.999)
+            float t2Proj        = math.min(t2ProjRaw, t2ProjCap)
+            if not t2IsWeak
+                t2Fire     := true
+                t2Weak     := false
+                t2FiredBk  := true
+                t2N        += 1
+                t2EmaOut   := t2EmaFLive
+                t2ProjOut  := t2Proj
+                t2SlopeOut := t2Slope
+                t2UsdOut   := t2Usd30
+                t2UpOut    := t2Up
+                t2RemOut   := t2RemMin
+            else if t2LastSub
+                t2Fire     := true
+                t2Weak     := true
+                t2FiredBk  := true
+                t2EmaOut   := t2EmaFLive
+                t2ProjOut  := t2Proj
+                t2SlopeOut := t2Slope
+                t2UsdOut   := t2Usd30
+                t2UpOut    := t2Up
+                t2RemOut   := 0
+
+t2Msg() =>
+    string msg = "2T " + syminfo.ticker + " " + str.tostring(close, format.mintick)
+    if not na(svwap)
+        msg += " | sVWAP " + str.tostring(svwap, format.mintick) + " (" + pctVs(svwap) + "%)"
+    if not na(mvwap)
+        msg += " | mVWAP " + str.tostring(mvwap, format.mintick) + " (" + pctVs(mvwap) + "%)"
+    if not na(yvwap)
+        msg += " | yVWAP " + str.tostring(yvwap, format.mintick) + " (" + pctVs(yvwap) + "%)"
+    msg += " | ema " + str.tostring(t2FastLen) + " " + str.tostring(t2EmaOut, format.mintick) + " (" + pctVs(t2EmaOut) + "%)"
+    if not na(t2ProjOut)
+        msg += " | proj " + str.tostring(t2ProjOut, format.mintick)
+    if not na(t2SlopeOut)
+        msg += " | slope " + (t2SlopeOut >= 0 ? "+" : "") + str.tostring(t2SlopeOut, "0.0") + "%"
+    if not na(t2UsdOut)
+        msg += " | usd30 " + str.tostring(t2UsdOut, "0.0") + "K"
+    if not na(t2UpOut)
+        msg += " | gain " + (t2UpOut >= 0 ? "+" : "") + str.tostring(t2UpOut, "0.0") + "%"
+    msg += " | rem " + str.tostring(t2RemOut) + "m | candle " + str.tostring(t2TfMin) + " | t2 " + str.tostring(t2N)
+    if t2Weak
+        msg += " | weak"
+    if not na(dayHighGain)
+        msg += " | day high " + (dayHighGain >= 0 ? "+" : "") + str.tostring(dayHighGain, "#") + "%"
+    if not na(ahGain)
+        msg += " | ah " + (ahGain >= 0 ? "+" : "") + str.tostring(ahGain, "#") + "%"
+    msg + " | vwap " + (use30 ? "30s" : "chart") + " | tf " + timeframe.period
+
+if t2Fire and (not t2Weak or barstate.isconfirmed)
+    alert(t2Msg(), alert.freq_once_per_bar)
+// v68 plots go last: 2T's bright lime mark under candle #2, and gray `2t` when weak.
+plotshape(t2Show and t2Fire and not t2Weak, "2T (v68)", shape.labelup, location.belowbar, #73d13d, text = "2T", textcolor = color.black, size = size.small)
+plotshape(t2Show and t2Fire and t2Weak, "2T, weak (v68)", shape.labelup, location.belowbar, color.gray, text = "2t", textcolor = color.white, size = size.tiny)
