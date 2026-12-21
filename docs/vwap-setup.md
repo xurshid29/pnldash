@@ -1163,6 +1163,7 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-12-17 | v66 | — | Tightened `PULL`'s front-side filter (section 13): added `plMaxOffHod` (`12.0%` max distance of 20 EMA below session high) and `plMaxPulls` (`2` strong PULLs/ticker/day) strictly last. Measured across 13 days: cuts 72% of noise (`295 → 82`), lifts same-bar net to `+0.81%` (both halves green) and turns 4/4 back-side losers gray. Zero new plots; **no Reset settings**; edit alert to v66. §26.5. |
 | 2026-12-17 | v67 | — | Fixed `PULL` intrabar alert burn bug caught on `XPON`: gated `alert(plMsg(), alert.freq_once_per_bar)` with `not plWeak or barstate.isconfirmed` so strong cyan `PULL`s fire intrabar while `\| weak` waits for bar close without burning the bar's alert slot. Zero new inputs/plots; **no Reset settings**; edit alert to v67. §26.6. |
 | 2026-12-21 | v68 | — | Operator, on 15m charts of `JUNS`, `OMSW`, `TKLF`, `WFF`: catch the 3rd 15m candle after 2 consecutive 15m candles touch & hold a rising 15m EMA 7, with an early heads-up before candle #2 closes, optional VWAP filter, sub-`$1` allowed (`t2MinPx = 0.0`), and Momentum-only delivery. **2T** (stage `t2`, script section 14): exact causal 15m bucket aggregator directly from chart bars (zero extra `request.*`), fires early heads-up at `t2EarlyMin = 12` (3 min before 15m close on the 1m watchlist alert) with live next-bar Projected EMA 7 (`proj`) and countdown (`rem Nm`), paints `2T` on both 1m and 15m charts, gated Momentum-only on server (`TV_SETUP.t2_cap = 2`, slug `tv_t2`). Also switched off & hid `TAP` (section 10), `BRK/LINE` (section 11) and `JUMP` (section 12) as constants + `// v68 (off):` plots (like v57–v58), leaving `POP + PULL + 2T` (53 inputs, 11 plots), and defaulted `ppTf` to `""` (Chart). **Needs Reset settings once** (inputs left the middle), then edit `"mVWAP-BB 1 min"` alert to v68. §27. |
+| 2026-12-21 | v69 | — | Operator, reviewing v68's `2t` marks on `MYND` `15m` (`17:00` after the `16:45` POP breakout candle, and `19:15` after `18:45` broke below EMA 7 and `19:00` reclaimed from underneath): *"should we count such prev candles or not?"*. Tightened `2T`'s candle #1 rule (section 14): candle #1 now counts as touch #1 only when the prior 15m bar (`c0`, same day) already closed `>= fast EMA` (`t2PrevAbove`), `fast EMA > slow EMA` was already established on candle #1, and candle #1 **opened `>= fast EMA`** (`t2O >= t2EmaF1` — dipped from above rather than breaking up from underneath). Measured across 16 days: lifts front-side `2T` (`+20% / −8%`) from `PF 1.76` (`46.1%` WR, `+3.16%` avg) to `PF 1.94` (`49.1%` WR, `+3.72%` avg, `H1 +4.25% / H2 +2.97%`) and `+25% / −8%` to `PF 2.11` (`+4.56%` avg), while keeping `OMSW 17:45`, `WFF 20:00`, `JUNS` and stripping both `MYND` false marks. Zero new inputs, zero new plots, unchanged message format; **no Reset settings** (if already on v68) — edit alert to v69. §27.4. |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -4685,6 +4686,21 @@ Message:
   2. Open indicator **Settings → Defaults → Reset settings** **ONCE** (inputs left the middle when TAP/BRK/JUMP were hidden; defaults already land on `POP (Chart)` + `PULL` + `2T`).
   3. Edit your existing **`"mVWAP-BB 1 min"`** watchlist alert to run v68 (still only 1 alert slot).
   4. When a `2T` heads-up chimes on a `⭐` Momentum name: open its **15m chart**, wait the ~3 min for candle #2 to close `>= 15m EMA 7`, then use Quick Order **`Preview`** / **`Limit $500 @ 15m Proj EMA 7 +1%`** (`TP 20–25% / SL 8% / Follow ↑ / Project +1 bar / GTD Auto 60m`).
+
+### 27.4 Clean-trend candle #1 filter (script v69, 2026-12-21)
+
+When testing v68 live on `MYND` (`15m`, `2026-12-21`), two gray `2t` marks painted on non-trend candle #1 bars: `17:00` (where candle #1 was the `16:45` initial POP breakout candle starting underneath EMA 7) and `19:15` (where `18:45` had closed below EMA 7 and candle #1 `19:00` opened below EMA 7 and reclaimed from underneath).
+
+**Measured across all 16 saved days** (`2,916` stock-days, v68 front-side filters: `usd30 >= $1M`, `slope >= 2%`, `offHOD <= 18%`, VWAP on, all prices, `Proj EMA 7 + 1%`, 60m GTD, `−0.6%` RT fee):
+
+| Candle #1 rule (`16 days`, front-side v68) | Trades | WR (`+20/-8`) | Avg (`+20/-8`) | PF (`+20/-8`) | H1 / H2 (`+20/-8`) | PF / Avg (`+25/-8`) |
+|---|---:|---:|---:|---:|---|---|
+| v68 baseline (any candle #1 touching & closing `>= EMA 7`) | 76 | 46.1% | +3.16% | 1.76 | +3.74% / +2.27% | 1.92 / +3.94% |
+| Excluded: breakout/POP starts & reclaims from below EMA 7 | — | ~27% | −1.3% | ~0.78 | negative in H1 & H2 | — |
+| **v69: `c0 >= EMA 7` (same day) + `EMA 7 > EMA 20` on `c1` + `c1.open >= EMA 7`** | **53** | **49.1%** | **+3.72%** | **1.94** | **+4.25% / +2.97%** | **2.11 / +4.56%** |
+
+- **Implementation (v69):** Adds `var bool t2PrevAbove = false` (reset on `newDay`) and requires `bool t2CleanC1 = t2PrevAbove and not na(t2EmaF1) and not na(t2EmaS1) and t2EmaF1 > t2EmaS1 and t2O >= t2EmaF1` before candle #1 sets `t2PrevTouch := true`. Preserves genuine trend setups (`OMSW 17:45`, `WFF 20:00`, `JUNS`) while removing both false `MYND` marks (`17:00` and `19:15`) completely.
+- **No schema/settings impact:** Zero new inputs, zero new plots, unchanged message format (`53` inputs, `11` Style plots). If already on v68, paste v69 → **Save (NO Reset settings)** → edit `"mVWAP-BB 1 min"` alert to v69.
 
 
 

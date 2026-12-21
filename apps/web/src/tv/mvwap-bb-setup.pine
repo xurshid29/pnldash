@@ -1,9 +1,9 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v68 (2026-12-21). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v69 (2026-12-21). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68),
+// Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68–v69),
 // all sent from one watchlist alert on 1-minute candles. Seven older ones are switched off and their
 // settings/plots are hidden (PULLBACK, VWAP + BB cross, EMA cross, TURN since v57–v58; TAP, BRK/LINE,
 // JUMP since v68 — code kept, inputs are constants, plots commented out). Each running setup has its own
@@ -137,6 +137,13 @@
 // charts; Momentum-only on the server (`stage = 't2'`). Also switches off & hides TAP (section 10), BRK/LINE (section
 // 11) and JUMP (section 12) as constants + commented `// v68 (off):` plots (like v57–v58), leaving POP + PULL + 2T
 // (53 inputs, 11 plots), and defaults `ppTf` to "" (Chart). Needs Reset settings once, then edit the alert to v68.
+// v69 tightens 2T's candle #1 rule (section 14, 2026-12-21; caught on MYND 17:00 POP & 19:15 reclaim):
+// candle #1 now counts as touch #1 only when the prior 15m candle (c0, same day) already closed >= fast EMA,
+// fast EMA > slow EMA was already true on candle #1, and candle #1 opened >= fast EMA (dipped from above,
+// not breaking up from underneath or recovering from a breakdown). Measured across 16 days: lifts front-side
+// 2T (+20% / -8%) from PF 1.76 (WR 46.1%, Avg +3.16%) to PF 1.94 (WR 49.1%, Avg +3.72%, H1 +4.25% / H2 +2.97%)
+// and +25% / -8% to PF 2.11 (Avg +4.56%). Zero new inputs, zero new plots, no message format change, no Reset
+// settings — edit the alert to v69.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -2928,7 +2935,7 @@ plotshape(plShow and plFire and not plWeak, "PULL (v65)", shape.labelup, locatio
 plotshape(plShow and plFire and plWeak, "PULL, weak (v65)", shape.labelup, location.belowbar, color.gray, text = "pull", textcolor = color.white, size = size.tiny)
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 14) 2T (v68): 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA setup
+// 14) 2T (v68–v69): 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA setup
 //
 // The operator, 2026-12-21, on 15m charts of JUNS, OMSW, TKLF and WFF: two consecutive 15m candles
 // dip down to a rising 15m EMA 7 and close above it, coiling for the 3rd 15m candle to launch.
@@ -2981,6 +2988,7 @@ var float        t2C          = na
 var float        t2Usd        = 0.0
 var float        t2PrevUsd    = 0.0
 var bool         t2PrevTouch  = false
+var bool         t2PrevAbove  = false
 var array<float> t2SeedF      = array.new<float>()
 var array<float> t2SeedS      = array.new<float>()
 var float        t2EmaF1      = na
@@ -3000,6 +3008,7 @@ int   t2RemOut   = 0
 if newDay
     t2N         := 0
     t2PrevTouch := false
+    t2PrevAbove := false
     t2PrevUsd   := 0.0
 
 if t2Run
@@ -3019,7 +3028,12 @@ if t2Run
                     t2EmaS1 := array.avg(t2SeedS)
             else
                 t2EmaS1 := t2C * t2Ks + t2EmaS1 * (1.0 - t2Ks)
-            t2PrevTouch := newDay ? false : (not na(t2EmaF1) and t2L <= t2EmaF1 * (1.0 + t2TouchPct / 100.0) and t2C >= t2EmaF1)
+            // v69: clean-trend candle #1 — prior 15m bar (c0, same day) already closed >= fast EMA,
+            // fast EMA > slow EMA on candle #1, and candle #1 opened >= fast EMA (pulled back from above,
+            // not a breakout candle from underneath or a reclaim after a breakdown).
+            bool t2CleanC1 = t2PrevAbove and not na(t2EmaF1) and not na(t2EmaS1) and t2EmaF1 > t2EmaS1 and t2O >= t2EmaF1
+            t2PrevTouch := newDay ? false : (t2CleanC1 and t2L <= t2EmaF1 * (1.0 + t2TouchPct / 100.0) and t2C >= t2EmaF1)
+            t2PrevAbove := newDay ? false : (not na(t2EmaF1) and t2C >= t2EmaF1)
             t2PrevUsd   := newDay ? 0.0 : t2Usd
         t2CurBk   := t2Bucket
         t2O       := open

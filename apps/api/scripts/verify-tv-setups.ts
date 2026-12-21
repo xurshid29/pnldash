@@ -2568,7 +2568,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v66 (2026-12-17): 'Script version: v65 (2026-12-16)' and 'PULL (section 13, v65)' until then
     // v67 (2026-12-17): 'Script version: v66 (2026-12-17)' and 'PULL (section 13, v65–v66)' until then
     // v68 (2026-12-21): 'Script version: v67 (2026-12-17)' and five running setups until then (TAP, BRK/LINE, JUMP hidden; 2T added)
-    'Script version: v68 (2026-12-21)', 'Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68)', '"RETEST "', '" | stop "', '" | retest "',
+    // v69 (2026-12-21): 'Script version: v68 (2026-12-21)' and '2T (section 14, v68)' until then (2T clean-trend candle #1)
+    'Script version: v69 (2026-12-21)', 'Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68–v69)', '"RETEST "', '" | stop "', '" | retest "',
     // v49's paragraph in the header: the POP's volume test, the weak POP and BACK, the reading in every POP / BACK message
     '// v49 gives the POP a volume test (section 9): a POP is weak (gray, `| weak`, not announced) when',
     '// the biggest of its candle and the two before it traded under 10 times the average of the 20',
@@ -2709,8 +2710,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
   // v66: the version is v66 (2026-12-17), and v66's paragraph (PULL front-side HOD + 2-pull cap) comes after v65's.
   // v67: the version is v67 (2026-12-17), and v67's paragraph (PULL strong intrabar / weak at bar close) comes after v66's.
   // v68: the version is v68 (2026-12-21), and v68's paragraph (2T + TAP/BRK/JUMP hidden) comes after v67's.
-  check('v49 … v68: the header says v68 (2026-12-21), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v68\'s, right before the walkthrough of the setups',
-    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v68 (2026-12-21). ')
+  // v69: the version is v69 (2026-12-21), and v69's paragraph (2T clean-trend candle #1) comes after v68's.
+  check('v49 … v69: the header says v69 (2026-12-21), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v69\'s, right before the walkthrough of the setups',
+    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v69 (2026-12-21). ')
       && (pine.match(/Script version: v\d+/g) ?? []).length === 1 && !pine.includes('Script version: v49') && !pine.includes('Script version: v48')
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') > 0
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') < pine.indexOf('// v49 gives the POP a volume test (section 9)')
@@ -2793,6 +2795,13 @@ console.log('Contract — the Pine script still emits what the parser reads');
         + '// charts; Momentum-only on the server (`stage = \'t2\'`). Also switches off & hides TAP (section 10), BRK/LINE (section\n'
         + '// 11) and JUMP (section 12) as constants + commented `// v68 (off):` plots (like v57–v58), leaving POP + PULL + 2T\n'
         + '// (53 inputs, 11 plots), and defaults `ppTf` to "" (Chart). Needs Reset settings once, then edit the alert to v68.\n'
+        + '// v69 tightens 2T\'s candle #1 rule (section 14, 2026-12-21; caught on MYND 17:00 POP & 19:15 reclaim):\n'
+        + '// candle #1 now counts as touch #1 only when the prior 15m candle (c0, same day) already closed >= fast EMA,\n'
+        + '// fast EMA > slow EMA was already true on candle #1, and candle #1 opened >= fast EMA (dipped from above,\n'
+        + '// not breaking up from underneath or recovering from a breakdown). Measured across 16 days: lifts front-side\n'
+        + '// 2T (+20% / -8%) from PF 1.76 (WR 46.1%, Avg +3.16%) to PF 1.94 (WR 49.1%, Avg +3.72%, H1 +4.25% / H2 +2.97%)\n'
+        + '// and +25% / -8% to PF 2.11 (Avg +4.56%). Zero new inputs, zero new plots, no message format change, no Reset\n'
+        + '// settings — edit the alert to v69.\n'
         + '// (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)\n// 1) PULLBACK (v10): '));
   // v63 / v68: BRK switched off & hidden in v68 (constants holding defaults; plots commented `// v68 (off):`).
   check('v63 / v68: brMa constant holds "EMA" and both EMA/SMA bases are still worked out on every candle',
@@ -4551,13 +4560,17 @@ console.log('2T: 15m 2-consecutive EMA 7 touch -> 3rd-candle Projected EMA heads
   check('v68: the two 2T examples in the script comments parse to the pinned signals',
     examples.join('\n') === [T2_MSG, T2_WEAK_MSG].join('\n')
       && JSON.stringify(examples.map((m) => parseTvMessage(m))) === JSON.stringify([t, w]), examples.join(' ¦ '));
-  check('v68: 2T section (14) is last — 16 inputs ($0 default min price, optional t2VwapOn, t2EarlyMin=12), causal 15m bucket aggregator (zero request.*), non-double-counting Projected EMA, strong-intrabar/weak-on-close alert, 2 plots last',
+  check('v68–v69: 2T section (14) is last — 16 inputs ($0 default min price, optional t2VwapOn, t2EarlyMin=12), causal 15m bucket aggregator (zero request.*), v69 clean-trend candle #1 (t2PrevAbove + fast>slow + open>=fast EMA), non-double-counting Projected EMA, strong-intrabar/weak-on-close alert, 2 plots last',
     sec.length > 2000
       && sec.split('\n').filter((l) => /^t2\w+\s*=\s*input\./.test(l)).length === 16
       && sec.includes('t2MinPx     = input.float(0.0,')
       && sec.includes('t2VwapOn    = input.bool(true,')
       && sec.includes('t2EarlyMin  = input.int(12,')
       && sec.includes('int   t2Bucket = int(time / (t2TfSec * 1000))')
+      && sec.includes('var bool         t2PrevAbove  = false')
+      && sec.includes('bool t2CleanC1 = t2PrevAbove and not na(t2EmaF1) and not na(t2EmaS1) and t2EmaF1 > t2EmaS1 and t2O >= t2EmaF1')
+      && sec.includes('t2PrevTouch := newDay ? false : (t2CleanC1 and t2L <= t2EmaF1 * (1.0 + t2TouchPct / 100.0) and t2C >= t2EmaF1)')
+      && sec.includes('t2PrevAbove := newDay ? false : (not na(t2EmaF1) and t2C >= t2EmaF1)')
       && sec.includes('float t2ProjRaw     = math.max(t2NextAtClose, t2EmaFLive + t2NextBoost)')
       && sec.includes('\nif t2Fire and (not t2Weak or barstate.isconfirmed)\n    alert(t2Msg(), alert.freq_once_per_bar)\n')
       && code.lastIndexOf('alert(') === code.indexOf('alert(t2Msg(), alert.freq_once_per_bar)')
