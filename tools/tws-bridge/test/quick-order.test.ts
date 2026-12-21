@@ -732,3 +732,38 @@ test("quick EMA limit: ignores IBKR overnight ATS bars and zero-volume filler ba
   });
   assert.equal(thinPreview.limit, 5.0);
 });
+
+test("quick EMA limit: auto-scales GTD expiry by timeframe (1m=10m, 5m=30m, 15m=60m) and accepts explicit valid_sec", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.entryLimitValidSec = 600;
+      c.order.entryLimitMaxBelowPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 5.2);
+    },
+  });
+  assert.equal(r.bridge.status().ema_valid_sec, true);
+  r.world.history.set("ABCD|1 min", barsFromCloses(Array(25).fill(5.0), r.clock.now, 60));
+  r.world.history.set("ABCD|5 mins", barsFromCloses(Array(25).fill(5.0), r.clock.now, 300));
+  r.world.history.set("ABCD|15 mins", barsFromCloses(Array(25).fill(5.0), r.clock.now, 900));
+
+  const p1 = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 20, ema_tf: "1m" });
+  const p5 = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "5m" });
+  const p15 = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "15m" });
+  const pCustom = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "15m", valid_sec: 7200 });
+
+  assert.equal(Date.parse(p1.good_until!) - r.clock.now, 600_000); // 10m
+  assert.equal(Date.parse(p5.good_until!) - r.clock.now, 1_800_000); // 30m
+  assert.equal(Date.parse(p15.good_until!) - r.clock.now, 3_600_000); // 60m
+  assert.equal(Date.parse(pCustom.good_until!) - r.clock.now, 7_200_000); // 2h
+
+  // Placed order carries the 60m GTD on 15m (and 2h when explicit valid_sec passed)
+  const placed = await r.bridge.order({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "15m", valid_sec: 2700 });
+  assert.equal(Date.parse(placed.good_until!) - r.clock.now, 2_700_000); // 45m
+
+  // Validation
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, valid_sec: 1800 }), 400, "bad_request", /valid_sec is only accepted with ema_len/);
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, valid_sec: 30 }), 400, "bad_request", /valid_sec/);
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, valid_sec: 30000 }), 400, "bad_request", /valid_sec/);
+});

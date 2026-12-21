@@ -191,6 +191,8 @@ export interface StatusData {
   position_manage: true;
   /** True when this bridge supports Fast Projected EMA (`project_ema: true`) on quick EMA limits. */
   ema_project: true;
+  /** True when this bridge scales quick EMA GTD expiry by timeframe and accepts explicit `valid_sec`. */
+  ema_valid_sec: true;
 }
 
 export interface FocusData {
@@ -351,6 +353,8 @@ interface OrderRequest {
   followEma: boolean;
   /** True when quick EMA limit uses Fast Projected EMA (`emaAtOpen + capped closed-bar slope`). */
   projectEma: boolean;
+  /** Optional explicit GTD expiry override in seconds (60..28800) for quick EMA limits; null = auto by timeframe. */
+  validSec: number | null;
 }
 
 /**
@@ -430,6 +434,18 @@ const EMA_TF_SECONDS: Record<EmaTimeframe, number> = {
   "3m": 180,
   "5m": 300,
   "15m": 900,
+};
+
+/**
+ * Default minimum GTD wait window (seconds) for quick EMA limits by timeframe so higher-TF
+ * orders don't expire before a 15m candle even finishes (~4+ candles on 15m, 6 on 5m, 10 on 1m).
+ */
+const EMA_TF_DEFAULT_VALID_SEC: Record<EmaTimeframe, number> = {
+  "1m": 600,
+  "2m": 900,
+  "3m": 1200,
+  "5m": 1800,
+  "15m": 3600,
 };
 
 function emaHistoryDuration(tf: EmaTimeframe, len: number): string {
@@ -741,6 +757,7 @@ const ORDER_FIELDS = [
   "stop_pct",
   "follow_ema",
   "project_ema",
+  "valid_sec",
 ] as const;
 
 function parsePctBound(value: unknown, name: string, min: number, max: number): number {
@@ -845,6 +862,15 @@ function parseOrderRequest(body: unknown): OrderAsk {
     if (f["project_ema"] && emaLen === null) throw badRequest("project_ema is only accepted with ema_len");
     projectEma = f["project_ema"];
   }
+  let validSec: number | null = null;
+  if (given(f["valid_sec"])) {
+    const value = f["valid_sec"];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 60 || value > 28800) {
+      throw badRequest("valid_sec must be a whole number of seconds from 60 to 28800");
+    }
+    if (emaLen === null) throw badRequest("valid_sec is only accepted with ema_len");
+    validSec = value;
+  }
 
   if (emaLen !== null && (!quick || entry !== "limit")) {
     throw badRequest('ema_len is only accepted on a quick limit order (quick: true, entry: "limit")');
@@ -879,6 +905,7 @@ function parseOrderRequest(body: unknown): OrderAsk {
     stopPct,
     followEma,
     projectEma,
+    validSec,
   };
 }
 
@@ -1124,6 +1151,7 @@ export class Bridge {
       ema_limit: true,
       position_manage: true,
       ema_project: true,
+      ema_valid_sec: true,
     };
   }
 
@@ -1529,6 +1557,7 @@ export class Bridge {
       stopPct: null,
       followEma: false,
       projectEma: false,
+      validSec: null,
     };
   }
 
@@ -1553,9 +1582,26 @@ export class Bridge {
     };
   }
 
+  /** Resolved GTD wait window (seconds) for a limit entry: explicit `valid_sec`, else TF-scaled minimum for quick EMA limits, else `entryLimitValidSec`. */
+  private limitValidSec(
+    orderCfg: OrderConfig,
+    request?: Pick<OrderRequest, "emaLen" | "emaTf" | "validSec">,
+  ): number {
+    if (request?.validSec != null) return request.validSec;
+    if (request?.emaLen != null) {
+      return Math.max(orderCfg.entryLimitValidSec, EMA_TF_DEFAULT_VALID_SEC[request.emaTf]);
+    }
+    return orderCfg.entryLimitValidSec;
+  }
+
   /** When a timed entry sent at `now` stops waiting: its valid window later, and never past the profile's own end. */
-  private goodUntil(now: number, profile: Profile, entry: Entry = "stop"): number {
-    const validSec = entry === "limit" ? profile.order.entryLimitValidSec : profile.order.entryValidSec;
+  private goodUntil(
+    now: number,
+    profile: Profile,
+    entry: Entry = "stop",
+    validSecOverride?: number,
+  ): number {
+    const validSec = validSecOverride ?? (entry === "limit" ? profile.order.entryLimitValidSec : profile.order.entryValidSec);
     const until = stopEntryGoodUntil(now, validSec);
     return profile.notAfterMs === null ? until : Math.min(until, Math.floor(profile.notAfterMs / 1000) * 1000);
   }
@@ -1843,7 +1889,8 @@ export class Bridge {
     const stopEntry = request.entry === "stop";
     const limitEntry = request.entry === "limit";
     // A stop entry and a resting level-limit entry wait till their time (IB cancels them then).
-    const goodUntilMs = stopEntry || limitEntry ? this.goodUntil(now, profile, request.entry) : null;
+    const limitWaitSec = limitEntry ? this.limitValidSec(orderCfg, request) : undefined;
+    const goodUntilMs = stopEntry || limitEntry ? this.goodUntil(now, profile, request.entry, limitWaitSec) : null;
 
     this.assertTradingOn();
     checks.push({ name: "switches", detail: "orders are enabled and not halted" });
@@ -1864,14 +1911,14 @@ export class Bridge {
         detail:
           `EMA limit entry: a BUY LMT ${formatPct(offset)} above live ${request.emaTf} EMA ${request.emaLen}` +
           `${request.followEma ? " (auto-follow upward)" : ""}; ` +
-          `it waits ${orderCfg.entryLimitValidSec} s, then IB cancels it if nothing has filled`,
+          `it waits ${limitWaitSec} s, then IB cancels it if nothing has filled`,
       });
     } else if (limitEntry && request.limitPrice !== null) {
       checks.push({
         name: "entry",
         detail:
           `limit entry: a BUY LMT ${orderCfg.entryLimitOffsetPct}% above the level ${formatPrice(request.limitPrice)}; ` +
-          `it waits ${orderCfg.entryLimitValidSec} s, then IB cancels it if nothing has filled`,
+          `it waits ${limitWaitSec} s, then IB cancels it if nothing has filled`,
       });
     }
 
@@ -2089,7 +2136,7 @@ export class Bridge {
           `${formatPrice(plan.limit)} = the level ${formatPrice(plan.basePrice)} + ${pricing.entryLimitOffsetPct}%` +
           `; ${plan.chasePct.toFixed(1)}% vs alert ${formatPrice(alertPrice)}` +
           (priceNote === null ? "" : ` (${priceNote})`) +
-          `; it waits until ${nyTime(goodUntilMs)} New York (${orderCfg.entryLimitValidSec} s), then IB cancels it if nothing has filled`,
+          `; it waits until ${nyTime(goodUntilMs)} New York (${limitWaitSec} s), then IB cancels it if nothing has filled`,
       });
     } else {
       checks.push({
@@ -2237,7 +2284,8 @@ export class Bridge {
     // A stop entry waits until this moment; IB cancels it then, and the bridge does nothing about it.
     // Worked out now, at the send: the checks before it took a moment (a contract lookup, a turn
     // in the line), and the automation's buy must not outlive its hour by that moment.
-    const goodUntilMs = plan.entry === "stop" || plan.entry === "limit" ? this.goodUntil(now, profile, plan.entry) : null;
+    const limitWaitSec = plan.entry === "limit" ? this.limitValidSec(orderCfg, request) : undefined;
+    const goodUntilMs = plan.entry === "stop" || plan.entry === "limit" ? this.goodUntil(now, profile, plan.entry, limitWaitSec) : null;
     if (goodUntilMs !== null) this.assertTimeToWait(now, goodUntilMs);
     let firstId: number;
     try {

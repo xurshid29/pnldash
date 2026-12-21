@@ -509,7 +509,7 @@ export function validateConfig(raw: unknown): Config {
     order,
     "order",
     "entryLimitValidSec",
-    { integer: true, min: 10, max: 3600 },
+    { integer: true, min: 10, max: 28800 },
     OPTIONAL_ORDER_DEFAULTS.entryLimitValidSec,
   );
   const entryLimitMaxBelowPct = c.number(

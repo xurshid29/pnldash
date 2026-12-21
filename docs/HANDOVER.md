@@ -43,6 +43,8 @@ snapshot further down describes v31; the dated bullets under this block have eac
 - POP alert latency (>15s on half of 12-08 alerts) still uninvestigated.
 
 **The steps since the snapshot, newest first**
+- **12-21 (16:58 Tashkent): Timeframe-scaled & selectable GTD expiry for Quick EMA limits (`tools/tws-bridge`, `apps/web`)**
+  - Quick EMA resting limits now auto-scale GTD expiration by timeframe (`1m→10m`, `2m→15m`, `3m→20m`, `5m→30m`, `15m→60m` — at least 4 full candles on `15m`) and accept an explicit `valid_sec` override (`60..28800`, `/status` advertises `ema_valid_sec: true`; `config.ts` `entryLimitValidSec` ceiling raised to `28800`; Option A `PULL` alerts/automation remain untouched at `600 s`). Added persisted **`GTD`** dropdown (`Auto / 10m / 15m / 30m / 45m / 60m / 2h`) right beside `Project +1 bar` in `TvSetupsSidebar.tsx`.
 - **12-21 (15:25 Tashkent): Quick EMA `Preview` button + non-double-counting `Project +1 bar` (`tools/tws-bridge`, `apps/web`)**
   - Updated `computeProjectedEma()` (`tools/tws-bridge/src/order.ts`) and [projected-ema.pine](apps/web/src/tv/projected-ema.pine) (v2) to `max(emaAtOpen, EMA[1] + capped slope)` (capped at `6%` of `EMA[1]`): prevents double-counting when a fresh gapper opens far above `EMA[1]` (`DXLG 15:00` lands at `~$0.56` instead of `$0.59`, while `OMSW 18:00` still catches `$0.73` and `JUNS 20:00` lands at `$2.75–$2.77`).
   - Added a read-only **`Preview`** button right beside `Limit $500 @ …` in `TvSetupsSidebar.tsx` (using `POST /preview` with `EMA_ORDER_MS = 10s` timeout via `tws.previewQuickEma()`), showing exact TWS `Limit`, shares, notional, `TP`, `SL`, and EMA/bar note before placing any order (auto-clears on ticker or input change).

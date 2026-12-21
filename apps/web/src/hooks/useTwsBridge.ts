@@ -821,6 +821,7 @@ export interface BridgeQuick {
   stopText: BridgeButtonText | null;   // "Buy if ≥ ask +5%" over "$400"
   emaLimit: boolean;             // true when the connected bridge supports quick EMA resting limits (`ema_limit`)
   emaProject: boolean;           // true when the connected bridge supports Fast Projected EMA (`ema_project`)
+  emaValidSec: boolean;          // true when the connected bridge supports TF-scaled / custom GTD expiry (`ema_valid_sec`)
   orderSettings: BridgeOrderSettings | null;
   sending: BridgeEntry | null;   // whose call is in flight: all buy buttons are disabled
   orders: BridgeOrderBlock[];    // the ticker's orders that are working or hold shares, newest first
@@ -870,8 +871,9 @@ export function bridgeQuick(
   const note = tws.notes[symbol] ?? null;
   const emaLimit = tws.status?.ema_limit === true;
   const emaProject = tws.status?.ema_project === true;
+  const emaValidSec = tws.status?.ema_valid_sec === true;
   return {
-    buyLabel, stopLabel, buyText, stopText, emaLimit, emaProject, orderSettings, sending, orders, error, note,
+    buyLabel, stopLabel, buyText, stopText, emaLimit, emaProject, emaValidSec, orderSettings, sending, orders, error, note,
     any: buyLabel != null || orders.length > 0 || error != null || note != null,
   };
 }

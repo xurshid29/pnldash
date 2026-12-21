@@ -69,6 +69,16 @@ export type BridgeEntry = 'now' | 'stop' | 'limit';
 export const BRIDGE_EMA_TIMEFRAMES = ['1m', '2m', '3m', '5m', '15m'] as const;
 export type BridgeEmaTimeframe = (typeof BRIDGE_EMA_TIMEFRAMES)[number];
 
+export const BRIDGE_EMA_GTD_OPTIONS = [10, 15, 30, 45, 60, 120] as const;
+
+const BRIDGE_EMA_TF_DEFAULT_MIN: Record<BridgeEmaTimeframe, number> = {
+  '1m': 10,
+  '2m': 15,
+  '3m': 20,
+  '5m': 30,
+  '15m': 60,
+};
+
 export interface BridgeEmaParams {
   emaLen: number;
   emaTf: BridgeEmaTimeframe;
@@ -77,6 +87,8 @@ export interface BridgeEmaParams {
   stopPct: number;
   followEma: boolean;
   projectEma: boolean;
+  /** Explicit GTD expiry in minutes (e.g. 10..480), or null/undefined for auto-scaled by timeframe. */
+  validMin?: number | null;
 }
 
 export interface BridgeEmaFollow {
@@ -120,6 +132,7 @@ export interface BridgeStatus {
   ema_limit?: boolean;
   position_manage?: boolean;
   ema_project?: boolean;
+  ema_valid_sec?: boolean;
 }
 
 // The body of /preview and /order. The bridge answers 400 to an unknown field, so only these.
@@ -147,6 +160,7 @@ export interface BridgeOrderRequest {
   stop_pct?: number;
   follow_ema?: boolean;
   project_ema?: boolean;
+  valid_sec?: number;
 }
 
 export interface BridgePreview {
@@ -902,11 +916,23 @@ export function bridgeQuickStopText(order: BridgeOrderSettings): BridgeButtonTex
   if (typeof pct !== 'number' || !Number.isFinite(pct) || pct <= 0) return null;
   return { main: `if ≥ ask +${pct}%`, detail: bridgeSize(order), short: `≥ ask +${pct}%` };
 }
-export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEmaParams): BridgeButtonText {
+export function bridgeQuickEmaValidMin(order: BridgeOrderSettings, params: BridgeEmaParams, bridgeScalesByTf = true): number | null {
+  if (params.validMin != null) return params.validMin;
+  const baseMin = order.entryLimitValidSec != null ? Math.round(order.entryLimitValidSec / 60) : 10;
+  if (!bridgeScalesByTf) return order.entryLimitValidSec != null ? baseMin : null;
+  return Math.max(baseMin, BRIDGE_EMA_TF_DEFAULT_MIN[params.emaTf]);
+}
+
+function fmtGtdMin(min: number): string {
+  return min >= 60 && min % 60 === 0 ? `${min / 60}h GTD` : `${min}m GTD`;
+}
+
+export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEmaParams, bridgeScalesByTf = true): BridgeButtonText {
   const offset = params.offsetPct > 0 ? ` +${params.offsetPct}%` : '';
   const tp = params.takeProfitPct > 0 ? `TP +${params.takeProfitPct}%` : 'no TP';
   const sl = params.stopPct > 0 ? `SL −${params.stopPct}%` : 'no SL';
-  const validMin = order.entryLimitValidSec != null ? ` · ${Math.round(order.entryLimitValidSec / 60)}m GTD` : '';
+  const min = bridgeQuickEmaValidMin(order, params, bridgeScalesByTf);
+  const validMin = min != null ? ` · ${fmtGtdMin(min)}` : '';
   const follow = params.followEma ? ' · follow ↑' : '';
   const kind = params.projectEma ? `Proj EMA${params.emaLen}` : `EMA${params.emaLen}`;
   return {
@@ -1008,6 +1034,7 @@ export function bridgeQuickEmaRequest(ticker: string, params: BridgeEmaParams): 
     stop_pct: params.stopPct,
     ...(params.followEma ? { follow_ema: true } : {}),
     ...(params.projectEma ? { project_ema: true } : {}),
+    ...(params.validMin != null ? { valid_sec: Math.round(params.validMin * 60) } : {}),
   };
 }
 

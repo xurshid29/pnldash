@@ -99,7 +99,7 @@ Read once, at the start: after an edit, restart the bridge. A missing or unknown
 | `order.entryStopLimitPct` | `1.0` | *Optional.* A stop entry's limit = its trigger + this %: the most it pays once triggered. 0.1 to 20. |
 | `order.entryValidSec` | `300` | *Optional.* How long a stop entry waits, in whole seconds, before IB cancels it. 10 to 3600. |
 | `order.entryLimitOffsetPct` | `0.5` | *Optional.* A resting limit entry's buy limit = `limit_price` + this % (nearest tick; 0 to 10). Lets the buy fill slightly above a fast-moving EMA/level. |
-| `order.entryLimitValidSec` | `600` | *Optional.* How long a resting limit entry waits, in whole seconds, before IB cancels it (`GTD`). 10 to 3600. |
+| `order.entryLimitValidSec` | `600` | *Optional.* How long a resting limit entry waits, in whole seconds, before IB cancels it (`GTD`). 10 to 28800 (quick EMA limits automatically scale higher on `2m`–`15m` timeframes unless overridden by `valid_sec`). |
 | `order.entryLimitMaxBelowPct` | `3.0` | *Optional.* Anti-knife guard for `entry: "limit"`: if TWS's live ask is already more than this % *below* `limit_price` when clicked, the order is refused (`422 below_level`). `0` = off; skipped cleanly if no live quote arrives. |
 | `order.watchStop` | `false` | *Optional.* Stop guard for clicked orders (see below): when `true`, the exit watch monitors clicked orders holding shares with a working stop and ONLY if IBKR's stop fails to fill after price hits or drops under it (still `<= stop` after 1.5 s grace), cancels the stuck stop and sells at the bid until flat. Never touches take-profit, never moves/trails stops, never runs `runOverBand` or `earlyCut`. |
 | `limits.maxShares` | `500` | Most shares in one order. |
@@ -163,7 +163,9 @@ and a positive `"limit_price"`, e.g. the alert's 20 EMA).
 - **Quick EMA resting limit (`quick: true, entry: "limit"`):** For any selected ticker in the dashboard's Quick order strip, send
   `ema_len` (`2..200`, e.g. `20` or `7`), optional `ema_tf` (`"1m" | "2m" | "3m" | "5m" | "15m"`, default `"1m"`), optional
   `ema_offset_pct` (`0..10`, overrides `entryLimitOffsetPct`), optional `take_profit_pct` (`0..100`, `0` = none) / `stop_pct`
-  (`0..50`, `0` = none), optional `follow_ema: true`, and optional `project_ema: true`. The bridge fetches TWS's extended-hours
+  (`0..50`, `0` = none), optional `follow_ema: true`, optional `project_ema: true`, and optional `valid_sec` (`60..28800`,
+  explicit GTD expiry override; when omitted, quick EMA limits automatically scale minimum GTD by timeframe: `1m→10m`, `2m→15m`,
+  `3m→20m`, `5m→30m`, `15m→60m`). The bridge fetches TWS's extended-hours
   historical candles (`reqHistoricalData`, filtered to Mon–Fri `04:00–20:00` New York ETH traded bars — excluding IBKR overnight
   ATS bars `20:00–04:00` ET and zero-volume carry-forward filler bars so EMAs match TradingView's `ETH` charts within `~0.1%`,
   falling back to all ETH bars only on ultra-thin tickers), sets the limit to
