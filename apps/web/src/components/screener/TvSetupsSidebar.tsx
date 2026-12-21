@@ -214,10 +214,11 @@ function t2EmaParams(s: TvSetupInfo, current: EmaDraft): BridgeEmaParams {
   return {
     emaLen,
     emaTf: t2EmaTimeframe(s.candle_tf),
-    offsetPct: parsed?.offsetPct ?? 1,
-    takeProfitPct: parsed?.takeProfitPct ?? 20,
+    offsetPct: parsed?.offsetPct ?? 0.5,
+    takeProfitPct: parsed?.takeProfitPct ?? 25,
     stopPct: parsed?.stopPct ?? 8,
-    followEma: true,
+    // 16-day 2T study: static 15m Proj EMA limit (Follow OFF) beats Follow ON across every offset (+0%..+2%).
+    followEma: false,
     projectEma: true,
     validMin: null,
   };
@@ -1553,9 +1554,9 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     // (Sell where Buy stood), else the two Buy buttons of an alert up to 10 minutes old.
     const ownOrder = t != null && t.order != null && !t.orderEnded ? t.order : null;
     // 2T cards (2026-12-21): instead of generic Buy / ≥ stop buttons, offer dedicated 15m buttons so a
-    // 2T heads-up never accidentally fires a 1m order: `15m` loads 15m / EMA 7 / Project +1 bar / Follow ↑ /
-    // Auto GTD into Quick Order + previews exact TWS prices (read-only); `@ 15m` places the live TWS 15m
-    // Projected EMA resting limit directly.
+    // 2T heads-up never accidentally fires a 1m order: `15m` loads 15m / EMA 7 / Project +1 bar / static
+    // limit (Follow off) / Auto GTD into Quick Order + previews exact TWS prices (read-only); `@ 15m`
+    // places the live TWS 15m Projected EMA resting limit directly.
     const t2HeadBtns = (() => {
       if (t == null || ownOrder != null || s.stage !== 't2' || !c.live || setupOver(c)) return null;
       if (!tws.settings.buy || tws.status?.ema_limit !== true || tws.status?.ema_project !== true) return null;
@@ -1570,7 +1571,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
         <>
           <Button
             disabled={t2Sending != null}
-            title={`Load ${t2P.emaTf} EMA ${t2P.emaLen} · Project +1 bar · Follow ↑ · Auto GTD into Quick Order and preview exact TWS limit (places nothing)`}
+            title={`Load ${t2P.emaTf} EMA ${t2P.emaLen} · Project +1 bar · static limit (Follow off) · Auto GTD into Quick Order and preview exact TWS limit (places nothing)`}
             onClick={() => prepT2Card(c)}
             style={{ ...HEAD_ORDER_BTN, borderColor: '#73d13d', color: '#95de64', background: '#141414', fontWeight: 600 }}
           >

@@ -2569,7 +2569,8 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v67 (2026-12-17): 'Script version: v66 (2026-12-17)' and 'PULL (section 13, v65–v66)' until then
     // v68 (2026-12-21): 'Script version: v67 (2026-12-17)' and five running setups until then (TAP, BRK/LINE, JUMP hidden; 2T added)
     // v69 (2026-12-21): 'Script version: v68 (2026-12-21)' and '2T (section 14, v68)' until then (2T clean-trend candle #1)
-    'Script version: v69 (2026-12-21)', 'Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68–v69)', '"RETEST "', '" | stop "', '" | retest "',
+    // v70 (2026-12-21): 'Script version: v69 (2026-12-21)' and '2T (section 14, v68–v69)' until then (2T optional t2FromHour + t2SlopeMax)
+    'Script version: v70 (2026-12-21)', 'Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68–v70)', '"RETEST "', '" | stop "', '" | retest "',
     // v49's paragraph in the header: the POP's volume test, the weak POP and BACK, the reading in every POP / BACK message
     '// v49 gives the POP a volume test (section 9): a POP is weak (gray, `| weak`, not announced) when',
     '// the biggest of its candle and the two before it traded under 10 times the average of the 20',
@@ -2711,8 +2712,9 @@ console.log('Contract — the Pine script still emits what the parser reads');
   // v67: the version is v67 (2026-12-17), and v67's paragraph (PULL strong intrabar / weak at bar close) comes after v66's.
   // v68: the version is v68 (2026-12-21), and v68's paragraph (2T + TAP/BRK/JUMP hidden) comes after v67's.
   // v69: the version is v69 (2026-12-21), and v69's paragraph (2T clean-trend candle #1) comes after v68's.
-  check('v49 … v69: the header says v69 (2026-12-21), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v69\'s, right before the walkthrough of the setups',
-    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v69 (2026-12-21). ')
+  // v70: the version is v70 (2026-12-21), and v70's paragraph (2T optional t2FromHour + t2SlopeMax) comes after v69's.
+  check('v49 … v70: the header says v70 (2026-12-21), once, and carries v49\'s paragraph after v48\'s, then v50\'s to v70\'s, right before the walkthrough of the setups',
+    pine.startsWith('//@version=6\n// mVWAP-BB — the operator\'s VWAP setups. Script version: v70 (2026-12-21). ')
       && (pine.match(/Script version: v\d+/g) ?? []).length === 1 && !pine.includes('Script version: v49') && !pine.includes('Script version: v48')
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') > 0
       && pine.indexOf('// v48 adds a fifth setup in two steps (section 9, at the end)') < pine.indexOf('// v49 gives the POP a volume test (section 9)')
@@ -2802,6 +2804,12 @@ console.log('Contract — the Pine script still emits what the parser reads');
         + '// 2T (+20% / -8%) from PF 1.76 (WR 46.1%, Avg +3.16%) to PF 1.94 (WR 49.1%, Avg +3.72%, H1 +4.25% / H2 +2.97%)\n'
         + '// and +25% / -8% to PF 2.11 (Avg +4.56%). Zero new inputs, zero new plots, no message format change, no Reset\n'
         + '// settings — edit the alert to v69.\n'
+        + '// v70 adds two optional 2T quality inputs at the end of section 14 (2026-12-21, measured across 16 days):\n'
+        + '// `t2FromHour` (default 7 = 07:00 NY / 17:00 Tashkent; 04:00–07:00 NY went 0/6 on $1M+ and 1/8 on $250K+,\n'
+        + '// set 4 to allow early PM) and `t2SlopeMax` (default 5.0% per 15m bar; parabolic >=5% went 2/11, set 0 for\n'
+        + '// no cap). Failing either marks the bar gray `2t` (`| weak`, quiet, does not burn `t2MaxDay`). Lifts 2T\n'
+        + '// (+25% / -8%, static Proj +0.5%) from PF 2.34 (+$1,749) to PF 2.68–2.69 (+$1,758–$1,842, H1 +6.3–7.1% /\n'
+        + '// H2 +4.7–5.8%). Two new inputs strictly last (55 total); zero new plots; no Reset settings — edit alert to v70.\n'
         + '// (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)\n// 1) PULLBACK (v10): '));
   // v63 / v68: BRK switched off & hidden in v68 (constants holding defaults; plots commented `// v68 (off):`).
   check('v63 / v68: brMa constant holds "EMA" and both EMA/SMA bases are still worked out on every candle',
@@ -2908,16 +2916,17 @@ console.log('Contract — the Pine script still emits what the parser reads');
     // v65 (2026-12-16): PULL's thirteen at the end: 79 (66 until then, ending with jpShow). No Reset settings.
     // v66 (2026-12-17): two more at the end (plMaxOffHod, plMaxPulls): 81. No Reset settings.
     // v68 (2026-12-21): TAP (16), BRK/LINE (18) and JUMP (10) switched off & hidden as constants; 2T's 16 inputs came last: 53 inputs in all. Needs Reset settings once.
-    check('v57–v68: the 53 active inputs, in order — gainer filter (3), alert window (1), VWAP sources (2), POP/BACK (16), PULL (15), and (v68) 2T (16) last',
+    // v70 (2026-12-21): two optional 2T quality inputs strictly last (t2FromHour, t2SlopeMax): 55 inputs in all. No Reset settings.
+    check('v57–v70: the 55 active inputs, in order — gainer filter (3), alert window (1), VWAP sources (2), POP/BACK (16), PULL (15), and (v68–v70) 2T (18) last',
       inputs.join(' ') === 'minDayGain runnerDays useAhGain alertWin vwSrc mvSrc'
         + ' ppOn ppTf ppLen ppUp ppTol ppWaitN ppMacdOn ppFast ppSlow ppSig ppGainOn ppShow'
         + ' ppVolOn ppVolMin ppBandMax ppBackAt'
         + ' plOn plLen plMult plNear plMinPx plMinUsd5 plSlopeMin plMaxDrop plVwapOn plGainMin plLateOn plGainOn plShow plMaxOffHod plMaxPulls'
-        + ' t2On t2TfMin t2FastLen t2SlowLen t2TouchPct t2EarlyMin t2MinPx t2MinUsd t2SlopeMin t2MaxOffHod t2VwapOn t2GainMin t2MaxDay t2LateOn t2GainOn t2Show', `${inputs.length}: ${inputs.join(' ')}`);
-    check('v57–v68: …53 of them: POP (16), PULL (15), then (v68) 2T (16), the script\'s last', inputs.length === 53
+        + ' t2On t2TfMin t2FastLen t2SlowLen t2TouchPct t2EarlyMin t2MinPx t2MinUsd t2SlopeMin t2MaxOffHod t2VwapOn t2GainMin t2MaxDay t2LateOn t2GainOn t2Show t2FromHour t2SlopeMax', `${inputs.length}: ${inputs.join(' ')}`);
+    check('v57–v70: …55 of them: POP (16), PULL (15), then (v68–v70) 2T (18), the script\'s last', inputs.length === 55
       && inputs.slice(6, 22).join(' ') === 'ppOn ppTf ppLen ppUp ppTol ppWaitN ppMacdOn ppFast ppSlow ppSig ppGainOn ppShow ppVolOn ppVolMin ppBandMax ppBackAt'
       && inputs.slice(22, 37).join(' ') === 'plOn plLen plMult plNear plMinPx plMinUsd5 plSlopeMin plMaxDrop plVwapOn plGainMin plLateOn plGainOn plShow plMaxOffHod plMaxPulls'
-      && inputs.slice(-16).join(' ') === 't2On t2TfMin t2FastLen t2SlowLen t2TouchPct t2EarlyMin t2MinPx t2MinUsd t2SlopeMin t2MaxOffHod t2VwapOn t2GainMin t2MaxDay t2LateOn t2GainOn t2Show'
+      && inputs.slice(-18).join(' ') === 't2On t2TfMin t2FastLen t2SlowLen t2TouchPct t2EarlyMin t2MinPx t2MinUsd t2SlopeMin t2MaxOffHod t2VwapOn t2GainMin t2MaxDay t2LateOn t2GainOn t2Show t2FromHour t2SlopeMax'
       && inputs.indexOf('ppShow') === 17, String(inputs.length));
     const hidden = lines.map((l) => /^([A-Za-z_]\w*)\s*=\s*(\S.*?)\s+\/\/ v57: a constant \(was input\.(?:bool|int|float|string|timeframe)/.exec(l)).filter((m): m is RegExpExecArray => m != null);
     check('v57: the four setups that are switched off keep their code, and their 67 inputs are constants holding the defaults, in the old order: the PULLBACK\'s twelve, the VB\'s seventeen, the EMA\'s nineteen, the two basis lines\' six, the TURN\'s thirteen',
@@ -3445,7 +3454,7 @@ console.log('Contract — the Pine script still emits what the parser reads');
     && at('ppVolMin = input.float') < at('ppBandMax = input.float')
     // v53: one more after ppBandMax, where the BACK fires
     && at('ppBandMax = input.float') < at('ppBackAt = input.string')
-    // v68: TAP, BRK/LINE, JUMP are constants (hidden); PULL (15) then 2T (16) follow ppBackAt (53 inputs in all)
+    // v68–v70: TAP, BRK/LINE, JUMP are constants (hidden); PULL (15) then 2T (18: 16 v68 + 2 v70 last) follow ppBackAt (55 inputs in all)
     && at('ppBackAt = input.string') < at('plOn       = input.bool') && at('plOn       = input.bool') < at('plLen      = input.int')
     && at('plLen      = input.int') < at('plMult     = input.float') && at('plMult     = input.float') < at('plNear     = input.float')
     && at('plNear     = input.float') < at('plMinPx    = input.float') && at('plMinPx    = input.float') < at('plMinUsd5  = input.float')
@@ -3455,10 +3464,11 @@ console.log('Contract — the Pine script still emits what the parser reads');
     && at('plGainOn   = input.bool') < at('plShow     = input.bool')
     && at('plShow     = input.bool') < at('plMaxOffHod = input.float') && at('plMaxOffHod = input.float') < at('plMaxPulls  = input.int')
     && at('plMaxPulls  = input.int') < at('t2On        = input.bool') && at('t2On        = input.bool') < at('t2Show      = input.bool')
-    && (pine.slice(at('ppBackAt = input.string') + 'ppBackAt = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 31
-    && (pine.slice(at('plMaxPulls  = input.int') + 'plMaxPulls  = input.int'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 16
-    && (pine.slice(at('t2Show      = input.bool') + 't2Show      = input.bool'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 0
-    && (pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 53,
+    && at('t2Show      = input.bool') < at('t2FromHour  = input.int') && at('t2FromHour  = input.int') < at('t2SlopeMax  = input.float')
+    && (pine.slice(at('ppBackAt = input.string') + 'ppBackAt = input.string'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 33
+    && (pine.slice(at('plMaxPulls  = input.int') + 'plMaxPulls  = input.int'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 18
+    && (pine.slice(at('t2SlopeMax  = input.float') + 't2SlopeMax  = input.float'.length).match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 0
+    && (pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length === 55,
     String((pine.match(/input\.(bool|int|float|string|timeframe|session|source)\(/g) ?? []).length));
   // New plots go last (TradingView keeps a plot's style by position too)
   check('v40–v68: active plots order — POP\'s 7, then PULL\'s 2, then (v68) 2T\'s 2 last (TAP/BRK/LINE/JUMP plots commented `// v68 (off):`)',
@@ -4560,17 +4570,21 @@ console.log('2T: 15m 2-consecutive EMA 7 touch -> 3rd-candle Projected EMA heads
   check('v68: the two 2T examples in the script comments parse to the pinned signals',
     examples.join('\n') === [T2_MSG, T2_WEAK_MSG].join('\n')
       && JSON.stringify(examples.map((m) => parseTvMessage(m))) === JSON.stringify([t, w]), examples.join(' ¦ '));
-  check('v68–v69: 2T section (14) is last — 16 inputs ($0 default min price, optional t2VwapOn, t2EarlyMin=12), causal 15m bucket aggregator (zero request.*), v69 clean-trend candle #1 (t2PrevAbove + fast>slow + open>=fast EMA), non-double-counting Projected EMA, strong-intrabar/weak-on-close alert, 2 plots last',
+  check('v68–v70: 2T section (14) is last — 18 inputs (16 v68 + 2 v70 t2FromHour=7 / t2SlopeMax=5.0), causal 15m bucket aggregator (zero request.*), v69 clean-trend candle #1, v70 early-PM & parabolic-slope weak flags, non-double-counting Projected EMA, strong-intrabar/weak-on-close alert, 2 plots last',
     sec.length > 2000
-      && sec.split('\n').filter((l) => /^t2\w+\s*=\s*input\./.test(l)).length === 16
+      && sec.split('\n').filter((l) => /^t2\w+\s*=\s*input\./.test(l)).length === 18
       && sec.includes('t2MinPx     = input.float(0.0,')
       && sec.includes('t2VwapOn    = input.bool(true,')
       && sec.includes('t2EarlyMin  = input.int(12,')
+      && sec.includes('t2FromHour  = input.int(7,')
+      && sec.includes('t2SlopeMax  = input.float(5.0,')
       && sec.includes('int   t2Bucket = int(time / (t2TfSec * 1000))')
       && sec.includes('var bool         t2PrevAbove  = false')
       && sec.includes('bool t2CleanC1 = t2PrevAbove and not na(t2EmaF1) and not na(t2EmaS1) and t2EmaF1 > t2EmaS1 and t2O >= t2EmaF1')
       && sec.includes('t2PrevTouch := newDay ? false : (t2CleanC1 and t2L <= t2EmaF1 * (1.0 + t2TouchPct / 100.0) and t2C >= t2EmaF1)')
       && sec.includes('t2PrevAbove := newDay ? false : (not na(t2EmaF1) and t2C >= t2EmaF1)')
+      && sec.includes('bool  t2EarlyPm  = t2Mins < t2FromHour * 60')
+      && sec.includes('bool  t2SlopeCap = t2SlopeMax > 0 and not (t2Slope < t2SlopeMax)')
       && sec.includes('float t2ProjRaw     = math.max(t2NextAtClose, t2EmaFLive + t2NextBoost)')
       && sec.includes('\nif t2Fire and (not t2Weak or barstate.isconfirmed)\n    alert(t2Msg(), alert.freq_once_per_bar)\n')
       && code.lastIndexOf('alert(') === code.indexOf('alert(t2Msg(), alert.freq_once_per_bar)')
