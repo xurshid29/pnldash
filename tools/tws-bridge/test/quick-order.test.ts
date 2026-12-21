@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { computeEma, computeProjectedEma } from "../src/order.js";
+import { isNyEthSession } from "../src/time.js";
 import { buy, refuses, rig, type Rig } from "./harness.js";
 import { changes } from "./scenes.js";
 
@@ -566,4 +567,156 @@ test("quick EMA limit: project_ema places order at Fast Projected EMA and auto-f
   const updated = r.bridge.orders()[0]!;
   assert.ok(updated.sent.limit > placed.limit);
   assert.ok(Math.abs(updated.follow!.ema - expected2.projected) < 1e-6);
+});
+
+test("isNyEthSession: includes Mon-Fri 04:00-20:00 NY (EST & EDT) and excludes overnight ATS and weekends", () => {
+  // EST (UTC-5): 2026-12-21 is a Monday
+  assert.equal(isNyEthSession(Date.parse("2026-12-21T08:59:59Z")), false); // Mon 03:59:59 ET (overnight)
+  assert.equal(isNyEthSession(Date.parse("2026-12-21T09:00:00Z")), true); // Mon 04:00:00 ET (premarket open)
+  assert.equal(isNyEthSession(Date.parse("2026-12-21T14:30:00Z")), true); // Mon 09:30:00 ET (RTH)
+  assert.equal(isNyEthSession(Date.parse("2026-12-22T00:59:59Z")), true); // Mon 19:59:59 ET (AH end)
+  assert.equal(isNyEthSession(Date.parse("2026-12-22T01:00:00Z")), false); // Mon 20:00:00 ET (overnight start)
+  assert.equal(isNyEthSession(Date.parse("2026-12-20T15:00:00Z")), false); // Sun 10:00:00 ET (weekend)
+  assert.equal(isNyEthSession(Date.parse("2026-12-21T02:00:00Z")), false); // Sun 21:00:00 ET (Sun overnight)
+
+  // EDT (UTC-4): 2026-07-15 is a Wednesday
+  assert.equal(isNyEthSession(Date.parse("2026-07-15T07:59:59Z")), false); // Wed 03:59:59 EDT
+  assert.equal(isNyEthSession(Date.parse("2026-07-15T08:00:00Z")), true); // Wed 04:00:00 EDT
+  assert.equal(isNyEthSession(Date.parse("2026-07-15T23:59:59Z")), true); // Wed 19:59:59 EDT
+  assert.equal(isNyEthSession(Date.parse("2026-07-16T00:00:00Z")), false); // Wed 20:00:00 EDT
+});
+
+test("quick EMA limit: ignores IBKR overnight ATS bars and zero-volume filler bars to match TradingView ETH", async (t) => {
+  // Reproduce DXLG 2026-12-21 04:55:31 ET (09:55:31Z): stock closed Friday at $0.48, spiked to
+  // $0.72 in IBKR overnight ATS (21:00-03:45 ET, NOT shown on TradingView ETH), then traded
+  // premarket 15m bars 04:00 (0.56), 04:15 (0.54), 04:30 (0.60), developing 04:45 (open 0.60, live 0.68).
+  const nowMs = Date.parse("2026-12-21T09:55:31Z");
+  const r = await rig(t, {
+    now: nowMs,
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitMaxBelowPct = 0;
+      c.limits.maxShares = 2000;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 0.6794);
+    },
+  });
+
+  // 10 traded Friday ETH 15m bars at $0.48 (Fri 13:30-15:45 ET = 18:30-20:45Z)
+  const friStart = Date.parse("2026-12-18T18:30:00Z") / 1000;
+  const friBars = Array.from({ length: 10 }, (_, i) => ({
+    t: friStart + i * 900,
+    o: 0.48,
+    h: 0.48,
+    l: 0.48,
+    c: 0.48,
+    v: 5000,
+    n: 20,
+  }));
+  // 28 overnight ATS 15m bars at $0.72 (Sun 21:00 - Mon 03:45 ET = 02:00-08:45Z) — MUST BE IGNORED
+  const overnightStart = Date.parse("2026-12-21T02:00:00Z") / 1000;
+  const overnightBars = Array.from({ length: 28 }, (_, i) => ({
+    t: overnightStart + i * 900,
+    o: 0.72,
+    h: 0.72,
+    l: 0.72,
+    c: 0.72,
+    v: 10000,
+    n: 30,
+  }));
+  // 4 Monday premarket ETH 15m bars (04:00, 04:15, 04:30, developing 04:45)
+  const monPmStart = Date.parse("2026-12-21T09:00:00Z") / 1000;
+  const monPmBars = [
+    { t: monPmStart, o: 0.68, h: 0.68, l: 0.49, c: 0.56, v: 500000, n: 1200 },
+    { t: monPmStart + 900, o: 0.56, h: 0.57, l: 0.53, c: 0.54, v: 300000, n: 800 },
+    { t: monPmStart + 1800, o: 0.54, h: 0.66, l: 0.535, c: 0.6, v: 900000, n: 2000 },
+    { t: monPmStart + 2700, o: 0.6, h: 0.7, l: 0.59, c: 0.6794, v: 1500000, n: 3500 },
+  ];
+
+  r.world.history.set("ABCD|15 mins", [...friBars, ...overnightBars, ...monPmBars]);
+  const ethOnly = [...friBars, ...monPmBars];
+  const expectedProj = computeProjectedEma(ethOnly, 7, Math.floor(nowMs / 1000), 900)!.projected;
+  const pollutedProj = computeProjectedEma([...friBars, ...overnightBars, ...monPmBars], 7, Math.floor(nowMs / 1000), 900)!.projected;
+  // Sanity check: overnight bars WOULD have pulled Proj EMA above $0.62, while ETH-only stays around $0.56.
+  assert.ok(pollutedProj > 0.62);
+  assert.ok(expectedProj < 0.58);
+
+  const preview = await r.bridge.preview({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    ema_len: 7,
+    ema_tf: "15m",
+    ema_offset_pct: 1,
+    take_profit_pct: 20,
+    stop_pct: 5,
+    project_ema: true,
+  });
+  // Limit matches ETH-only projected EMA (+1%), NOT the overnight-polluted $0.63!
+  assert.ok(Math.abs(preview.limit - expectedProj * 1.01) < 0.0005);
+  assert.match(preview.note ?? "", /14 bars/);
+
+  // Zero-volume carry-forward filler bars (`v: 0, n: 0`) inside ETH are also dropped (while odd-lot `v: 0, n: 1` is kept)
+  const r2 = await rig(t, {
+    now: Date.parse("2026-12-21T15:00:00Z"), // Mon 10:00 ET
+    world: (w) => w.asks.set("ABCD", 5.5),
+  });
+  const baseSec = Date.parse("2026-12-21T14:00:00Z") / 1000; // 09:00 ET
+  const traded = Array.from({ length: 20 }, (_, i) => ({
+    t: baseSec + i * 60,
+    o: 5.0,
+    h: 5.0,
+    l: 5.0,
+    c: 5.0,
+    v: i === 19 ? 0 : 100, // last bar is an odd-lot trade (v=0, n=1) -> must be kept
+    n: 1,
+  }));
+  const fillers = Array.from({ length: 30 }, (_, i) => ({
+    t: baseSec + (20 + i) * 60,
+    o: 6.0,
+    h: 6.0,
+    l: 6.0,
+    c: 6.0,
+    v: 0,
+    n: 0,
+  }));
+  r2.world.history.set("ABCD|1 min", [...traded, ...fillers]);
+  const cleanPreview = await r2.bridge.preview({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    ema_len: 20,
+    ema_tf: "1m",
+    ema_offset_pct: 0,
+  });
+  // All 30 $6.00 zero-volume filler bars ignored -> EMA 20 stays $5.00 (20 bars)
+  assert.equal(cleanPreview.limit, 5.0);
+  assert.match(cleanPreview.note ?? "", /20 bars/);
+
+  // Ultra-thin fallback: when fewer than `len` traded ETH bars exist, keep zero-volume ETH bars (still excluding overnight!)
+  const thinOvernight = Array.from({ length: 30 }, (_, i) => ({
+    t: Date.parse("2026-12-21T02:00:00Z") / 1000 + i * 60,
+    o: 9.0,
+    h: 9.0,
+    l: 9.0,
+    c: 9.0,
+    v: 1000,
+    n: 5,
+  }));
+  const thinEth = [
+    ...Array.from({ length: 5 }, (_, i) => ({ t: baseSec + i * 60, o: 5.0, h: 5.0, l: 5.0, c: 5.0, v: 100, n: 1 })),
+    ...Array.from({ length: 20 }, (_, i) => ({ t: baseSec + (5 + i) * 60, o: 5.0, h: 5.0, l: 5.0, c: 5.0, v: 0, n: 0 })),
+  ];
+  r2.world.history.set("WXYZ|1 min", [...thinOvernight, ...thinEth]);
+  r2.world.asks.set("WXYZ", 5.2);
+  const thinPreview = await r2.bridge.preview({
+    ticker: "WXYZ",
+    quick: true,
+    entry: "limit",
+    ema_len: 20,
+    ema_tf: "1m",
+    ema_offset_pct: 0,
+  });
+  assert.equal(thinPreview.limit, 5.0);
 });

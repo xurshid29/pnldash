@@ -62,3 +62,25 @@ export function nyInstant(date: string, minutes: number): number {
   // The offset was read a few hours off the answer: read it again there, for a day the clocks change.
   return wall - (nyWallAsUtc(first) - first);
 }
+
+const NEW_YORK_SESSION = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  weekday: "short",
+  hour: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * True when `ms` falls inside US Extended Trading Hours (Monday–Friday, 04:00–20:00 New York:
+ * pre-market 04:00–09:30, regular 09:30–16:00, after-hours 16:00–20:00). Excludes IBKR's
+ * overnight ATS session (20:00–04:00 ET) and weekends, matching TradingView's `ETH` charts.
+ */
+export function isNyEthSession(ms: number): boolean {
+  let weekday = "";
+  let hour = -1;
+  for (const part of NEW_YORK_SESSION.formatToParts(new Date(ms))) {
+    if (part.type === "weekday") weekday = part.value;
+    else if (part.type === "hour") hour = Number(part.value);
+  }
+  return weekday !== "Sat" && weekday !== "Sun" && hour >= 4 && hour < 20;
+}

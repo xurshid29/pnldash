@@ -43,7 +43,7 @@ import {
   takeProfitOrder,
 } from "./order.js";
 import type { EmaTimeframe, Entry, LegName, OrderPlan, Sizing } from "./order.js";
-import { nyDate, nyTime, systemClock } from "./time.js";
+import { isNyEthSession, nyDate, nyTime, systemClock } from "./time.js";
 import type { Clock } from "./time.js";
 
 const TICKER_FORMAT = /^[A-Z][A-Z0-9.]{0,6}$/;
@@ -2145,7 +2145,15 @@ export class Bridge {
       }
       throw this.linkError(err, ticker);
     }
-    const usable = bars.filter((bar) => bar.t * 1000 <= nowMs);
+    const inWindow = bars.filter((bar) => bar.t * 1000 <= nowMs);
+    const minBars = project ? len + 2 : len;
+    // Match TradingView's ETH chart: keep only Mon–Fri 04:00–20:00 New York bars (excludes IBKR
+    // overnight ATS bars 20:00–04:00 ET that can pull premarket EMAs way off TV) and drop
+    // zero-trade carry-forward filler bars (`v === 0 && n === 0`). Fall back to all ETH bars only
+    // on ultra-thin tickers that lack enough traded bars in the lookback window.
+    const eth = inWindow.filter((bar) => isNyEthSession(bar.t * 1000));
+    const ethTraded = eth.filter((bar) => bar.v > 0 || bar.n > 0);
+    const usable = ethTraded.length >= minBars ? ethTraded : eth;
     const rawEma = computeEma(
       usable.map((bar) => bar.c),
       len,
@@ -2155,7 +2163,7 @@ export class Bridge {
       throw new BridgeError(
         422,
         "no_ema",
-        `TWS returned ${usable.length} ${tf} candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len} to compute EMA ${len}`,
+        `TWS returned ${usable.length} ${tf} ETH candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len} to compute EMA ${len}`,
       );
     }
     if (!project) return { ema: rawEma, rawEma, bars: usable.length, lastClose };
@@ -2164,7 +2172,7 @@ export class Bridge {
       throw new BridgeError(
         422,
         "no_ema",
-        `TWS returned ${usable.length} ${tf} candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len + 2} to compute Projected EMA ${len}`,
+        `TWS returned ${usable.length} ${tf} ETH candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len + 2} to compute Projected EMA ${len}`,
       );
     }
     return { ema: proj.projected, rawEma, bars: usable.length, lastClose };

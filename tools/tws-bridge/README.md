@@ -164,7 +164,9 @@ and a positive `"limit_price"`, e.g. the alert's 20 EMA).
   `ema_len` (`2..200`, e.g. `20` or `7`), optional `ema_tf` (`"1m" | "2m" | "3m" | "5m" | "15m"`, default `"1m"`), optional
   `ema_offset_pct` (`0..10`, overrides `entryLimitOffsetPct`), optional `take_profit_pct` (`0..100`, `0` = none) / `stop_pct`
   (`0..50`, `0` = none), optional `follow_ema: true`, and optional `project_ema: true`. The bridge fetches TWS's extended-hours
-  historical candles (`reqHistoricalData`, SMA-seeded EMA matching TradingView's `ta.ema`), sets the limit to
+  historical candles (`reqHistoricalData`, filtered to Mon–Fri `04:00–20:00` New York ETH traded bars — excluding IBKR overnight
+  ATS bars `20:00–04:00` ET and zero-volume carry-forward filler bars so EMAs match TradingView's `ETH` charts within `~0.1%`,
+  falling back to all ETH bars only on ultra-thin tickers), sets the limit to
   `EMA × (1 + ema_offset_pct / 100)`, attaches the custom TP/SL bracket (still protected by Click Stop Guard when
   `order.watchStop: true`), and enforces all normal safety rails (`paperOnly`, `maxShares`, `maxNotionalUsd`,
   `maxOrdersPerDay`, `duplicateWindowSec`, and `entryLimitMaxBelowPct`). With `project_ema: true`, uses the zero-lookahead
