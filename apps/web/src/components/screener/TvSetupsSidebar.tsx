@@ -15,8 +15,8 @@ import { TickerLinks } from '../common/TickerLinks';
 import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, brkLineLeadText, jumpLeadText, pullLeadText, t2LeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, pullEventKey, t2EventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
-import { bridgeActiveOrders, bridgeCard, bridgeQuick, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
-import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, bridgeOrderRequest, bridgePx, bridgeQuickEmaText, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
+import { bridgeActiveOrders, bridgeCard, bridgeQuick, quickKey, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
+import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickEmaText, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
@@ -200,6 +200,31 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
     validMin = parsed;
   }
   return { emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct, followEma: d.followEma, projectEma: d.projectEma, validMin };
+}
+
+function t2EmaTimeframe(candleTf: string | null | undefined): BridgeEmaTimeframe {
+  const raw = (candleTf ?? '15').trim().toLowerCase();
+  const withM = raw.endsWith('m') ? raw : `${raw}m`;
+  return (BRIDGE_EMA_TIMEFRAMES as readonly string[]).includes(withM) ? (withM as BridgeEmaTimeframe) : '15m';
+}
+
+function t2EmaParams(s: TvSetupInfo, current: EmaDraft): BridgeEmaParams {
+  const parsed = parseEmaDraft(current);
+  const emaLen = typeof s.ema_len === 'number' && Number.isInteger(s.ema_len) && s.ema_len >= 2 && s.ema_len <= 200 ? s.ema_len : 7;
+  return {
+    emaLen,
+    emaTf: t2EmaTimeframe(s.candle_tf),
+    offsetPct: parsed?.offsetPct ?? 1,
+    takeProfitPct: parsed?.takeProfitPct ?? 20,
+    stopPct: parsed?.stopPct ?? 8,
+    followEma: true,
+    projectEma: true,
+    validMin: null,
+  };
+}
+
+function makeEmaPreviewKey(ticker: string, p: BridgeEmaParams): string {
+  return `${ticker}|${p.emaLen}|${p.emaTf}|${p.offsetPct}|${p.takeProfitPct}|${p.stopPct}|${p.projectEma ? 1 : 0}|${p.validMin ?? 'auto'}`;
 }
 // The same afternoon, with those buttons on screen (five cards filled half the sidebar): "maybe we remove the label
 // from buttons and place them before the minutes", and "leave QuickOrder button as-is". On a card the buttons now
@@ -1176,19 +1201,43 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (heldBack(`${entry === 'stop' ? 'stop' : 'buy'}:quick:${ticker}`, ticker, entry === 'stop' ? '“Buy if ≥”' : 'Buy')) return;
     tws.quick(ticker, entry);
   };
-  const emaPreviewKey = selected && emaParams
-    ? `${selected}|${emaParams.emaLen}|${emaParams.emaTf}|${emaParams.offsetPct}|${emaParams.takeProfitPct}|${emaParams.stopPct}|${emaParams.projectEma ? 1 : 0}|${emaParams.validMin ?? 'auto'}`
-    : '';
+  const emaPreviewKey = selected && emaParams ? makeEmaPreviewKey(selected, emaParams) : '';
   const activeEmaPreview = emaPreview != null && emaPreview.key === emaPreviewKey ? emaPreview : null;
-  const previewQuickEma = (ticker: string) => {
-    if (!emaParams) return;
-    const key = emaPreviewKey;
+  const runEmaPreview = (ticker: string, params: BridgeEmaParams) => {
+    const key = makeEmaPreviewKey(ticker, params);
     const seq = ++emaPreviewReqRef.current;
     setEmaPreview({ key, loading: true, at: Date.now(), data: null, error: null });
-    void tws.previewQuickEma(ticker, emaParams).then((res) => {
+    void tws.previewQuickEma(ticker, params).then((res) => {
       if (emaPreviewReqRef.current !== seq) return;
       setEmaPreview({ key, loading: false, at: Date.now(), data: res.preview, error: res.error });
     });
+  };
+  const previewQuickEma = (ticker: string) => {
+    if (!emaParams) return;
+    runEmaPreview(ticker, emaParams);
+  };
+  const applyEmaParams = (params: BridgeEmaParams) => {
+    saveEmaParams(params);
+    setEmaDraft(toEmaDraft(params));
+  };
+  const prepT2Card = (c: TickerCard) => {
+    const params = t2EmaParams(c.current.setup, emaDraft);
+    setSelected(c.ticker);
+    applyEmaParams(params);
+    const hasLive = tws.orders.some((o) => o.ticker === c.ticker && bridgeOrderLive(o));
+    if (!hasLive && tws.status?.ema_limit === true && tws.status?.ema_project === true) {
+      runEmaPreview(c.ticker, params);
+    }
+  };
+  const buyT2Card = (c: TickerCard) => {
+    const e = c.current;
+    if (setupOver(c)) return;
+    const params = t2EmaParams(e.setup, emaDraft);
+    if (heldBack(`limit:${e.id}`, c.ticker, `@ ${params.emaTf}`)) return;
+    setSelected(c.ticker);
+    applyEmaParams(params);
+    setEmaPreview(null);
+    tws.quickEma(c.ticker, params);
   };
   const quickEmaBuy = (ticker: string) => {
     if (!emaParams) return;
@@ -1239,7 +1288,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 <select
                   value={emaDraft.emaTf}
                   onChange={(e) => updateEmaDraft({ emaTf: e.target.value as BridgeEmaTimeframe })}
-                  style={EMA_INPUT}
+                  style={{ ...EMA_INPUT, fontWeight: 700, color: emaDraft.emaTf === '15m' ? '#73d13d' : '#5cdbd3' }}
                 >
                   {BRIDGE_EMA_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
                 </select>
@@ -1503,8 +1552,54 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     // The card's buttons, in its head row before the age: the alert's own order's while it works or holds shares
     // (Sell where Buy stood), else the two Buy buttons of an alert up to 10 minutes old.
     const ownOrder = t != null && t.order != null && !t.orderEnded ? t.order : null;
+    // 2T cards (2026-12-21): instead of generic Buy / ≥ stop buttons, offer dedicated 15m buttons so a
+    // 2T heads-up never accidentally fires a 1m order: `15m` loads 15m / EMA 7 / Project +1 bar / Follow ↑ /
+    // Auto GTD into Quick Order + previews exact TWS prices (read-only); `@ 15m` places the live TWS 15m
+    // Projected EMA resting limit directly.
+    const t2HeadBtns = (() => {
+      if (t == null || ownOrder != null || s.stage !== 't2' || !c.live || setupOver(c)) return null;
+      if (!tws.settings.buy || tws.status?.ema_limit !== true || tws.status?.ema_project !== true) return null;
+      const t2P = t2EmaParams(s, emaDraft);
+      const t2Click = tws.clicks[quickKey(c.ticker)] ?? null;
+      const t2Sending = t2Click?.phase === 'sending' ? t2Click.entry : null;
+      const t2HasOrder = tws.orders.some((o) => o.ticker === c.ticker && bridgeOrderLive(o));
+      const t2CanPlace = tws.view.canOrder && (t2Sending != null || (!t2HasOrder && t2Click?.phase !== 'unknown'));
+      const t2Detail = tws.status?.order != null ? bridgeQuickEmaText(tws.status.order, t2P, tws.status.ema_valid_sec === true) : null;
+      const remNote = s.rem_min != null && s.rem_min > 0 ? ` · candle #2 closes in ~${s.rem_min}m` : '';
+      return (
+        <>
+          <Button
+            disabled={t2Sending != null}
+            title={`Load ${t2P.emaTf} EMA ${t2P.emaLen} · Project +1 bar · Follow ↑ · Auto GTD into Quick Order and preview exact TWS limit (places nothing)`}
+            onClick={() => prepT2Card(c)}
+            style={{ ...HEAD_ORDER_BTN, borderColor: '#73d13d', color: '#95de64', background: '#141414', fontWeight: 600 }}
+          >
+            {t2P.emaTf}
+          </Button>
+          {t2CanPlace && (
+            <span ref={holdRef(`limit:${e.id}`)} style={{ display: 'inline-flex' }}>
+              <Button
+                type="primary"
+                danger={tws.view.live}
+                disabled={t2Sending != null}
+                title={
+                  t2Detail != null
+                    ? `${tws.view.live ? 'Limit LIVE' : 'Limit'} ${t2Detail.main} (${t2Detail.detail})${remNote}`
+                    : `Place resting limit @ live TWS ${t2P.emaTf} Proj EMA ${t2P.emaLen} +${t2P.offsetPct}%${remNote}`
+                }
+                onClick={() => buyT2Card(c)}
+                style={tws.view.live ? HEAD_BTN : { ...HEAD_BTN, background: '#13c2c2', borderColor: '#13c2c2', color: '#141414' }}
+              >
+                {t2Sending === 'limit' ? '…' : tws.view.live ? `LIVE @ ${t2P.emaTf}` : `@ ${t2P.emaTf}`}
+              </Button>
+            </span>
+          )}
+        </>
+      );
+    })();
     const headBtns = t == null ? null
       : ownOrder != null ? headOrder(ownOrder, c.ticker)
+      : s.stage === 't2' ? t2HeadBtns
       : headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, t.buyText, t.stopText, t.limitText, t.sending, (entry) => buyRow(c, entry));
     // …and under the card's two lines, only what has words: an order's line, an error, a note.
     const hasLines = t != null && (t.order != null || t.error != null || t.others.length > 0 || t.note != null);

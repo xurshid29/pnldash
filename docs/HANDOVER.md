@@ -10,7 +10,7 @@ detection chain** (📰/🤫/📈/👀/🛰️ — how each layer works, knobs, 
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-21, 19:35 Tashkent (12-21 09:35 New York).** The
+**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-21, 20:05 Tashkent (12-21 10:05 New York).** The
 snapshot further down describes v31; the dated bullets under this block have each step since, newest first.
 
 **Where things stand (2026-12-20 — Manual Paper Trading + Position Management Controls + Quick Live EMA Limit + Option A `WatchOnly`)**
@@ -43,6 +43,8 @@ snapshot further down describes v31; the dated bullets under this block have eac
 - POP alert latency (>15s on half of 12-08 alerts) still uninvestigated.
 
 **The steps since the snapshot, newest first**
+- **12-21 (20:05 Tashkent): Dedicated `15m` / `@ 15m` buttons on `2T` cards (`apps/web`)**
+  - After `MOBX` / `SANA` / `BYND` `2T` orders accidentally fired off `1m` (left selected in Quick Order), replaced generic `Buy` / `≥` buttons on live `2T` cards in `TvSetupsSidebar.tsx` with **`15m`** (read-only: selects ticker, switches Quick Order to `15m / EMA 7 / Project +1 bar / Follow ↑ / Auto GTD (60m)` keeping your `+% / TP% / SL%`, and auto-runs `Preview` for exact live TWS prices) and **`@ 15m`** (places the live TWS `15m Proj EMA 7` resting limit directly via `tws.quickEma` and hides once the ticker has an open order), plus bold lime/teal color coding on Quick Order's `TF` dropdown. Zero bridge/API changes needed.
 - **12-21 (19:35 Tashkent): `2T` clean-trend candle #1 filter — `mVWAP-BB` v69 (`apps/web/src/tv/mvwap-bb-setup.pine`, `docs/vwap-setup.md` §27.4)**
   - Caught live on `MYND` `15m`: v68 painted gray `2t` after initial POP breakout candles (`16:45 → 17:00`) and post-breakdown reclaims from below EMA 7 (`18:45 → 19:00 → 19:15`).
   - Backtested across all 16 saved days (`2,916` stock-days): requiring candle #1 to be a genuine pullback in an established trend (`c0 >= EMA 7` same day, `EMA 7 > EMA 20` on `c1`, and `c1.open >= EMA 7`) lifts front-side `2T` (`+20% / −8%`) from `PF 1.76` (`46.1%` WR, `+3.16%` avg) to **`PF 1.94` (`49.1%` WR, `+3.72%` avg, `H1 +4.25% / H2 +2.97%`)** and `+25% / −8%` to **`PF 2.11` (`+4.56%` avg)**, while keeping `OMSW 17:45`, `WFF 20:00`, `JUNS` and eliminating both `MYND` false marks. Zero new inputs/plots, no Reset settings, no API/bridge restart needed.
