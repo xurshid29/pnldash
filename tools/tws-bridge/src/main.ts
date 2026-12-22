@@ -101,6 +101,8 @@ async function main(): Promise<void> {
       candles?.note(decision.ticker, decision.alert_at);
       fineCandles?.note(decision.ticker, decision.alert_at);
     },
+    // A gray 2T on the Momentum list: its 1-minute candles, so the script's filters can be graded on what they refused.
+    onGrayT2: (ticker, alertAt) => candles?.note(ticker, alertAt),
   });
   const server = createBridgeServer({
     bridge,

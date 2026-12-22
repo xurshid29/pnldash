@@ -207,6 +207,7 @@ export interface AutoRigOptions extends RigOptions {
   spreadWaitMs?: number;
   /** Told of every decision once it is written down, as the candle savers are. */
   onDecided?: (decision: AutoDecision) => void;
+  onGrayT2?: (ticker: string, alertAt: string) => void;
 }
 
 export interface AutoRig extends Rig {
@@ -240,6 +241,7 @@ export async function autoRig(t: TestContext, options: AutoRigOptions = {}): Pro
     spreadWaitMs: options.spreadWaitMs ?? 30,
     t2RetryDelayMs: 0,
     ...(options.onDecided === undefined ? {} : { onDecided: options.onDecided }),
+    ...(options.onGrayT2 === undefined ? {} : { onGrayT2: options.onGrayT2 }),
   });
   t.after(() => auto.close());
   const send = async (setup: FeedSetup): Promise<AutoDecision | undefined> => {

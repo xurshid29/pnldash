@@ -294,6 +294,11 @@ export interface AutoOptions {
   t2RetryDelayMs?: number;
   /** Notified after each automated decision (PULL or 2T) is logged (for passive candle savers). */
   onDecided?: (decision: AutoDecision) => void;
+  /**
+   * Notified of each gray (weak) 2T of a stock on the Momentum list: never traded, but its candles are
+   * what shows whether the script's filters were right to refuse it (2026-12-22).
+   */
+  onGrayT2?: (ticker: string, alertAt: string) => void;
 }
 
 interface Range {
@@ -498,6 +503,7 @@ export class AutoTrader {
   private readonly spreadWaitMs: number;
   private readonly t2RetryDelayMs: number;
   private readonly onDecided: (decision: AutoDecision) => void;
+  private readonly onGrayT2: (ticker: string, alertAt: string) => void;
   private readonly unlisten: () => void;
 
   private day: string;
@@ -538,6 +544,7 @@ export class AutoTrader {
     this.spreadWaitMs = options.spreadWaitMs ?? SPREAD_WAIT_MS;
     this.t2RetryDelayMs = options.t2RetryDelayMs ?? T2_CLOSE_RETRY_MS;
     this.onDecided = options.onDecided ?? (() => undefined);
+    this.onGrayT2 = options.onGrayT2 ?? (() => undefined);
     this.day = nyDate(this.clock());
     this.restore();
     this.unlisten = this.bridge.addOrderListener((record) => this.onOrderChanged(record));
@@ -912,6 +919,11 @@ export class AutoTrader {
 
     // stage === "t2"
     const projEma = finite(setup.setup["proj_ema"]);
+    const onScreen = setup.setup["on_screen"];
+    const offList =
+      onScreen === false ||
+      setup.why === "offlist" ||
+      (onScreen === undefined && setup.mode !== "notify");
     if (setup.setup["weak"] === true) {
       this.weakT2s += 1;
       this.journal.write("auto_alert", {
@@ -921,17 +933,20 @@ export class AutoTrader {
         ema,
         proj_ema: projEma,
         weak: true,
+        off_list: offList,
         alert_id: id,
         alert_at: setup.at,
       });
+      if (!offList) {
+        try {
+          this.onGrayT2(ticker, setup.at);
+        } catch (err) {
+          this.journal.write("internal_error", { where: "onGrayT2", message: errorMessage(err) });
+        }
+      }
       return;
     }
     if (this.t2.momentumOnly) {
-      const onScreen = setup.setup["on_screen"];
-      const offList =
-        onScreen === false ||
-        setup.why === "offlist" ||
-        (onScreen === undefined && setup.mode !== "notify");
       if (offList) {
         this.offlistT2s += 1;
         this.journal.write("auto_alert", {
@@ -1458,9 +1473,10 @@ export class AutoTrader {
     // 7. Compute candle #2 close boundary (aligned to UTC/NY 15m clock)
     const candleMs = t2.candleMinutes * 60_000;
     const isEarlyHeadsUp = remMin !== null && remMin > 0;
-    const bucketCloseMs = isEarlyHeadsUp
-      ? (Math.floor(alertMs / candleMs) + 1) * candleMs
-      : Math.round(alertMs / candleMs) * candleMs;
+    // Counted from the alert's own `rem` (minutes left when it fired), not from when it reached the
+    // server (`at`): a heads-up of the last minute can arrive after the quarter-hour, and counting from
+    // there waited for the NEXT candle and judged that one, 15 minutes late (fixed 2026-12-22).
+    const bucketCloseMs = Math.round((alertMs + (isEarlyHeadsUp ? remMin * 60_000 : 0)) / candleMs) * candleMs;
     const readyAtMs = bucketCloseMs + t2.closeSettleMs;
 
     // If candle #2 closes at/after window end (e.g. 15:57 NY -> 16:00 NY after-hours), skip now.

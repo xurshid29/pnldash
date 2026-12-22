@@ -253,6 +253,66 @@ test("auto 2T: waits for rem 3m candle #2 close, confirms via TWS 15m bars, and 
   assert.equal(a.world.allPlaced().length, 0);
 });
 
+test("auto 2T: a rem 1m heads-up that arrives after the quarter-hour is judged on its own candle, not the next one", async (t) => {
+  const c2Close = ny("09:45:00");
+  const arrive = c2Close + 6 * SEC;
+  const a = await autoRig(t, { mode: "watch", now: arrive, world: knowMoreTickers });
+  a.world.history.set("ABCD|15 mins", clean15mBars(c2Close, { includeDevelopingC3: 3.1 }));
+
+  const d = await a.send(t2Alert(arrive, { ticker: "ABCD", setup: { rem_min: 1 } }));
+  assert.deepEqual(verdict(d), ["would_place", "watch"]);
+  assert.equal(a.auto.status().t2.today.pending, 0);
+  assert.equal(d?.plan?.good_until, iso(arrive + 3600 * SEC));
+
+  // Over 90 s after the close it is too late for that candle, and it still does not wait for the next.
+  a.clock.now = c2Close + 95 * SEC;
+  assert.deepEqual(verdict(await a.send(t2Alert(a.clock.now, { ticker: "WXYZ", setup: { rem_min: 1 } }))), ["skipped", "stale_alert"]);
+  assert.equal(a.auto.status().t2.today.pending, 0);
+});
+
+test("auto 2T: a heads-up waits for the candle it fired in, whatever its minute", async (t) => {
+  const a = await autoRig(t, { mode: "watch", now: ny("09:41:59"), world: knowMoreTickers });
+  const cases: Array<[ticker: string, arrives: string, rem: number]> = [
+    ["ABCD", "09:41:59", 3], // the server's clock a second behind TradingView's
+    ["WXYZ", "09:42:00", 3],
+    ["QQQQ", "09:43:59", 2],
+    ["EEEE", "09:44:58", 1],
+    ["FFFF", "09:45:01", 1], // after the close, inside the settle time
+  ];
+  for (const [ticker, arrives, rem] of cases) {
+    a.clock.now = ny(arrives);
+    assert.equal(await a.send(t2Alert(a.clock.now, { ticker, setup: { rem_min: rem } })), undefined, `${ticker} waits`);
+    const waiting = a.auto.status().t2.pending.find((p) => p.ticker === ticker);
+    assert.equal(waiting?.ready_at, iso(ny("09:45:03")), `${ticker}, ${rem} min left, received ${arrives}`);
+  }
+});
+
+test("auto 2T: a gray 2T asks for its stock's candles when the stock is on the Momentum list", async (t) => {
+  const asked: Array<[string, string]> = [];
+  const at = ny("09:45:20");
+  const a = await autoRig(t, {
+    mode: "watch",
+    now: at,
+    world: knowMoreTickers,
+    onGrayT2: (ticker, alertAt) => {
+      asked.push([ticker, alertAt]);
+      if (ticker === "QQQQ") throw new Error("disk full");
+    },
+  });
+  const gray = { mode: "quiet", why: "weak" } as const;
+  await a.send(t2Alert(at, { ...gray, ticker: "ABCD", setup: { weak: true, rem_min: 0 } }));
+  await a.send(t2Alert(at, { ...gray, ticker: "WXYZ", setup: { weak: true, rem_min: 0, on_screen: false } }));
+  await a.send(t2Alert(at, { ...gray, ticker: "QQQQ", setup: { weak: true, rem_min: 0 } })); // a fault in the saver costs nothing here
+  await a.send(t2Alert(at, { mode: "quiet", why: "offlist", ticker: "EEEE", setup: { on_screen: false } }));
+
+  assert.deepEqual(asked, [["ABCD", iso(at)], ["QQQQ", iso(at)]]);
+  assert.equal(a.auto.status().t2.today.weak_t2s, 3);
+  assert.equal(a.auto.status().t2.today.offlist_t2s, 1);
+  assert.equal(a.auto.status().decisions.length, 0);
+  const lines = a.journal.ofType("auto_alert").filter((line) => line["weak"] === true);
+  assert.deepEqual(lines.map((line) => [line["ticker"], line["off_list"]]), [["ABCD", false], ["WXYZ", true], ["QQQQ", false]]);
+});
+
 test("auto 2T: rejects candle #2 that broke below EMA 7 before close (c2_broke_ema) and flat c1 chop (flat_c1_ema)", async (t) => {
   const c2Close = ny("09:45:00");
   const ready = c2Close + 3000;
