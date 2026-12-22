@@ -341,6 +341,62 @@ test("auto 2T: a 2T by hand (t2h) is never decided, queued, counted or bought, i
   }
 });
 
+test("auto 2T: t2h rolls the day before deduping and is restored into seen on restart without changing 2T counts", async (t) => {
+  const day1 = ny("09:45:20");
+  const day2 = day1 + 24 * 60 * 60_000;
+  const asked: string[] = [];
+  const log = new RecordingJournal();
+  const a = await autoRig(t, {
+    mode: "watch",
+    now: day1,
+    journal: log,
+    world: knowMoreTickers,
+    onGrayT2: (ticker) => asked.push(ticker),
+  });
+
+  // Advance to the next NY day; a t2h arriving first must roll the day before recording its id in `seen`.
+  a.clock.now = day2;
+  const handAlert = t2Alert(day2, {
+    stage: "t2h",
+    ticker: "ABCD",
+    setup: { stage: "t2h", rem_min: 0, slope_pct: 6, hand_n: 1, hand_why: "steep", half_px: 2.78 },
+  });
+  await a.send(handAlert);
+  // A subsequent normal alert on day2 must NOT wipe day2's t2h id from `seen`.
+  await a.send(t2Alert(day2 + 1000, { mode: "quiet", why: "weak", ticker: "WXYZ", setup: { weak: true, rem_min: 0, on_screen: false } }));
+  await a.send(handAlert); // replay of the same day2 t2h
+
+  assert.deepEqual(asked, ["ABCD"]);
+  assert.equal(log.ofType("auto_alert").filter((line) => line["stage"] === "t2h").length, 1);
+
+  // Restart reading day2's journal: t2h is restored into `seen` (no duplicate on replay) and does not bump weak_t2s/offlist_t2s.
+  const askedAfter: string[] = [];
+  const restored = new AutoTrader({
+    config: a.config,
+    bridge: a.bridge,
+    journal: {
+      write: (type, fields) => log.write(type, fields),
+      writeOrThrow: (type, fields) => log.writeOrThrow(type, fields),
+      readDay: () => log.lines,
+      addSecret: (s) => log.addSecret(s),
+    },
+    state: { auto: { mode: "watch" }, feed: null },
+    saveState: () => undefined,
+    feed: () => a.feed,
+    clock: () => a.clock.now,
+    spreadWaitMs: 20,
+    onGrayT2: (ticker) => askedAfter.push(ticker),
+  });
+  t.after(() => restored.close());
+  assert.equal(restored.status().t2.today.weak_t2s, 1);
+  assert.equal(restored.status().t2.today.offlist_t2s, 0);
+
+  restored.onSetup(handAlert);
+  await restored.idle();
+  assert.deepEqual(askedAfter, []);
+  assert.equal(log.ofType("auto_alert").filter((line) => line["stage"] === "t2h").length, 1);
+});
+
 test("auto 2T: rejects candle #2 that broke below EMA 7 before close (c2_broke_ema) and flat c1 chop (flat_c1_ema)", async (t) => {
   const c2Close = ny("09:45:00");
   const ready = c2Close + 3000;

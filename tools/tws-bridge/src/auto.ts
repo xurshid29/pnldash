@@ -973,6 +973,7 @@ export class AutoTrader {
    */
   private noteHandT2(setup: FeedSetup): void {
     if (!this.t2.enabled) return;
+    this.rollDay(this.clock());
     const id = String(setup.id);
     if (this.seen.has(id)) return;
     this.seen.add(id);
@@ -2248,13 +2249,13 @@ export class AutoTrader {
     for (const event of this.journal.readDay(this.day)) {
       if (event["type"] === "auto_alert") {
         const stage = event["stage"];
-        if (stage !== "pull" && stage !== "t2") continue;
+        if (stage !== "pull" && stage !== "t2" && stage !== "t2h") continue;
         const id = text(event["alert_id"]);
         if (id === null || this.seen.has(id)) continue;
         this.seen.add(id);
         if (stage === "pull") {
           if (event["weak"] === true) this.weakPulls += 1;
-        } else {
+        } else if (stage === "t2") {
           if (event["weak"] === true) this.weakT2s += 1;
           else if (event["off_list"] === true) this.offlistT2s += 1;
         }

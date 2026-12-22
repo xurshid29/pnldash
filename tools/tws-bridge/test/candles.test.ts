@@ -172,6 +172,11 @@ test("candles: after a restart the log's POPs (gray ones too) and BKs of today a
   journal.days.set(DAY, [
     { type: "auto_decision", ticker: "ABCD", alert_at: iso(W0) },
     { type: "auto_alert", ticker: "GRAY", alert_at: iso(W0), weak: true },
+    // On-list gray 2T and 2T by hand are restored; off-Momentum ones are skipped so restarts do not flood TWS.
+    { type: "auto_alert", stage: "t2", ticker: "G2ON", alert_at: iso(W0 + 4 * MIN), weak: true, off_list: false },
+    { type: "auto_alert", stage: "t2", ticker: "G2OF", alert_at: iso(W0 + 4 * MIN), weak: true, off_list: true },
+    { type: "auto_alert", stage: "t2h", ticker: "H2ON", alert_at: iso(W0 + 5 * MIN), weak: true, off_list: false },
+    { type: "auto_alert", stage: "t2h", ticker: "H2OF", alert_at: iso(W0 + 5 * MIN), weak: true, off_list: true },
     { type: "auto_decision", ticker: "WXYZ", alert_at: iso(W0 + MIN) },
     // a BK's line (the BK channel): its stock's candles are wanted like a POP's
     { type: "auto_back", ticker: "BACK", alert_at: iso(W0 + 2 * MIN), stage: "back" },
@@ -186,8 +191,11 @@ test("candles: after a restart the log's POPs (gray ones too) and BKs of today a
   fs.writeFileSync(path.join(s.dir, DAY, "ABCD.json"), JSON.stringify({ ticker: "ABCD", to: iso(W0 + 3 * HOUR), span: "2 trading days", candles: [] }));
   // WXYZ's file is of the first build (the day from 04:00 only, no `span`): it does not count.
   fs.writeFileSync(path.join(s.dir, DAY, "WXYZ.json"), JSON.stringify({ ticker: "WXYZ", from: iso(DAY_OPEN), to: iso(W0 + MIN + 3 * HOUR), candles: [] }));
-  // GRAY, a gray POP's stock, is wanted since 2026-12-02 (until then its line was passed over).
-  assert.deepEqual(s.saver.pending().map((job) => [job.day, job.ticker]), [["2026-11-24", "LATE"], [DAY, "GRAY"], [DAY, "WXYZ"], [DAY, "BACK"], [DAY, "ONEM"]]);
+  // GRAY, a gray POP's stock, is wanted since 2026-12-02; on-list gray 2T / t2h too, off-list ones not.
+  assert.deepEqual(
+    s.saver.pending().map((job) => [job.day, job.ticker]),
+    [["2026-11-24", "LATE"], [DAY, "GRAY"], [DAY, "WXYZ"], [DAY, "BACK"], [DAY, "ONEM"], [DAY, "G2ON"], [DAY, "H2ON"]],
+  );
   await s.saver.sweep();
   assert.deepEqual(s.host.asked.map((ask) => ask.ticker), ["LATE", "GRAY"]);
   assert.equal(fs.existsSync(path.join(s.dir, "2026-11-24", "LATE.json")), true);
