@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { until } from "./fake-tws.js";
+import { refuses, rig, T0 } from "./harness.js";
+
+const tick = (r: Awaited<ReturnType<typeof rig>>, conid: number, field: "bid" | "ask" | "last", price: number) => {
+  const reached = r.world.current.tick(conid, field, price);
+  assert.ok(reached >= 1, `expected open quote stream for conid ${conid}`);
+};
+
+test("bounce: falling knife (HAIN-style flush) aborts below -5% floor and sends zero orders to TWS", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0.5;
+      c.order.takeProfitPct = 15;
+      c.order.stopPct = 10;
+      c.limits.maxShares = 10000;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 0.095);
+    },
+  });
+
+  // Arm on an amber 2T-by-hand halfway level (~0.0835 after +0.5% offset on 0.0831)
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    alert_price: 0.097,
+    entry: "limit",
+    limit_price: 0.0831,
+    stage: "t2h",
+    alert_id: "t2h-1",
+  });
+  assert.equal(armed.state, "waiting");
+  assert.equal(armed.target, 0.0835);
+  assert.equal(armed.floor, 0.0793); // -5% rounded down
+  assert.equal(r.world.allPlaced().length, 0, "nothing resting in TWS while waiting");
+  assert.equal(r.world.current.streams().length, 1);
+
+  // Price drops straight through target and breaches the -5% abort floor (like HAIN 19:16-19:18)
+  tick(r, armed.conid, "last", 0.0835);
+  assert.equal(r.bridge.status().armed[0]?.state, "touched");
+  assert.equal(r.bridge.status().armed[0]?.dip_low, 0.0835);
+
+  tick(r, armed.conid, "last", 0.081);
+  assert.equal(r.bridge.status().armed[0]?.dip_low, 0.081);
+
+  tick(r, armed.conid, "last", 0.079); // < 0.0793 floor -> knife abort!
+  const ended = r.bridge.status().armed[0]!;
+  assert.equal(ended.state, "aborted");
+  assert.match(ended.reason ?? "", /flushed/i);
+  assert.equal(r.world.allPlaced().length, 0, "no order ever sent to TWS");
+  assert.equal(r.world.current.streams().length, 0, "quote stream released");
+});
+
+test("bounce: touches target, tracks lower dip low, confirms +1.5% rebound and places full TWS bracket once", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+      c.order.takeProfitPct = 15;
+      c.order.stopPct = 10;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.08);
+    },
+  });
+
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    alert_price: 2.08,
+    entry: "limit",
+    limit_price: 2.0,
+    stage: "t2h",
+    alert_id: "t2h-2",
+  });
+  assert.equal(armed.state, "waiting");
+  assert.equal(armed.target, 2.0);
+  assert.equal(armed.floor, 1.9);
+
+  // Touch at 2.00, dip down to 1.96 (above 1.90 floor) -> trigger updates to ceil(1.96 * 1.015) = 1.99
+  tick(r, armed.conid, "last", 2.0);
+  tick(r, armed.conid, "last", 1.96);
+  const mid = r.bridge.status().armed[0]!;
+  assert.equal(mid.state, "touched");
+  assert.equal(mid.dip_low, 1.96);
+  assert.equal(mid.trigger_price, 1.99);
+  assert.equal(r.world.allPlaced().length, 0);
+
+  // Small uptick to 1.98 is not enough yet
+  tick(r, armed.conid, "last", 1.98);
+  assert.equal(r.world.allPlaced().length, 0);
+
+  // Ask at 2.00 and print at 1.99 -> bounce confirmed!
+  tick(r, armed.conid, "ask", 2.0);
+  tick(r, armed.conid, "last", 1.99);
+  await until(() => r.bridge.status().armed[0]?.state === "triggered", "armed bounce triggers order");
+
+  const done = r.bridge.status().armed[0]!;
+  assert.equal(done.state, "triggered");
+  assert.ok(done.order_id !== null);
+  assert.equal(r.world.current.streams().length, 0);
+
+  // Real bracket placed in TWS at marketable limit (2.00 * 1.005 = 2.01) with +15% TP / -10% SL
+  const orders = r.bridge.orders();
+  assert.equal(orders.length, 1);
+  const rec = orders[0]!;
+  assert.equal(rec.order_id, done.order_id);
+  assert.equal(rec.entry, "now");
+  assert.equal(rec.sent.limit, 2.01);
+  assert.equal(rec.sent.qty, Math.floor(500 / 2.01));
+  assert.ok(rec.sent.take_profit !== null && Math.abs(rec.sent.take_profit / 2.01 - 1.15) < 0.01);
+  assert.ok(rec.sent.stop !== null && Math.abs(rec.sent.stop / 2.01 - 0.9) < 0.01);
+
+  // Extra ticks after trigger never double-fire
+  r.world.current.tick(armed.conid, "last", 2.05);
+  assert.equal(r.bridge.orders().length, 1);
+});
+
+test("bounce: aborts if rebound gaps above +6% chase cap", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.05);
+    },
+  });
+
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    alert_price: 2.05,
+    entry: "limit",
+    limit_price: 2.0,
+    alert_id: "t2h-chase",
+  });
+  assert.equal(armed.max_chase, 2.12);
+
+  tick(r, armed.conid, "last", 2.0);
+  tick(r, armed.conid, "ask", 2.16);
+  tick(r, armed.conid, "last", 2.15);
+
+  const ended = r.bridge.status().armed[0]!;
+  assert.equal(ended.state, "aborted");
+  assert.match(ended.reason ?? "", /chase cap/i);
+  assert.equal(r.world.allPlaced().length, 0);
+});
+
+test("bounce: disarm, halt, duplicate guards, and Quick EMA arming work cleanly", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0.5;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.2);
+      // 12 closed 15m bars trending up gently so Proj EMA 7 works
+      const bars = [];
+      for (let i = 0; i < 12; i++) {
+        const px = 2.0 + i * 0.02;
+        bars.push({ t: T0 / 1000 - (12 - i) * 900, o: px - 0.01, h: px + 0.02, l: px - 0.02, c: px, v: 5000, n: 20 });
+      }
+      w.history.set("ABCD|15 mins", bars);
+    },
+  });
+
+  // Invalid combos rejected
+  await refuses(
+    r.bridge.arm({ ticker: "ABCD", alert_price: 2.2, entry: "now" }),
+    400,
+    "bad_request",
+    /entry: "limit"/,
+  );
+  await refuses(
+    r.bridge.arm({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "15m", follow_ema: true }),
+    400,
+    "bad_request",
+    /follow_ema/,
+  );
+
+  // Quick EMA arming works
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    ema_len: 7,
+    ema_tf: "15m",
+    ema_offset_pct: 0.5,
+    project_ema: true,
+    take_profit_pct: 25,
+    stop_pct: 8,
+  });
+  assert.equal(armed.state, "waiting");
+  assert.equal(armed.take_profit_pct, 25);
+  assert.equal(armed.stop_pct, 8);
+  assert.equal(r.bridge.status().bounce_entry, true);
+
+  // Second arm on same ticker refused
+  await refuses(
+    r.bridge.arm({ ticker: "ABCD", alert_price: 2.2, entry: "limit", limit_price: 2.15 }),
+    409,
+    "already_armed",
+  );
+
+  // Manual disarm works and frees ticker
+  const disarmed = r.bridge.disarm({ arm_id: armed.arm_id });
+  assert.equal(disarmed.state, "disarmed");
+  assert.equal(r.world.current.streams().length, 0);
+
+  // Alert dedup blocks normal /order while alert is armed, and halt disarms active bounce
+  const a2 = await r.bridge.arm({
+    ticker: "ABCD",
+    alert_price: 2.2,
+    entry: "limit",
+    limit_price: 2.15,
+    alert_id: "alert-lock-1",
+  });
+  await refuses(
+    r.bridge.order({ ticker: "ABCD", alert_price: 2.2, alert_id: "alert-lock-1" }),
+    409,
+    "duplicate_alert",
+  );
+  r.bridge.halt({ halted: true });
+  assert.equal(r.bridge.status().armed.find((x) => x.arm_id === a2.arm_id)?.state, "disarmed");
+});
+
+test("bounce: starts touched when ask is already at/below target, and resumes quote stream after TWS reconnect", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 1.98); // 1% below 2.00 target -> within 3% guard, already touched!
+    },
+  });
+
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    alert_price: 2.04,
+    entry: "limit",
+    limit_price: 2.0,
+    alert_id: "t2h-reconn",
+  });
+  assert.equal(armed.state, "touched");
+  assert.equal(armed.dip_low, 1.98);
+  assert.equal(armed.trigger_price, 2.01); // ceil(1.98 * 1.015)
+
+  // Drop and reconnect TWS -> quote stream automatically re-subscribes and triggers on rebound
+  r.world.drop();
+  await until(() => !r.link.isReady(), "TWS down");
+  await until(() => r.link.isReady(), "TWS back up");
+  await until(() => r.world.current.streams().length === 1, "bounce stream restored");
+
+  tick(r, armed.conid, "ask", 2.02);
+  tick(r, armed.conid, "last", 2.01);
+  await until(() => r.bridge.status().armed[0]?.state === "triggered", "reconnected bounce triggers");
+  assert.equal(r.bridge.orders().length, 1);
+});

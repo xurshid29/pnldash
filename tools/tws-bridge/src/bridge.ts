@@ -2,6 +2,8 @@ import { BarSizeSetting, SecType } from "@stoqey/ib";
 import type { Contract, ContractDetails, Order } from "@stoqey/ib";
 import { isDone, OrderBook } from "./book.js";
 import type { BookLeg, ExitState, LegState, OrderRecord, OrderSource, PriceChange } from "./book.js";
+import { BOUNCE_DEFAULT_MAX_DIP_PCT, BOUNCE_DEFAULT_PCT, BounceWatch } from "./bounce.js";
+import type { ArmedBounceRecord } from "./bounce.js";
 import type { AutoConfig, AutoT2Config, Config, LimitsConfig, OrderConfig } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
 import { describeDisplayGroups, parseContractInfo } from "./groups.js";
@@ -194,6 +196,10 @@ export interface StatusData {
   ema_project: true;
   /** True when this bridge scales quick EMA GTD expiry by timeframe and accepts explicit `valid_sec`. */
   ema_valid_sec: true;
+  /** True when this bridge supports armed bounce-confirmed entries (`POST /arm`, `POST /disarm`). */
+  bounce_entry: true;
+  /** Today's armed bounce watches (active and completed), newest first. */
+  armed: ArmedBounceRecord[];
 }
 
 export interface FocusData {
@@ -803,6 +809,32 @@ const ORDER_FIELDS = [
   "valid_sec",
 ] as const;
 
+const ARM_FIELDS = [...ORDER_FIELDS, "bounce_pct", "max_dip_pct"] as const;
+
+interface ArmAsk {
+  order: OrderAsk;
+  bouncePct: number;
+  maxDipPct: number;
+}
+
+function parseArmRequest(body: unknown): ArmAsk {
+  const f = fields(body, ARM_FIELDS);
+  const bouncePct = given(f["bounce_pct"]) ? parsePctBound(f["bounce_pct"], "bounce_pct", 0.5, 5) : BOUNCE_DEFAULT_PCT;
+  const maxDipPct = given(f["max_dip_pct"]) ? parsePctBound(f["max_dip_pct"], "max_dip_pct", 1, 15) : BOUNCE_DEFAULT_MAX_DIP_PCT;
+  const orderBody: Record<string, unknown> = {};
+  for (const key of ORDER_FIELDS) {
+    if (key in f) orderBody[key] = f[key];
+  }
+  const order = parseOrderRequest(orderBody);
+  if (order.entry !== "limit") {
+    throw badRequest('armed bounce entry requires entry: "limit" (with ema_len or limit_price)');
+  }
+  if (order.followEma) {
+    throw badRequest("follow_ema cannot be combined with armed bounce confirmation");
+  }
+  return { order, bouncePct, maxDipPct };
+}
+
 function parsePctBound(value: unknown, name: string, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
     throw badRequest(`${name} must be a number from ${min} to ${max}`);
@@ -1076,6 +1108,8 @@ export class Bridge {
   private readonly emaFollowTimers = new Map<number, NodeJS.Timeout>();
   /** Order ids whose EMA follow tick is currently awaiting TWS candles. */
   private readonly emaFollowInFlight = new Set<number>();
+  /** Armed bounce-confirmed entries held locally until touch + rebound. */
+  private readonly bounce: BounceWatch;
   private closed = false;
   /** When the current connection to TWS came up; null while there is none. */
   private upSinceMs: number | null = null;
@@ -1141,6 +1175,15 @@ export class Bridge {
     this.book.restore(this.journal.readDay(nyDate(this.clock())));
     this.rebuildHeld();
     this.link.raiseOrderIdFloor(this.book.highestOrderId() + 1);
+    this.bounce = new BounceWatch({
+      host: {
+        fireBounce: (record, contract, buyLimit) => this.fireBounceOrder(record, contract, buyLimit),
+      },
+      link: this.link,
+      journal: this.journal,
+      clock: this.clock,
+      say: this.say,
+    });
 
     this.link.handlers = {
       onUp: ({ accounts, nextValidId }) => this.onUp(accounts, nextValidId),
@@ -1165,6 +1208,7 @@ export class Bridge {
     for (const timer of this.repairTimers) clearTimeout(timer);
     this.repairTimers.clear();
     this.endEmaFollows();
+    this.bounce.close();
     this.endFlatWatches();
     this.stateChanged();
     for (const done of [...this.wordWaiters.values()]) done();
@@ -1195,6 +1239,8 @@ export class Bridge {
       position_manage: true,
       ema_project: true,
       ema_valid_sec: true,
+      bounce_entry: true,
+      armed: this.bounce.listToday(),
     };
   }
 
@@ -1277,6 +1323,155 @@ export class Bridge {
       note: priceNote,
       status: record.status,
     };
+  }
+
+  /**
+   * Arms a bounce-confirmed entry locally (nothing resting in TWS while price falls): waits for
+   * live price to touch <= target level, aborts if price flushes below `-max_dip_pct`, and places
+   * a marketable buy bracket only on a `+bounce_pct` rebound off the post-touch dip low.
+   */
+  async arm(body: unknown): Promise<ArmedBounceRecord> {
+    const { order: asked, bouncePct, maxDipPct } = parseArmRequest(body);
+    return this.serial(async () => {
+      const { request, plan, contract, priceNote, goodUntilMs, ask } = await this.prepare(asked);
+      if (goodUntilMs === null) {
+        throw badRequest("armed bounce requires a GTD expiry window");
+      }
+      if (this.openOrdersFor(request.ticker).length > 0) {
+        throw new BridgeError(
+          409,
+          "ticker_open",
+          `${request.ticker} already has a working order or held shares: close or cancel it before arming`,
+        );
+      }
+      const orderCfg = this.config.order;
+      const takeProfitPct = request.takeProfitPct ?? orderCfg.takeProfitPct;
+      const stopPct = request.stopPct ?? orderCfg.stopPct;
+      const amountUsd = request.qty === null && orderCfg.amountUsd > 0 ? orderCfg.amountUsd : null;
+      return this.bounce.arm({
+        ticker: request.ticker,
+        conid: contract.conid,
+        contract: this.ibContract(contract),
+        stage: request.stage,
+        alertId: request.alertId,
+        alertPrice: request.alertPrice,
+        alertAt: request.alertAt,
+        quick: request.quick,
+        target: plan.limit,
+        goodUntilMs,
+        bouncePct,
+        maxDipPct,
+        takeProfitPct,
+        stopPct,
+        qty: request.qty,
+        amountUsd,
+        initialAsk: ask,
+        note: priceNote,
+      });
+    });
+  }
+
+  /** Cancels an active armed bounce watch locally without touching TWS. */
+  disarm(body: unknown): ArmedBounceRecord {
+    const armId = fields(body, ["arm_id"])["arm_id"];
+    if (typeof armId !== "string" || armId.length === 0 || armId.length > 40) {
+      throw badRequest("arm_id must be a non-empty string");
+    }
+    return this.bounce.disarm(armId);
+  }
+
+  /** Places the real TWS bracket once an armed bounce confirms a rebound off its post-touch dip low. */
+  private async fireBounceOrder(
+    armed: ArmedBounceRecord,
+    _contract: Contract,
+    buyLimit: number,
+  ): Promise<OrderRecord> {
+    const record = await this.serial(async () => {
+      const now = this.clock();
+      const today = nyDate(now);
+      const profile = this.clickProfile();
+      const { limits } = this.config;
+      this.assertTradingOn();
+      this.assertOnline();
+      this.assertAccount(false);
+
+      if (this.openOrdersFor(armed.ticker).length > 0) {
+        throw new BridgeError(409, "ticker_open", `${armed.ticker} already has a working order or held shares`);
+      }
+      if (armed.alert_id !== null) {
+        const taken = this.book.alertOrderOn(today, armed.alert_id);
+        if (taken !== undefined) {
+          throw new BridgeError(409, "duplicate_alert", `this alert already has order ${taken.order_id}`);
+        }
+      }
+      const placedToday = this.book.countOn(today, "click");
+      if (placedToday >= profile.maxOrdersPerDay) {
+        throw new BridgeError(
+          409,
+          "daily_limit",
+          `the daily order limit is reached: ${placedToday} of ${profile.maxOrdersPerDay} today`,
+        );
+      }
+
+      const pricing: OrderConfig = {
+        ...profile.order,
+        priceFrom: "ask",
+        limitOffsetPct: 0,
+        maxChasePct: 100, // Chase ceiling (+6% over target) is enforced by BounceWatch before firing.
+        takeProfitPct: armed.take_profit_pct,
+        stopPct: armed.stop_pct,
+        ...(armed.amount_usd !== null ? { amountUsd: armed.amount_usd } : {}),
+      };
+      const plan = planOrder(pricing, {
+        qty: armed.qty,
+        alertPrice: armed.alert_price,
+        alertStop: null,
+        ask: buyLimit,
+        entry: "now",
+        limitPrice: null,
+        exitsFrom: "limit",
+        baseCap: null,
+      });
+      if (plan.qty > limits.maxShares) {
+        throw new BridgeError(422, "too_many_shares", `${plan.qty} shares is above maxShares (${limits.maxShares})`);
+      }
+      if (plan.notional > limits.maxNotionalUsd + 1e-9) {
+        throw new BridgeError(
+          422,
+          "too_large",
+          `the order is $${plan.notional.toFixed(2)}, above maxNotionalUsd ($${limits.maxNotionalUsd})`,
+        );
+      }
+      const request: OrderRequest = {
+        ticker: armed.ticker,
+        alertPrice: armed.alert_price,
+        alertStop: null,
+        limitPrice: null,
+        qty: armed.qty,
+        stage: armed.stage,
+        alertAtMs: armed.alert_at === null ? null : Date.parse(armed.alert_at),
+        alertAt: armed.alert_at,
+        alertId: armed.alert_id,
+        entry: "now",
+        quick: armed.quick,
+        emaLen: null,
+        emaTf: "1m",
+        emaOffsetPct: null,
+        takeProfitPct: armed.take_profit_pct,
+        stopPct: armed.stop_pct,
+        followEma: false,
+        projectEma: false,
+        validSec: null,
+      };
+      const lowTxt = armed.dip_low !== null ? ` (low ${formatPrice(armed.dip_low)} -> +${armed.bounce_pct}% bounce)` : "";
+      const note = `bounce confirmed @ ${formatPrice(armed.target)}${lowTxt}`;
+      return this.send(request, plan, { conid: armed.conid, symbol: armed.ticker, primaryExch: null }, note, profile);
+    });
+    await this.waitForAck(record);
+    if (record.error !== null) {
+      throw new BridgeError(502, "tws_refused", `TWS refused order ${record.order_id}: ${record.error}`);
+    }
+    return record;
   }
 
   /** Today's (New York date) orders, newest first. */
@@ -1953,6 +2148,7 @@ export class Bridge {
     if (halted) {
       this.cancelAutoWaiting("halt");
       this.stopAllEmaFollows("orders halted");
+      this.bounce.disarmAll("orders halted");
     }
     try {
       this.saveHalted(halted);
@@ -2047,6 +2243,7 @@ export class Bridge {
     checks: Check[];
     priceNote: string | null;
     goodUntilMs: number | null;
+    ask: number | null;
   }> {
     const request = asked;   // its price is settled further down, once TWS has been asked for the ask
     const { limits } = this.config;
@@ -2105,6 +2302,14 @@ export class Bridge {
           "duplicate_alert",
           `this alert already has an order (order ${taken.order_id}, ${taken.ticker}, ` +
             `${nyTime(Date.parse(taken.placed_at))} New York)`,
+        );
+      }
+      const armedTaken = this.bounce.activeForAlert(request.alertId);
+      if (armedTaken !== undefined) {
+        throw new BridgeError(
+          409,
+          "duplicate_alert",
+          `this alert already has an armed bounce (${armedTaken.arm_id}, ${armedTaken.ticker})`,
         );
       }
       checks.push({ name: "alert", detail: "no order uses up this alert today" });
@@ -2337,7 +2542,7 @@ export class Bridge {
     }
     checks.push({ name: "notional", detail: `$${plan.notional.toFixed(2)} of $${limits.maxNotionalUsd} allowed` });
 
-    return { request: { ...request, alertPrice, limitPrice }, plan, contract, checks, priceNote, goodUntilMs };
+    return { request: { ...request, alertPrice, limitPrice }, plan, contract, checks, priceNote, goodUntilMs, ask };
   }
 
   /** Fetches live TWS candles (extended hours included) and computes the current (or Fast Projected) EMA. */
@@ -5339,6 +5544,7 @@ export class Bridge {
     // was rebuilt from the log or left by the last connection: TWS gets the grace period to say
     // otherwise (its open orders and today's fills are on their way), then that order is cancelled.
     this.watchAllFlat();
+    this.bounce.onLinkUp();
     this.tell("the connection listener", () => this.onLinkUp?.());
   }
 
@@ -5499,6 +5705,7 @@ export class Bridge {
     this.stateChanged();
     // Nothing can be cancelled while TWS is away: the orders are looked at again when it is back.
     this.endFlatWatches();
+    this.bounce.onLinkDown();
     this.journal.write("tws_down", { reason });
     this.say(`TWS not connected: ${reason} (retrying)`);
     this.tell("the connection listener", () => this.onLinkDown?.());

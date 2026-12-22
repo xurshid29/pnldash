@@ -337,8 +337,26 @@ test("flow: status, focus, preview, order, orders, cancel, halt over HTTP", asyn
     "position_manage",
     "ema_project",
     "ema_valid_sec",
+    "bounce_entry",
+    "armed",
   ]);
   assert.deepEqual(status.body.data.tws, { connected: true, port: 7497, paper: true, accounts: ["DU…67"], offline: false });
+
+  // Armed bounce HTTP roundtrip: /arm -> appears in /status.armed -> /disarm
+  const armedRes = await call(s.port, {
+    ...from,
+    path: "/arm",
+    json: { ticker: "ABCD", alert_price: 2.5, entry: "limit", limit_price: 2.4, alert_id: "arm-http-1" },
+  });
+  assert.equal(armedRes.status, 200);
+  assert.equal(armedRes.body.data.state, "waiting");
+  const disarmedRes = await call(s.port, {
+    ...from,
+    path: "/disarm",
+    json: { arm_id: armedRes.body.data.arm_id },
+  });
+  assert.equal(disarmedRes.status, 200);
+  assert.equal(disarmedRes.body.data.state, "disarmed");
 
   const focus = await call(s.port, { ...from, path: "/focus", json: { ticker: "abcd" } });
   assert.deepEqual(focus.body, { data: { ticker: "ABCD", conid: 111, group: 1 } });

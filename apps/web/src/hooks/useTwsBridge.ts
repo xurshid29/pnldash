@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
-  BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_DEFAULT_URL, bridgeAutoMissing, bridgeBuyNumbers, bridgeGetAuto, bridgeOrderBusy,
+  BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_DEFAULT_URL, bridgeArmedActive, bridgeAutoMissing, bridgeBuyNumbers, bridgeGetAuto, bridgeOrderBusy,
   bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickEmaRequest,
   bridgeQuickNumbers, bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeLimitText,
   bridgeQuickText, bridgeQuickStopText, bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
-  type AutoMode, type AutoStatus, type BridgeButtonText, type BridgeConn, type BridgeEmaParams, type BridgeEntry, type BridgeFailure, type BridgeLevel,
+  type AutoMode, type AutoStatus, type BridgeArmedBounce, type BridgeArmRequest, type BridgeButtonText, type BridgeConn, type BridgeEmaParams, type BridgeEntry, type BridgeFailure, type BridgeLevel,
   type BridgeOrder, type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderSettings, type BridgeOrderView, type BridgePreview,
   type BridgeStatus, type BridgeStopParams, type BridgeTargetParams, type BridgeView,
 } from '../api/twsBridge';
@@ -122,6 +122,8 @@ export interface TwsBridgeState {
   notes: Record<string, string>;
   // by order id: the call in flight for that order
   busy: Record<number, OrderAction>;
+  // by arm_id: disarm call in flight
+  armBusy: Record<string, boolean>;
   // The automation (2026-11-28). `auto`: the last /auto answer; null before it, after a failure
   // of /status, and on a bridge without it (`autoMissing`, its 404).
   auto: AutoStatus | null;
@@ -164,9 +166,11 @@ export class TwsBridgeController {
   // with a sell working), and one to ask about with the status poll (also: shares held).
   private ordersBusy = false;
   private ordersLive = false;
+  private armedActive = false;
   private ordersSig = '';
   private touchedUntil = 0;
   private fastTimer: Timer | null = null;
+  private armedTimer: Timer | null = null;
   private readonly noteTimers = new Map<string, Timer>();
   // One click = one order. An alert's id is in here while its /order call is in flight, while
   // its outcome is unknown, and after a success for as long as that order is working or has a
@@ -176,6 +180,7 @@ export class TwsBridgeController {
   // One click = one call, for Cancel, Chase and Sell too: an order's id is in here while a call
   // for it is in flight.
   private readonly inFlight = new Map<number, OrderAction>();
+  private readonly armInFlight = new Set<string>();
   // The automation's /auto: one call at a time (a refresh asked for meanwhile runs after it); the
   // 2 s round's timer; after a 404, when to ask again and the bridge version that answered it; a
   // count that goes up with each mode switch, so an answer from before the switch is dropped.
@@ -195,7 +200,7 @@ export class TwsBridgeController {
     this.env = env;
     this.t = { ...TIMING, ...env.timing };
     this.state = {
-      settings: env.load(), status: null, failure: null, orders: [], clicks: {}, notes: {}, busy: {},
+      settings: env.load(), status: null, failure: null, orders: [], clicks: {}, notes: {}, busy: {}, armBusy: {},
       auto: null, autoMissing: false, autoFailure: null, autoBusy: null, autoError: null, linkError: null,
     };
   }
@@ -260,6 +265,9 @@ export class TwsBridgeController {
     this.epoch += 1;
     if (this.pollTimer != null) clearInterval(this.pollTimer);
     this.pollTimer = null;
+    if (this.armedTimer != null) clearTimeout(this.armedTimer);
+    this.armedTimer = null;
+    this.armedActive = false;
     if (this.autoTimer != null) clearTimeout(this.autoTimer);
     this.autoTimer = null;
     this.autoRetryAt = 0;
@@ -287,12 +295,15 @@ export class TwsBridgeController {
     try {
       const status = await twsBridge.status(this.conn());
       if (epoch !== this.epoch) return;
+      const hadArmed = this.armedActive;
+      this.armedActive = (status.armed ?? []).some(bridgeArmedActive);
       this.set({ status, failure: null });
       const sig = `${status.today.orders}/${status.today.filled}`;
-      if (sig !== this.ordersSig || this.ordersLive || this.hasUnknown()) {
+      if (sig !== this.ordersSig || this.ordersLive || this.hasUnknown() || (hadArmed && !this.armedActive)) {
         this.ordersSig = sig;
         void this.loadOrders();
       }
+      if (this.armedActive) this.scheduleArmedPoll();
       // The automation, with the status: unless its 2 s round is on (it then asks by itself). A
       // bridge that answered 404 and has since been restarted as another version is asked at once.
       this.lastVersion = status.version;
@@ -312,6 +323,15 @@ export class TwsBridgeController {
         void this.poll();
       }
     }
+  }
+
+  private scheduleArmedPoll(): void {
+    if (this.armedTimer != null) return;
+    this.armedTimer = setTimeout(() => {
+      this.armedTimer = null;
+      if (this.mounted === 0 || !this.env.visible() || !this.armedActive) return;
+      void this.poll();
+    }, this.t.followEveryMs);
   }
 
   private hasUnknown(): boolean {
@@ -504,6 +524,60 @@ export class TwsBridgeController {
 
   // Quick EMA resting limit click: the bridge computes the live TWS EMA and rests a GTD limit bracket.
   quickEma = (ticker: string, params: BridgeEmaParams): void => this.buy(quickKey(ticker), bridgeQuickEmaRequest(ticker, params));
+
+  // Arms a bounce-confirmed entry locally in tws-bridge (POST /arm): nothing sent to TWS until touch + rebound.
+  arm = (alertId: string, req: BridgeArmRequest): void => {
+    const tickerLock = `ticker:${req.ticker}`;
+    if (!this.state.settings.enabled || this.locks.has(alertId) || this.locks.has(tickerLock)) return;
+    this.locks.add(alertId);
+    this.locks.add(tickerLock);
+    const at = Date.now();
+    this.setClick(alertId, { phase: 'sending', at, ticker: req.ticker, entry: 'limit' });
+    void (async () => {
+      try {
+        await twsBridge.arm(this.conn(), req);
+        // Armed entry now lives in status.armed; clear the transient sending click so the armed row drives UI.
+        const clicks = { ...this.state.clicks };
+        delete clicks[alertId];
+        this.set({ clicks });
+        this.armedActive = true;
+        this.scheduleArmedPoll();
+      } catch (err) {
+        const f = toBridgeFailure(err);
+        const oldBridge = f.status === 404 || f.code === 'not_found';
+        const text = oldBridge
+          ? 'This helper is older than Confirm bounce: stop it (Ctrl-C) and start it again (npm start). Nothing was sent.'
+          : f.message;
+        this.setClick(alertId, { phase: 'error', at: Date.now(), ticker: req.ticker, text });
+      } finally {
+        this.locks.delete(tickerLock);
+        this.locks.delete(alertId);
+        void this.poll();
+      }
+    })();
+  };
+
+  quickArm = (ticker: string, params: BridgeEmaParams): void =>
+    this.arm(quickKey(ticker), bridgeQuickEmaRequest(ticker, { ...params, followEma: false }));
+
+  disarm = (armId: string, ticker: string): void => {
+    if (!this.state.settings.enabled || this.armInFlight.has(armId)) return;
+    this.armInFlight.add(armId);
+    this.set({ armBusy: { ...this.state.armBusy, [armId]: true } });
+    void (async () => {
+      try {
+        await twsBridge.disarm(this.conn(), armId);
+      } catch (err) {
+        this.note(ticker, toBridgeFailure(err).message);
+      } finally {
+        this.armInFlight.delete(armId);
+        const armBusy = { ...this.state.armBusy };
+        delete armBusy[armId];
+        this.set({ armBusy });
+        void this.poll();
+      }
+    })();
+  };
 
   /** Read-only `/preview` for a Quick EMA limit: returns exact TWS prices/shares without sending any order. */
   previewQuickEma = async (
@@ -785,6 +859,8 @@ export interface BridgeCard {
   // after the card's row has moved on to a newer alert), and, beside a Buy button, the last one
   // that filled today.
   others: BridgeOrderBlock[];
+  // Active armed bounce on this alert (or recently aborted/expired one), if any.
+  armed: BridgeArmedBounce | null;
   // anything for the card's third line?
   any: boolean;
 }
@@ -824,9 +900,11 @@ export interface BridgeQuick {
   emaLimit: boolean;             // true when the connected bridge supports quick EMA resting limits (`ema_limit`)
   emaProject: boolean;           // true when the connected bridge supports Fast Projected EMA (`ema_project`)
   emaValidSec: boolean;          // true when the connected bridge supports TF-scaled / custom GTD expiry (`ema_valid_sec`)
+  bounceEntry: boolean;          // true when the connected bridge supports armed bounce confirmation (`bounce_entry`)
   orderSettings: BridgeOrderSettings | null;
   sending: BridgeEntry | null;   // whose call is in flight: all buy buttons are disabled
   orders: BridgeOrderBlock[];    // the ticker's orders that are working or hold shares, newest first
+  armed: BridgeArmedBounce | null; // active armed bounce for this ticker (or recently aborted/failed within 2 min)
   error: string | null;          // the bridge's answer to a click it refused, for a minute
   note: string | null;           // why a click on an order's button did nothing
   any: boolean;
@@ -855,17 +933,22 @@ export function bridgeQuick(
       busy: tws.busy[fresh.order_id] ?? null,
     });
   }
+  const allArmed = tws.status?.armed ?? [];
+  const activeArm = allArmed.find((a) => a.ticker === symbol && bridgeArmedActive(a)) ?? null;
+  const recentArm = activeArm ?? allArmed.find((a) =>
+    a.ticker === symbol && !bridgeArmedActive(a) && a.state !== 'triggered'
+    && a.ended_at != null && now - Date.parse(a.ended_at) < 120_000) ?? null;
   const orderSettings = tws.status?.order ?? null;
-  // No second buy of a ticker from here while an order of it works or holds shares, and none while
+  // No second buy of a ticker from here while an order or armed bounce of it works or holds shares, and none while
   // a click's outcome is not known yet.
   const offered = orderSettings != null && tws.settings.buy && tws.view.canOrder
-    && (sending != null || (orders.length === 0 && click?.phase !== 'unknown'));
+    && (sending != null || (orders.length === 0 && activeArm == null && click?.phase !== 'unknown'));
   const word = tws.view.live ? 'Buy LIVE' : 'Buy';
   const buyLabel = offered ? `${word} ${bridgeQuickNumbers(orderSettings)}` : null;
   const stopNumbers = offered ? bridgeQuickStopNumbers(orderSettings) : null;
   const stopLabel = stopNumbers != null ? `${word} ${stopNumbers}` : null;
   const named = (t: BridgeButtonText | null): BridgeButtonText | null => (t == null ? null
-    : { main: `${word} ${t.main}`, detail: t.detail, short: t.short === '' ? word : tws.view.live ? `LIVE ${t.short}` : t.short });
+    : { main: `${word} ${t.main}`, detail: t.detail, short: t.short === '' ? buyWord(word) : tws.view.live ? `LIVE ${t.short}` : t.short });
   const buyText = offered ? named(bridgeQuickText(orderSettings)) : null;
   const stopText = offered ? named(bridgeQuickStopText(orderSettings)) : null;
   const error = click?.phase === 'unknown' ? click.text
@@ -874,11 +957,13 @@ export function bridgeQuick(
   const emaLimit = tws.status?.ema_limit === true;
   const emaProject = tws.status?.ema_project === true;
   const emaValidSec = tws.status?.ema_valid_sec === true;
+  const bounceEntry = tws.status?.bounce_entry === true;
   return {
-    buyLabel, stopLabel, buyText, stopText, emaLimit, emaProject, emaValidSec, orderSettings, sending, orders, error, note,
-    any: buyLabel != null || orders.length > 0 || error != null || note != null,
+    buyLabel, stopLabel, buyText, stopText, emaLimit, emaProject, emaValidSec, bounceEntry, orderSettings, sending, orders, armed: recentArm, error, note,
+    any: buyLabel != null || orders.length > 0 || recentArm != null || error != null || note != null,
   };
 }
+function buyWord(w: string): string { return w; }
 
 // The sidebar's Orders tab (2026-12-06, the operator: "maybe we should add a separate list for
 // automation's active orders?"): every order of the bridge that is still working, holds shares, or
@@ -924,7 +1009,10 @@ export function bridgeCard(
   // nothing filled (cancelled here or in TWS, refused, never sent) frees it, and so does a click
   // the bridge answered with an error. The bridge's "this alert already has an order" counts
   // until /orders shows which order that is; then the order decides.
-  const used = sending != null || click?.phase === 'unknown' || fresh != null
+  const alertArms = (tws.status?.armed ?? []).filter((a) => a.alert_id != null && alert.ids.includes(a.alert_id));
+  const activeArm = alertArms.find(bridgeArmedActive) ?? null;
+  const recentArm = activeArm ?? alertArms.find((a) => !bridgeArmedActive(a) && a.state !== 'triggered' && a.ended_at != null && now - Date.parse(a.ended_at) < 120_000) ?? null;
+  const used = sending != null || click?.phase === 'unknown' || fresh != null || activeArm != null
     || (rec != null ? !ended : click?.phase === 'taken');
   // The two buttons stand and go together: Buy, and beside it the stop entry when the bridge
   // offers one (both shown, disabled, while either's call is in flight).
@@ -974,8 +1062,8 @@ export function bridgeCard(
     // (an order TWS refused at the click is left out while the click's own text says it)
     order = block(rec);
   }
-  const any = buyLabel != null || order != null || error != null || others.length > 0 || note != null;
-  return { note, buyLabel, stopLabel, buyText, stopText, limitText, sending, order, orderEnded: order != null && ended, error, others, any };
+  const any = buyLabel != null || order != null || recentArm != null || error != null || others.length > 0 || note != null;
+  return { note, buyLabel, stopLabel, buyText, stopText, limitText, sending, order, orderEnded: order != null && ended, error, others, armed: recentArm, any };
 }
 
 export interface TwsBridge extends TwsBridgeState {
@@ -987,6 +1075,9 @@ export interface TwsBridge extends TwsBridgeState {
   buy: (alertId: string, req: BridgeOrderRequest) => void;
   quick: (ticker: string, entry: BridgeEntry) => void;
   quickEma: (ticker: string, params: BridgeEmaParams) => void;
+  arm: (alertId: string, req: BridgeArmRequest) => void;
+  quickArm: (ticker: string, params: BridgeEmaParams) => void;
+  disarm: (armId: string, ticker: string) => void;
   previewQuickEma: (
     ticker: string,
     params: BridgeEmaParams,
@@ -1026,6 +1117,7 @@ export function useTwsBridge(): TwsBridge {
   return {
     ...state, active, view,
     update: controller.update, buy: controller.buy, quick: controller.quick, quickEma: controller.quickEma,
+    arm: controller.arm, quickArm: controller.quickArm, disarm: controller.disarm,
     previewQuickEma: controller.previewQuickEma, cancel: controller.cancel,
     chase: controller.chase, sell: controller.sell, moveStop: controller.moveStop, moveTarget: controller.moveTarget, halt: controller.halt, note: controller.note,
     setAutoMode: controller.setAutoMode,

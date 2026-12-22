@@ -16,7 +16,7 @@ import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceTex
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, quickKey, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
-import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickEmaText, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
+import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickEmaText, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
@@ -62,8 +62,9 @@ const EMA_INPUT = {
   background: '#1f1f1f', border: '1px solid #3a3a3a', borderRadius: 4, outline: 'none', boxSizing: 'border-box',
 } as const;
 const EMA_BTN = { ...BUY_BTN, background: '#13c2c2', borderColor: '#13c2c2', color: '#141414', marginTop: 5 } as const;
+const ARM_BTN = { ...BUY_BTN, background: '#faad14', borderColor: '#faad14', color: '#141414', marginTop: 0 } as const;
 const EMA_STORAGE_KEY = 'twsBridge.emaQuick';
-const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8, followEma: true, projectEma: false, validMin: null };
+const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8, followEma: true, projectEma: false, confirmBounce: false, validMin: null };
 const SL_EMA_STORAGE_KEY = 'twsBridge.slEma';
 
 interface SlEmaParams {
@@ -145,6 +146,7 @@ interface EmaDraft {
   stopPct: string;
   followEma: boolean;
   projectEma: boolean;
+  confirmBounce: boolean;
   validMin: string; // '' = Auto (by TF), else minutes (e.g. '30', '60', '120')
 }
 
@@ -158,10 +160,11 @@ function loadEmaParams(): BridgeEmaParams {
     const offsetPct = typeof v.offsetPct === 'number' && Number.isFinite(v.offsetPct) && v.offsetPct >= 0 && v.offsetPct <= 10 ? v.offsetPct : EMA_DEFAULTS.offsetPct;
     const takeProfitPct = typeof v.takeProfitPct === 'number' && Number.isFinite(v.takeProfitPct) && v.takeProfitPct >= 0 && v.takeProfitPct <= 100 ? v.takeProfitPct : EMA_DEFAULTS.takeProfitPct;
     const stopPct = typeof v.stopPct === 'number' && Number.isFinite(v.stopPct) && v.stopPct >= 0 && v.stopPct <= 50 ? v.stopPct : EMA_DEFAULTS.stopPct;
-    const followEma = typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma;
+    const confirmBounce = typeof v.confirmBounce === 'boolean' ? v.confirmBounce : false;
+    const followEma = confirmBounce ? false : (typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma);
     const projectEma = typeof v.projectEma === 'boolean' ? v.projectEma : EMA_DEFAULTS.projectEma;
     const validMin = typeof v.validMin === 'number' && Number.isInteger(v.validMin) && v.validMin >= 1 && v.validMin <= 480 ? v.validMin : null;
-    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, validMin };
+    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, confirmBounce, validMin };
   } catch {
     return EMA_DEFAULTS;
   }
@@ -178,8 +181,9 @@ function toEmaDraft(p: BridgeEmaParams): EmaDraft {
     offsetPct: String(p.offsetPct),
     takeProfitPct: String(p.takeProfitPct),
     stopPct: String(p.stopPct),
-    followEma: p.followEma,
+    followEma: p.confirmBounce ? false : p.followEma,
     projectEma: p.projectEma,
+    confirmBounce: p.confirmBounce === true,
     validMin: p.validMin != null ? String(p.validMin) : '',
   };
 }
@@ -199,7 +203,13 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
     if (!Number.isInteger(parsed) || parsed < 1 || parsed > 480) return null;
     validMin = parsed;
   }
-  return { emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct, followEma: d.followEma, projectEma: d.projectEma, validMin };
+  return {
+    emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct,
+    followEma: d.confirmBounce ? false : d.followEma,
+    projectEma: d.projectEma,
+    confirmBounce: d.confirmBounce,
+    validMin,
+  };
 }
 
 function t2EmaTimeframe(candleTf: string | null | undefined): BridgeEmaTimeframe {
@@ -217,9 +227,10 @@ function t2EmaParams(s: TvSetupInfo, current: EmaDraft): BridgeEmaParams {
     offsetPct: parsed?.offsetPct ?? 0.5,
     takeProfitPct: parsed?.takeProfitPct ?? 25,
     stopPct: parsed?.stopPct ?? 8,
-    // 16-day 2T study: static 15m Proj EMA limit (Follow OFF) beats Follow ON across every offset (+0%..+2%).
+    // 16-day / 42-day 2T studies: static 15m Proj EMA resting limit (Follow OFF, Bounce OFF) beats chasing on green 2T.
     followEma: false,
     projectEma: true,
+    confirmBounce: false,
     validMin: null,
   };
 }
@@ -716,10 +727,14 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (entry === 'limit') {
       const level = limitLevelOf(e.setup);
       if (level == null) return;
+      if (e.setup.stage === 't2h' && emaDraft.confirmBounce && tws.status?.bounce_entry === true) {
+        tws.arm(e.id, { ...req, entry: 'limit', limit_price: level });
+        return;
+      }
       tws.buy(e.id, { ...req, entry: 'limit', limit_price: level });
       return;
     }
-    tws.buy(e.id, entry === 'stop' ? { ...req, entry: 'stop' } : req);
+    tws.buy(e.id, req);
   };
 
   const withList = async (use: (list: TvWatchlist) => Promise<void> | void) => {
@@ -1107,17 +1122,24 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   const headBuy = (
     keys: { buy: string; stop: string; limit?: string },
     buy: BridgeButtonText | null,
-    stop: BridgeButtonText | null,
     limit: BridgeButtonText | null,
     sending: BridgeEntry | null,
     click: (entry: BridgeEntry) => void,
+    armStyle = false,
   ) => {
-    if (buy == null && stop == null && limit == null) return null;
+    if (buy == null && limit == null) return null;
     if (limit != null) {
       return (
         <>
           <span ref={holdRef(keys.limit ?? keys.buy)} style={{ display: 'inline-flex' }}>
-            <Button type="primary" danger={tws.view.live} disabled={sending != null} title={limit.detail} onClick={() => click('limit')} style={HEAD_BTN}>
+            <Button
+              type="primary"
+              danger={tws.view.live}
+              disabled={sending != null}
+              title={limit.detail}
+              onClick={() => click('limit')}
+              style={armStyle && !tws.view.live ? { ...HEAD_BTN, background: '#faad14', borderColor: '#faad14', color: '#141414' } : HEAD_BTN}
+            >
               {sending === 'limit' ? '…' : limit.short}
             </Button>
           </span>
@@ -1140,40 +1162,47 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             </Button>
           </span>
         )}
-        {stop != null && (
-          <span ref={holdRef(keys.stop)} style={{ display: 'inline-flex' }}>
-            <Button type="primary" ghost danger={tws.view.live} disabled={sending != null} onClick={() => click('stop')} style={HEAD_BTN}>
-              {sending === 'stop' ? '…' : stop.short}
-            </Button>
-          </span>
-        )}
       </>
     );
   };
-  // The two Buy buttons of the quick order: Buy on the left, the stop entry (outlined) on the
-  // right, each with its details under it. While either's call is in flight both take no click.
+  // Single clean Quick Buy button (removed legacy "+5% stop-entry" button).
   const buyPair = (
-    keys: { buy: string; stop: string }, buy: BridgeButtonText | null, stop: BridgeButtonText | null,
+    keys: { buy: string }, buy: BridgeButtonText | null,
     sending: BridgeEntry | null, click: (entry: BridgeEntry) => void,
   ) => {
-    if (buy == null && stop == null) return null;
+    if (buy == null) return null;
     return (
-      <div style={BTN_ROW}>
-        {buy != null && (
-          <span ref={holdRef(keys.buy)} style={BTN_CELL}>
-            <Button type="primary" danger={tws.view.live} disabled={sending != null} onClick={() => click('now')} style={BUY_BTN}>
-              {sending === 'now' ? 'sending…' : buy.main}
+      <div style={{ display: 'flex', flexDirection: 'column', width: '100%', marginTop: 3 }}>
+        <span ref={holdRef(keys.buy)} style={BTN_CELL}>
+          <Button type="primary" danger={tws.view.live} disabled={sending != null} onClick={() => click('now')} style={BUY_BTN}>
+            {sending === 'now' ? 'sending…' : buy.main}
+          </Button>
+          <span style={BTN_NOTE}>{buy.detail}</span>
+        </span>
+      </div>
+    );
+  };
+  const armedBlock = (a: BridgeArmedBounce, showDisarmBtn = true) => {
+    const active = bridgeArmedActive(a);
+    const tone = a.state === 'touched' ? '#5cdbd3'
+      : active ? '#faad14'
+        : a.state === 'aborted' || a.state === 'failed' ? '#ff7875'
+          : '#8c8c8c';
+    const busy = tws.armBusy[a.arm_id] === true;
+    return (
+      <div key={a.arm_id} style={{ color: tone, width: '100%', fontSize: 11 }}>
+        <div>{bridgeArmedText(a)}</div>
+        {showDisarmBtn && active && a.state !== 'triggering' && (
+          <div style={{ marginTop: 4 }}>
+            <Button
+              size="small"
+              disabled={busy}
+              onClick={() => tws.disarm(a.arm_id, a.ticker)}
+              style={{ ...ORDER_BTN, height: 24, lineHeight: '22px', fontSize: 11, borderColor: '#faad14', color: '#ffd666' }}
+            >
+              {busy ? 'disarming…' : 'Disarm'}
             </Button>
-            <span style={BTN_NOTE}>{buy.detail}</span>
-          </span>
-        )}
-        {stop != null && (
-          <span ref={holdRef(keys.stop)} style={BTN_CELL}>
-            <Button type="primary" ghost danger={tws.view.live} disabled={sending != null} onClick={() => click('stop')} style={BUY_BTN}>
-              {sending === 'stop' ? 'sending…' : stop.main}
-            </Button>
-            <span style={BTN_NOTE}>{stop.detail}</span>
-          </span>
+          </div>
         )}
       </div>
     );
@@ -1251,12 +1280,25 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   };
   const quickEmaBuy = (ticker: string) => {
     if (!emaParams) return;
-    if (heldBack(`limit:quick:${ticker}`, ticker, `Limit @ EMA${emaParams.emaLen}`)) return;
+    if (heldBack(`limit:quick:${ticker}`, ticker, emaParams.confirmBounce ? `Arm bounce @ EMA${emaParams.emaLen}` : `Limit @ EMA${emaParams.emaLen}`)) return;
     setEmaPreview(null);
-    tws.quickEma(ticker, emaParams);
+    if (emaParams.confirmBounce) {
+      tws.quickArm(ticker, emaParams);
+    } else {
+      tws.quickEma(ticker, emaParams);
+    }
   };
+  const allArmedToday = tws.status?.armed ?? [];
+  const activeArmed = allArmedToday.filter(bridgeArmedActive);
+  const recentEndedArmed = allArmedToday.filter((a) =>
+    !bridgeArmedActive(a) && a.state !== 'triggered'
+    && a.ended_at != null && now - Date.parse(a.ended_at) < 30 * 60_000);
   const quickStrip = () => {
     if (quick == null || selected == null || !quick.any) return null;
+    // On the Orders tab, skip duplicating the selected ticker's active order/armed block when it is already listed right below.
+    if (view === 'orders' && (activeOrders.some((o) => o.ticker === selected) || activeArmed.some((a) => a.ticker === selected))) {
+      return null;
+    }
     const r = rowByTicker.get(selected);
     const q = r ? null : payload?.tv_quotes?.[selected] ?? null;
     const nowPx = r?.price != null ? Number(r.price) : q?.price ?? null;
@@ -1277,7 +1319,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             </span>
           )}
         </div>
-        {buyPair({ buy: `buy:quick:${selected}`, stop: `stop:quick:${selected}` }, quick.buyText, quick.stopText, quick.sending, (entry) => quickBuy(selected, entry))}
+        {buyPair({ buy: `buy:quick:${selected}` }, quick.buyText, quick.sending, (entry) => quickBuy(selected, entry))}
         {quick.buyText != null && (
           <div>
             <div style={EMA_GRID}>
@@ -1341,15 +1383,29 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               </label>
             </div>
             <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px' }}>
-              <Checkbox checked={emaDraft.followEma} onChange={(e) => updateEmaDraft({ followEma: e.target.checked })}>
-                <span style={{ fontSize: 10, color: '#bfbfbf' }}>Follow ↑ (30s)</span>
+              <Checkbox
+                checked={emaDraft.followEma && !emaDraft.confirmBounce}
+                onChange={(e) => updateEmaDraft({ followEma: e.target.checked, ...(e.target.checked ? { confirmBounce: false } : {}) })}
+              >
+                <span style={{ fontSize: 10, color: '#bfbfbf' }}>Follow ↑</span>
               </Checkbox>
               <Checkbox checked={emaDraft.projectEma} onChange={(e) => updateEmaDraft({ projectEma: e.target.checked })}>
                 <span
                   style={{ fontSize: 10, color: '#5cdbd3' }}
                   title="Projected EMA: max(EMA at open, EMA[1] + capped upward slope, max 6%) — locked at bar open, matches Proj EMA indicator"
                 >
-                  Project +1 bar
+                  Proj +1
+                </span>
+              </Checkbox>
+              <Checkbox
+                checked={emaDraft.confirmBounce}
+                onChange={(e) => updateEmaDraft({ confirmBounce: e.target.checked, ...(e.target.checked ? { followEma: false } : {}) })}
+              >
+                <span
+                  style={{ fontSize: 10, color: '#faad14', fontWeight: 600 }}
+                  title="Hold order in local tws-bridge (not TWS): wait for touch ≤ level, abort if price drops >5% below (knife guard), buy only on +1.5% rebound off dip low (max +6% chase). Also applies to amber 2T ✋ ½ clicks."
+                >
+                  Confirm bounce
                 </span>
               </Checkbox>
               <label
@@ -1360,7 +1416,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 <select
                   value={emaDraft.validMin}
                   onChange={(e) => updateEmaDraft({ validMin: e.target.value })}
-                  style={{ ...EMA_INPUT, width: 58, height: 20, fontSize: 10, padding: '0 3px' }}
+                  style={{ ...EMA_INPUT, width: 54, height: 20, fontSize: 10, padding: '0 3px' }}
                 >
                   <option value="">Auto</option>
                   {BRIDGE_EMA_GTD_OPTIONS.map((m) => (
@@ -1382,15 +1438,18 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                       || !quick.emaLimit
                       || (emaDraft.projectEma && !quick.emaProject)
                       || (emaDraft.validMin !== '' && !quick.emaValidSec)
+                      || (emaDraft.confirmBounce && !quick.bounceEntry)
                       || emaParams == null
                     }
                     onClick={() => quickEmaBuy(selected)}
-                    style={tws.view.live ? BUY_BTN : { ...EMA_BTN, marginTop: 0 }}
+                    style={tws.view.live ? BUY_BTN : emaDraft.confirmBounce ? ARM_BTN : { ...EMA_BTN, marginTop: 0 }}
                   >
                     {quick.sending === 'limit'
-                      ? 'calculating EMA…'
+                      ? (emaDraft.confirmBounce ? 'arming…' : 'calculating EMA…')
                       : emaText != null
-                        ? `${tws.view.live ? 'Limit LIVE' : 'Limit'} ${emaText.main}`
+                        ? emaDraft.confirmBounce
+                          ? `${tws.view.live ? 'Arm LIVE' : 'Arm bounce'} ${emaText.main}`
+                          : `${tws.view.live ? 'Limit LIVE' : 'Limit'} ${emaText.main}`
                         : 'Enter valid EMA / TP / SL'}
                   </Button>
                 </span>
@@ -1412,8 +1471,8 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                     lineHeight: '26px',
                     borderRadius: 4,
                     flexShrink: 0,
-                    borderColor: '#13c2c2',
-                    color: '#5cdbd3',
+                    borderColor: emaDraft.confirmBounce ? '#faad14' : '#13c2c2',
+                    color: emaDraft.confirmBounce ? '#ffd666' : '#5cdbd3',
                     background: '#141414',
                   }}
                 >
@@ -1427,9 +1486,11 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                     ? 'restart local tws-bridge to enable Project +1 bar'
                     : emaDraft.validMin !== '' && !quick.emaValidSec
                       ? 'restart local tws-bridge to set custom GTD'
-                      : emaText != null
-                        ? emaText.detail
-                        : 'EMA 2–200 · +% 0–10 · TP 0–100 · SL 0–50'}
+                      : emaDraft.confirmBounce && !quick.bounceEntry
+                        ? 'restart local tws-bridge to enable Confirm bounce'
+                        : emaText != null
+                          ? emaText.detail
+                          : 'EMA 2–200 · +% 0–10 · TP 0–100 · SL 0–50'}
               </span>
               {activeEmaPreview != null && !activeEmaPreview.loading && activeEmaPreview.error != null && (
                 <div style={{ color: '#ff7875', fontSize: 10, marginTop: 3 }}>
@@ -1442,17 +1503,22 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                     marginTop: 4,
                     padding: '4px 6px',
                     borderRadius: 4,
-                    background: '#112123',
-                    border: '1px solid #134e4e',
+                    background: emaDraft.confirmBounce ? '#2b2111' : '#112123',
+                    border: `1px solid ${emaDraft.confirmBounce ? '#614700' : '#134e4e'}`,
                     fontSize: 10,
                     lineHeight: '14px',
                   }}
                 >
-                  <div style={{ color: '#5cdbd3', fontWeight: 600 }}>
-                    Limit {bridgePx(activeEmaPreview.data.limit)} ({activeEmaPreview.data.qty} sh · ${activeEmaPreview.data.notional.toFixed(0)})
+                  <div style={{ color: emaDraft.confirmBounce ? '#ffd666' : '#5cdbd3', fontWeight: 600 }}>
+                    {emaDraft.confirmBounce ? 'Target' : 'Limit'} {bridgePx(activeEmaPreview.data.limit)} ({activeEmaPreview.data.qty} sh · ${activeEmaPreview.data.notional.toFixed(0)})
                     {' · '}TP {activeEmaPreview.data.take_profit != null ? bridgePx(activeEmaPreview.data.take_profit) : 'off'}
                     {' · '}SL {activeEmaPreview.data.stop != null ? bridgePx(activeEmaPreview.data.stop) : 'off'}
                   </div>
+                  {emaDraft.confirmBounce && (
+                    <div style={{ color: '#faad14' }}>
+                      Touch ≤ {bridgePx(activeEmaPreview.data.limit)} → +1.5% bounce · abort &lt; {bridgePx(activeEmaPreview.data.limit * 0.95)} · max {bridgePx(activeEmaPreview.data.limit * 1.06)}
+                    </div>
+                  )}
                   <div style={{ color: '#8c8c8c', display: 'flex', justifyContent: 'space-between', gap: 6 }}>
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {activeEmaPreview.data.note ?? ''}
@@ -1472,6 +1538,11 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             </div>
           </div>
         )}
+        {quick.armed != null && (
+          <div style={{ marginTop: 4 }}>
+            {armedBlock(quick.armed, true)}
+          </div>
+        )}
         {quick.orders.length > 0 && (
           <div style={{ marginTop: 3, display: 'flex', flexDirection: 'column', gap: 4 }}>
             {quick.orders.map((b) => orderBlock(b, selected, null, 'q:'))}
@@ -1479,6 +1550,38 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
         )}
         {quick.error && <div style={{ color: '#ff7875', marginTop: 2 }}>{quick.error}</div>}
         {quick.note && <div style={{ color: '#ff7875', marginTop: 2 }}>{quick.note}</div>}
+      </div>
+    );
+  };
+
+  const armedRow = (a: BridgeArmedBounce) => {
+    const r = rowByTicker.get(a.ticker);
+    const q = r ? null : payload?.tv_quotes?.[a.ticker] ?? null;
+    const nowPx = a.last ?? (r?.price != null ? Number(r.price) : q?.price ?? null);
+    const nowChg = r?.change_pct != null ? Number(r.change_pct) : q?.change_pct ?? null;
+    return (
+      <div
+        key={a.arm_id}
+        onClick={() => setSelected(a.ticker)}
+        style={{ padding: '5px 8px', borderBottom: '1px solid #262626', cursor: 'pointer', background: a.ticker === selected ? '#111d2c' : undefined }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <TickerLinks ticker={a.ticker} />
+          <TickerLink ticker={a.ticker} onSelect={setSelected} stopPropagation style={{ color: '#fff', fontWeight: 600 }} />
+          {r && <span style={{ color: '#fadb14', fontSize: 11 }}>⭐</span>}
+          <Text type="secondary" style={{ fontSize: 10, whiteSpace: 'nowrap' }}>armed {hhmm(Date.parse(a.armed_at))}</Text>
+          {nowPx != null && (
+            <span style={{ marginLeft: 'auto', fontSize: 11, color: '#bfbfbf', whiteSpace: 'nowrap' }}>
+              now {fmtPrice(nowPx)}{nowChg != null && <span style={{ color: nowChg >= 0 ? '#95de64' : '#ff7875' }}> {fmtPct(nowChg)}</span>}
+            </span>
+          )}
+        </div>
+        <div
+          onClick={(ev) => { ev.stopPropagation(); setSelected(a.ticker); }}
+          style={{ paddingTop: 3, fontSize: 11, cursor: 'default' }}
+        >
+          {armedBlock(a, true)}
+        </div>
       </div>
     );
   };
@@ -1608,15 +1711,34 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
         </>
       );
     })();
+    const ownArm = t?.armed != null && bridgeArmedActive(t.armed) ? t.armed : null;
+    const t2hArmOn = s.stage === 't2h' && emaDraft.confirmBounce && tws.status?.bounce_entry === true;
+    const t2hLimitText = t?.limitText != null && t2hArmOn
+      ? {
+          ...t.limitText,
+          short: t.limitText.short.replace('½ ', '½↗ '),
+          detail: `Arm bounce (touch ≤ level → +1.5% bounce, abort −5%) · ${t.limitText.detail}`,
+        }
+      : t?.limitText ?? null;
     const headBtns = t == null ? null
       : ownOrder != null ? headOrder(ownOrder, c.ticker)
+      : ownArm != null ? (
+          ownArm.state !== 'triggering' ? (
+            <Button
+              disabled={tws.armBusy[ownArm.arm_id] === true}
+              onClick={() => tws.disarm(ownArm.arm_id, c.ticker)}
+              style={{ ...HEAD_ORDER_BTN, borderColor: '#faad14', color: '#ffd666' }}
+            >
+              {tws.armBusy[ownArm.arm_id] ? '…' : 'Disarm'}
+            </Button>
+          ) : null
+        )
       : s.stage === 't2' ? t2HeadBtns
-      // v72: a by-hand 2T has the halfway limit alone. Two of the three charts it was made for fell 9–11% first: a plain
-      // Buy there is a click on Quick Order.
-      : s.stage === 't2h' ? headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, null, null, t.limitText, t.sending, (entry) => buyRow(c, entry))
-      : headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, t.buyText, t.stopText, t.limitText, t.sending, (entry) => buyRow(c, entry));
-    // …and under the card's two lines, only what has words: an order's line, an error, a note.
-    const hasLines = t != null && (t.order != null || t.error != null || t.others.length > 0 || t.note != null);
+      // v72: a by-hand 2T has the halfway level alone (arms bounce when Confirm bounce is checked, else resting limit).
+      : s.stage === 't2h' ? headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, null, t2hLimitText, t.sending, (entry) => buyRow(c, entry), t2hArmOn)
+      : headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, t.buyText, t.limitText, t.sending, (entry) => buyRow(c, entry));
+    // …and under the card's two lines, only what has words: an order's line, an armed bounce, an error, a note.
+    const hasLines = t != null && (t.order != null || t.armed != null || t.error != null || t.others.length > 0 || t.note != null);
     return (
       <div
         key={e.id}
@@ -1683,6 +1805,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             )}
             {/* The alert's order while it works or holds shares: its line (its buttons are in the head row). */}
             {ownOrder != null && orderBlock(ownOrder, c.ticker, null, '', 'none')}
+            {t.armed != null && armedBlock(t.armed, false)}
             {t.error && <span style={{ color: '#ff7875' }}>{t.error}</span>}
             {/* Other alerts' orders on this ticker that are working or hold shares (and, beside a
                 Buy button, the last one that filled): each keeps its Cancel and its Sell here. */}
@@ -1737,10 +1860,10 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               style={{
                 flex: 1, textAlign: 'center', padding: '4px 0', fontSize: 11, cursor: 'pointer',
                 fontWeight: view === k ? 600 : 400, borderBottom: `2px solid ${view === k ? '#1668dc' : 'transparent'}`,
-                color: view === k ? '#e6e6e6' : k === 'orders' && activeOrders.length > 0 ? '#faad14' : '#8c8c8c',
+                color: view === k ? '#e6e6e6' : k === 'orders' && (activeOrders.length + activeArmed.length) > 0 ? '#faad14' : '#8c8c8c',
               }}
             >
-              {k === 'setups' ? `Setups · ${live.length} live` : `Orders · ${activeOrders.length}`}
+              {k === 'setups' ? `Setups · ${live.length} live` : `Orders · ${activeOrders.length + activeArmed.length}`}
             </div>
           ))}
         </div>
@@ -1783,6 +1906,15 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           </div>
           {heldOrders.length === 0 && <div style={{ padding: '8px', fontSize: 11, color: '#595959' }}>No order holds shares right now.</div>}
           {heldOrders.map(orderRow)}
+          {(activeArmed.length > 0 || recentEndedArmed.length > 0) && (
+            <>
+              <div style={{ padding: '4px 8px', fontSize: 10, color: '#faad14', letterSpacing: 0.5, background: '#141414', marginTop: 2 }}>
+                ARMED BOUNCE · {activeArmed.length}
+              </div>
+              {activeArmed.map(armedRow)}
+              {recentEndedArmed.map(armedRow)}
+            </>
+          )}
           <div style={{ padding: '4px 8px', fontSize: 10, color: '#8c8c8c', letterSpacing: 0.5, background: '#141414', marginTop: 2 }}>
             WAITING TO FILL · {waitingOrders.length}
           </div>

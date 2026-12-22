@@ -87,8 +87,56 @@ export interface BridgeEmaParams {
   stopPct: number;
   followEma: boolean;
   projectEma: boolean;
+  /** When true, holds entry in local tws-bridge (POST /arm): touch -> +1.5% bounce, -5% knife abort. */
+  confirmBounce?: boolean;
   /** Explicit GTD expiry in minutes (e.g. 10..480), or null/undefined for auto-scaled by timeframe. */
   validMin?: number | null;
+}
+
+export type BridgeArmedState =
+  | 'waiting'
+  | 'touched'
+  | 'triggering'
+  | 'triggered'
+  | 'aborted'
+  | 'disarmed'
+  | 'expired'
+  | 'failed';
+
+export interface BridgeArmedBounce {
+  arm_id: string;
+  ticker: string;
+  conid: number;
+  armed_at: string;
+  good_until: string;
+  stage: string | null;
+  alert_id: string | null;
+  alert_price: number;
+  alert_at: string | null;
+  quick: boolean;
+  target: number;
+  floor: number;
+  max_chase: number;
+  bounce_pct: number;
+  max_dip_pct: number;
+  take_profit_pct: number;
+  stop_pct: number;
+  qty: number | null;
+  amount_usd: number | null;
+  state: BridgeArmedState;
+  dip_low: number | null;
+  trigger_price: number | null;
+  last: number | null;
+  bid: number | null;
+  ask: number | null;
+  note: string | null;
+  reason: string | null;
+  order_id: number | null;
+  ended_at: string | null;
+}
+
+export function bridgeArmedActive(a: Pick<BridgeArmedBounce, 'state'>): boolean {
+  return a.state === 'waiting' || a.state === 'touched' || a.state === 'triggering';
 }
 
 export interface BridgeEmaFollow {
@@ -133,6 +181,13 @@ export interface BridgeStatus {
   position_manage?: boolean;
   ema_project?: boolean;
   ema_valid_sec?: boolean;
+  bounce_entry?: boolean;
+  armed?: BridgeArmedBounce[];
+}
+
+export interface BridgeArmRequest extends BridgeOrderRequest {
+  bounce_pct?: number;
+  max_dip_pct?: number;
 }
 
 // The body of /preview and /order. The bridge answers 400 to an unknown field, so only these.
@@ -671,12 +726,28 @@ function notTheBridge(path: string): TwsBridgeError {
   return new TwsBridgeError(`The answer to ${path} is not the TWS bridge's (another program on that port, or another version)`, 'bad_answer', 200);
 }
 
+function isArmedBounce(a: unknown): a is BridgeArmedBounce {
+  return isObj(a) && typeof a.arm_id === 'string' && typeof a.ticker === 'string'
+    && isNum(a.target) && isNum(a.floor) && isNum(a.max_chase) && typeof a.state === 'string';
+}
+
+function asArmedBounce(d: unknown, path: string): BridgeArmedBounce {
+  if (isArmedBounce(d)) return d;
+  throw notTheBridge(path);
+}
+
 function asStatus(d: unknown): BridgeStatus {
   if (isObj(d) && isObj(d.tws) && typeof d.tws.connected === 'boolean' && typeof d.tws.paper === 'boolean' && Array.isArray(d.tws.accounts)
     && typeof d.enabled === 'boolean' && typeof d.halted === 'boolean' && typeof d.paper_only === 'boolean'
     && isObj(d.order) && isNum(d.order.qty) && isNum(d.order.limitOffsetPct) && isNum(d.order.stopPct) && isNum(d.order.takeProfitPct)
     && isObj(d.limits) && isNum(d.limits.maxOrdersPerDay) && isNum(d.limits.maxNotionalUsd)
-    && isObj(d.today) && isNum(d.today.orders) && isNum(d.today.filled)) return d as unknown as BridgeStatus;
+    && isObj(d.today) && isNum(d.today.orders) && isNum(d.today.filled)) {
+    const raw = d as unknown as BridgeStatus;
+    return {
+      ...raw,
+      armed: Array.isArray(d.armed) ? d.armed.filter(isArmedBounce) : [],
+    };
+  }
   throw notTheBridge('/status');
 }
 
@@ -865,6 +936,10 @@ export const twsBridge = {
   // cannot be read (`bad_answer` with a 2xx status) leaves the outcome unknown, like a timeout.
   order: async (conn: BridgeConn, req: BridgeOrderRequest) =>
     asOrder(await call<unknown>(conn, 'POST', '/order', req, req.ema_len != null ? EMA_ORDER_MS : ORDER_MS)),
+  arm: async (conn: BridgeConn, req: BridgeArmRequest) =>
+    asArmedBounce(await call<unknown>(conn, 'POST', '/arm', req, req.ema_len != null ? EMA_ORDER_MS : ORDER_MS), '/arm'),
+  disarm: async (conn: BridgeConn, armId: string) =>
+    asArmedBounce(await call<unknown>(conn, 'POST', '/disarm', { arm_id: armId }, SHORT_MS), '/disarm'),
   orders: async (conn: BridgeConn) => asOrders(await call<unknown>(conn, 'GET', '/orders', undefined, SHORT_MS)),
   cancel: (conn: BridgeConn, orderId: number) =>
     call<{ order_id: number; status: string }>(conn, 'POST', '/cancel', { order_id: orderId }, SHORT_MS),
@@ -1030,13 +1105,37 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const sl = params.stopPct > 0 ? `SL −${params.stopPct}%` : 'no SL';
   const min = bridgeQuickEmaValidMin(order, params, bridgeScalesByTf);
   const validMin = min != null ? ` · ${fmtGtdMin(min)}` : '';
-  const follow = params.followEma ? ' · follow ↑' : '';
+  const follow = params.followEma && !params.confirmBounce ? ' · follow ↑' : '';
+  const bounce = params.confirmBounce ? 'touch ≤ lvl → +1.5% bounce · abort −5% · ' : '';
   const kind = params.projectEma ? `Proj EMA${params.emaLen}` : `EMA${params.emaLen}`;
   return {
     main: `${bridgeSize(order)} @ ${params.emaTf} ${kind}${offset}`,
-    detail: `${tp} · ${sl}${validMin}${follow}`,
+    detail: `${bounce}${tp} · ${sl}${validMin}${follow}`,
     short: `@ ${kind}${offset}`,
   };
+}
+
+export function bridgeArmedText(a: BridgeArmedBounce): string {
+  const until = clockOf(a.good_until);
+  if (a.state === 'waiting') {
+    const parts = [`armed @ ${bridgePx(a.target)}`, 'waiting for touch', `abort < ${bridgePx(a.floor)}`];
+    if (a.last != null) parts.push(`now ${bridgePx(a.last)}`);
+    if (until != null) parts.push(`until ${until}`);
+    return parts.join(' · ');
+  }
+  if (a.state === 'touched') {
+    const parts = [
+      `touched low ${bridgePx(a.dip_low ?? a.target)}`,
+      a.trigger_price != null ? `buys ≥ ${bridgePx(a.trigger_price)} (+${a.bounce_pct}%)` : `waiting +${a.bounce_pct}%`,
+      `abort < ${bridgePx(a.floor)}`,
+    ];
+    if (a.last != null) parts.push(`now ${bridgePx(a.last)}`);
+    if (until != null) parts.push(`until ${until}`);
+    return parts.join(' · ');
+  }
+  if (a.state === 'triggering') return a.reason ?? `bounce confirmed @ ${bridgePx(a.target)} · sending order…`;
+  if (a.state === 'triggered') return a.reason ?? `bounce confirmed → order #${a.order_id ?? '?'}`;
+  return a.reason ?? `${a.state} @ ${bridgePx(a.target)}`;
 }
 
 export function bridgeStopNumbers(order: BridgeOrderSettings, alertPrice: number): string | null {

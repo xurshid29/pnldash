@@ -118,12 +118,12 @@ function logFields(body: unknown): JournalFields {
   const out: JournalFields = {};
   if (typeof body !== "object" || body === null || Array.isArray(body)) return out;
   const source = body as Record<string, unknown>;
-  for (const key of ["ticker", "stage", "alert_id", "alert_at", "entry", "ema_tf"]) {
+  for (const key of ["ticker", "stage", "alert_id", "alert_at", "entry", "ema_tf", "arm_id"]) {
     const value = source[key];
     if (typeof value === "string") out[key] = value.slice(0, 80);
     else if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
   }
-  for (const key of ["alert_price", "alert_stop", "limit_price", "qty", "order_id", "ema_len", "ema_offset_pct", "take_profit_pct", "stop_pct", "valid_sec", "pct", "price"]) {
+  for (const key of ["alert_price", "alert_stop", "limit_price", "qty", "order_id", "ema_len", "ema_offset_pct", "take_profit_pct", "stop_pct", "valid_sec", "pct", "price", "bounce_pct", "max_dip_pct"]) {
     const value = source[key];
     if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
   }
@@ -156,6 +156,8 @@ export function createBridgeServer(options: ServerOptions): http.Server {
     "/focus": { POST: (body) => bridge.focus(body) },
     "/preview": { POST: (body) => bridge.preview(body) },
     "/order": { POST: (body) => bridge.order(body) },
+    "/arm": { POST: (body) => bridge.arm(body) },
+    "/disarm": { POST: (body) => bridge.disarm(body) },
     "/cancel": { POST: (body) => bridge.cancel(body) },
     "/chase": { POST: (body) => bridge.chase(body) },
     "/sell": { POST: (body) => bridge.sell(body) },
