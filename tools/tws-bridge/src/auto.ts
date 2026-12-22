@@ -295,8 +295,8 @@ export interface AutoOptions {
   /** Notified after each automated decision (PULL or 2T) is logged (for passive candle savers). */
   onDecided?: (decision: AutoDecision) => void;
   /**
-   * Notified of each gray (weak) 2T of a stock on the Momentum list: never traded, but its candles are
-   * what shows whether the script's filters were right to refuse it (2026-12-22).
+   * Notified of each gray (weak) 2T of a stock on the Momentum list, and of each one left to the operator's eyes
+   * (`t2h`): never traded, but its candles are what shows whether the script's filters were right to refuse it (2026-12-22).
    */
   onGrayT2?: (ticker: string, alertAt: string) => void;
 }
@@ -885,6 +885,10 @@ export class AutoTrader {
 
   onSetup(setup: FeedSetup): void {
     if (this.closed || this.mode === "off") return;
+    if (setup.stage === "t2h") {
+      this.noteHandT2(setup);
+      return;
+    }
     if (setup.stage !== "pull" && setup.stage !== "t2") return;
     if (setup.stage === "pull" && !this.auto.pullEnabled) return;
     if (setup.stage === "t2" && !this.t2.enabled) return;
@@ -937,13 +941,7 @@ export class AutoTrader {
         alert_id: id,
         alert_at: setup.at,
       });
-      if (!offList) {
-        try {
-          this.onGrayT2(ticker, setup.at);
-        } catch (err) {
-          this.journal.write("internal_error", { where: "onGrayT2", message: errorMessage(err) });
-        }
-      }
+      if (!offList) this.keepGrayCandles(ticker, setup.at);
       return;
     }
     if (this.t2.momentumOnly) {
@@ -966,6 +964,43 @@ export class AutoTrader {
 
     this.strongT2s += 1;
     this.enqueue(() => this.onT2Arrive(setup, id));
+  }
+
+  /**
+   * A 2T the script leaves to the operator's eyes (stage `t2h`, script v72: too steep, too far below the high or under the
+   * VWAP). It ends here: nothing is decided, queued or counted for it in any mode. Its line goes in the log and, on the
+   * Momentum list, its candles are kept like a gray 2T's, so what the operator picks can be compared with the rest.
+   */
+  private noteHandT2(setup: FeedSetup): void {
+    if (!this.t2.enabled) return;
+    const id = String(setup.id);
+    if (this.seen.has(id)) return;
+    this.seen.add(id);
+    const ticker = setup.ticker.toUpperCase();
+    const offList = setup.setup["on_screen"] === false || setup.why === "offlist";
+    const why = setup.setup["hand_why"];
+    this.journal.write("auto_alert", {
+      stage: "t2h",
+      ticker,
+      price: setup.price,
+      ema: finite(setup.setup["ema"]),
+      proj_ema: finite(setup.setup["proj_ema"]),
+      half_px: finite(setup.setup["half_px"]),
+      hand_why: typeof why === "string" ? why : null,
+      weak: true, // to the automation it is a gray one: the candle saver reads this line again after a restart
+      off_list: offList,
+      alert_id: id,
+      alert_at: setup.at,
+    });
+    if (!offList) this.keepGrayCandles(ticker, setup.at);
+  }
+
+  private keepGrayCandles(ticker: string, alertAt: string): void {
+    try {
+      this.onGrayT2(ticker, alertAt);
+    } catch (err) {
+      this.journal.write("internal_error", { where: "onGrayT2", message: errorMessage(err) });
+    }
   }
 
   private async decide(setup: FeedSetup, alertId: string): Promise<void> {

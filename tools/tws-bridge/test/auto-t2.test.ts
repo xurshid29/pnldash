@@ -313,6 +313,34 @@ test("auto 2T: a gray 2T asks for its stock's candles when the stock is on the M
   assert.deepEqual(lines.map((line) => [line["ticker"], line["off_list"]]), [["ABCD", false], ["WXYZ", true], ["QQQQ", false]]);
 });
 
+test("auto 2T: a 2T by hand (t2h) is never decided, queued, counted or bought, in Watch only or On; its candles are kept", async (t) => {
+  for (const mode of ["watch", "on"] as const) {
+    const asked: string[] = [];
+    const at = ny("09:45:20");
+    const a = await autoRig(t, { mode, now: at, world: knowMoreTickers, onGrayT2: (ticker) => asked.push(ticker) });
+    // Everything the automation would need to buy it: clean candles, a fresh alert on the list, readings inside its own limits.
+    a.world.history.set("ABCD|15 mins", clean15mBars(ny("09:45:00"), { includeDevelopingC3: 3.1 }));
+    const hand = { stage: "t2h", setup: { stage: "t2h", rem_min: 0, slope_pct: 3, hand_n: 1, hand_why: "high", half_px: 2.78 } } as const;
+    const alert = t2Alert(at, { ...hand, ticker: "ABCD" });
+    assert.equal(await a.send(alert), undefined);
+    assert.equal(await a.send(alert), undefined); // the same one again (the feed's replay)
+    assert.equal(await a.send(t2Alert(at, { ...hand, ticker: "WXYZ", why: "offlist", setup: { ...hand.setup, on_screen: false } })), undefined);
+    await a.auto.flushPendingT2();
+
+    const { t2, decisions } = a.auto.status();
+    assert.deepEqual([t2.today.strong_t2s, t2.today.weak_t2s, t2.today.offlist_t2s, t2.today.pending, t2.today.placed], [0, 0, 0, 0, 0], mode);
+    assert.equal(decisions.length, 0);
+    assert.equal(a.world.allPlaced().length, 0);
+    assert.deepEqual(asked, ["ABCD"]);
+    const lines = a.journal.ofType("auto_alert");
+    assert.deepEqual(lines.map((line) => [line["stage"], line["ticker"], line["weak"], line["off_list"], line["hand_why"]]), [["t2h", "ABCD", true, false, "high"], ["t2h", "WXYZ", true, true, "high"]]);
+
+    // The same candle as a green 2T is decided as ever.
+    const green = await a.send(t2Alert(at, { ticker: "ABCD", setup: { rem_min: 0 } }));
+    assert.deepEqual(verdict(green), mode === "watch" ? ["would_place", "watch"] : ["placed", "placed"]);
+  }
+});
+
 test("auto 2T: rejects candle #2 that broke below EMA 7 before close (c2_broke_ema) and flat c1 chop (flat_c1_ema)", async (t) => {
   const c2Close = ny("09:45:00");
   const ready = c2Close + 3000;

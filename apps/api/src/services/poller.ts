@@ -4189,14 +4189,16 @@ class PollerService {
         `${row ? ` · on screen, grade ${row.grade ?? '?'}` : ' · off screen'}` +
         (mode === 'quiet' ? (why === 'weak' ? ' · quiet (failed Option A gate)'
           : why === 'capped' ? ` · quiet (past the cap: pulls ${sig.pull_n} today)` : ' · quiet (stage switched off)') : ''));
-    } else if (sig.stage === 't2') {
+    } else if (sig.stage === 't2' || sig.stage === 't2h') {
+      // v72: a by-hand one names what kept it from being green, and its own number
+      const hand = sig.stage === 't2h' ? ` · by hand (${sig.hand_why ?? '?'}) · hand ${sig.hand_n ?? '?'}` : '';
       console.log(`[tv-setup] 2T ${sig.ticker} $${sig.price ?? '?'} · ema ${sig.ema_len ?? 7} ${sig.ema ?? '?'} (${sig.ema_pct ?? '?'}%)` +
         ` · proj ${sig.proj_ema ?? '?'} · ${sig.candle_tf ?? '15'}m candle · rem ${sig.rem_min ?? '?'}m` +
         ` · slope ${sig.slope_pct ?? '?'}% · usd30 ${sig.usd30_k ?? '?'}K · up ${sig.gain_pct ?? '?'}%` +
-        ` · sVWAP ${sig.svwap ?? '?'} (${sig.spx_pct ?? '?'}%) · t2 ${sig.t2_n ?? '?'} · tf ${sig.tf ?? '?'}` +
+        ` · sVWAP ${sig.svwap ?? '?'} (${sig.spx_pct ?? '?'}%) · t2 ${sig.t2_n ?? '?'}${hand} · tf ${sig.tf ?? '?'}` +
         `${row ? ` · on screen, grade ${row.grade ?? '?'}` : ' · off screen'}` +
         (mode === 'quiet' ? (why === 'weak' ? ' · quiet (weak 2T)'
-          : why === 'capped' ? ` · quiet (past the cap: t2 ${sig.t2_n} today)`
+          : why === 'capped' ? ` · quiet (past the cap: ${sig.stage === 't2h' ? `hand ${sig.hand_n}` : `t2 ${sig.t2_n}`} today)`
           : why === 'offlist' ? ' · quiet (off our Momentum list)' : ' · quiet (stage switched off)') : ''));
     } else if (VB_STAGES.has(sig.stage)) {
       console.log(`[tv-setup] ${TV_STAGE_LABEL[sig.stage]} ${sig.ticker} $${sig.price ?? '?'} · ${sig.line ?? 'session'} line · ${sig.candle_tf ?? '?'} candle / ${sig.bb_tf ?? '?'} BB` +

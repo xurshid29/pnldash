@@ -988,16 +988,21 @@ export function bridgeStopText(order: BridgeOrderSettings, alertPrice: number): 
   if (trigger == null) return null;
   return { main: `if ≥ ${bridgePx(trigger)}`, detail: `${bridgeSize(order)} · +${order.entryStopPct ?? 0}% over the alert`, short: `≥ ${bridgePx(trigger)}` };
 }
-export function bridgeLimitText(order: BridgeOrderSettings, limitPrice: number): BridgeButtonText | null {
+// v72 (2026-12-22): a by-hand 2T's level is not an EMA but halfway between the price and the projected EMA ("½ 0.7527").
+export type BridgeLevel = 'ema' | 'half';
+export function bridgeLimitText(order: BridgeOrderSettings, limitPrice: number, level: BridgeLevel = 'ema'): BridgeButtonText | null {
   const limit = bridgeLevelLimit(order, limitPrice);
   if (limit == null) return null;
   const usd = order.amountUsd != null && order.amountUsd > 0 ? order.amountUsd : null;
   const shares = usd != null ? `≈ ${bridgeSharesFor(usd, limit)} · ` : '';
   const validMin = order.entryLimitValidSec != null ? ` · ${Math.round(order.entryLimitValidSec / 60)}m GTD` : '';
+  const word = level === 'half' ? `½ ${bridgePx(limit)}` : `@ ${bridgePx(limit)}`;
+  const where = level === 'half' ? 'halfway to the projected EMA' : 'EMA';
+  const exits = level === 'half' ? ` · TP +${order.takeProfitPct}% / SL −${order.stopPct}%` : '';
   return {
-    main: `@ ${bridgePx(limit)}`,
-    detail: `${bridgeSize(order)} · ${shares}EMA +${order.entryLimitOffsetPct ?? 0}%${validMin}`,
-    short: `@ ${bridgePx(limit)}`,
+    main: word,
+    detail: `${bridgeSize(order)} · ${shares}${where} +${order.entryLimitOffsetPct ?? 0}%${validMin}${exits}`,
+    short: word,
   };
 }
 export function bridgeQuickText(order: BridgeOrderSettings): BridgeButtonText {

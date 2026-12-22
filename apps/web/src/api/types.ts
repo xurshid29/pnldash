@@ -374,8 +374,11 @@ export type OpportunityKind = 'grade_aplus' | 'fast_move' | 'news' | 'tv_setup';
 // so the operator can click a resting limit buy at the 20 EMA before the touch). Weak when any Option A gate fails.
 // 2T (script v68): 15m 2-consecutive EMA 7 touch -> 3rd-candle Projected EMA heads-up (Momentum-only, fires
 // early ~3 min before candle #2 closes so the operator can verify the close and rest a limit at Proj EMA 7).
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2';
-export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull', 't2'];
+// 2T by hand (`t2h`, script v72, amber on the chart): a 2T whose only fault is the shape of the run — the EMA too steep,
+// too far below the day's high, or the price under the VWAP. For the operator's eyes: the automation never reads it.
+// Sent at candle #2's close, Momentum-only, its own ⚙ switch.
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2' | 't2h';
+export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull', 't2', 't2h'];
 // The ⚙ switch a stage answers to (server: tv-setups.ts stageSwitch).
 export function stageSwitch(stage: TvStage): TvStage {
   return stage === 'bounce' ? 'ema' : stage;
@@ -506,6 +509,10 @@ export interface TvSetupInfo {
   usd30_k?: number | null;        // 2-candle (30m) dollar volume, $K (1000 = $1M)
   rem_min?: number | null;        // minutes left until candle #2 closes (0 on close)
   t2_n?: number | null;           // the day's 2Ts on the ticker, this one included (a weak one isn't counted)
+  // 2T by hand (script v72, stage `t2h`): the 2T's fields and these three.
+  hand_n?: number | null;         // the day's by-hand 2Ts on the ticker, this one included
+  hand_why?: string | null;       // what kept it from being green: steep, high, vwap, joined by "+"
+  half_px?: number | null;        // halfway between the price and the projected EMA: the card's limit
   on_screen: boolean;
   notified: boolean;          // false = same stage already announced from another timeframe
 }

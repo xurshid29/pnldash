@@ -342,6 +342,8 @@ Trades strong **Momentum-only** `2T` heads-ups (`stage === "t2"`, `!weak`, `on_s
 
 **What to expect from it** (measured 2026-12-22 on the whole Momentum list, 42 days, `docs/vwap-setup.md` §27.9): 31% of trades win, +1.5% a trade, PF 1.25, about break-even on the days nobody tuned on. The PF 2.66–3.07 quoted when the channel was built came from the tuning days alone. A target of +60% did better than +25% and is to be graded from the `WatchOnly` decisions first. `WatchOnly` fills nothing, so its 6-trade cap and 3-stop kill-switch never bind: apply them when grading its log. Nothing closes a trade at the day's end.
 
+**The amber 2T (stage `t2h`, script v72, 2026-12-22) is not for this channel.** It is a 2T the script leaves to the operator's eyes (`docs/vwap-setup.md` §27.10). In every mode the helper writes it down (`auto_alert`, `stage: "t2h"`, with `hand_why` and `half_px`) and, for a stock on the Momentum list, keeps its 1-minute candles; it decides, queues, counts and buys nothing for it. The `½ $…` button on its card is a click like any other: `/order` with `entry: "limit"` at the halfway price.
+
 ### Channel 2: Option A `PULL` (`auto.pullEnabled`, added 2026-12-17)
 
 Trades strong cyan `PULL` alerts (`stage === "pull"`, `!weak`, `1m`) across `auto.windows` (default **`04:00–16:00` New York** / `14:00–02:00` Tashkent, **`$500` × `4` trades/day = `$2,000`**):

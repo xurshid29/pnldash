@@ -6,11 +6,11 @@ A running handover so a fresh session (Claude Code or `agy`) can continue withou
 "where we are right now + what's open" layer on top of it.
 **`docs/detection-layers.md` is the systematic reference for the early-
 detection chain** (📰/🤫/📈/👀/🛰️ — how each layer works, knobs, grading SQL).
-**`docs/vwap-setup.md` documents the TradingView Pine setups (`mvwap-bb-setup.pine` v71, `rvol-delta.pine` v9, `projected-ema.pine` v2).**
+**`docs/vwap-setup.md` documents the TradingView Pine setups (`mvwap-bb-setup.pine` v72, `rvol-delta.pine` v9, `projected-ema.pine` v2).**
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-22, 13:00 Tashkent (12-22 03:00 New York).** The
+**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-22, 13:30 Tashkent (12-22 03:30 New York).** The
 snapshot further down describes v31; the dated bullets under this block have each step since, newest first.
 
 **Where things stand (2026-12-22 — Manual Paper Trading + `15m 2T` & `1m PULL` Automation in `WatchOnly`)**
@@ -36,7 +36,7 @@ snapshot further down describes v31; the dated bullets under this block have eac
 **Waiting on the operator**
 - **Restart `tools/tws-bridge`** (`Ctrl-C` + `npm start`) so it loads the 12-22 afternoon fixes (late `rem 1m` heads-ups judged on their own candle; candles of gray `2T`s). The one running was last started at 12:45 Tashkent, before them; it already has the **`15m 2T`** channel, in **`WatchOnly`** (`paperOnly: true`, `auto.paperOnly: true`).
 - **Deploy `apps/web`** (pull `origin/main` + rebuild) so the dashboard **TWS** panel displays the separate `15m 2T` + `Option A PULL` cards, live `Waiting c2 close` indicator, and colored `2T` / `PULL` decision tags.
-- **Verify TradingView alert is on `mvwap-bb-setup.pine` v71** (`56` inputs, `11` plots, **NO Reset settings** if already on v68–v70) with `t2MinUsd = 150`, `t2MaxOffHod = 18`, `t2VwapOn = true`, `t2FromHour = 7`, `t2SlopeMax = 5.0`, `t2C1SlopeMin = 1.0`.
+- **Paste script v72 and edit the alert to it** (`mvwap-bb-setup.pine`, `57` inputs, `11` plots, **NO Reset settings** from v68 on), keeping `t2MinUsd = 150`, `t2MaxOffHod = 18`, `t2VwapOn = true`, `t2FromHour = 7`, `t2SlopeMax = 5.0`, `t2C1SlopeMin = 1.0`.
 - **Weekly `WatchOnly` grading audit:** grade both **`15m 2T`** and **Option A `PULL`** `auto_decision` logs (`tools/tws-bridge/logs/` + `logs/candles/` + `logs/candles-5s/`) alongside manual paper fills before ever considering switching `mode` from `watch` to `on`.
 
 **Open / parked items (including backup paths if micro-cap friction erodes live paper results)**
@@ -49,6 +49,10 @@ snapshot further down describes v31; the dated bullets under this block have eac
 - POP alert latency (>15s on half of 12-08 alerts) still uninvestigated.
 
 **The steps since the snapshot, newest first**
+- **12-22 (13:30 Tashkent): the amber 2T, by hand (script v72, stage `t2h`; `docs/vwap-setup.md` §27.10)**
+  - The operator, on gray `2t` marks under the clean runs of `OMSW`, `JUNS` and `WFF` (12-18): "such clean moves should be caught, at least by manual trading, but automation should work as-is, with those rules". A 2T that is weak only for a steep EMA, the distance below the high or the VWAP is now amber, rings as **2T ✋ BY HAND** (Momentum names, its own ⚙ switch, 3 a day per ticker) and has a `½` limit on its card, halfway between the price and the projected EMA.
+  - The automation is as it was: the green test is untouched, `t2h` is a stage the helper never trades (tested in `on` mode), and the message still says `| weak` for a server that doesn't know it. The helper logs it and keeps its candles.
+  - Measured before building: about 9.6 a day on the whole list beside 8.6 green ones; +20% comes before −8% in 26% of them (green 17%), −8% first in 68% (52%). An alert to look, not an entry: the halfway limit is the best entry and no proven edge; with the click's +15 / −10 it is about even.
 - **12-22 (13:00 Tashkent): the `2T` measured on the whole Momentum list, a late-alert fix, candles of gray `2T`s (`tools/tws-bridge`, `docs/vwap-setup.md` §27.9, `research/ema-vwap/t2_full_list_study.py`)**
   - The operator: "check if we can improve its profitability (with our current automation settings) or not?" Not by settings that can be trusted yet: the live rule earns +1.5% a trade, PF 1.25 over 42 days, not PF 3.07. The old figures were tuned and scored on the same 16 days, on the saved candle files (only stocks with an alert: 714 of 1,260 stock-days), with 72 of 164 trades closed where a file ended.
   - The one change worth following is a wider target: +30% to +60% all beat +25%, +60% most (+$2,253 to +$3,068 against +$1,166 to +$1,290 at $500 a trade). It wins one trade in five and is not proven. The script's filters are fine as they are.

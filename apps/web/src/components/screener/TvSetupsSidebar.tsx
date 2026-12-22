@@ -12,7 +12,7 @@ import { setTvMomoOnly, useTvMomoOnly } from '../../hooks/useTvMomoOnly';
 import { useSelection } from '../../context/SelectionContext';
 import { TickerLink } from '../common/TickerLink';
 import { TickerLinks } from '../common/TickerLinks';
-import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, brkLineLeadText, jumpLeadText, pullLeadText, t2LeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, pullEventKey, t2EventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
+import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, brkLineLeadText, jumpLeadText, pullLeadText, t2LeadText, t2hLeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, pullEventKey, t2EventKey, t2hEventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, quickKey, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
@@ -31,7 +31,7 @@ const LOCAL_TZ = 'Asia/Tashkent'; // UTC+5, the operator's clock
 // v37 BOUNCE like a RETEST. Everything else is "earlier". A v48 POP stays live for the 20
 // minutes its BACK can come in (the script's default wait: 20 candles of 1m) unless a BACK or a
 // newer POP takes its place first; a BACK like a RETEST.
-const LIVE_MIN = { pullback: 60, cross: 15, retest: 15, ema: 15, bounce: 15, band: 15, turn: 15, pop: 20, back: 15, tap: 15, brk: 15, line: 30, jump: 15, pull: 15, t2: 20 } as const;   // v68: 2T stays live 20m (3m heads-up + 15m candle #3); v65: PULL 15m; v64: JUMP like BRK; v60: LINE waits for break
+const LIVE_MIN = { pullback: 60, cross: 15, retest: 15, ema: 15, bounce: 15, band: 15, turn: 15, pop: 20, back: 15, tap: 15, brk: 15, line: 30, jump: 15, pull: 15, t2: 20, t2h: 15 } as const;   // v72: by hand, candle #3; v68: 2T stays live 20m (3m heads-up + 15m candle #3); v65: PULL 15m; v64: JUMP like BRK; v60: LINE waits for break
 // The 1m and 2m alerts report the same stage separately; within this window
 // they are one event.
 const MERGE_MS = 5 * 60_000;
@@ -282,6 +282,7 @@ function threadOf(s: TvSetupInfo): string {
   if (s.stage === 'jump') return `jp:${s.candle_tf ?? ''}`;   // v64: a setup of its own, one thread per candle timeframe
   if (s.stage === 'pull') return `pl:${s.candle_tf ?? ''}`;   // v65: Option A pullback toward rising 20 EMA, one thread per candle timeframe
   if (s.stage === 't2') return `t2:${s.candle_tf ?? '15'}`;   // v68: 15m 2-consecutive EMA 7 touch -> 3rd-candle Projected EMA heads-up
+  if (s.stage === 't2h') return `t2h:${s.candle_tf ?? '15'}`; // v72: a 2T by hand, a thread of its own
   if (s.stage === 'turn') return `tn:${s.candle_tf ?? ''}`;   // v47: a setup of its own, one thread per basis timeframe (it has no VWAP line)
   if (isBandCross(s)) return `bd:${lineTokens(s.stage, s.line).join('+')}`;   // v40: the band's crosses, beside the EMA's
   if (s.stage === 'ema' || s.stage === 'bounce') return `em:${lineTokens(s.stage, s.line).join('+')}`;   // v35: its own thread per line, with its v37 BOUNCE
@@ -314,7 +315,8 @@ function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvSt
       && (s.stage !== 'line' || brkLineEventKey(e.setup) === brkLineEventKey(s))   // v60: and its LINE
       && (s.stage !== 'jump' || jumpEventKey(e.setup) === jumpEventKey(s))     // v64: a JUMP by its day's number
       && (s.stage !== 'pull' || pullEventKey(e.setup) === pullEventKey(s))     // v65: a PULL by its day's number
-      && (s.stage !== 't2' || t2EventKey(e.setup) === t2EventKey(s)));         // v68: a 2T by its day's number
+      && (s.stage !== 't2' || t2EventKey(e.setup) === t2EventKey(s))           // v68: a 2T by its day's number
+      && (s.stage !== 't2h' || t2hEventKey(e.setup) === t2hEventKey(s)));      // v72: a by-hand one by its own
     if (dup) {
       if (s.tf && !dup.tfs.includes(s.tf)) dup.tfs.push(s.tf);
       if (!dup.ids.includes(a.id)) dup.ids.push(a.id);
@@ -346,7 +348,7 @@ function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvSt
       const closed = closer != null;
       const limit = (LIVE_MIN as Record<string, number | undefined>)[st];
       const live = !closed && limit != null && now - e.at <= limit * 60_000;
-      const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'line' || st === 'jump' || st === 'pull' || st === 't2' || st === 'held' || st === 'broken' || closed;
+      const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'line' || st === 'jump' || st === 'pull' || st === 't2' || st === 't2h' || st === 'held' || st === 'broken' || closed;
       const outcome = closed ? { stage: closer!.setup.stage as 'broken' | 'held', at: closer!.at } : null;
       cards.push({ ticker, events, current: e, live, resolved, outcome });
     }
@@ -367,6 +369,13 @@ function pingedOnAnyName(e: SetupEvent): boolean {
 // card off the screen is hidden, and counted in "N off Momentum not shown".
 function momoOnlyCards(cards: TickerCard[], onMomentum: (ticker: string) => boolean): TickerCard[] {
   return cards.filter((c) => onMomentum(c.ticker) || pingedOnAnyName(c.current));
+}
+
+// The chart level a card's limit button rests its buy at: a PULL's 20 EMA; (v72) a by-hand 2T's halfway price, because on
+// the runs it is for the price seldom comes back to the EMA itself. None on the other stages.
+function limitLevelOf(s: TvSetupInfo): number | null {
+  const level = s.stage === 'pull' ? s.ema : s.stage === 't2h' ? s.half_px : null;
+  return typeof level === 'number' && Number.isFinite(level) && level > 0 ? level : null;
 }
 
 // "+1.2% vs sVWAP" — where price sat against the setup's own line at the signal.
@@ -695,7 +704,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     const e = c.current;
     if (setupOver(c)) return;   // no button there; a second look costs nothing
     const holdKey = entry === 'stop' ? `stop:${e.id}` : entry === 'limit' ? `limit:${e.id}` : `buy:${e.id}`;
-    const what = entry === 'stop' ? '“Buy if ≥”' : entry === 'limit' ? 'Limit @ EMA' : 'Buy';
+    const what = entry === 'stop' ? '“Buy if ≥”' : entry === 'limit' ? (e.setup.stage === 't2h' ? 'The halfway limit' : 'Limit @ EMA') : 'Buy';
     if (heldBack(holdKey, c.ticker, what)) return;
     const click = clickTime();
     if (click.at - e.at > BRIDGE_ALERT_MAX_AGE_MS) {
@@ -705,9 +714,9 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     const req = bridgeOrderRequest({ ticker: c.ticker, price: e.price, stop: e.setup.stop, stage: e.setup.stage, at: e.at, id: e.id });
     if (!req) return;
     if (entry === 'limit') {
-      const ema = e.setup.ema;
-      if (typeof ema !== 'number' || !Number.isFinite(ema) || !(ema > 0)) return;
-      tws.buy(e.id, { ...req, entry: 'limit', limit_price: ema });
+      const level = limitLevelOf(e.setup);
+      if (level == null) return;
+      tws.buy(e.id, { ...req, entry: 'limit', limit_price: level });
       return;
     }
     tws.buy(e.id, entry === 'stop' ? { ...req, entry: 'stop' } : req);
@@ -1547,9 +1556,10 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       : s.stage === 'jump' ? jumpLeadText(s, e.price)   // v64: the upper band it aims at and how far away it is, the low, the band's width
       : s.stage === 'pull' ? pullLeadText(s)   // v65: Option A pullback — EMA 20 level, 5m $ vol, slope, day gain
       : s.stage === 't2' ? t2LeadText(s)       // v68: 15m 2-consecutive EMA 7 touch — Proj EMA 7, countdown, 30m $ vol, slope, day gain
+      : s.stage === 't2h' ? t2hLeadText(s)     // v72: 2T by hand — the halfway level, why it isn't green, 30m $ vol, day gain
       : s.stage === 'retest' || s.stage === 'bounce' || s.stage === 'turn' || s.stage === 'back' ? retestStopText(s, e.price) : null;
     // TWS bridge: the Buy button of a fresh alert, the order it made, a refusal's text.
-    const t = twsOn ? bridgeCard(tws, { ticker: c.ticker, ids: e.ids, at: e.at, price: e.price, limitPrice: s.stage === 'pull' ? s.ema : null, over: setupOver(c) }, now) : null;
+    const t = twsOn ? bridgeCard(tws, { ticker: c.ticker, ids: e.ids, at: e.at, price: e.price, limitPrice: limitLevelOf(s), limitLevel: s.stage === 't2h' ? 'half' : 'ema', over: setupOver(c) }, now) : null;
     // The card's buttons, in its head row before the age: the alert's own order's while it works or holds shares
     // (Sell where Buy stood), else the two Buy buttons of an alert up to 10 minutes old.
     const ownOrder = t != null && t.order != null && !t.orderEnded ? t.order : null;
@@ -1601,6 +1611,9 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     const headBtns = t == null ? null
       : ownOrder != null ? headOrder(ownOrder, c.ticker)
       : s.stage === 't2' ? t2HeadBtns
+      // v72: a by-hand 2T has the halfway limit alone. Two of the three charts it was made for fell 9–11% first: a plain
+      // Buy there is a click on Quick Order.
+      : s.stage === 't2h' ? headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, null, null, t.limitText, t.sending, (entry) => buyRow(c, entry))
       : headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, t.buyText, t.stopText, t.limitText, t.sending, (entry) => buyRow(c, entry));
     // …and under the card's two lines, only what has words: an order's line, an error, a note.
     const hasLines = t != null && (t.order != null || t.error != null || t.others.length > 0 || t.note != null);

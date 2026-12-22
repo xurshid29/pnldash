@@ -1,9 +1,9 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v71 (2026-12-22). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v72 (2026-12-22). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68–v71),
+// Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68–v72),
 // all sent from one watchlist alert on 1-minute candles. Seven older ones are switched off and their
 // settings/plots are hidden (PULLBACK, VWAP + BB cross, EMA cross, TURN since v57–v58; TAP, BRK/LINE,
 // JUMP since v68 — code kept, inputs are constants, plots commented out). Each running setup has its own
@@ -156,6 +156,15 @@
 // `| weak` without burning `t2MaxDay`). Measured across 16 days (t2MinUsd = 0, +25% / -8%, static Proj +0.5%):
 // flat candle #1 (<0.5%) was PF 1.13 (H2 -1.00%), while rising candle #1 (>=1.0%) lifted 2T to WR 56.7%, Avg
 // +5.89%, PF 3.07, 15/16 green days (H1 +7.71% / H2 +4.17%) — edit alert to v71.
+// (The profit figures of v68–v71 above do not hold up: docs/vwap-setup.md §27.9, measured on the whole list.)
+// v72 marks a 2T for the operator's own eyes (section 14, 2026-12-22; on OMSW 17:45, JUNS 20:00 and WFF 19:00 of 12-18:
+// "such clean moves should be caught, at least by manual trading, but automation should work as-is, with those rules"):
+// a 2T that is weak ONLY for the shape of the run — the EMA rising as fast as `t2SlopeMax` or more, standing further
+// under the day's high than `t2MaxOffHod`, or the price under the VWAP — while its trend, dollars, gain and hour are in
+// order. It is drawn amber `2T` in the place of the gray `2t` and sent at candle #2's close as
+// `| weak | hand N | why steep+high`: the server gives it a stage of its own (`t2h`), which the automation never reads.
+// Flat ones (EMA under `t2SlopeMin`, flat candle #1, thin, late) stay gray. One new input strictly last (`t2HandOn`,
+// 57 in all), 11 plots unchanged, no Reset settings — edit the alert to v72. Nothing else of the 2T changes.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -2947,7 +2956,7 @@ plotshape(plShow and plFire and not plWeak, "PULL (v65)", shape.labelup, locatio
 plotshape(plShow and plFire and plWeak, "PULL, weak (v65)", shape.labelup, location.belowbar, color.gray, text = "pull", textcolor = color.white, size = size.tiny)
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 14) 2T (v68–v71): 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA setup
+// 14) 2T (v68–v72): 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA setup
 //
 // The operator, 2026-12-21, on 15m charts of JUNS, OMSW, TKLF and WFF: two consecutive 15m candles
 // dip down to a rising 15m EMA 7 and close above it, coiling for the 3rd 15m candle to launch.
@@ -2969,6 +2978,8 @@ plotshape(plShow and plFire and plWeak, "PULL, weak (v65)", shape.labelup, locat
 // Message (stage `t2` on the server):
 //   2T JUNS 2.75 | sVWAP 2.65 (+3.8%) | mVWAP 2.10 (+31.0%) | yVWAP 2.40 (+14.6%) | ema 7 2.60 (+5.8%) | proj 2.74 | slope +4.2% | usd30 4820.0K | gain +185.0% | rem 3m | candle 15 | t2 1 | day high +240% | vwap 30s | tf 1
 //   2T DCX 0.55 | sVWAP 0.60 (-8.3%) | ema 7 0.54 (+1.9%) | proj 0.55 | slope +1.1% | usd30 320.0K | gain +25.0% | rem 0m | candle 15 | t2 0 | weak | day high +45% | vwap 30s | tf 1
+// v72, by hand (stage `t2h` on the server): `| weak` stays in front, so a server that does not know `hand` keeps it quiet
+//   2T OMSW 0.8112 | sVWAP 0.7349 (+10.4%) | ema 7 0.6446 (+25.8%) | proj 0.6863 | slope +9.4% | usd30 28531.0K | gain +58.4% | rem 0m | candle 15 | t2 0 | weak | hand 1 | why steep+high | day high +70% | vwap 30s | tf 1
 t2On        = input.bool(true,    "2T setup on (v68): 2 consecutive 15m candles touch & hold rising 7 EMA — heads-up before candle #2 closes so you can rest a limit at 15m Proj EMA 7", group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
 t2TfMin     = input.int(15,       "2T: higher-timeframe candle length in minutes (15 = 15m; works from 1m alert or 15m chart)", minval = 2, maxval = 60, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
 t2FastLen   = input.int(7,        "2T: fast EMA length (7 = 15m EMA 7)", minval = 2, maxval = 50, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
@@ -2988,6 +2999,7 @@ t2Show      = input.bool(true,    "2T: draw the markers", group = "2T: 15m 2-con
 t2FromHour  = input.int(7,        "2T: earliest New York hour for strong 2T (7 = 07:00 NY / 17:00 Tashkent; 4 = allow 04:00–07:00 early PM)", minval = 4, maxval = 15, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
 t2SlopeMax   = input.float(5.0,   "2T: maximum fast EMA rise per 15m candle, % — parabolic >= this is weak (0 = no cap)", minval = 0.0, step = 0.5, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
 t2C1SlopeMin = input.float(1.0,   "2T: minimum fast EMA rise on candle #1, % — flat chop before breakout is weak (0 = no test)", minval = 0.0, step = 0.5, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2HandOn    = input.bool(true,    "2T by hand (v72): mark in amber and send a 2T that is weak only for a steep EMA, its distance below the high or the VWAP — for manual trading, the automation ignores it", group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
 
 int   t2TfSec  = t2TfMin * 60
 bool  t2Run    = t2On and timeframe.isintraday and chartSec <= t2TfSec and t2TfSec % chartSec == 0
@@ -3011,9 +3023,12 @@ var float        t2EmaF1      = na
 var float        t2EmaS1      = na
 var bool         t2FiredBk    = false
 var int          t2N          = 0
+var int          t2HandN      = 0       // the day's by-hand 2Ts sent (v72)
 
 bool  t2Fire     = false
 bool  t2Weak     = false
+bool  t2Hand     = false                // weak for the run's shape alone: amber, for the operator's eyes (v72)
+string t2HandWhy = ""
 float t2EmaOut   = na
 float t2ProjOut  = na
 float t2SlopeOut = na
@@ -3023,6 +3038,7 @@ int   t2RemOut   = 0
 
 if newDay
     t2N         := 0
+    t2HandN     := 0
     t2PrevTouch := false
     t2PrevAbove := false
     t2PrevSlope := na
@@ -3090,6 +3106,11 @@ if t2Run
             bool  t2SlopeCap = t2SlopeMax > 0 and not (t2Slope < t2SlopeMax)
             bool  t2C1Flat   = t2C1SlopeMin > 0 and not (t2PrevSlope >= t2C1SlopeMin)
             bool  t2IsWeak   = t2EarlyPm or t2C1Flat or (t2MinPx > 0 and not (t2C >= t2MinPx)) or (t2MinUsd > 0 and not (t2Usd30 >= t2MinUsd)) or (t2SlopeMin > 0 and not (t2Slope >= t2SlopeMin)) or t2SlopeCap or (t2MaxOffHod > 0 and not (t2OffHod <= t2MaxOffHod)) or t2BelowV or (t2GainMin > 0 and not (t2Up >= t2GainMin)) or t2Capped
+            // v72: weak for the shape of the run alone (steep, far under the high, under the VWAP), everything else in order.
+            // The day's two green ones being used up (`t2Capped`) does not hold it back: that cap is the automation's.
+            bool  t2Far      = t2MaxOffHod > 0 and not (t2OffHod <= t2MaxOffHod)
+            bool  t2RestWeak = t2EarlyPm or t2C1Flat or (t2MinPx > 0 and not (t2C >= t2MinPx)) or (t2MinUsd > 0 and not (t2Usd30 >= t2MinUsd)) or (t2SlopeMin > 0 and not (t2Slope >= t2SlopeMin)) or (t2GainMin > 0 and not (t2Up >= t2GainMin))
+            bool  t2ShapeOnly = (t2SlopeCap or t2Far or t2BelowV) and not t2RestWeak
             // Next-bar Projected EMA (non-double-counting: max(emaAtOpen, EMA[1] + capped slope), matching tws-bridge).
             float t2NextSlope   = math.max(0.0, t2EmaFLive - t2EmaF1)
             float t2NextAtClose = t2EmaFLive * (1.0 - t2Kf) + t2C * t2Kf
@@ -3112,6 +3133,10 @@ if t2Run
                 t2Fire     := true
                 t2Weak     := true
                 t2FiredBk  := true
+                if t2HandOn and t2ShapeOnly
+                    t2Hand    := true
+                    t2HandN   += 1
+                    t2HandWhy := (t2SlopeCap ? "steep" : "") + (t2Far ? (t2SlopeCap ? "+high" : "high") : "") + (t2BelowV ? (t2SlopeCap or t2Far ? "+vwap" : "vwap") : "")
                 t2EmaOut   := t2EmaFLive
                 t2ProjOut  := t2Proj
                 t2SlopeOut := t2Slope
@@ -3139,6 +3164,8 @@ t2Msg() =>
     msg += " | rem " + str.tostring(t2RemOut) + "m | candle " + str.tostring(t2TfMin) + " | t2 " + str.tostring(t2N)
     if t2Weak
         msg += " | weak"
+    if t2Hand
+        msg += " | hand " + str.tostring(t2HandN) + " | why " + t2HandWhy
     if not na(dayHighGain)
         msg += " | day high " + (dayHighGain >= 0 ? "+" : "") + str.tostring(dayHighGain, "#") + "%"
     if not na(ahGain)
@@ -3147,6 +3174,6 @@ t2Msg() =>
 
 if t2Fire and (not t2Weak or barstate.isconfirmed)
     alert(t2Msg(), alert.freq_once_per_bar)
-// v68 plots go last: 2T's bright lime mark under candle #2, and gray `2t` when weak.
-plotshape(t2Show and t2Fire and not t2Weak, "2T (v68)", shape.labelup, location.belowbar, #73d13d, text = "2T", textcolor = color.black, size = size.small)
-plotshape(t2Show and t2Fire and t2Weak, "2T, weak (v68)", shape.labelup, location.belowbar, color.gray, text = "2t", textcolor = color.white, size = size.tiny)
+// v68 plots go last: 2T's bright lime mark under candle #2 (v72: amber when it is for the operator's eyes), and gray `2t` when weak.
+plotshape(t2Show and t2Fire and (not t2Weak or t2Hand), "2T (v68)", shape.labelup, location.belowbar, t2Hand ? #faad14 : #73d13d, text = "2T", textcolor = color.black, size = size.small)
+plotshape(t2Show and t2Fire and t2Weak and not t2Hand, "2T, weak (v68)", shape.labelup, location.belowbar, color.gray, text = "2t", textcolor = color.white, size = size.tiny)

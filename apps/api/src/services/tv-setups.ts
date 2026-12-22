@@ -46,7 +46,7 @@
 
 import { escapeHtml } from './telegram.js';
 
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2';
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2' | 't2h';
 // The PULLBACK setup's stages (script v10).
 export const PULLBACK_STAGES: ReadonlySet<TvStage> = new Set<TvStage>(['pullback', 'broken', 'held']);
 // The VWAP + BB cross (script v21): one stage, CROSS, on the candle timeframe's
@@ -392,6 +392,10 @@ export interface TvSetupSignal {
   usd30_k?: number | null;        // 2-candle dollar volume traded, $K (`| usd30 4820.0K`)
   rem_min?: number | null;        // minutes left until candle #2 closes (`| rem 3m`, 0 on close)
   t2_n?: number | null;           // the day's strong 2Ts sent on this ticker (`| t2 1`)
+  // 2T by hand (script v72, stage `t2h`): a 2T the script calls weak only for the shape of the run; the 2T's fields and these three.
+  hand_n?: number | null;         // the day's by-hand 2Ts sent on this ticker, this one included (`| hand 1`)
+  hand_why?: string | null;       // what kept it from being green, joined by "+": steep, high, vwap (`| why steep+high`)
+  half_px?: number | null;        // halfway between the price and the projected EMA (halfwayPrice): the by-hand card's limit
 }
 export type TvPullTo = 'basis' | 'vwap' | 'part';
 export type TvBounceFrom = 'ema' | 'vwap' | 'ema+vwap';
@@ -485,6 +489,9 @@ export const TV_SETUP = {
   pl_cap: 2,
   // v68 2T (15m 2-consecutive EMA 7 touch): at most 2 strong 2Ts per ticker per day (`t2 N`), Momentum-only.
   t2_cap: 2,
+  // v72 2T by hand: at most 3 per ticker per day are announced (`hand N`), Momentum-only. Untested, like the other caps:
+  // 14 of 264 stock-days had more (docs/vwap-setup.md §27.10).
+  t2h_cap: 3,
   // Priority (operator, 2026-10-04): a setup on a ticker that is on our Momentum
   // list right now is the one to act on — ⭐ and a normal (buzzing) Telegram push.
   // Off-list setups still go out, but as silent messages.
@@ -496,7 +503,7 @@ export const TV_SETUP = {
 const STAGES: Record<string, TvStage> = {
   pullback: 'pullback', broken: 'broken', held: 'held', cross: 'cross', retest: 'retest', ema: 'ema',
   bounce: 'bounce', band: 'band', turn: 'turn', pop: 'pop', back: 'back', tap: 'tap', brk: 'brk', line: 'line', jump: 'jump', pull: 'pull',
-  '2t': 't2', t2: 't2',
+  '2t': 't2', t2: 't2', t2h: 't2h',
 };
 
 // v16: a PULLBACK past the day's cap on every line it names. Older scripts
@@ -520,6 +527,7 @@ export function pastCap(sig: TvSetupSignal): boolean {
   if (sig.stage === 'jump') return sig.weak !== true && sig.jump_n != null && sig.jump_n > TV_SETUP.jp_cap;   // v64
   if (sig.stage === 'pull') return sig.weak !== true && sig.pull_n != null && sig.pull_n > TV_SETUP.pl_cap;   // v65
   if (sig.stage === 't2') return sig.weak !== true && sig.t2_n != null && sig.t2_n > TV_SETUP.t2_cap;       // v68
+  if (sig.stage === 't2h') return sig.hand_n != null && sig.hand_n > TV_SETUP.t2h_cap;                      // v72
   if (sig.stage === 'cross') return sig.cross_n != null && sig.cross_n > TV_SETUP.vb_cap;
   if (sig.stage === 'retest') return sig.retest_n != null && sig.retest_n > TV_SETUP.vb_cap;
   return sig.stage === 'pullback' && sig.fails != null && sig.fails >= TV_SETUP.pb_cap;
@@ -718,18 +726,47 @@ export function pullFields(sig: TvSetupSignal): {
   };
 }
 
-// The v68 2T's fields for the alert's setup info and its tier_events row; none on other stages.
+// v72: a "2T …" message the script marks `| hand N` is a stage of its own, `t2h` (2T by hand): weak only for the shape of
+// the run (a steep EMA, far below the day's high, under the VWAP), so it is for the operator's eyes. It is announced
+// behind its own ⚙ switch and never read by the automation, which acts on `pull` and `t2` alone. The message says
+// `| weak` too, so a server that doesn't know `hand` keeps it quiet; here the stage says it all and `weak` is dropped.
+export function t2StageOf(stage: TvStage, handN: number | null): TvStage {
+  return stage === 't2' && handN != null ? 't2h' : stage;
+}
+
+// The by-hand 2T's limit: halfway between the price at candle #2's close and the EMA projected for candle #3. On the runs
+// this is for, the price seldom comes back to the EMA itself (§27.10).
+export function halfwayPrice(price: number | null | undefined, projEma: number | null | undefined): number | null {
+  if (price == null || projEma == null || !(price > 0) || !(projEma > 0) || projEma > price) return null;
+  const half = (price + projEma) / 2;
+  return Number(half.toFixed(half < 1 ? 4 : 2));
+}
+
+// "steep+high" → "EMA too steep, far below the high" (the script's `| why`); null when it names nothing known.
+const HAND_WHY = new Map([['steep', 'EMA too steep'], ['high', 'far below the high'], ['vwap', 'under the VWAP']]);
+export function handWhyText(why: string | null | undefined): string | null {
+  const parts = (why ?? '').split('+').map((w) => HAND_WHY.get(w)).filter((w): w is string => w != null);
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
+// The v68 2T's fields for the alert's setup info and its tier_events row (v72: a by-hand one's too, with its own three);
+// none on other stages.
 export function t2Fields(sig: TvSetupSignal): {
   candle_tf?: string | null; ema_len?: number | null; ema?: number | null; ema_pct?: number | null;
   proj_ema?: number | null; slope_pct?: number | null; usd30_k?: number | null;
   gain_pct?: number | null; rem_min?: number | null; t2_n?: number | null; weak?: boolean;
+  hand_n?: number | null; hand_why?: string | null; half_px?: number | null;
 } {
-  if (sig.stage !== 't2') return {};
-  return {
+  if (sig.stage !== 't2' && sig.stage !== 't2h') return {};
+  const shared = {
     candle_tf: sig.candle_tf ?? null, ema_len: sig.ema_len ?? null, ema: sig.ema ?? null, ema_pct: sig.ema_pct ?? null,
     proj_ema: sig.proj_ema ?? null, slope_pct: sig.slope_pct ?? null, usd30_k: sig.usd30_k ?? null,
-    gain_pct: sig.gain_pct ?? null, rem_min: sig.rem_min ?? null, t2_n: sig.t2_n ?? null, weak: sig.weak === true,
+    gain_pct: sig.gain_pct ?? null, rem_min: sig.rem_min ?? null,
   };
+  if (sig.stage === 't2h') {
+    return { ...shared, hand_n: sig.hand_n ?? null, hand_why: sig.hand_why ?? null, half_px: halfwayPrice(sig.price, sig.proj_ema) };
+  }
+  return { ...shared, t2_n: sig.t2_n ?? null, weak: sig.weak === true };
 }
 
 // A stored tv_setup row's stage-specific fields (what vbFields / emaFields / turnFields / popFields
@@ -748,8 +785,9 @@ const STORED_NUM_FIELDS = ['upper', 'upper_pct', 'candle_open', 'cross_n', 'stop
   'line_n',                                                              // its LINE's (v60; it shares the BRK's others)
   'jump_floor', 'jump_roof', 'band_wide_pct', 'wait_n', 'jump_n',              // the JUMP's (v64; it shares `gain_pct`)
   'ema_pct', 'slope_pct', 'usd5_k', 'pull_n',                                  // the PULL's (v65; it shares `ema_len`, `ema`, `brk_top`, `gain_pct`)
+  'hand_n', 'half_px',                                                         // the by-hand 2T's (v72; it shares the 2T's others)
   'proj_ema', 'usd30_k', 'rem_min', 't2_n'] as const;                          // the 2T's (v68; it shares `ema_len`, `ema`, `ema_pct`, `slope_pct`, `gain_pct`)
-const STORED_STR_FIELDS = ['candle_tf', 'bb_tf', 'bounce_from', 'pull_to'] as const;
+const STORED_STR_FIELDS = ['candle_tf', 'bb_tf', 'bounce_from', 'pull_to', 'hand_why'] as const;
 // `weak`: the EMA family's, and since v49 a POP's and a BACK's (popFields). Their `vol_x` is not
 // here: GET /api/screener/alerts reads it for every stage, as it does a PULLBACK's and a CROSS's.
 const STORED_BOOL_FIELDS = ['late', 'weak'] as const;
@@ -789,7 +827,7 @@ export function gradeAtLeast(grade: string | null | undefined, min: string): boo
 
 // Every stage, in the order the ⚙ menu lists them, and the stages announced
 // until the operator changes the switches.
-export const TV_STAGE_ORDER: readonly TvStage[] = ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'line', 'brk', 'jump', 'pull', 't2', 'broken', 'held'];
+export const TV_STAGE_ORDER: readonly TvStage[] = ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'line', 'brk', 'jump', 'pull', 't2', 't2h', 'broken', 'held'];
 export const DEFAULT_ANNOUNCED: readonly TvStage[] = TV_STAGE_ORDER.filter((s) => !TV_SETUP.quiet_stages.includes(s));
 
 // A stored or posted stage list → known stages in menu order; null if it isn't a list.
@@ -810,7 +848,7 @@ export function parseStageList(v: unknown): TvStage[] | null {
 // before v48 (BACK does not follow POP's switch: either can be on without the other). TAP (v57) the
 // same: a new setup, on for a list saved before it. And BRK (v59), and its LINE (v60: it does not
 // follow the BRK's switch; either can be on without the other). And JUMP (v64), a new setup that rode
-// no switch: on for a list saved before it.
+// no switch: on for a list saved before it. And the 2T by hand (v72): its own switch, on, whatever the 2T's says.
 const SPLIT_FROM: Partial<Record<TvStage, TvStage>> = { band: 'ema' };
 // The menu's stages while the switches were stored as a plain array (before 2026-11-13), without
 // the RSI cross it also had then (removed 2026-11-22).
@@ -973,8 +1011,17 @@ function fromJson(o: Record<string, unknown>): TvMessageAsSent | null {
     usd30_k: toNum(o.usd30_k ?? o.usd30),
     rem_min: toNum(o.rem_min ?? o.rem),
     t2_n: toNum(o.t2_n ?? o.t2),
+    // v72 2T by hand
+    hand_n: toNum(o.hand_n ?? o.hand),
+    hand_why: toHandWhy(o.hand_why ?? o.why),
     basis: toNum(o.basis),
   };
+}
+
+// A by-hand 2T's `| why …`: the known words joined by "+", in the script's order; anything else → null.
+function toHandWhy(v: unknown): string | null {
+  const words = typeof v === 'string' ? v.trim().toLowerCase().split('+').filter((w) => HAND_WHY.has(w)) : [];
+  return words.length > 0 ? words.join('+') : null;
 }
 
 // A BRK's `| off …`: what its pullback came down to; anything else → null.
@@ -1047,7 +1094,10 @@ export function parseTvMessage(body: unknown): TvSetupSignal | null {
   const { basis, ...sig } = sent;
   // 2026-11-16: an "EMA …" message about the band is stage `band`. One about the basis has no stage.
   const stage = emaLineStage({ ...sig, basis });
-  return stage ? { ...sig, stage } : null;
+  if (!stage) return null;
+  // v72: a "2T …" message with `| hand N` is the by-hand one: a stage of its own, and not weak.
+  const own = t2StageOf(stage, sig.hand_n ?? null);
+  return own === 't2h' ? { ...sig, stage: own, weak: false } : { ...sig, stage: own };
 }
 
 function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
@@ -1179,6 +1229,9 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
   const usd30At = /\|\s*usd30\s+(\d*\.?\d+)\s*K\s*(?=\||$)/i.exec(text);
   const remAt = /\|\s*rem\s+(\d+)\s*m\s*(?=\||$)/i.exec(text);
   const t2N = /\|\s*t2\s+(\d+)\s*(?=\||$)/i.exec(text);
+  // v72 2T by hand: "| hand 1", "| why steep+high" (after `| weak`)
+  const handN = /\|\s*hand\s+(\d+)\s*(?=\||$)/i.exec(text);
+  const handWhy = /\|\s*why\s+([a-z]+(?:\+[a-z]+)*)\s*(?=\||$)/i.exec(text);
   return {
     stage: STAGES[head[1].toLowerCase()],
     ticker,
@@ -1260,6 +1313,8 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     usd30_k: toNum(usd30At?.[1]),
     rem_min: toNum(remAt?.[1]),
     t2_n: toNum(t2N?.[1]),
+    hand_n: toNum(handN?.[1]),
+    hand_why: toHandWhy(handWhy?.[1]),
     basis: toNum(bsLine?.[1]),
   };
 }
@@ -1341,8 +1396,10 @@ export class TvSetupGate {
     const tap = sig.stage === 'tap' || BRK_STAGES.has(sig.stage) || sig.stage === 'jump' || sig.stage === 'pull';
     const weakTap = tap && sig.weak === true;
     // v68 2T: 15m 2-consecutive EMA 7 touch heads-up (Momentum-only).
-    const isT2 = sig.stage === 't2';
-    const weakT2 = isT2 && sig.weak === true;
+    // v72: and the 2T by hand (`t2h`), the same way on its own switch and count. The stage is in the key, so a green one
+    // and a by-hand one are never each other's re-delivery. It is never weak: the stage itself says the automation is out.
+    const isT2 = sig.stage === 't2' || sig.stage === 't2h';
+    const weakT2 = sig.stage === 't2' && sig.weak === true;
     // v40: a band cross and an EMA cross of one candle are two events (`|bb`).
     const exact = `${sig.ticker}|${sig.stage}|${sig.tf ?? ''}|${sig.line ?? ''}${vb || ema || basis || tap || isT2 ? `|${sig.candle_tf ?? ''}` : ''}${weakPop || weakTap || weakT2 ? '|weak' : ''}`;   // the stage tells an EMA and a band cross of one candle apart
     const prev = this.lastExact.get(exact);
@@ -1384,8 +1441,9 @@ export class TvSetupGate {
     }
     // v68 2T: 15m 2-consecutive EMA 7 touch -> 3rd candle Projected EMA heads-up.
     // Limited by its own ⚙ switch, the script's `| weak`, t2_cap (2/day), and Momentum list membership.
+    // v72 2T by hand: its own switch, t2h_cap (3/day), and the list.
     if (isT2) {
-      const quiet = !this.announced.has('t2') || weakT2 || pastCap(sig) || (TV_SETUP.vb_momentum_only && !onMomentum);
+      const quiet = !this.announced.has(sig.stage) || weakT2 || pastCap(sig) || (TV_SETUP.vb_momentum_only && !onMomentum);
       return quiet ? 'quiet' : 'notify';
     }
     // v35 EMA cross: one per candle and line from the 30s alert alone, limited like a CROSS —
@@ -1440,7 +1498,7 @@ export class TvSetupGate {
 
 export const TV_STAGE_LABEL: Record<TvStage, string> = {
   pullback: 'PULLBACK', broken: 'BROKEN', held: 'HELD', cross: 'CROSS', retest: 'RETEST', ema: 'EMA',
-  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE', jump: 'JUMP', pull: 'PULL', t2: '2T',
+  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE', jump: 'JUMP', pull: 'PULL', t2: '2T', t2h: '2T BY HAND',
 };
 // The band's (v40) label, as the checks have named it.
 export const EMA_BAND_LABEL = TV_STAGE_LABEL.band;
@@ -1455,6 +1513,7 @@ const STAGE_ICON: Record<TvStage, string> = {
   jump: '🦘',              // v64: off the Bollinger lower band, back over its basis, aiming at the upper band
   pull: '🧲',              // v65: Option A front-side pullback approaching rising 20 EMA above VWAP
   t2: '2️⃣',               // v68: 15m 2-consecutive EMA 7 touch -> 3rd candle Projected EMA heads-up
+  t2h: '✋',               // v72: a 2T for the operator's eyes; the automation leaves it alone
 };
 const STAGE_HINT: Record<TvStage, string> = {
   pullback: 'back near VWAP after the run — be ready',
@@ -1474,6 +1533,7 @@ const STAGE_HINT: Record<TvStage, string> = {
   jump: 'came down to the Bollinger lower band and closed back over its basis: the upper band is where the jump aims',
   pull: 'front-side pullback approaching a rising 20 EMA above VWAP — ready for a resting limit at the EMA',
   t2: '2 consecutive 15m touches of rising EMA 7 — heads-up for 3rd-candle Projected EMA entry',
+  t2h: '2 consecutive 15m touches of rising EMA 7 on a run the automation leaves alone — look at the chart, your call',
 };
 // A TradingView interval, short: "5" → "5m", "60" → "1h", "30S" → "30s".
 export function fmtTf(tf: string | null | undefined): string {
@@ -1523,6 +1583,7 @@ export function formatTvSetupAlert(
   if (sig.stage === 'jump') return formatJump(sig, tvSym, row);
   if (sig.stage === 'pull') return formatPull(sig, tvSym, row);
   if (sig.stage === 't2') return formatT2(sig, tvSym, row);
+  if (sig.stage === 't2h') return formatT2Hand(sig, tvSym, row);
   // PULLBACK / BROKEN / HELD. PULLBACK and BROKEN name the line: "back near the
   // session VWAP after the run — be ready".
   const tokens = lineTokens(sig.stage, sig.line);
@@ -2104,6 +2165,39 @@ function formatT2(
     sig.yvwap != null ? `yVWAP ${fmtPx(sig.yvwap)} (${fmtSigned(sig.ypx_pct ?? null)})` : null,
   ].filter((x): x is string => x != null);
   if (lvl.length > 0) lines.push(lvl.join(' · '));
+  lines.push(momentumLine(row));
+  const ctx = contextParts(sig);
+  if (ctx.length > 0) lines.push(ctx.join(' · '));
+  lines.push(linksLine(sig, tvSym));
+  return lines.join('\n');
+}
+
+// v72 2T by hand: what a green 2T has, but the run is too steep, too far below the high or under the VWAP for the
+// automation. "✋ 2T BY HAND": why, the halfway level (halfwayPrice) and the projected EMA, then the 2T's readings.
+function formatT2Hand(
+  sig: TvSetupSignal,
+  tvSym: string,
+  row: { change_pct: number | null; grade: string | null; float_m: number | null } | null,
+): string {
+  const half = halfwayPrice(sig.price, sig.proj_ema);
+  const why = handWhyText(sig.hand_why);
+  const lines = [
+    `${row ? '⭐ ' : ''}📐 ${STAGE_ICON.t2h} <b>${TV_STAGE_LABEL.t2h}</b>  <b>${escapeHtml(sig.ticker)}</b>  ${fmtPx(sig.price)}`.trimEnd(),
+    `<i>2 ${fmtTf(sig.candle_tf ?? '15')} touches of a rising EMA ${sig.ema_len ?? 7}, candle #2 closed over it${why ? ` — not for the automation: ${why}` : ''}. Look at the chart, your call</i>`,
+  ];
+  const levels = [
+    half != null ? `halfway <b>${fmtPx(half)}</b>` : null,
+    sig.proj_ema != null ? `Proj EMA ${fmtPx(sig.proj_ema)}` : null,
+    sig.ema != null ? `EMA ${sig.ema_len ?? 7} ${fmtPx(sig.ema)}${sig.ema_pct != null ? ` (${fmtSigned(sig.ema_pct)})` : ''}` : null,
+  ].filter((x): x is string => x != null);
+  if (levels.length > 0) lines.push(levels.join(' · '));
+  const what: string[] = [];
+  if (sig.hand_n != null) what.push(`${sig.hand_n} today${sig.hand_n === 1 ? ' (first)' : ''}${pastCap(sig) ? ' — past the cap' : ''}`);
+  if (sig.usd30_k != null) what.push(sig.usd30_k >= 1000 ? `$${(sig.usd30_k / 1000).toFixed(1)}M / 30m` : `$${Math.round(sig.usd30_k)}K / 30m`);
+  if (sig.slope_pct != null) what.push(`EMA slope ${fmtSigned(sig.slope_pct)}`);
+  if (sig.gain_pct != null) what.push(`up ${fmtSigned(sig.gain_pct)} on the day`);
+  if (what.length > 0) lines.push(what.join(' · '));
+  if (sig.svwap != null) lines.push(`sVWAP ${fmtPx(sig.svwap)} (${fmtSigned(sig.spx_pct ?? null)})`);
   lines.push(momentumLine(row));
   const ctx = contextParts(sig);
   if (ctx.length > 0) lines.push(ctx.join(' · '));

@@ -4197,3 +4197,26 @@ The two touches are worth about 1 to 2 points a trade in both periods. The patte
   alert's watchlist.
 - Next: with ~40 trades of Watch only (two weeks), run this again with the new days and grade +25% against +60%, and the
   14:00 cut, on days none of this has seen. +5.9% a trade would show by then; a small edge will not.
+
+### 6. The 2T by hand (script v72, `--part byhand`)
+
+The operator, on the gray marks under `OMSW` 17:45, `JUNS` 20:00 and `WFF` 19:00 of 12-18: "such clean moves should be caught,
+at least by manual trading, but automation should work as-is". The class: a 2T that fails only among the slope cap, the
+distance below the high and the VWAP. Every one of them, without the caps:
+
+| | A day | +20% first, within 3 h of the close | −8% first |
+|---|---:|---:|---:|
+| green 2T | 8.6 (361) | 17% | 52% |
+| by hand | 9.6 (402) | 26% | 68% |
+
+| By hand, bought with (Yahoo / list prices) | +25 / −8 | +60 / −8 | +15 / −10 |
+|---|---|---|---|
+| the EMA limit, 60 minutes | +0.07% / −0.08% | +0.05% / +0.09% | +0.16% / +0.66% |
+| at once | −0.68% / −0.54% | +0.41% / +1.44% | −1.14% / −0.33% |
+| a limit halfway to the projected EMA, 10 minutes | +0.95% / +1.60% | +1.46% / +3.03% | −0.03% / −0.16% |
+| the same, placed 2 minutes late | +2.38% / +0.47% | +3.42% / +2.41% | +1.53% / −0.67% |
+
+An alert for the eyes, not a rule: about one in four runs, and the halfway limit made −1.2% / +0.8% a trade (+25 / −8) on the
+unseen days. Also tried, on every day but 12-18: the stock's first two-touch of the day against the later ones (25% and 27%
+reach +20% first, so the first is not the clean one). How the operator's own picks among them do is the open question; the
+rows are stored (`tier_events`, stage `t2h`) and the helper keeps their candles.

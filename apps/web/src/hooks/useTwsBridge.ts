@@ -4,7 +4,7 @@ import {
   bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickEmaRequest,
   bridgeQuickNumbers, bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeLimitText,
   bridgeQuickText, bridgeQuickStopText, bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
-  type AutoMode, type AutoStatus, type BridgeButtonText, type BridgeConn, type BridgeEmaParams, type BridgeEntry, type BridgeFailure,
+  type AutoMode, type AutoStatus, type BridgeButtonText, type BridgeConn, type BridgeEmaParams, type BridgeEntry, type BridgeFailure, type BridgeLevel,
   type BridgeOrder, type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderSettings, type BridgeOrderView, type BridgePreview,
   type BridgeStatus, type BridgeStopParams, type BridgeTargetParams, type BridgeView,
 } from '../api/twsBridge';
@@ -739,8 +739,9 @@ export interface BridgeCardAlert {
   ids: string[];          // the alert's id, and those of the copies merged into it
   at: number;             // ms
   price: number | null;
-  // Chart level for a resting `entry: "limit"` click (PULL's 20 EMA); null/absent on other stages.
+  // Chart level for a resting `entry: "limit"` click (PULL's 20 EMA, a by-hand 2T's halfway price); null/absent on other stages.
   limitPrice?: number | null;
+  limitLevel?: BridgeLevel;   // which of the two it is, for the button's words (default the EMA)
   // The setup is over — a BROKEN or HELD row, or a PULLBACK that already broke: no Buy button
   // (the TWS button stays).
   over?: boolean;
@@ -942,7 +943,7 @@ export function bridgeCard(
   const buyText = offered ? named(bridgeBuyText(orderSettings, price)) : null;
   const stopText = offered ? named(bridgeStopText(orderSettings, price)) : null;
   const levelPx = typeof alert.limitPrice === 'number' && alert.limitPrice > 0 ? alert.limitPrice : null;
-  const limitText = offered && levelPx != null ? named(bridgeLimitText(orderSettings, levelPx)) : null;
+  const limitText = offered && levelPx != null ? named(bridgeLimitText(orderSettings, levelPx, alert.limitLevel)) : null;
   // Other alerts' orders on this ticker. One that is working or holds shares is always in view,
   // with its buttons: it can be cancelled or sold here whatever alert the card's row shows now.
   // Beside a Buy button, with no order of this alert's own in the way, the last one that filled

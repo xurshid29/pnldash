@@ -1166,6 +1166,7 @@ Ordered roughly by expected value; most should wait for the first grading.
 | 2026-12-21 | v69 | — | Operator, reviewing v68's `2t` marks on `MYND` `15m` (`17:00` after the `16:45` POP breakout candle, and `19:15` after `18:45` broke below EMA 7 and `19:00` reclaimed from underneath): *"should we count such prev candles or not?"*. Tightened `2T`'s candle #1 rule (section 14): candle #1 now counts as touch #1 only when the prior 15m bar (`c0`, same day) already closed `>= fast EMA` (`t2PrevAbove`), `fast EMA > slow EMA` was already established on candle #1, and candle #1 **opened `>= fast EMA`** (`t2O >= t2EmaF1` — dipped from above rather than breaking up from underneath). Measured across 16 days: lifts front-side `2T` (`+20% / −8%`) from `PF 1.76` (`46.1%` WR, `+3.16%` avg) to `PF 1.94` (`49.1%` WR, `+3.72%` avg, `H1 +4.25% / H2 +2.97%`) and `+25% / −8%` to `PF 2.11` (`+4.56%` avg), while keeping `OMSW 17:45`, `WFF 20:00`, `JUNS` and stripping both `MYND` false marks. Zero new inputs, zero new plots, unchanged message format; **no Reset settings** (if already on v68) — edit alert to v69. §27.4. |
 | 2026-12-21 | v70 | — | Full 16-day `2T` optimization + `15m EMA 7` vs `15m EMA 20` study (`2,619` stock-days): `15m EMA 7` crushed `15m EMA 20` (`PF 1.96–2.11`, green both halves vs `EMA 20` negative in H2 across both 1-touch and 2-touch). Added two optional `2T` quality inputs strictly last (`55` inputs total, `11` plots unchanged): **`t2FromHour`** (default `7` = `07:00 NY` / `17:00` Tashkent; `04:00–07:00 NY` went `0/6` on `$1M+` and `1/8` on `$250K+`; set `4` to allow early PM) and **`t2SlopeMax`** (default `5.0%` per 15m bar; parabolic `>= 5%` went `2/11`; set `0` for no cap). Failing either marks gray `2t` (`\| weak`, quiet, does not burn `t2MaxDay`). Also switched `2T` card `15m` / `@ 15m` buttons in `TvSetupsSidebar.tsx` to **`Follow ↑ = OFF`** (static `15m Proj EMA 7` beats `Follow ↑ ON` across every offset: `PF 2.69 / +$1,842` vs `1.98 / +$1,478`). **No Reset settings** (if already on v68/v69) — edit alert to v70. §27.5. |
 | 2026-12-22 | v71 | — | Caught live on `KITT 23:15` and `MODD 01:30`: hours of flat/falling sideways chop (`15m EMA 7` flat on candle #1) followed by a single vertical `POP` candle #2 triggered green `2T` and immediately reversed. Added optional **`t2C1SlopeMin`** (default `1.0%`, strictly last — `56` inputs total, `11` plots unchanged; `0` = off): requires `15m EMA 7` to have **already risen `>= 1.0%` on candle #1** (`t2PrevSlope`), marking flat-chop breakouts gray `2t` (`\| weak`, quiet, doesn't burn `t2MaxDay`). Measured across 16 days (`t2MinUsd = 0`, `+25% / −8%`, static `Proj +0.5%`): flat candle #1 (`<0.5%`) was `PF 1.13` (`H2 −1.00%`), while `>= 1.0%` lifted `2T` to **`WR 56.7%`, `Avg +5.89%`, `PF 3.07`, `15/16` green days** (`H1 +7.71% / H2 +4.17%`). **No Reset settings** (if already on v68–v70) — edit alert to v71. §27.6. |
+| 2026-12-22 | v72 | — | Operator, on `OMSW` 17:45, `JUNS` 19:45–20:00 and `WFF` 19:00 of 12-18, all gray: *"such clean moves should be caught, at least by manual trading, but automation should work as-is, with those rules"*. A 2T that is weak only for the shape of the run (the EMA rising 5%+ a candle, more than 18% below the high, or the price under the VWAP) is drawn **amber** and sent as `\| weak \| hand N \| why …`, stage `t2h`, **2T BY HAND**: its own ⚙ switch, a halfway limit on its card, never read by the automation. One input, last (`t2HandOn`, 57 in all), 11 plots unchanged, **no Reset settings** (§27.10). |
 
 ## 13. The PULLBACK setup (script v10, 2026-10-05)
 
@@ -4756,7 +4757,7 @@ Wired `2T` as an independent automation channel (`auto.t2`) in `tools/tws-bridge
 
 ### 27.8 Complete `2T` Input Reference & Live Cheat Sheet
 
-**All 19 Pine inputs in `mvwap-bb-setup.pine` (v71, section 14 — strictly last, `56` total inputs, `11` plots):**
+**All 20 Pine inputs in `mvwap-bb-setup.pine` (v72, section 14 — strictly last, `57` total inputs, `11` plots):**
 
 | Input | Pine Default | Operator Live TV | Bridge `auto.t2` | Purpose |
 |---|---:|---:|---:|---|
@@ -4779,6 +4780,7 @@ Wired `2T` as an independent automation channel (`auto.t2`) in `tools/tws-bridge
 | `t2FromHour` *(v70)* | `7` | `7` | window starts `07:00` | Earliest NY hour (`07:00 NY` / `17:00` Tashkent) |
 | `t2SlopeMax` *(v70)* | `5.0` | `5.0` | `maxSlopePct: 5.0` | Max candle #2 slope (cuts parabolic `>= 5%`) |
 | `t2C1SlopeMin` *(v71)* | `1.0` | `1.0` | `minC1SlopePct: 1.0` | Min candle #1 `EMA 7` rise (cuts `KITT`/`MODD` chop) |
+| `t2HandOn` *(v72)* | `true` | `true` | never traded | Amber `2T` for the operator's eyes: weak only for a steep EMA, the distance below the high or the VWAP (§27.10) |
 
 **Live manual `2T` cheat sheet (1-line loop):**
 *Bright lime `2T` chimes on a `⭐` Momentum stock (`17:00–02:00` Tashkent / `07:00–16:00` NY) → open its **15m chart** and wait ~3 min until `:00 / :15 / :30 / :45` → confirm candle #2 closed **`>= 15m EMA 7`** (and no giant red RVD crash bar) → click **`15m`** (Preview) then **`@ 15m`** to rest a **STATIC** limit (`Follow ↑ = OFF`, `15m Proj EMA 7 + 0.5%`, `60m` GTD, `+25% / −8%`) → let it fill on candle #3–#6 dip or miss; manage winners with partial sells (`50%`/`25%`) + `SL→BE`/`SL→EMA` or leave untouched for `+25% / −8%`.*
@@ -4816,3 +4818,63 @@ because 72 of 164 trades were closed at the price their file ended on, which the
 Two changes in `tools/tws-bridge` the same day: a heads-up of the last minute (`rem 1m`) that reaches the helper after the
 quarter-hour is judged on its own candle #2 (it waited for the next candle, 15 minutes late), and a gray 2T of a stock on
 the Momentum list has its 1-minute candles saved as it comes, so the filters can be graded on what they refuse.
+
+### 27.10 2T by hand: the amber one (script v72, stage `t2h`, 2026-12-22)
+
+The operator sent three 15m charts of 12-18 whose clean runs carried a gray `2t`: `OMSW` 17:45, `JUNS` 19:45 and 20:00, `WFF`
+19:00 (Tashkent). "I think such clean moves should be caught, at least by manual trading, but automation should work as-is,
+with those rules, no?"
+
+What kept them from being green, read on TWS's candles:
+
+| Candle | EMA 7 rise (2–5%) | EMA 7 below the high (≤ 18%) | Price against the VWAP (≥ −2%) | v72 |
+|---|---:|---:|---:|---|
+| `OMSW` 17:45 | **+9.4%** | **26%** | +10% | amber |
+| `WFF` 19:00 | **+6.3%** | **26%** | +10% | amber |
+| `JUNS` 20:00 | +3.3% | **35%** | **about −2.5%** (the operator's chart) | amber |
+| `JUNS` 19:45 | **+1.9%** | **37%** | **about −9%** | gray (the EMA rose under 2%) |
+
+The 18% rule measures the EMA, not the price: on a fast run the EMA lags far under a high the price itself is near.
+
+**The rule.** A 2T that is weak **only** for the shape of the run — `t2SlopeMax`, `t2MaxOffHod`, `t2VwapOn` — with everything
+else in order (hour, candle #1's rise, price, dollars, `t2SlopeMin`, gain). The day's two green ones being used up does not
+hold it back: that cap is the automation's. The green test (`t2IsWeak`) is as it was. It is
+drawn as an amber `2T`, takes no green number, and is sent at candle #2's close:
+
+```
+2T OMSW 0.8112 | sVWAP 0.7349 (+10.4%) | ema 7 0.6446 (+25.8%) | proj 0.6863 | slope +9.4% | usd30 28531.0K | gain +58.4% | rem 0m | candle 15 | t2 0 | weak | hand 1 | why steep+high | day high +70% | vwap 30s | tf 1
+```
+
+- **`| weak` stays in front of `| hand N`:** a server that does not know `hand` reads a gray 2T and keeps it quiet, so the
+  script and the server can be updated in either order.
+- **Server:** `parseTvMessage` makes it a stage of its own, `t2h` (`hand_n`, `hand_why`, and `half_px`, `halfwayPrice()`: the
+  middle of the price and the projected EMA). Announced on Momentum names only, behind its own ⚙ switch (on by default), up
+  to `TV_SETUP.t2h_cap` = 3 a day per ticker; phone slug `tv_t2h`.
+- **Dashboard:** an amber `2T ✋` row with why it is not green and the halfway price; live for 15 minutes; one button, `½ $…`,
+  which rests the click's bracket at the halfway price (+ `entryLimitOffsetPct`, 10 minutes) for the alert's first 10 minutes.
+- **The automation never reads it.** The helper acts on the stages `pull` and `t2` alone; a `t2h` ends in its log
+  (`auto_alert`, stage `t2h`) and has its 1-minute candles kept, so the operator's picks can be compared with the rest.
+
+**What to expect** (`t2_full_list_study.py --part byhand`, the whole list, 42 days, every signal, no caps):
+
+| | A day | +20% first, within 3 h | −8% first |
+|---|---:|---:|---:|
+| green 2T | 8.6 | 17% | 52% |
+| by hand | 9.6 | 26% | 68% |
+
+| By hand, bought with | +25 / −8 | +60 / −8 | +15 / −10 (the click's bracket on 12-22) |
+|---|---:|---:|---:|
+| the plan's EMA limit | +0.1% / −0.1% | +0.1% / +0.1% | +0.2% / +0.7% |
+| at once | −0.7% / −0.5% | +0.4% / +1.4% | −1.1% / −0.3% |
+| **a limit halfway to the EMA** | **+1.0% / +1.6%** | **+1.5% / +3.0%** | **0.0% / −0.2%** |
+
+(Yahoo's candles / our list prices.) They run more often and fail more often: about one in four is the kind on the three
+charts, so it is an alert to look, not an entry. The halfway limit is the best of the entries, and it is no edge: on the 26
+unseen days it made −1.2% / +0.8% with +25 / −8. It works as well placed two to five minutes after the close. With the
+click's own +15 / −10 it is about even. The first one after the pop is not better than the later ones.
+
+On the three charts the EMA limit never filled, buying at once was stopped on `OMSW` and `WFF` (both fell 9–11% first), and
+the halfway limit caught both of them and `JUNS` 19:45.
+
+**Operator steps:** `📐 Setups → ⋯ → Copy Pine script` → paste into the Pine Editor → **Save** (no Reset settings) → edit the
+`"mVWAP-BB 1 min"` alert so it runs the new version. ⚙ → 📐 Stages that alert → **2T ✋ by hand** switches it off.

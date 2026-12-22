@@ -137,6 +137,10 @@ export interface TvSetupInfo {
   usd30_k?: number | null;        // 2-candle (30m) dollar volume traded, $K
   rem_min?: number | null;        // minutes left until candle #2 closes
   t2_n?: number | null;           // the day's strong 2T alerts sent on the ticker
+  // 2T by hand (script v72, stage `t2h`): a 2T for the operator's eyes; the 2T's fields and these three
+  hand_n?: number | null;         // the day's by-hand 2Ts on the ticker, this one included
+  hand_why?: string | null;       // what kept it from being green: steep, high, vwap, joined by "+"
+  half_px?: number | null;        // halfway between the price and the projected EMA: its card's limit
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

@@ -26,7 +26,7 @@ NOT in it: the helper's 2% spread limit and its red-delta check (no history of e
 
   psql ... -f export-list-rows.sql | gzip > data/list_rows.csv.gz          (edit its dates; several files are fine)
   python3 t2_full_list_study.py data/list_rows*.csv.gz --fetch             (Yahoo's candles into data/yahoo5m; adds new days)
-  python3 t2_full_list_study.py data/list_rows*.csv.gz [--part verdict,refused,exits,targets,filters,control,tws]
+  python3 t2_full_list_study.py data/list_rows*.csv.gz [--part verdict,refused,exits,targets,filters,control,byhand,tws]
 """
 import argparse
 import array
@@ -247,6 +247,9 @@ RULES = collections.OrderedDict([('clean', 'v69: a clean candle #1'), ('cap', 'v
                                  ('usd', '$150K in the two candles'), ('gain', 'up 15% on the day'), ('off', 'EMA 7 within 18% of the high'), ('vwap', 'price over the VWAP (-2%)')])
 
 
+HAND = {'cap', 'off', 'vwap'}     # script v72: a 2T that fails only among these is for the operator's eyes (amber, `t2h`)
+
+
 def fails(s):
     ok = dict(clean=s['clean'], cap=s['slope'] < 5, c1=s['slope1'] >= 1, slope=s['slope'] >= 2, usd=s['usd'] >= 150, gain=s['gain'] >= 15, off=s['off'] <= 18, vwap=s['over_vwap'])
     return [k for k in RULES if not ok[k]]
@@ -402,7 +405,7 @@ def work(i):
                          since_high=t - T[max(range(n + 1), key=P.__getitem__)])
                 p = bisect.bisect_left(starts, t)
                 bad = fails(s)
-                keep = s['two'] and len(bad) <= 1
+                keep = s['two'] and (len(bad) <= 1 or set(bad) <= HAND)
                 trend = s['up'] and s['px'] >= s['e2'] and s['gain'] >= 15 and s['usd'] >= 150
                 if not keep and not trend:
                     continue
@@ -563,6 +566,43 @@ def control(moments):
         print(f'   {nm:<32} unseen', short(other, lambda m: unseen(m) and f(m)), '| tuned', short(other, lambda m: tuned(m) and f(m)))
 
 
+def race(s, up=20, down=8, hours=3):
+    """From the price at candle #2's close: which comes first, +up% or -down%? None = neither within the hours."""
+    o = s['path'][0][1]
+    for t, _, h, l, _ in s['path']:
+        if t >= s['t'] + hours * 3600:
+            return None
+        if l <= o * (1 - down / 100):
+            return False
+        if h >= o * (1 + up / 100):
+            return True
+    return None
+
+
+def byhand():
+    print('\n6. THE 2T BY HAND   (script v72: green but for a steep EMA, the distance below the high or the VWAP; every one, without the caps)')
+    days = len({s['day'] for s in SIG})
+    for nm, group in (('green 2T', [s for s in SIG if not s['bad']]), ('by hand', [s for s in SIG if s['bad'] and set(s['bad']) <= HAND])):
+        group = [s for s in group if s['path'] and s['mins'] < 960]
+        first = [race(s) for s in group]
+        print(f'   {nm}: {len(group)}, {len(group) / days:.1f} a day; within 3 hours of the close +20% comes first in {100 * first.count(True) / len(group):.0f}%, -8% first in {100 * first.count(False) / len(group):.0f}%')
+        for path in ('path', 'path2'):
+            for what, wait, late in (('EMA limit, 60 min (the plan)', 60, 0), ('bought at once', 5, 0), ('halfway limit, 10 min', 10, 0), ('halfway limit placed 2 min late', 10, 2)):
+                out = []
+                for tp, sl in ((25, 8), (60, 8), (15, 10)):
+                    tr = []
+                    for s in group:
+                        o = s[path][0][1]
+                        e = project(s['e2'], s['e1'], o)
+                        limit = {'E': e * 1.005, 'b': o * 1.0001, 'h': (o + e) / 2 * 1.005}[what[0]]
+                        start = s['t'] + late * 60
+                        r = play([c for c in s[path] if c[0] >= start], limit, tp, sl, min(start + wait * 60, at(s['day'], 16)))
+                        if r:
+                            tr.append(dict(day=s['day'], ret=r['ret']))
+                    out.append(f'+{tp}/-{sl} {short(tr)}, unseen {short(tr, unseen)}, tuned {short(tr, tuned)}')
+                print(f'      {"Yahoo" if path == "path" else "list "} {what:<33}', ' | '.join(out))
+
+
 def tws_day(path):
     """One saved file under the documented rule and simulation: v71, the file's own last close as the day before's, marked at the file's end."""
     with open(path) as f:
@@ -589,7 +629,7 @@ def tws_day(path):
 
 
 def tws(pool):
-    print('\n6. THE DOCUMENTED SAMPLE   (the saved candle files of the 16 tuned days, no dollar floor, closed where the file ends)')
+    print('\n7. THE DOCUMENTED SAMPLE   (the saved candle files of the 16 tuned days, no dollar floor, closed where the file ends)')
     got = [x for r in pool.imap_unordered(tws_day, sorted(glob.glob(os.path.join(LOGS, 'candles', '*', '*.json'))), chunksize=40) for x in r]
     v = [x['tws']['ret'] for x in got if x['tws']]
     print(f'   {len(v)} trades {100 * sum(x > 0 for x in v) / len(v):.0f}% win {avg(v):+.2f}% PF {pf(v):.2f}   (documented: 134, 57%, +5.89%, 3.07); the exits:', dict(collections.Counter(x['tws']['kind'] for x in got if x['tws'])))
@@ -601,7 +641,7 @@ def main():
     p = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__)
     p.add_argument('rows', nargs='+')
     p.add_argument('--fetch', action='store_true', help='ask Yahoo for the candles that are not in data/yahoo5m yet')
-    p.add_argument('--part', default='verdict,refused,exits,targets,filters,control,tws')
+    p.add_argument('--part', default='verdict,refused,exits,targets,filters,control,byhand,tws')
     p.add_argument('--procs', type=int, default=6)
     a = p.parse_args()
     parts = a.part.split(',')
@@ -625,6 +665,8 @@ def main():
             filters()
         if 'control' in parts:
             control([m for r in got for m in r[1]])
+        if 'byhand' in parts:
+            byhand()
         if 'tws' in parts:
             tws(pool)
 
