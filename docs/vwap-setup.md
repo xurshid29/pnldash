@@ -4681,13 +4681,13 @@ Message:
 
 ### 27.3 Server, dashboard, and operator steps
 
-- **Server (`apps/api/src/services/tv-setups.ts`, `poller.ts`, `telegram.ts`):** Stage `t2`, right after `pull` in `TV_STAGE_ORDER` (auto-enabled on pre-v68 stored lists), **Momentum-only** (off-Momentum `2T`s are stored quiet, never pinged), capped at `TV_SETUP.t2_cap = 2`/day, Telegram slug `tv_t2`. Option A `tools/tws-bridge` automation ignores `t2` cleanly (`stage !== "pull"`).
+- **Server (`apps/api/src/services/tv-setups.ts`, `poller.ts`, `telegram.ts`):** Stage `t2`, right after `pull` in `TV_STAGE_ORDER` (auto-enabled on pre-v68 stored lists), **Momentum-only** (off-Momentum `2T`s are stored quiet, never pinged), capped at `TV_SETUP.t2_cap = 2`/day, Telegram slug `tv_t2`. Traded automatically by `tools/tws-bridge` via the dedicated `auto.t2` channel (§27.7).
 - **Dashboard (`apps/web`):** Bright lime `#73d13d` `2T` pill (`15m #1`), 20-minute live window, lead line `Proj EMA 7 $2.74 · closes in 3m · $4.8M/30m · slope +4.2% · up +185%`, Momentum-only under `Show only Momentum tickers ★`, toast/sound/history filter wired. On live `2T` cards (when the local TWS bridge is connected with `ema_limit` + `ema_project`), generic `Buy` / `≥` buttons are replaced by two dedicated `15m` buttons: **`15m`** (outlined lime, read-only — selects the ticker, locks Quick Order to `15m / EMA 7 / Project +1 bar / static limit (Follow off) / Auto GTD (60m)` while preserving your `+% / TP% / SL%`, and auto-runs `Preview` for exact live TWS prices) and **`@ 15m`** (solid teal — syncs Quick Order to `15m` static limit and places the live TWS `15m Proj EMA 7` resting limit directly; hidden once an order is already active for that ticker). Quick Order's `TF` selector also highlights `15m` in bold lime (`#73d13d`) vs teal (`#5cdbd3`) for other timeframes.
 - **Operator steps (once deployed):**
-  1. Copy `mvwap-bb-setup.pine` **v68** (`📐 Setups → ⋯ → Copy Pine script`) → paste into TradingView Pine Editor → **Save**.
-  2. Open indicator **Settings → Defaults → Reset settings** **ONCE** (inputs left the middle when TAP/BRK/JUMP were hidden; defaults already land on `POP (Chart)` + `PULL` + `2T`).
-  3. Edit your existing **`"mVWAP-BB 1 min"`** watchlist alert to run v68 (still only 1 alert slot).
-  4. When a `2T` heads-up chimes on a `⭐` Momentum name: open its **15m chart**, wait the ~3 min for candle #2 to close `>= 15m EMA 7`, then use Quick Order **`Preview`** / **`Limit $500 @ 15m Proj EMA 7 +1%`** (`TP 20–25% / SL 8% / Follow ↑ / Project +1 bar / GTD Auto 60m`).
+  1. Copy `mvwap-bb-setup.pine` **v71** (`📐 Setups → ⋯ → Copy Pine script`) → paste into TradingView Pine Editor → **Save** (**Reset settings ONCE** only if upgrading from pre-v68; **NO Reset settings** if already on v68–v70).
+  2. Edit your existing **`"mVWAP-BB 1 min"`** watchlist alert so it runs the latest saved version (still only 1 alert slot).
+  3. Recommended live `2T` input adjustments on TradingView: `t2MinUsd = 150` (`$150K` / 30m), `t2MaxOffHod = 18`, `t2VwapOn = true`, `t2FromHour = 7`, `t2SlopeMax = 5.0`, `t2C1SlopeMin = 1.0`.
+  4. When a `2T` heads-up chimes on a `⭐` Momentum name: open its **15m chart**, wait the ~3 min for candle #2 to close `>= 15m EMA 7`, then click **`15m`** (Preview) / **`@ 15m`** to rest a **STATIC** limit (`Follow ↑ = OFF`, `+0.5%`, `TP +25%`, `SL −8%`, `60m` GTD) — or let `tools/tws-bridge` `auto.t2` shadow/run it (§27.7).
 
 ### 27.4 Clean-trend candle #1 filter (script v69, 2026-12-21)
 
@@ -4710,10 +4710,15 @@ Full zero-lookahead ablation & `15m EMA` comparison across `2,619` stock-days (`
 
 - **`15m EMA 7` vs `15m EMA 20`:** `15m EMA 7` 2-touch (`n = 70, WR 48.6%, PF 1.96, +$1,305`, `H1 +3.71% / H2 +3.76%` at `+20/-8`; `PF 2.11, +$1,561` at `+25/-8`) decisively beat `15m EMA 20` even with fair slower slope (`>= 0.5%`) and wider `offHOD <= 25%` (`EMA 20` 2-touch: `n = 18, PF 1.48`, `H2 −4.17%`; `EMA 20` 1-touch: `n = 31, PF 0.91, −$72`). `EMA 9` and `EMA 12` also went negative in `H2`.
 - **Static limit (`Follow ↑ = OFF`) beats `Follow ↑ = ON` at every offset (`+0.0%..+2.0%`):** at `Proj +0.5%` (`+25/-8`, `07:00–16:00 NY`), **Follow OFF** delivered `n = 61, WR 52.5%, Avg +6.04%, PF 2.69, +$1,842` (`H1 +7.07% / H2 +4.65%`) vs Follow ON `n = 70, WR 44.3%, Avg +4.22%, PF 1.98, +$1,478` (the ~9 chased candle #4–#5 fills averaged `−6.4%`). `2T` card `15m` / `@ 15m` buttons now lock **`followEma: false`**.
-- **Two optional Pine v70 inputs (strictly last, `55` inputs total, `0` new plots, NO Reset settings):**
-  - `t2FromHour` (default `7` = `07:00 NY` / `17:00` Tashkent; `04:00–07:00 NY` went `0/6` on `$1M+` and `1/8` on `$250K+`; set `4` to allow early PM).
-  - `t2SlopeMax` (default `5.0%` per 15m bar; parabolic `>= 5%` went `2/11`, `−4.42%` avg; set `0` for no cap).
-  - Failing either marks the bar gray `2t` (`| weak`, quiet, does not burn `t2MaxDay`). Best hours: `07:00–09:30 NY` (`PF 2.99`) and `09:30–11:30 NY` (`WR 64.3%, PF 3.26`).
+- **Liquidity floor (`t2MinUsd`), stop-loss sweep, and `1m EMA 7/20` entry trigger test (16 days, `v70` `07:00–16:00 NY`, `Proj EMA 7 + 0.5%`, `60m` GTD, static `Follow OFF`, `−0.6%` RT fee, `$500`/trade):**
+  - **30m dollar liquidity:** `$50K–$150K` ultra-thin names were flat/losing (`PF 1.18`, `H2 −0.35%`); **`>= $150K`** was the clear sweet spot (`n = 119–120, WR 52.9–53.3%, Avg +5.43%, PF 2.66, +$3,261, H1 +5.52% / H2 +5.32%, 12/16` green days). Raising all the way to `$1M` cut volume in half (`n = 61, PF 2.69, +$1,842`). Operator set `t2MinUsd = 150` live on TradingView and `auto.t2.minUsd30K = 150` in the bridge.
+  - **Stop-loss width (`>= $150K`, `+25%` TP):**
+    - **`−8%` SL (chosen default):** `n = 120, WR 53.3%, Avg +5.43%, PF 2.66, +$3,261` (`H1 +5.52% / H2 +5.32%`, `12/16` green days)
+    - **`−6%` SL (tight-stop alt):** `n = 120, WR 47.5%, Avg +4.82%, PF 2.56, +$2,890` (`H1 +4.53% / H2 +5.18%`, `12/16` green days)
+    - `−5%` SL: `WR 40.8%, PF 2.18, +$2,211` (too tight for 15m pullback noise)
+    - `−4%` SL: `WR 36.7%, PF 2.24, +$2,093`
+  - **Tested & rejected — `1m EMA 7/20` entry trigger at candle #3 open:** switching to the 1m chart at candle #3 open and entering immediately if `1m EMA 7 > EMA 20` and rising (`Case 1`) or waiting for `1m EMA 7` to cross back above `1m EMA 20` (`Case 2`) lost money on `Case 1` at `−4%`/`−5%` stops and trailed static `15m Proj EMA 7 + 0.5%` across every stop width (`−4%..−8%`) because buying green `1m` momentum at candle #3's open chases above the 15m wick low, while a resting limit at `15m Proj EMA 7 + 0.5%` buys the dip itself.
+  - **Price buckets:** sub-`$1` runners (`OMSW`/`WFF`) delivered `PF 3.10` and `$1–$3` delivered `PF 2.91` — confirming `t2MinPx = 0` (`auto.t2.minPrice = 0`).
 
 ### 27.6 Candle #1 rising-EMA requirement (`t2C1SlopeMin`, script v71, 2026-12-22)
 
@@ -4730,10 +4735,49 @@ Live trading on `2026-12-21/22` surfaced two identical false `2T`s (`KITT 23:15`
 
 ### 27.7 `15m 2T` Automation in `tools/tws-bridge` (`WatchOnly`, 2026-12-22)
 
-Wired `2T` as an independent automation channel (`auto.t2`) in `tools/tws-bridge` alongside Option A `PULL`, running in **`WatchOnly`** (`mode: "watch"`, `paperOnly: true`, `auto.paperOnly: true`):
+Wired `2T` as an independent automation channel (`auto.t2`) in `tools/tws-bridge` alongside Option A `PULL` (`auto.pullEnabled`), running in **`WatchOnly`** (`mode: "watch"`, `paperOnly: true`, `auto.paperOnly: true`):
 
-- **Wait-for-close confirmation (zero-lookahead):** Early heads-ups (`rem 3m` inside candle #2) are held in `t2.pending` until `candle #2 close + 3s` (`:00/:15/:30/:45 + 3s`), then verified against live TWS `15m` ETH traded candles (`computeT2Reading` in `src/order.ts`): requires candle #2 to close `>= 15m EMA 7` (`c2_broke_ema`), `EMA 7 > EMA 20` (`c2_trend_lost`), `2.0% <= slope < 5.0%`, and candle #1 slope `>= 1.0%` (`flat_c1_ema`), and prices from fresh candle-#3 Projected `15m EMA 7`.
-- **Static execution & budget:** **`$500` × `6` trades/day (`$3,000` budget)** in `07:00–16:00 NY` (`17:00–02:00` Tashkent), **STATIC** GTD `BUY LMT` @ `15m Proj EMA 7 + 0.5%` (`Follow = OFF`, `60m` GTD capped at window end), **`+25%` TP / `−8%` SL** (`stopLimitOffsetPct: 3%`), `minPrice: 0` (sub-$1 allowed), `minUsd30K: 150`, `maxWaiting: 3`, `maxPerTicker: 2`, independent `3`-stop daily kill-switch, Momentum-only (`on_screen === true`), live TWS spread (`<= 2%`), anti-knife (`<= 3%`), and 1s RVD red-crash-bar (`<= −40%`) guards, plus `ExitWatch` TP + Stop rescue and passive 1m + 5s candle saving.
+- **End-to-end automated flow (`src/auto.ts`, `src/bridge.ts`, `src/order.ts`):**
+  1. **Arrival pre-checks (`onT2Arrive`):** Ignores weak `2T` (`weak === true`, counted in `today.weak_t2s`) and off-Momentum `2T` (`on_screen === false` / `why === "offlist"`, counted in `today.offlist_t2s`). Fails fast on `wrong_candle`, `no_price`, `outside_hours` (`07:00–16:00 NY`), `stale_alert` (`> 240 s`), `low_price`, `low_liquidity` (`< $150K / 30m`), `flat_ema` (`< 2.0%`), `parabolic_ema` (`>= 5.0%`), `stop_limit`, `duplicate_alert`, or `window_closing` (candle #2 closes at/after `16:00 NY`).
+  2. **Wait for candle #2 close (`waitForClose: true`):** Early `rem 3m` heads-ups are queued in `t2.pending` (`auto_t2_waiting` log line, visible live in the dashboard's TWS panel as `Waiting c2 close: TICKER (HH:MM:SS Proj $X.XX)`) until `:00 / :15 / :30 / :45 + 3 s` (`closeSettleMs: 3000`). Duplicate heads-ups for the same ticker + 15m bucket skip as `duplicate_candle`.
+  3. **Live TWS `15m` confirmation (`autoT2Reading` → `computeT2Reading`):** At candle #2's close, fetches TWS `15m` ETH traded candles (Mon–Fri `04:00–20:00` NY, `v > 0 || n > 0`; retries once after `2 s` if candle #2 hasn't settled yet). Rejects if:
+     - candle #2 closed below `15m EMA 7` (`c2Close < emaFast * 0.999` → **`c2_broke_ema`**);
+     - `15m EMA 7 <= 15m EMA 20` (**`c2_trend_lost`**);
+     - closed candle #2 EMA slope `< 2.0%` (**`flat_ema`**) or `>= 5.0%` (**`parabolic_ema`**);
+     - candle #1 EMA slope `< 1.0%` (**`flat_c1_ema`**, v71 gate);
+     - TWS returned no `15m` bars in `On` mode (**`no_c2_candles`**, fail-closed; in `WatchOnly`, falls back to alert `proj_ema` tagged `[unconfirmed: no TWS 15m bars]`).
+  4. **Fresh candle-#3 Projected `15m EMA 7` + microstructure guards:** Computes fresh next-bar Projected `15m EMA 7` (`computeProjectedEma`), plans a **STATIC** `BUY LMT` (`Follow = OFF`) at **`Proj EMA 7 + 0.5%`** with **`60m` GTD** (`3600 s`, capped at `16:00 NY`), **`+25%` TP / `−8%` SL** (`stopLimitOffsetPct: 3%`, `outsideRth: true`), sized to **`$500`** (`limits.maxShares: 50000` handles sub-$1 stocks cleanly). Checks live TWS bid-ask spread (`<= 2.0%` → `wide_spread`), anti-knife ask (`<= 3.0%` below limit → `below_level`), and live 1s RVD red-crash-bar (`red <= −40%` → `red_delta_crash`).
+  5. **Independent channel limits + shared safety rails:** Own daily budget (**`$500` × `6` = `$3,000`** → cancels remaining waiting `2T` buys when 6 fill without touching `PULL`), `maxWaiting: 3`, `maxPerTicker: 2`, `maxOrdersPerDay: 18`, independent **`3`-stop kill-switch** (`maxStopsPerDay: 3` cancels waiting `2T` buys + clears pending candle-#2 timers without touching `PULL`), shared `ticker_open` across clicks / `PULL` / `2T`, shared `auto.paperOnly: true` lock, `ExitWatch` TP + Stop rescue in `On` mode, and passive `1m` + `5s` candle saving (`logs/candles/` + `logs/candles-5s/`) for every `2T` decision.
+
+### 27.8 Complete `2T` Input Reference & Live Cheat Sheet
+
+**All 19 Pine inputs in `mvwap-bb-setup.pine` (v71, section 14 — strictly last, `56` total inputs, `11` plots):**
+
+| Input | Pine Default | Operator Live TV | Bridge `auto.t2` | Purpose |
+|---|---:|---:|---:|---|
+| `t2On` | `true` | `true` | `enabled: true` | Master switch for `2T` |
+| `t2TfMin` | `15` | `15` | `candleMinutes: 15` | Higher-TF candle length (minutes) |
+| `t2FastLen` | `7` | `7` | `emaLen: 7` | Fast EMA (`15m EMA 7`) |
+| `t2SlowLen` | `20` | `20` | `slowEmaLen: 20` | Slow EMA (`EMA 7 > EMA 20`) |
+| `t2TouchPct` | `2.5` | `2.5` | — (in Pine) | Candle low within `2.5%` above `EMA 7` |
+| `t2EarlyMin` | `12` | `12` | `waitForClose: true` | Heads-up at minute 12 (`rem 3m` before close) |
+| `t2MinPx` | `0.0` | `0.0` | `minPrice: 0` | Price floor (`0` allows sub-$1 like `OMSW`/`WFF`) |
+| `t2MinUsd` | `1000.0` | **`150`** | **`minUsd30K: 150`** | 2-candle (30m) dollar volume floor (`$K`) |
+| `t2SlopeMin` | `2.0` | `2.0` | `minSlopePct: 2.0` | Min candle #2 `EMA 7` rise per 15m bar (`%`) |
+| `t2MaxOffHod` | `18.0` | `18.0` | — (in Pine) | Max `EMA 7` distance below session HOD (`%`) |
+| `t2VwapOn` | `true` | `true` | — (in Pine) | Optional price `>= session VWAP` (2% slack) |
+| `t2GainMin` | `15.0` | `15.0` | — (in Pine) | Min day gain vs prior close (`%`) |
+| `t2MaxDay` | `2` | `2` | `maxPerTicker: 2` | Max strong `2T` alerts / trades per ticker/day |
+| `t2LateOn` | `false` | `false` | window ends `16:00` | Exclude AH `16:00–20:00 NY` |
+| `t2GainOn` | `true` | `true` | — (in Pine) | Require top gainer filter |
+| `t2Show` | `true` | `true` | — | Draw `2T` / `2t` chart labels |
+| `t2FromHour` *(v70)* | `7` | `7` | window starts `07:00` | Earliest NY hour (`07:00 NY` / `17:00` Tashkent) |
+| `t2SlopeMax` *(v70)* | `5.0` | `5.0` | `maxSlopePct: 5.0` | Max candle #2 slope (cuts parabolic `>= 5%`) |
+| `t2C1SlopeMin` *(v71)* | `1.0` | `1.0` | `minC1SlopePct: 1.0` | Min candle #1 `EMA 7` rise (cuts `KITT`/`MODD` chop) |
+
+**Live manual `2T` cheat sheet (1-line loop):**
+*Bright lime `2T` chimes on a `⭐` Momentum stock (`17:00–02:00` Tashkent / `07:00–16:00` NY) → open its **15m chart** and wait ~3 min until `:00 / :15 / :30 / :45` → confirm candle #2 closed **`>= 15m EMA 7`** (and no giant red RVD crash bar) → click **`15m`** (Preview) then **`@ 15m`** to rest a **STATIC** limit (`Follow ↑ = OFF`, `15m Proj EMA 7 + 0.5%`, `60m` GTD, `+25% / −8%`) → let it fill on candle #3–#6 dip or miss; manage winners with partial sells (`50%`/`25%`) + `SL→BE`/`SL→EMA` or leave untouched for `+25% / −8%`.*
+
 
 
 

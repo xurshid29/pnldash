@@ -4023,3 +4023,35 @@ Rules tested: `1m` traded bars, `>= $1.00`, within 90 min of first yellow POP, p
 ### 4. Future fallback paths (Options B & C, parked during the 20-day Option A paper test)
 - **Option B — Liquid `$10–$200` Stocks-in-Play during RTH (`09:30–11:30` NY / `19:30–21:30` Tashkent):** earnings/news gappers with `> 1M` pre-market volume and `0.03–0.10%` spreads; eliminates micro-cap dilution gravity (`64%` EOD drift lower), `2–6%` spreads, `−30%` air-pockets, commission drag, and IBKR 404 held-exit bugs. Core setups: 5m Opening Range Breakout and first pullback to VWAP / 9 EMA with `2:1–3:1` R:R using the same Finviz + TradingView + TWS helper stack.
 - **Option C — Systematic Automation on Liquid RTH / Multi-Day Swings:** live `auto_delta_entry` signals (`12-11` → `12-15`, `n = 7`: `3` fills `1 TP / 2 SL`, `2` unfilled/gapped limits `YSXT`/`YAAS`, `2` missing 1m files including `NWGL`) confirmed micro-cap execution friction eats `1–2%` edges alive. If pivoting back to automation, move to liquid `$15+` stocks/ETFs on RTH or daily/hourly swing horizons (cf. `docs/swing-screener-spec.md`) where backtests and live fills agree.
+
+
+## 15m 2T (2-Consecutive EMA 7 Touch → 3rd Candle Projected EMA) — 16-Day Research (2026-12-21 → 2026-12-22)
+
+Prompted by the operator on 15m charts of `JUNS`, `OMSW`, `TKLF`, and `WFF`: when a trending runner makes **2 consecutive 15m candles** that dip into a rising `15m EMA 7` and close above it, rest a limit at candle #3's **Projected `15m EMA 7`** (`max(emaAtOpen, EMA[1] + capped upward slope)`). Tested across all **16 saved trading days** (`2026-11-30 → 2026-12-21`, `2,619–2,916` stock-days in `tools/tws-bridge/logs/candles/`), **strictly zero-lookahead 1m fills**, `−0.6%` round-trip fee, conservative SL-first same-minute ties, `$500`/trade, split H1 (`11-30..12-10`) vs H2 (`12-11..12-21`).
+
+### 1. Core Progression (v68 → v71, all positive in both H1 and H2)
+
+| Rule evolution (`16 days`, `15m EMA 7`, `−0.6%` fee, `$500`/trade) | Fills | WR | Avg net | PF | `$500` P&L | H1 / H2 avg | Green days |
+|---|---:|---:|---:|---:|---:|---|---:|
+| 1-touch only (`+20% / −8%`, `>=$1`) | 105 | 30.5% | −0.16% | 0.97 | negative | negative | — |
+| v68 2-touch front-side (`$1M`, `slope >= 2%`, `offHOD <= 18%`, `+25% / −8%`, `Proj +1%`) | 63 | 44.4% | +2.67% | 1.73 | — | 44.4% WR both | — |
+| v69 clean candle #1 (`c0 >= EMA 7`, `EMA 7 > EMA 20`, `c1.open >= EMA 7`, `+25% / −8%`) | 53 | 49.1% | +4.56% | 2.11 | +$1,561 | green / green | — |
+| v70 (`07:00–16:00 NY`, `slope 2–5%`, **STATIC `Follow OFF`**, `Proj +0.5%`, `60m` GTD, `$1M`) | 61 | 52.5% | +6.04% | 2.69 | +$1,842 | +7.07% / +4.65% | — |
+| v70 with **`>= $150K` / 30m** (`+25% / −8%`, `Proj +0.5%`, `Follow OFF`) | 120 | 53.3% | +5.43% | 2.66 | +$3,261 | +5.52% / +5.32% | 12/16 |
+| v70 with **`>= $150K` / 30m** (`+25% / −6%` tight-stop alt) | 120 | 47.5% | +4.82% | 2.56 | +$2,890 | +4.53% / +5.18% | 12/16 |
+| **v71 (`+ t2C1SlopeMin >= 1.0%`, `t2MinUsd = 0`, `+25% / −8%`, `Proj +0.5%`, `Follow OFF`)** | **134** | **56.7%** | **+5.89%** | **3.07** | **+$3,944** | **+7.71% / +4.17%** | **15/16** |
+
+### 2. Tested and Rejected on `2T` (do NOT re-propose)
+- **`15m EMA 20` (and `EMA 9`, `EMA 12`):** all went negative in H2 (`EMA 20` 2-touch `n = 18, PF 1.48, H2 −4.17%`; `EMA 20` 1-touch `n = 31, PF 0.91, −$72`). Stick strictly to **`15m EMA 7`**.
+- **Blind early entry 2–3 min before candle #2 closes:** drops from `PF 1.53–2.66` to **`PF 0.84–0.89`** because late-candle breakdowns close below `EMA 7` and keep dumping. Early `rem 3m` alert is strictly a heads-up; automation MUST wait for candle #2 close and confirm `c2Close >= 15m EMA 7` (`c2_broke_ema`).
+- **`Follow ↑ = ON` (auto-trailing limit upward) on `2T`:** loses to **STATIC (`Follow ↑ = OFF`)** at every offset (`+0.0%..+2.0%`); at `Proj +0.5%`, Follow ON fell from `PF 2.69 (+$1,842)` to `PF 1.98 (+$1,478)` because ~9 chased candle #4–#5 fills averaged `−6.4%`.
+- **Switching to `1m EMA 7/20` confirmation trigger at candle #3 open (`Case 1`: enter if `1m EMA 7 > EMA 20` & rising; `Case 2`: wait for `1m EMA 7` cross above `20`):** `Case 1` lost money at `−4%`/`−5%` stops, and both cases underperformed static `15m Proj EMA 7 + 0.5%` across every stop width (`−4%..−8%`) because buying green `1m` momentum chases above the 15m dip low.
+- **Early pre-market (`04:00–07:00 NY`):** went `0/6` on `$1M+` and `1/8` on `$250K+`. After-hours (`16:00–20:00 NY`) was break-even (`PF 1.06`). Trade **`07:00–16:00 NY`** (`17:00–02:00` Tashkent).
+- **Parabolic candle #2 slope (`>= 5.0%` per 15m bar):** went `2/11` (`−4.42%` avg, `PF 0.29`). Capped via `t2SlopeMax = 5.0`.
+- **Flat candle #1 chop into vertical spike (`slp1 < 0.5%`, live `KITT 23:15` & `MODD 01:30`):** `n = 34, PF 1.13, H2 −1.00%` (6/14 green days). Filtered via v71 `t2C1SlopeMin = 1.0`.
+- **Ultra-thin liquidity (`$50K–$150K` / 30m):** flat/losing (`PF 1.18, H2 −0.35%`). Floor set to **`$150K` / 30m** (`t2MinUsd = 150`, `auto.t2.minUsd30K = 150`), while keeping **`minPrice = 0`** (sub-`$1` bucket delivered `PF 3.10`).
+- **Tight `−4%` / `−5%` stops on 15m entries:** cut WR from `53.3%` to `36.7%` / `40.8%` and `$500` P&L from `+$3,261` to `+$2,093` / `+$2,211` (`PF 2.18–2.24`). Keep **`−8%` SL** (or `−6%` tight-stop alt).
+
+### 3. Deployed & Shadowing
+- Pine **v71** (`apps/web/src/tv/mvwap-bb-setup.pine` §14), dedicated `15m` / `@ 15m` static buttons on dashboard `2T` cards, and `tools/tws-bridge` **`auto.t2`** channel running in **`WatchOnly`** (`$500 × 6 = $3,000`, `07:00–16:00 NY`, `maxStopsPerDay: 3`, `Proj EMA 7 + 0.5%` static `60m` GTD, `+25% / −8%`, saving 1m + 5s TWS candles for live paper grading). Full reference: `docs/vwap-setup.md` §27.
+
