@@ -238,6 +238,7 @@ export async function autoRig(t: TestContext, options: AutoRigOptions = {}): Pro
     clock: () => r.clock.now,
     say: (message) => void r.said.push(message),
     spreadWaitMs: options.spreadWaitMs ?? 30,
+    t2RetryDelayMs: 0,
     ...(options.onDecided === undefined ? {} : { onDecided: options.onDecided }),
   });
   t.after(() => auto.close());

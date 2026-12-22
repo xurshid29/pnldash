@@ -42,6 +42,7 @@
     "duplicateWindowSec": 10
   },
   "auto": {
+    "pullEnabled": true,
     "windows": [
       { "start": "04:00", "end": "16:00", "amountUsd": 500, "budgetUsd": 2000 }
     ],
@@ -64,6 +65,37 @@
     "maxRedDeltaPct": 40,
     "saveCandles": true,
     "saveFineCandles": true,
-    "paperOnly": true
+    "paperOnly": true,
+    "t2": {
+      "enabled": true,
+      "windows": [
+        { "start": "07:00", "end": "16:00", "amountUsd": 500, "budgetUsd": 3000 }
+      ],
+      "maxWaiting": 3,
+      "maxOrdersPerDay": 18,
+      "maxPerTicker": 2,
+      "maxStopsPerDay": 3,
+      "emaLen": 7,
+      "slowEmaLen": 20,
+      "candleMinutes": 15,
+      "waitForClose": true,
+      "closeSettleMs": 3000,
+      "confirmClose": true,
+      "entryLimitOffsetPct": 0.5,
+      "entryValidSec": 3600,
+      "entryLimitMaxBelowPct": 3.0,
+      "takeProfitPct": 25.0,
+      "stopPct": 8.0,
+      "stopLimitOffsetPct": 3.0,
+      "maxAlertAgeSec": 240,
+      "minPrice": 0,
+      "minUsd30K": 150,
+      "minSlopePct": 2.0,
+      "maxSlopePct": 5.0,
+      "minC1SlopePct": 1.0,
+      "maxSpreadPct": 2.0,
+      "maxRedDeltaPct": 40,
+      "momentumOnly": true
+    }
   }
 }

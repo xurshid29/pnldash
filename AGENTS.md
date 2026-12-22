@@ -75,7 +75,7 @@ Postgres, migrations via `dbmate` in `db/migrations/`.
 
 ## Local TWS Bridge (`tools/tws-bridge`) & Safety Rails
 
-Not part of the deployed server: a standalone Node/TypeScript service on the operator's Mac (own `package.json`, outside npm workspaces; `cd tools/tws-bridge && npm run typecheck && npm test`). Connects to local TWS socket API (`127.0.0.1:7497` paper / `7496` live) and serves a token-protected loopback API on `127.0.0.1:8765` for the dashboard's Buy / Limit @ EMA / Quick Order / Chase / Sell / Cancel buttons and the **Option A `PULL` automation** (all old POP/BK automation removed).
+Not part of the deployed server: a standalone Node/TypeScript service on the operator's Mac (own `package.json`, outside npm workspaces; `cd tools/tws-bridge && npm run typecheck && npm test`). Connects to local TWS socket API (`127.0.0.1:7497` paper / `7496` live) and serves a token-protected loopback API on `127.0.0.1:8765` for the dashboard's Buy / Limit @ EMA / Quick Order / Chase / Sell / Cancel buttons and the **Option A `PULL` + `15m 2T` automation** (all old POP/BK automation removed; currently `WatchOnly`).
 
 **Hard safety rules (ALWAYS FOLLOW):**
 - **Secrets:** `tools/tws-bridge/config.json`, `state.json`, and `logs/` are git-ignored. **NEVER read or print `config.json`'s `token` or `state.json`'s feed token into output, and NEVER commit those files.**

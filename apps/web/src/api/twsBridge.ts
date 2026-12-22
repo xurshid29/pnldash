@@ -410,8 +410,76 @@ export interface AutoWindowStatus {
   waiting: number;
 }
 
+export interface AutoT2Pending {
+  ticker: string;
+  alert_id: string;
+  alert_at: string;
+  ready_at: string;
+  price: number | null;
+  ema: number | null;
+  proj_ema: number | null;
+}
+
+export interface AutoT2Rule {
+  stage: 't2';
+  strong_only: boolean;
+  momentum_only: boolean;
+  amount_usd: number;
+  budget_usd: number;
+  max_trades: number;
+  max_waiting: number;
+  max_orders: number;
+  max_per_ticker: number;
+  max_stops_per_day: number;
+  ema_len: number;
+  slow_ema_len: number;
+  candle_minutes: number;
+  wait_for_close: boolean;
+  confirm_close: boolean;
+  entry_limit_offset_pct: number;
+  entry_valid_sec: number;
+  entry_limit_max_below_pct: number;
+  take_profit_pct: number;
+  stop_pct: number;
+  stop_limit_offset_pct: number;
+  max_alert_age_sec: number;
+  min_price: number;
+  min_usd30_k: number;
+  min_slope_pct: number;
+  max_slope_pct: number;
+  min_c1_slope_pct: number;
+  max_spread_pct: number;
+  max_red_delta_pct: number;
+  paper_only: boolean;
+}
+
+export interface AutoT2Status {
+  enabled: boolean;
+  blocked: AutoBlocked | null;
+  blocked_text: string | null;
+  window: { start: string; end: string; tz: 'America/New_York'; start_at: string; end_at: string; open: boolean };
+  windows: AutoWindowStatus[];
+  rule: AutoT2Rule;
+  today: {
+    date: string;
+    strong_t2s: number;
+    weak_t2s: number;
+    offlist_t2s: number;
+    stops: number;
+    max_stops: number;
+    placed: number;
+    trades: number;
+    waiting: number;
+    held: number;
+    pending: number;
+    slots_free: number;
+  };
+  pending: AutoT2Pending[];
+}
+
 export interface AutoStatus {
   mode: AutoMode;
+  pull_enabled?: boolean;
   blocked: AutoBlocked | null;
   blocked_text: string | null;     // the same in plain words, from the bridge: shown as is
   // "04:00", "05:00" in New York; start_at / end_at are today's instants (ISO), what the page shows
@@ -443,6 +511,7 @@ export interface AutoStatus {
     slots_free: number;
   };
   decisions: AutoDecision[];       // today's, newest first, at most 100
+  t2?: AutoT2Status | null;
   back: null;
   money: AutoMoneyStatus | null;
 }
@@ -466,6 +535,10 @@ export interface AutoDecision {
   stage?: string;
   price: number | null;
   ema?: number | null;
+  proj_ema?: number | null;
+  c2_close?: number | null;
+  slope_pct?: number | null;
+  c1_slope_pct?: number | null;
   vol_x: number | null;
   rvol1: number | null;
   mode: AutoMode;
@@ -473,7 +546,7 @@ export interface AutoDecision {
   reason: string;                  // a code
   text: string;                    // plain words from the bridge: shown as is
   order_id: number | null;
-  plan: { trigger?: number | null; ema?: number; limit: number; qty: number; take_profit: number | null; stop: number | null; good_until: string | null } | null;
+  plan: { trigger?: number | null; ema?: number; proj_ema?: number | null; limit: number; qty: number; take_profit: number | null; stop: number | null; good_until: string | null } | null;
   spread_pct?: number | null;
   delta_pct?: number | null;
 }
@@ -715,11 +788,29 @@ function autoShaped(d: Obj): boolean {
     && isObj(d.today) && [d.today.strong_pops, d.today.weak_pops, d.today.trades, d.today.waiting, d.today.held].every((v) => isNum(v))
     && Array.isArray(d.decisions);
 }
+function asT2(raw: unknown): AutoT2Status | null {
+  if (!isObj(raw) || typeof raw.enabled !== 'boolean' || !isObj(raw.window) || !isObj(raw.rule) || !isObj(raw.today)) return null;
+  if (typeof raw.window.start_at !== 'string' || typeof raw.window.end_at !== 'string' || typeof raw.window.open !== 'boolean') return null;
+  if (![raw.rule.amount_usd, raw.rule.budget_usd, raw.rule.max_trades, raw.rule.entry_valid_sec, raw.rule.take_profit_pct, raw.rule.stop_pct].every(isNum)) return null;
+  if (![raw.today.strong_t2s, raw.today.trades, raw.today.waiting, raw.today.held].every(isNum)) return null;
+  const pending: AutoT2Pending[] = Array.isArray(raw.pending)
+    ? raw.pending.filter((p): p is AutoT2Pending => isObj(p) && typeof p.ticker === 'string' && typeof p.ready_at === 'string')
+    : [];
+  return {
+    ...(raw as unknown as AutoT2Status),
+    blocked: (strOrNull(raw.blocked) as AutoBlocked | null),
+    blocked_text: typeof raw.blocked_text === 'string' && raw.blocked_text !== '' ? raw.blocked_text : null,
+    windows: Array.isArray(raw.windows) ? (raw.windows as AutoWindowStatus[]) : [],
+    pending,
+  };
+}
+
 function asAuto(d: unknown): AutoStatus {
   if (!isObj(d) || !autoShaped(d)) throw notTheBridge('/auto');
   const feed = d.feed as Obj;
   return {
     ...(d as unknown as AutoStatus),
+    pull_enabled: typeof d.pull_enabled === 'boolean' ? d.pull_enabled : true,
     blocked: (strOrNull(d.blocked) as AutoBlocked | null),
     blocked_text: typeof d.blocked_text === 'string' && d.blocked_text !== '' ? d.blocked_text : null,
     feed: {
@@ -728,6 +819,7 @@ function asAuto(d: unknown): AutoStatus {
       last_event_at: strOrNull(feed.last_event_at), error: typeof feed.error === 'string' && feed.error !== '' ? feed.error : null,
     },
     decisions: (d.decisions as unknown[]).map(asDecision).filter((x): x is AutoDecision => x != null).slice(0, 100),
+    t2: asT2(d.t2),
     back: null,
     money: asMoney(d.money),
   };

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Checkbox, Divider, Input, Popconfirm, Popover, Segmented, Switch, Typography } from 'antd';
 import {
   BRIDGE_TONE, bridgeClock, bridgeOrigin, bridgeUsd, tokenLooksRight,
-  type AutoAction, type AutoMode, type AutoStatus, type BridgeStatus, type BridgeTone,
+  type AutoAction, type AutoMode, type AutoStatus, type AutoT2Status, type BridgeStatus, type BridgeTone,
 } from '../../api/twsBridge';
 import type { TwsBridge } from '../../hooks/useTwsBridge';
 
@@ -96,19 +96,102 @@ function autoHours(a: AutoStatus): { start: string; end: string } {
   };
 }
 
+function autoChannelsLabel(a: AutoStatus): string {
+  const parts: string[] = [];
+  if (a.pull_enabled !== false) parts.push('Option A PULL');
+  if (a.t2?.enabled) parts.push('15m 2T');
+  return parts.length > 0 ? parts.join(' + ') : 'Automation';
+}
+
+function autoT2Ranges(t2: AutoT2Status): Array<{ start: string; end: string; open: boolean; amount_usd: number; budget_usd: number; max_trades: number; trades: number; waiting: number }> {
+  if (Array.isArray(t2.windows) && t2.windows.length > 0) {
+    return t2.windows.map((w) => ({
+      start: bridgeClock(w.start_at, false) ?? `${w.start} New York`,
+      end: bridgeClock(w.end_at, false) ?? `${w.end} New York`,
+      open: w.open,
+      amount_usd: w.amount_usd,
+      budget_usd: w.budget_usd,
+      max_trades: w.max_trades,
+      trades: w.trades,
+      waiting: w.waiting,
+    }));
+  }
+  return [{
+    start: bridgeClock(t2.window.start_at, false) ?? `${t2.window.start} New York`,
+    end: bridgeClock(t2.window.end_at, false) ?? `${t2.window.end} New York`,
+    open: t2.window.open,
+    amount_usd: t2.rule.amount_usd,
+    budget_usd: t2.rule.budget_usd,
+    max_trades: t2.rule.max_trades,
+    trades: t2.today.trades,
+    waiting: t2.today.waiting,
+  }];
+}
+
+function autoT2ConditionsText(r: AutoT2Status['rule']): string[] {
+  const out: string[] = [];
+  if (r.momentum_only) out.push('Momentum-only');
+  if (r.min_price > 0) out.push(`price ≥ $${r.min_price.toFixed(2)}`);
+  if (r.min_usd30_k > 0) {
+    out.push(r.min_usd30_k >= 1000 ? `30m vol ≥ $${(r.min_usd30_k / 1000).toFixed(1).replace(/\.0$/, '')}M` : `30m vol ≥ $${r.min_usd30_k}K`);
+  }
+  if (r.min_slope_pct > 0 || r.max_slope_pct > 0) {
+    out.push(r.max_slope_pct > 0 ? `slope +${r.min_slope_pct}–${r.max_slope_pct}%` : `slope ≥ +${r.min_slope_pct}%`);
+  }
+  if (r.min_c1_slope_pct > 0) out.push(`c1 ≥ +${r.min_c1_slope_pct}%`);
+  if (r.max_spread_pct > 0) out.push(`spread ≤ ${r.max_spread_pct}%`);
+  if (r.entry_limit_max_below_pct > 0) out.push(`anti-knife ≤ ${r.entry_limit_max_below_pct}% below`);
+  if (r.max_red_delta_pct > 0) out.push(`RVD skip red ≤ −${r.max_red_delta_pct}%`);
+  return out;
+}
+
+function autoT2RuleLine(t2: AutoT2Status): string {
+  const r = t2.rule;
+  const parts = [
+    `${r.candle_minutes}m 2T`,
+    `${r.wait_for_close ? 'wait c2 close → ' : ''}static @ Proj EMA ${r.ema_len} + ${r.entry_limit_offset_pct}% (${waitText(r.entry_valid_sec)})`,
+    `TP +${r.take_profit_pct}% · stop −${r.stop_pct}%`,
+    `${r.max_waiting} waiting max`,
+    `max ${r.max_per_ticker}/ticker`,
+  ];
+  if (r.max_stops_per_day > 0) parts.push(`kill-switch ${r.max_stops_per_day} stops`);
+  parts.push(...autoT2ConditionsText(r));
+  return parts.join(' · ');
+}
+
+function autoT2TodayLine(t2: AutoT2Status): string {
+  const t = t2.today;
+  const parts: string[] = [`${t.strong_t2s} strong`];
+  if (t.weak_t2s > 0) parts.push(`${t.weak_t2s} weak`);
+  if (t.offlist_t2s > 0) parts.push(`${t.offlist_t2s} off-list`);
+  const stops = t.max_stops > 0 ? ` · stops ${t.stops}/${t.max_stops}` : '';
+  return `Today (2T): ${t.held} held${stops} · ${parts.join(', ')} 2T seen`;
+}
+
 function autoConfirmText(a: AutoStatus, s: BridgeStatus): string {
   const r = a.rule;
   const account = r.paper_only || s.paper_only || s.tws.paper ? 'the paper account' : 'your LIVE account';
-  const ranges = autoRanges(a);
-  const when = ranges.map((w) => `${w.start}–${w.end} (${usd(w.amount_usd)} each, until ${w.max_trades} have filled)`).join(' and ');
-  const waiting = typeof r.max_waiting === 'number' ? `at most ${r.max_waiting} waiting at a time; ` : '';
-  const stops = typeof r.max_stops_per_day === 'number' && r.max_stops_per_day > 0 ? ` · kill-switch after ${r.max_stops_per_day} stops` : '';
-  const filters = conditionsText(r);
-  const offset = r.entry_limit_offset_pct ?? 0.5;
-  return `The helper will place Option A PULL orders by itself on ${account}: every cyan PULL in ${when}`
-    + `${filters.length > 0 ? ` (${filters.join(', ')})` : ''}; `
-    + `resting limit @ 20 EMA + ${offset}% (cancelled after ${waitText(r.entry_valid_sec)} if unfilled), `
-    + `${waiting}take-profit +${r.take_profit_pct}% · stop −${r.stop_pct}%${stops}. It runs while the helper runs, also with this page closed.`;
+  const sections: string[] = [];
+  if (a.t2?.enabled) {
+    const tr = a.t2.rule;
+    const t2When = autoT2Ranges(a.t2).map((w) => `${w.start}–${w.end} (${usd(w.amount_usd)} × ${w.max_trades})`).join(' and ');
+    sections.push(
+      `15m 2T in ${t2When}: wait for candle #2 close, static limit @ Proj EMA ${tr.ema_len} + ${tr.entry_limit_offset_pct}% `
+      + `(${waitText(tr.entry_valid_sec)}, Follow OFF), TP +${tr.take_profit_pct}% · stop −${tr.stop_pct}%`
+      + `${tr.max_stops_per_day > 0 ? ` · kill-switch ${tr.max_stops_per_day} stops` : ''}`,
+    );
+  }
+  if (a.pull_enabled !== false) {
+    const ranges = autoRanges(a);
+    const when = ranges.map((w) => `${w.start}–${w.end} (${usd(w.amount_usd)} × ${w.max_trades})`).join(' and ');
+    const offset = r.entry_limit_offset_pct ?? 0.5;
+    sections.push(
+      `Option A PULL in ${when}: resting limit @ 20 EMA + ${offset}% (${waitText(r.entry_valid_sec)}), `
+      + `TP +${r.take_profit_pct}% · stop −${r.stop_pct}%`
+      + `${typeof r.max_stops_per_day === 'number' && r.max_stops_per_day > 0 ? ` · kill-switch ${r.max_stops_per_day} stops` : ''}`,
+    );
+  }
+  return `The helper will place orders by itself on ${account}: ${sections.join('; ')}. It runs while the helper runs, also with this page closed.`;
 }
 
 function autoRanges(a: AutoStatus): Array<{ start: string; end: string; open: boolean; amount_usd: number; budget_usd: number; max_trades: number; trades: number; waiting: number }> {
@@ -131,12 +214,21 @@ function autoRanges(a: AutoStatus): Array<{ start: string; end: string; open: bo
 function autoNowLine(a: AutoStatus, s: BridgeStatus, busy: AutoMode | null): { text: string; tone: BridgeTone } {
   if (busy != null) return { text: `Switching to ${MODE_WORD[busy]}…`, tone: 'muted' };
   if (a.mode === 'off') return { text: a.blocked_text ?? 'Off: the helper places nothing by itself', tone: 'muted' };
-  const why = a.blocked != null && a.blocked !== 'off' && a.blocked !== 'watch' ? a.blocked_text ?? a.blocked : null;
+  const label = autoChannelsLabel(a);
   if (a.mode === 'watch') {
-    return { text: `Watch only: Option A PULL logs what it would do and places nothing${why != null ? ` · ${why}` : ''}`, tone: 'muted' };
+    return { text: `Watch only: ${label} logs what it would do and places nothing`, tone: 'muted' };
   }
-  if (why == null) return { text: 'On: trading the next cyan PULL', tone: s.tws.paper ? 'ok' : 'danger' };
-  return { text: why, tone: CALM_BLOCKS.has(a.blocked ?? '') ? 'muted' : 'warn' };
+  const pullReady = a.pull_enabled !== false && a.blocked == null;
+  const t2Ready = a.t2?.enabled === true && a.t2.blocked == null;
+  if (pullReady || t2Ready) {
+    const active = [t2Ready ? '15m 2T' : null, pullReady ? 'cyan PULL' : null].filter(Boolean).join(' + ');
+    return { text: `On: trading ${active}`, tone: s.tws.paper ? 'ok' : 'danger' };
+  }
+  const why = a.blocked != null && a.blocked !== 'off' && a.blocked !== 'watch'
+    ? (a.blocked_text ?? a.blocked)
+    : (a.t2?.blocked_text ?? a.t2?.blocked ?? 'Blocked');
+  const code = a.blocked ?? a.t2?.blocked ?? '';
+  return { text: why, tone: CALM_BLOCKS.has(code) ? 'muted' : 'warn' };
 }
 
 function minPriceText(min: number | undefined): string | null {
@@ -279,24 +371,56 @@ function AutomationBlock({ bridge, status }: { bridge: TwsBridge; status: Bridge
         </Popconfirm>
       </div>
       <div style={{ fontSize: 12, fontWeight: 600, color: BRIDGE_TONE[now.tone] }}>{now.text}</div>
-      {/* The ranges of the day, each with its money and where it stands; the open one stands out. */}
-      {autoRangeLines(auto).map((w, i) => (
-        <div key={i} style={{ fontSize: 11, fontWeight: w.open ? 600 : 400 }}>{w.text}</div>
-      ))}
-      <div style={{ fontSize: 11 }}>{autoRuleLine(auto)}</div>
-      <div style={{ fontSize: 11 }}>{autoTodayLine(auto)}</div>
+      {/* 15m 2T automation channel */}
+      {auto.t2?.enabled && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 6px', borderRadius: 4, border: '1px solid #2b3b1f', background: 'rgba(149, 222, 100, 0.05)' }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: '#95de64' }}>15m 2T (Proj EMA {auto.t2.rule.ema_len})</div>
+          {autoT2Ranges(auto.t2).map((w, i) => (
+            <div key={`t2-${i}`} style={{ fontSize: 11, fontWeight: w.open ? 600 : 400 }}>
+              {w.start}–{w.end} · {usd(w.amount_usd)} × {w.max_trades} = {usd(w.budget_usd)} · {w.trades} of {w.max_trades} filled
+              {w.waiting > 0 ? `, ${w.waiting} waiting` : ''}
+            </div>
+          ))}
+          <div style={{ fontSize: 11, color: '#bfbfbf' }}>{autoT2RuleLine(auto.t2)}</div>
+          <div style={{ fontSize: 11 }}>{autoT2TodayLine(auto.t2)}</div>
+          {auto.t2.pending.length > 0 && (
+            <div style={{ fontSize: 11, color: '#fadb14' }}>
+              Waiting c2 close:{' '}
+              {auto.t2.pending.map((p) => {
+                const when = bridgeClock(p.ready_at) ?? '';
+                const px = p.proj_ema != null ? ` Proj $${p.proj_ema >= 1 ? p.proj_ema.toFixed(2) : p.proj_ema.toFixed(4)}` : '';
+                return `${p.ticker} (${when}${px})`;
+              }).join(', ')}
+            </div>
+          )}
+        </div>
+      )}
+      {/* Option A PULL automation channel */}
+      {auto.pull_enabled !== false && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 6px', borderRadius: 4, border: '1px solid #1d3940', background: 'rgba(54, 207, 201, 0.04)' }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: '#36cfc9' }}>Option A PULL (1m 20 EMA)</div>
+          {autoRangeLines(auto).map((w, i) => (
+            <div key={`pl-${i}`} style={{ fontSize: 11, fontWeight: w.open ? 600 : 400 }}>{w.text}</div>
+          ))}
+          <div style={{ fontSize: 11, color: '#bfbfbf' }}>{autoRuleLine(auto)}</div>
+          <div style={{ fontSize: 11 }}>{autoTodayLine(auto)}</div>
+        </div>
+      )}
       {autoMoneyLine(auto) != null && <div style={{ fontSize: 11 }}>{autoMoneyLine(auto)}</div>}
       {line(feed.text, feed.tone)}
       {linkError != null && auto.feed.state !== 'connected' && line(linkError, 'warn')}
       {autoError != null && line(`The switch did not take: ${autoError}`, 'danger')}
       {autoFailure != null && line(`No fresh answer from the helper: ${autoFailure}`, 'warn')}
       {/* Today's decisions, newest first: about 8 rows, then it scrolls. */}
-      <div style={{ maxHeight: 150, overflowY: 'auto', border: '1px solid #303030', borderRadius: 4, padding: '3px 6px', marginTop: 2 }}>
+      <div style={{ maxHeight: 165, overflowY: 'auto', border: '1px solid #303030', borderRadius: 4, padding: '3px 6px', marginTop: 2 }}>
         {auto.decisions.length === 0
           ? <div style={{ fontSize: 11, color: '#8c8c8c' }}>Nothing decided yet today</div>
           : auto.decisions.map((d, i) => (
             <div key={`${d.at}|${d.alert_id}|${i}`} style={{ fontSize: 11, lineHeight: '16px', padding: '1px 0' }}>
               <span style={{ color: '#8c8c8c' }}>{bridgeClock(d.at) ?? '—'}</span>{' '}
+              <span style={{ fontWeight: 700, color: d.stage === 't2' ? '#95de64' : '#36cfc9', fontSize: 10 }}>
+                {d.stage === 't2' ? '2T' : 'PULL'}
+              </span>{' '}
               <span style={{ fontWeight: 600 }}>{d.ticker}</span>{' '}
               <span style={{ color: ACTION_COLOR[d.action], fontWeight: 600 }}>{ACTION_WORD[d.action]}</span>{' '}
               <span style={{ color: '#bfbfbf' }}>{d.text}</span>

@@ -4728,6 +4728,14 @@ Live trading on `2026-12-21/22` surfaced two identical false `2T`s (`KITT 23:15`
 
 - **Implementation (v71):** Tracks `var float t2PrevSlope = na` (`(t2EmaF1 / t2EmaFPrev - 1) * 100` on candle #1 close, reset on `newDay`) and adds optional input **`t2C1SlopeMin = 1.0`** strictly last (`56` active inputs, `11` plots unchanged; `0` = disabled). Failing marks gray `2t` (`| weak`, quiet, does not burn `t2MaxDay`). **No Reset settings** (if already on v68–v70) — edit `"mVWAP-BB 1 min"` alert to v71.
 
+### 27.7 `15m 2T` Automation in `tools/tws-bridge` (`WatchOnly`, 2026-12-22)
+
+Wired `2T` as an independent automation channel (`auto.t2`) in `tools/tws-bridge` alongside Option A `PULL`, running in **`WatchOnly`** (`mode: "watch"`, `paperOnly: true`, `auto.paperOnly: true`):
+
+- **Wait-for-close confirmation (zero-lookahead):** Early heads-ups (`rem 3m` inside candle #2) are held in `t2.pending` until `candle #2 close + 3s` (`:00/:15/:30/:45 + 3s`), then verified against live TWS `15m` ETH traded candles (`computeT2Reading` in `src/order.ts`): requires candle #2 to close `>= 15m EMA 7` (`c2_broke_ema`), `EMA 7 > EMA 20` (`c2_trend_lost`), `2.0% <= slope < 5.0%`, and candle #1 slope `>= 1.0%` (`flat_c1_ema`), and prices from fresh candle-#3 Projected `15m EMA 7`.
+- **Static execution & budget:** **`$500` × `6` trades/day (`$3,000` budget)** in `07:00–16:00 NY` (`17:00–02:00` Tashkent), **STATIC** GTD `BUY LMT` @ `15m Proj EMA 7 + 0.5%` (`Follow = OFF`, `60m` GTD capped at window end), **`+25%` TP / `−8%` SL** (`stopLimitOffsetPct: 3%`), `minPrice: 0` (sub-$1 allowed), `minUsd30K: 150`, `maxWaiting: 3`, `maxPerTicker: 2`, independent `3`-stop daily kill-switch, Momentum-only (`on_screen === true`), live TWS spread (`<= 2%`), anti-knife (`<= 3%`), and 1s RVD red-crash-bar (`<= −40%`) guards, plus `ExitWatch` TP + Stop rescue and passive 1m + 5s candle saving.
+
+
 
 
 

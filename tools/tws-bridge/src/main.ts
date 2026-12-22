@@ -139,32 +139,54 @@ async function main(): Promise<void> {
     auto.mode === "on" ? "ON: it places orders by itself" : auto.mode === "watch" ? "WATCH ONLY: it places nothing" : "off";
   const today = nyDate(Date.now());
   const here = (hhmm: string): string => new Date(nyInstant(today, minutesOfDay(hhmm) ?? 0)).toTimeString().slice(0, 5);
-  const ranges = a.windows
-    .map(
-      (w) =>
-        `${w.start}-${w.end} New York (${here(w.start)}-${here(w.end)} here): ${formatUsd(w.amountUsd)} a buy, ` +
-        `${windowTrades(w)} trades (${formatUsd(w.budgetUsd)})`,
-    )
-    .join("; ");
+  const fmtRanges = (ws: typeof a.windows): string =>
+    ws
+      .map(
+        (w) =>
+          `${w.start}-${w.end} New York (${here(w.start)}-${here(w.end)} here): ${formatUsd(w.amountUsd)} a buy, ` +
+          `${windowTrades(w)} trades (${formatUsd(w.budgetUsd)})`,
+      )
+      .join("; ");
   console.log(
-    `  auto     ${autoMode}. Option A cyan PULLs, ${ranges}. ` +
-      `Limit @ 20 EMA + ${a.entryLimitOffsetPct}% (${Math.round(a.entryValidSec / 60)} min GTD), ` +
-      `TP +${a.takeProfitPct}%, stop -${a.stopPct}% (limit -${a.stopLimitOffsetPct}%), ` +
-      `max ${a.maxWaiting} waiting, max ${a.maxPerTicker}/ticker` +
-      `${a.maxStopsPerDay > 0 ? `, daily kill-switch ${a.maxStopsPerDay} stops` : ""}` +
-      `${a.candleMinutes > 0 ? `, ${a.candleMinutes}m candles` : ""}` +
-      `${a.minPrice > 0 ? `, EMA >= ${formatUsd(a.minPrice)}` : ""}` +
-      `${a.minUsd5K > 0 ? `, 5m vol >= $${a.minUsd5K}K` : ""}` +
-      `${a.minSlopePct > 0 ? `, slope >= +${a.minSlopePct}%` : ""}` +
-      `${a.maxSpreadPct > 0 ? `, spread <= ${a.maxSpreadPct}%` : ""}` +
-      `${a.entryLimitMaxBelowPct > 0 ? `, anti-knife <= ${a.entryLimitMaxBelowPct}% below limit` : ""}` +
-      `${a.maxRedDeltaPct > 0 ? `, RVD skip red <= -${a.maxRedDeltaPct}%` : ""}` +
+    `  auto     ${autoMode}` +
       `${a.cashUsd > 0 ? `, daily cash cap ${formatUsd(a.cashUsd)}` : ""}` +
       `${a.checkCash ? ", TWS settled cash check ON" : ""}` +
       `${a.paperOnly ? ", paper accounts only" : ", LIVE ACCOUNTS ALLOWED (auto.paperOnly is off)"}` +
       `${a.saveCandles || a.saveFineCandles ? `; saving ${[a.saveCandles ? "1m" : "", a.saveFineCandles ? "5s" : ""].filter(Boolean).join(" + ")} candles` : ""}` +
       `${state.feed === null ? "; no alert stream yet (the dashboard sets it)" : ""}`,
   );
+  if (a.pullEnabled) {
+    console.log(
+      `  auto:PL  Option A cyan PULLs, ${fmtRanges(a.windows)}. ` +
+        `Limit @ 20 EMA + ${a.entryLimitOffsetPct}% (${Math.round(a.entryValidSec / 60)}m GTD), ` +
+        `TP +${a.takeProfitPct}%, stop -${a.stopPct}% (limit -${a.stopLimitOffsetPct}%), ` +
+        `max ${a.maxWaiting} waiting, max ${a.maxPerTicker}/ticker` +
+        `${a.maxStopsPerDay > 0 ? `, kill-switch ${a.maxStopsPerDay} stops` : ""}` +
+        `${a.candleMinutes > 0 ? `, ${a.candleMinutes}m` : ""}` +
+        `${a.minPrice > 0 ? `, EMA >= ${formatUsd(a.minPrice)}` : ""}` +
+        `${a.minUsd5K > 0 ? `, 5m >= $${a.minUsd5K}K` : ""}` +
+        `${a.minSlopePct > 0 ? `, slope >= +${a.minSlopePct}%` : ""}` +
+        `${a.maxSpreadPct > 0 ? `, spread <= ${a.maxSpreadPct}%` : ""}` +
+        `${a.entryLimitMaxBelowPct > 0 ? `, anti-knife <= ${a.entryLimitMaxBelowPct}%` : ""}` +
+        `${a.maxRedDeltaPct > 0 ? `, RVD skip red <= -${a.maxRedDeltaPct}%` : ""}`,
+    );
+  }
+  const t2 = a.t2;
+  if (t2.enabled) {
+    console.log(
+      `  auto:2T  15m 2T${t2.momentumOnly ? " (Momentum-only)" : ""}, ${fmtRanges(t2.windows)}. ` +
+        `${t2.waitForClose ? "Wait candle #2 close -> " : ""}Static limit @ ${t2.candleMinutes}m Proj EMA ${t2.emaLen} + ${t2.entryLimitOffsetPct}% (${Math.round(t2.entryValidSec / 60)}m GTD, Follow OFF), ` +
+        `TP +${t2.takeProfitPct}%, stop -${t2.stopPct}% (limit -${t2.stopLimitOffsetPct}%), ` +
+        `max ${t2.maxWaiting} waiting, max ${t2.maxPerTicker}/ticker` +
+        `${t2.maxStopsPerDay > 0 ? `, kill-switch ${t2.maxStopsPerDay} stops` : ""}` +
+        `${t2.minUsd30K > 0 ? `, 30m >= $${t2.minUsd30K}K` : ""}` +
+        `${t2.minSlopePct > 0 || t2.maxSlopePct > 0 ? `, slope +${t2.minSlopePct}..${t2.maxSlopePct > 0 ? `${t2.maxSlopePct}%` : "inf"}` : ""}` +
+        `${t2.minC1SlopePct > 0 ? `, c1 >= +${t2.minC1SlopePct}%` : ""}` +
+        `${t2.maxSpreadPct > 0 ? `, spread <= ${t2.maxSpreadPct}%` : ""}` +
+        `${t2.entryLimitMaxBelowPct > 0 ? `, anti-knife <= ${t2.entryLimitMaxBelowPct}%` : ""}` +
+        `${t2.maxRedDeltaPct > 0 ? `, RVD skip red <= -${t2.maxRedDeltaPct}%` : ""}`,
+    );
+  }
   journal.write("start", {
     version,
     http_port: config.http.port,

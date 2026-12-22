@@ -127,13 +127,110 @@ export interface AutoWindow {
 }
 
 /**
- * Option A PULL automation (`src/auto.ts`): trades cyan `PULL` alerts (front-side 20 EMA pullback)
- * by resting a GTD limit buy slightly above the alert's 20 EMA with a fixed +12% / -6% bracket.
- * The whole `auto` section is optional in config.json, and so is every key in it: missing keys
- * take their value from {@link AUTO_DEFAULTS}. Mode ("off" / "watch" / "on") is kept in state.json.
+ * 15m 2T automation (`src/auto.ts`): listens for strong Momentum-only `2T` heads-ups (2 consecutive
+ * 15m touches of rising EMA 7), waits for candle #2's 15m close, verifies via live TWS 15m candles
+ * that candle #2 closed >= EMA 7 (with EMA 7 > EMA 20 and clean rising slope), and rests a STATIC
+ * GTD limit buy slightly above candle #3's Projected 15m EMA 7 (`Follow = OFF`, +25% / -8%, 60m GTD).
+ * Every key is optional in config.json and defaults from {@link AUTO_T2_DEFAULTS}.
+ */
+export interface AutoT2Config {
+  /** Whether the 2T channel trades when automation mode is "watch" or "on". */
+  enabled: boolean;
+  /** NY trading windows and budgets. Default: 07:00–16:00 NY, $500/trade, $3,000 budget (6 trades/day). */
+  windows: AutoWindow[];
+  /** Most resting 2T buys waiting unfilled at once. */
+  maxWaiting: number;
+  /** Most 2T buys placed in one NY day (filled or not), across all 2T ranges. */
+  maxOrdersPerDay: number;
+  /** Most 2T trades on one ticker per NY day. */
+  maxPerTicker: number;
+  /** Daily 2T stop kill-switch: once this many 2T trades stop out today, stop 2T for the day. 0 = off. */
+  maxStopsPerDay: number;
+  /** Fast EMA length on the higher-timeframe chart (default 7 = 15m EMA 7). */
+  emaLen: number;
+  /** Slow EMA length requiring fast EMA > slow EMA at candle #2 close (default 20 = 15m EMA 20; 0 = off). */
+  slowEmaLen: number;
+  /** Higher-timeframe candle size in minutes (default 15 = 15m). */
+  candleMinutes: number;
+  /** When true, early heads-ups (`rem_min > 0`) wait until candle #2 closes before deciding. */
+  waitForClose: boolean;
+  /** Milliseconds after the 15m boundary to wait before reading TWS's closed candle #2 (default 3000 ms). */
+  closeSettleMs: number;
+  /**
+   * When true, verify candle #2 closed >= EMA 7 (and slopes/trend) via live TWS candles and price
+   * from fresh candle-#3 Projected EMA 7. In "on" mode, missing TWS candles skip (`no_c2_candles`).
+   */
+  confirmClose: boolean;
+  /** Resting buy limit sits this many % above candle #3's Projected EMA 7 (static, Follow = OFF). */
+  entryLimitOffsetPct: number;
+  /** How many seconds the static resting buy limit waits before IB cancels it (default 3600 = 60 min). */
+  entryValidSec: number;
+  /** Anti-knife guard: skip (`below_level`) if TWS live ask is > this % below planned buy limit. 0 = off. */
+  entryLimitMaxBelowPct: number;
+  /** Bracket exits measured from the buy limit. */
+  takeProfitPct: number;
+  stopPct: number;
+  stopLimitOffsetPct: number;
+  /** Skip alerts older than this many seconds on arrival (default 240 s). */
+  maxAlertAgeSec: number;
+  /** Minimum price floor ($). 0 = allow sub-$1 runners like OMSW/WFF. */
+  minPrice: number;
+  /** Minimum 2-candle (30m) dollar volume ($K; 150 = $150K). 0 = off. */
+  minUsd30K: number;
+  /** Minimum candle #2 fast EMA rise per 15m bar (%). 0 = off. */
+  minSlopePct: number;
+  /** Maximum candle #2 fast EMA rise per 15m bar (%): parabolic >= this is skipped. 0 = off. */
+  maxSlopePct: number;
+  /** Minimum candle #1 fast EMA rise per 15m bar (%) (v71 clean-trend filter). 0 = off. */
+  minC1SlopePct: number;
+  /** Skip (`wide_spread`) if TWS live bid-ask spread exceeds this % of mid. 0 = off. */
+  maxSpreadPct: number;
+  /** Live TWS 1-second RVD crash-bar filter (skip if active 1m candle is red with delta <= -X%). 0 = off. */
+  maxRedDeltaPct: number;
+  /** Only trade Momentum-list tickers (`on_screen === true`). */
+  momentumOnly: boolean;
+}
+
+export const AUTO_T2_DEFAULTS: AutoT2Config = {
+  enabled: true,
+  windows: [{ start: "07:00", end: "16:00", amountUsd: 500, budgetUsd: 3000 }],
+  maxWaiting: 3,
+  maxOrdersPerDay: 18,
+  maxPerTicker: 2,
+  maxStopsPerDay: 3,
+  emaLen: 7,
+  slowEmaLen: 20,
+  candleMinutes: 15,
+  waitForClose: true,
+  closeSettleMs: 3000,
+  confirmClose: true,
+  entryLimitOffsetPct: 0.5,
+  entryValidSec: 3600,
+  entryLimitMaxBelowPct: 3.0,
+  takeProfitPct: 25.0,
+  stopPct: 8.0,
+  stopLimitOffsetPct: 3.0,
+  maxAlertAgeSec: 240,
+  minPrice: 0,
+  minUsd30K: 150,
+  minSlopePct: 2.0,
+  maxSlopePct: 5.0,
+  minC1SlopePct: 1.0,
+  maxSpreadPct: 2.0,
+  maxRedDeltaPct: 40,
+  momentumOnly: true,
+};
+
+/**
+ * Automation settings (`src/auto.ts`): runs Option A `PULL` (1m 20 EMA pullback) and/or `2T`
+ * (15m 2-touch Projected EMA 7) channels. The whole `auto` section is optional in config.json, and
+ * so is every key in it: missing keys take their value from {@link AUTO_DEFAULTS}. Mode ("off" /
+ * "watch" / "on") is kept in state.json.
  */
 export interface AutoConfig {
-  /** NY trading windows and budgets. Default: 04:00–16:00 NY, $500/trade, $2,000 budget (4 trades/day). */
+  /** Whether the Option A PULL channel trades when automation mode is "watch" or "on". */
+  pullEnabled: boolean;
+  /** NY trading windows and budgets for Option A PULL. Default: 04:00–16:00 NY, $500/trade, $2,000 budget (4 trades/day). */
   windows: AutoWindow[];
   /** Most resting auto buys waiting unfilled at once. */
   maxWaiting: number;
@@ -184,9 +281,9 @@ export interface AutoConfig {
    * 0 = off.
    */
   maxRedDeltaPct: number;
-  /** Save TWS 1-minute candles (`logs/candles/`) for stocks with cyan PULL alerts. */
+  /** Save TWS 1-minute candles (`logs/candles/`) for stocks with automated alerts. */
   saveCandles: boolean;
-  /** Save TWS 5-second candles (`logs/candles-5s/`) around cyan PULL alerts for grading. */
+  /** Save TWS 5-second candles (`logs/candles-5s/`) around automated alerts for grading. */
   saveFineCandles: boolean;
   /** Hard lock: automation places orders on paper accounts (`D…`) only. By hand in config.json only. */
   paperOnly: boolean;
@@ -196,9 +293,12 @@ export interface AutoConfig {
   stopGraceMs: number;
   /** Exit watch: move rescue sell down to current bid this often (ms). */
   resellMs: number;
+  /** 15m 2T automation channel settings. */
+  t2: AutoT2Config;
 }
 
 export const AUTO_DEFAULTS: AutoConfig = {
+  pullEnabled: true,
   windows: [{ start: "04:00", end: "16:00", amountUsd: 500, budgetUsd: 2000 }],
   maxWaiting: 2,
   maxOrdersPerDay: 12,
@@ -225,6 +325,7 @@ export const AUTO_DEFAULTS: AutoConfig = {
   tpGraceMs: 1500,
   stopGraceMs: 1000,
   resellMs: 2000,
+  t2: { ...AUTO_T2_DEFAULTS, windows: AUTO_T2_DEFAULTS.windows.map((window) => ({ ...window })) },
 };
 
 /** How many buys may fill in a range in one day: what its budget pays for. */
@@ -308,7 +409,11 @@ export function defaultConfig(token: string): Config {
       watchStop: OPTIONAL_ORDER_DEFAULTS.watchStop,
     },
     limits: { maxShares: 500, maxNotionalUsd: 1000, maxOrdersPerDay: 20, duplicateWindowSec: 10 },
-    auto: { ...AUTO_DEFAULTS, windows: AUTO_DEFAULTS.windows.map((window) => ({ ...window })) },
+    auto: {
+      ...AUTO_DEFAULTS,
+      windows: AUTO_DEFAULTS.windows.map((window) => ({ ...window })),
+      t2: { ...AUTO_T2_DEFAULTS, windows: AUTO_T2_DEFAULTS.windows.map((window) => ({ ...window })) },
+    },
   };
 }
 
@@ -545,64 +650,64 @@ export function validateConfig(raw: unknown): Config {
     );
   }
 
-  // Option A PULL automation. Every key is optional; unknown keys are rejected as typos.
+  // Automation (Option A PULL + 15m 2T). Every key is optional; unknown keys are rejected as typos.
   const autoKeys = Object.keys(AUTO_DEFAULTS);
   const auto = "auto" in root ? c.section(root["auto"], "auto", [], autoKeys) : {};
   const D = AUTO_DEFAULTS;
-  let autoWindows: AutoWindow[] = D.windows.map((window) => ({ ...window }));
-  if ("windows" in auto) {
-    const list = auto["windows"];
-    autoWindows = [];
+  const validateWindows = (section: Record<string, unknown>, path: string, defaults: readonly AutoWindow[]): AutoWindow[] => {
+    if (!("windows" in section)) return defaults.map((window) => ({ ...window }));
+    const list = section["windows"];
+    const result: AutoWindow[] = [];
     if (!Array.isArray(list) || list.length < 1 || list.length > MAX_AUTO_WINDOWS) {
-      c.problems.push(`auto.windows must be a list of 1 to ${MAX_AUTO_WINDOWS} ranges, each { "start", "end", "amountUsd", "budgetUsd" }`);
-    } else {
-      list.forEach((item, index) => {
-        const where = `auto.windows[${index}]`;
-        const range = c.section(item, where, ["start", "end", "amountUsd", "budgetUsd"]);
-        const time = (key: "start" | "end"): string => {
-          const value = range[key];
-          if (key in range && (typeof value !== "string" || minutesOfDay(value) === null)) {
-            c.problems.push(`${where}.${key} must be a New York time of day as "HH:MM"`);
-          }
-          return typeof value === "string" ? value : "";
-        };
-        const start = time("start");
-        const end = time("end");
-        const from = minutesOfDay(start);
-        const to = minutesOfDay(end);
-        if (from !== null && to !== null && from >= to) {
-          c.problems.push(`${where}.start (${start}) must be before its end (${end}), both on the same New York day`);
+      c.problems.push(`${path} must be a list of 1 to ${MAX_AUTO_WINDOWS} ranges, each { "start", "end", "amountUsd", "budgetUsd" }`);
+      return result;
+    }
+    list.forEach((item, index) => {
+      const where = `${path}[${index}]`;
+      const range = c.section(item, where, ["start", "end", "amountUsd", "budgetUsd"]);
+      const time = (key: "start" | "end"): string => {
+        const value = range[key];
+        if (key in range && (typeof value !== "string" || minutesOfDay(value) === null)) {
+          c.problems.push(`${where}.${key} must be a New York time of day as "HH:MM"`);
         }
-        const rangeAmountUsd = c.number(range, where, "amountUsd", { above: 0 });
-        const budgetUsd = c.number(range, where, "budgetUsd", { above: 0 });
-        if (budgetUsd < rangeAmountUsd) {
-          c.problems.push(`${where}.budgetUsd (${budgetUsd}) is under its amountUsd (${rangeAmountUsd}): it pays for no buy at all`);
-        }
-        autoWindows.push({ start, end, amountUsd: rangeAmountUsd, budgetUsd });
-      });
-      const byStart = autoWindows
-        .map((window, index) => ({ index, from: minutesOfDay(window.start), to: minutesOfDay(window.end) }))
-        .filter((w): w is { index: number; from: number; to: number } => w.from !== null && w.to !== null)
-        .sort((a, b) => a.from - b.from);
-      for (let i = 1; i < byStart.length; i += 1) {
-        const before = byStart[i - 1];
-        const after = byStart[i];
-        if (before !== undefined && after !== undefined && after.from < before.to) {
-          c.problems.push(`auto.windows[${before.index}] and auto.windows[${after.index}] overlap: an alert must belong to one range`);
-        }
+        return typeof value === "string" ? value : "";
+      };
+      const start = time("start");
+      const end = time("end");
+      const from = minutesOfDay(start);
+      const to = minutesOfDay(end);
+      if (from !== null && to !== null && from >= to) {
+        c.problems.push(`${where}.start (${start}) must be before its end (${end}), both on the same New York day`);
+      }
+      const rangeAmountUsd = c.number(range, where, "amountUsd", { above: 0 });
+      const budgetUsd = c.number(range, where, "budgetUsd", { above: 0 });
+      if (budgetUsd < rangeAmountUsd) {
+        c.problems.push(`${where}.budgetUsd (${budgetUsd}) is under its amountUsd (${rangeAmountUsd}): it pays for no buy at all`);
+      }
+      result.push({ start, end, amountUsd: rangeAmountUsd, budgetUsd });
+    });
+    const byStart = result
+      .map((window, index) => ({ index, from: minutesOfDay(window.start), to: minutesOfDay(window.end) }))
+      .filter((w): w is { index: number; from: number; to: number } => w.from !== null && w.to !== null)
+      .sort((a, b) => a.from - b.from);
+    for (let i = 1; i < byStart.length; i += 1) {
+      const before = byStart[i - 1];
+      const after = byStart[i];
+      if (before !== undefined && after !== undefined && after.from < before.to) {
+        c.problems.push(`${path}[${before.index}] and ${path}[${after.index}] overlap: an alert must belong to one range`);
       }
     }
-  }
+    return result;
+  };
+
+  const autoPullEnabled = "pullEnabled" in auto ? c.boolean(auto, "auto", "pullEnabled") : D.pullEnabled;
+  const autoWindows = validateWindows(auto, "auto.windows", D.windows);
   const autoMaxWaiting = c.number(auto, "auto", "maxWaiting", { integer: true, min: 1, max: 50 }, D.maxWaiting);
   const autoMaxOrders = c.number(auto, "auto", "maxOrdersPerDay", { integer: true, min: 1, max: 500 }, D.maxOrdersPerDay);
   const autoMaxPerTicker = c.number(auto, "auto", "maxPerTicker", { integer: true, min: 1, max: 20 }, D.maxPerTicker);
   const autoMaxStopsPerDay = c.number(auto, "auto", "maxStopsPerDay", { integer: true, min: 0, max: 50 }, D.maxStopsPerDay);
   const autoCashUsd = c.number(auto, "auto", "cashUsd", { min: 0, max: 10_000_000 }, D.cashUsd);
   const autoCheckCash = "checkCash" in auto ? c.boolean(auto, "auto", "checkCash") : D.checkCash;
-  const largestBuy = Math.max(0, ...autoWindows.map((window) => window.amountUsd));
-  if (autoCashUsd > 0 && autoCashUsd < largestBuy) {
-    c.problems.push(`auto.cashUsd (${autoCashUsd}) is under a range's amountUsd (${largestBuy}): no buy of that range would fit; 0 turns it off`);
-  }
   const autoEntryLimitOffsetPct = c.number(auto, "auto", "entryLimitOffsetPct", { min: 0, max: 5 }, D.entryLimitOffsetPct);
   const autoEntryValidSec = c.number(auto, "auto", "entryValidSec", { integer: true, min: 10, max: 3600 }, D.entryValidSec);
   const autoEntryLimitMaxBelowPct = c.number(auto, "auto", "entryLimitMaxBelowPct", { min: 0, max: 50 }, D.entryLimitMaxBelowPct);
@@ -623,10 +728,55 @@ export function validateConfig(raw: unknown): Config {
   const stopGraceMs = c.number(auto, "auto", "stopGraceMs", { integer: true, min: 0, max: 60000 }, D.stopGraceMs);
   const resellMs = c.number(auto, "auto", "resellMs", { integer: true, min: 1000, max: 60000 }, D.resellMs);
 
+  // 15m 2T channel (`auto.t2`): optional section; every key inside is optional.
+  const T2D = AUTO_T2_DEFAULTS;
+  const t2Keys = Object.keys(T2D);
+  const t2Raw = "t2" in auto ? c.section(auto["t2"], "auto.t2", [], t2Keys) : {};
+  const t2Enabled = "enabled" in t2Raw ? c.boolean(t2Raw, "auto.t2", "enabled") : T2D.enabled;
+  const t2Windows = validateWindows(t2Raw, "auto.t2.windows", T2D.windows);
+  const t2MaxWaiting = c.number(t2Raw, "auto.t2", "maxWaiting", { integer: true, min: 1, max: 50 }, T2D.maxWaiting);
+  const t2MaxOrders = c.number(t2Raw, "auto.t2", "maxOrdersPerDay", { integer: true, min: 1, max: 500 }, T2D.maxOrdersPerDay);
+  const t2MaxPerTicker = c.number(t2Raw, "auto.t2", "maxPerTicker", { integer: true, min: 1, max: 20 }, T2D.maxPerTicker);
+  const t2MaxStopsPerDay = c.number(t2Raw, "auto.t2", "maxStopsPerDay", { integer: true, min: 0, max: 50 }, T2D.maxStopsPerDay);
+  const t2EmaLen = c.number(t2Raw, "auto.t2", "emaLen", { integer: true, min: 2, max: 200 }, T2D.emaLen);
+  const t2SlowEmaLen = c.number(t2Raw, "auto.t2", "slowEmaLen", { integer: true, min: 0, max: 200 }, T2D.slowEmaLen);
+  const t2CandleMinutes = c.number(t2Raw, "auto.t2", "candleMinutes", { integer: true, min: 1, max: 240 }, T2D.candleMinutes);
+  const t2WaitForClose = "waitForClose" in t2Raw ? c.boolean(t2Raw, "auto.t2", "waitForClose") : T2D.waitForClose;
+  const t2CloseSettleMs = c.number(t2Raw, "auto.t2", "closeSettleMs", { integer: true, min: 0, max: 60000 }, T2D.closeSettleMs);
+  const t2ConfirmClose = "confirmClose" in t2Raw ? c.boolean(t2Raw, "auto.t2", "confirmClose") : T2D.confirmClose;
+  const t2EntryLimitOffsetPct = c.number(t2Raw, "auto.t2", "entryLimitOffsetPct", { min: 0, max: 5 }, T2D.entryLimitOffsetPct);
+  const t2EntryValidSec = c.number(t2Raw, "auto.t2", "entryValidSec", { integer: true, min: 10, max: 28800 }, T2D.entryValidSec);
+  const t2EntryLimitMaxBelowPct = c.number(t2Raw, "auto.t2", "entryLimitMaxBelowPct", { min: 0, max: 50 }, T2D.entryLimitMaxBelowPct);
+  const t2TakeProfitPct = c.number(t2Raw, "auto.t2", "takeProfitPct", { above: 0 }, T2D.takeProfitPct);
+  const t2StopPct = c.number(t2Raw, "auto.t2", "stopPct", { above: 0, below: 100 }, T2D.stopPct);
+  const t2StopLimitOffsetPct = c.number(t2Raw, "auto.t2", "stopLimitOffsetPct", { min: 0, below: 100 }, T2D.stopLimitOffsetPct);
+  const t2MaxAlertAgeSec = c.number(t2Raw, "auto.t2", "maxAlertAgeSec", { integer: true, min: 5, max: 900 }, T2D.maxAlertAgeSec);
+  const t2MinPrice = c.number(t2Raw, "auto.t2", "minPrice", { min: 0, max: 10000 }, T2D.minPrice);
+  const t2MinUsd30K = c.number(t2Raw, "auto.t2", "minUsd30K", { min: 0, max: 10_000_000 }, T2D.minUsd30K);
+  const t2MinSlopePct = c.number(t2Raw, "auto.t2", "minSlopePct", { min: 0, max: 100 }, T2D.minSlopePct);
+  const t2MaxSlopePct = c.number(t2Raw, "auto.t2", "maxSlopePct", { min: 0, max: 100 }, T2D.maxSlopePct);
+  const t2MinC1SlopePct = c.number(t2Raw, "auto.t2", "minC1SlopePct", { min: 0, max: 100 }, T2D.minC1SlopePct);
+  const t2MaxSpreadPct = c.number(t2Raw, "auto.t2", "maxSpreadPct", { min: 0, max: 100 }, T2D.maxSpreadPct);
+  const t2MaxRedDeltaPct = c.number(t2Raw, "auto.t2", "maxRedDeltaPct", { min: 0, max: 100 }, T2D.maxRedDeltaPct);
+  const t2MomentumOnly = "momentumOnly" in t2Raw ? c.boolean(t2Raw, "auto.t2", "momentumOnly") : T2D.momentumOnly;
+  if (t2MaxSlopePct > 0 && t2MinSlopePct > 0 && t2MaxSlopePct <= t2MinSlopePct) {
+    c.problems.push(`auto.t2.maxSlopePct (${t2MaxSlopePct}) must be above auto.t2.minSlopePct (${t2MinSlopePct})`);
+  }
+
+  const largestBuy = Math.max(
+    0,
+    ...(autoPullEnabled ? autoWindows.map((window) => window.amountUsd) : []),
+    ...(t2Enabled ? t2Windows.map((window) => window.amountUsd) : []),
+  );
+  if (autoCashUsd > 0 && autoCashUsd < largestBuy) {
+    c.problems.push(`auto.cashUsd (${autoCashUsd}) is under a range's amountUsd (${largestBuy}): no buy of that range would fit; 0 turns it off`);
+  }
+
   if (c.problems.length > 0) throw new ConfigError(c.problems);
 
   return {
     auto: {
+      pullEnabled: autoPullEnabled,
       windows: autoWindows,
       maxWaiting: autoMaxWaiting,
       maxOrdersPerDay: autoMaxOrders,
@@ -653,6 +803,35 @@ export function validateConfig(raw: unknown): Config {
       tpGraceMs,
       stopGraceMs,
       resellMs,
+      t2: {
+        enabled: t2Enabled,
+        windows: t2Windows,
+        maxWaiting: t2MaxWaiting,
+        maxOrdersPerDay: t2MaxOrders,
+        maxPerTicker: t2MaxPerTicker,
+        maxStopsPerDay: t2MaxStopsPerDay,
+        emaLen: t2EmaLen,
+        slowEmaLen: t2SlowEmaLen,
+        candleMinutes: t2CandleMinutes,
+        waitForClose: t2WaitForClose,
+        closeSettleMs: t2CloseSettleMs,
+        confirmClose: t2ConfirmClose,
+        entryLimitOffsetPct: t2EntryLimitOffsetPct,
+        entryValidSec: t2EntryValidSec,
+        entryLimitMaxBelowPct: t2EntryLimitMaxBelowPct,
+        takeProfitPct: t2TakeProfitPct,
+        stopPct: t2StopPct,
+        stopLimitOffsetPct: t2StopLimitOffsetPct,
+        maxAlertAgeSec: t2MaxAlertAgeSec,
+        minPrice: t2MinPrice,
+        minUsd30K: t2MinUsd30K,
+        minSlopePct: t2MinSlopePct,
+        maxSlopePct: t2MaxSlopePct,
+        minC1SlopePct: t2MinC1SlopePct,
+        maxSpreadPct: t2MaxSpreadPct,
+        maxRedDeltaPct: t2MaxRedDeltaPct,
+        momentumOnly: t2MomentumOnly,
+      },
     },
     tws: { host: host as string, port: twsPort, clientId },
     http: { port: httpPort },

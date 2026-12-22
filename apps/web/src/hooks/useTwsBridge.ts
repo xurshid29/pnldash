@@ -630,7 +630,8 @@ export class TwsBridgeController {
   // when it decides.
   private wantsAutoFast(): boolean {
     const a = this.state.auto;
-    return a != null && a.mode !== 'off' && a.window.open;
+    return a != null && a.mode !== 'off'
+      && (a.window.open || a.t2?.window.open === true || (a.t2?.pending.length ?? 0) > 0);
   }
 
   // The 2 s round: one /auto call, then the next while there is still a reason. It rests while the

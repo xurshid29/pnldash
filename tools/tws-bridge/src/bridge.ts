@@ -2,7 +2,7 @@ import { BarSizeSetting, SecType } from "@stoqey/ib";
 import type { Contract, ContractDetails, Order } from "@stoqey/ib";
 import { isDone, OrderBook } from "./book.js";
 import type { BookLeg, ExitState, LegState, OrderRecord, OrderSource, PriceChange } from "./book.js";
-import type { AutoConfig, Config, LimitsConfig, OrderConfig } from "./config.js";
+import type { AutoConfig, AutoT2Config, Config, LimitsConfig, OrderConfig } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
 import { describeDisplayGroups, parseContractInfo } from "./groups.js";
 import type { GroupContent, GroupReading } from "./groups.js";
@@ -25,6 +25,7 @@ import {
   buyOrder,
   computeEma,
   computeProjectedEma,
+  computeT2Reading,
   EMA_TIMEFRAMES,
   formatPct,
   formatPrice,
@@ -42,7 +43,7 @@ import {
   stopOrder,
   takeProfitOrder,
 } from "./order.js";
-import type { EmaTimeframe, Entry, LegName, OrderPlan, Sizing } from "./order.js";
+import type { EmaTimeframe, Entry, LegName, OrderPlan, Sizing, T2Reading } from "./order.js";
 import { isNyEthSession, nyDate, nyTime, systemClock } from "./time.js";
 import type { Clock } from "./time.js";
 
@@ -365,6 +366,8 @@ interface OrderRequest {
  */
 interface Profile {
   source: OrderSource;
+  /** Optional stage tag ("pull" | "t2") so each automation channel counts its own daily order cap. */
+  stage?: string;
   order: OrderConfig;
   maxOrdersPerDay: number;
   /** The automation's own lock: no order on an account that is not a paper one, whatever `paperOnly` says. */
@@ -393,6 +396,26 @@ export interface AutoPullBuy {
   /** End of the active NY window: the buy never waits past it. */
   notAfterMs: number;
 }
+
+/** One 15m 2T buy of the automation: a STATIC resting GTD limit buy slightly above candle #3's Projected EMA 7. */
+export interface AutoT2Buy {
+  ticker: string;
+  /** The 2T alert's price (or candle #2 close price). */
+  alertPrice: number;
+  /** Candle #3's Projected fast EMA (e.g. 15m Proj EMA 7): buy limit sits `auto.t2.entryLimitOffsetPct` above this. */
+  limitPrice: number;
+  /** The alert's time and id as the server gave them: the id is what one-order-per-alert goes by. */
+  alertAt: string;
+  alertId: string;
+  /** How many seconds the resting buy limit waits at most (`auto.t2.entryValidSec`, default 3600 = 60m). */
+  validSec: number;
+  /** Dollars for this buy (`window.amountUsd`). */
+  amountUsd: number;
+  /** End of the active NY window: the buy never waits past it. */
+  notAfterMs: number;
+}
+
+export type AutoT2Reading = T2Reading;
 
 /** A timed entry that could wait less than this is not sent: it would be gone before it could fill. */
 export const MIN_ENTRY_WAIT_MS = 5000;
@@ -504,6 +527,26 @@ export function autoPullOrderConfig(order: OrderConfig, auto: AutoConfig, validS
     takeProfitPct: auto.takeProfitPct,
     stopPct: auto.stopPct,
     stopLimitOffsetPct: auto.stopLimitOffsetPct,
+    useAlertStop: false,
+    takeProfitPortion: 1,
+    outsideRth: true,
+  };
+}
+
+/**
+ * The settings a 15m 2T buy of the automation is planned with: `auto.t2` over click defaults,
+ * full-position bracket (+25% / -8% default), outsideRth on, STATIC resting GTD limit at 15m Proj EMA 7.
+ */
+export function autoT2OrderConfig(order: OrderConfig, t2: AutoT2Config, validSec: number, amountUsd: number): OrderConfig {
+  return {
+    ...order,
+    amountUsd,
+    entryLimitOffsetPct: t2.entryLimitOffsetPct,
+    entryLimitValidSec: validSec,
+    entryLimitMaxBelowPct: t2.entryLimitMaxBelowPct,
+    takeProfitPct: t2.takeProfitPct,
+    stopPct: t2.stopPct,
+    stopLimitOffsetPct: t2.stopLimitOffsetPct,
     useAlertStop: false,
     takeProfitPortion: 1,
     outsideRth: true,
@@ -1451,12 +1494,79 @@ export class Bridge {
   }
 
   /**
+   * Fetches higher-timeframe ETH traded candles (typically 15m) from TWS to confirm candle #2
+   * closed >= EMA 7 (with EMA 7 > EMA 20 and clean slopes) and compute candle #3's fresh Projected
+   * EMA 7 for 2T automation. Returns null when TWS is offline or lacks enough bars.
+   */
+  async autoT2Reading(
+    ticker: string,
+    nowMs: number,
+    opts: { emaLen: number; slowEmaLen: number; candleMinutes: number },
+  ): Promise<AutoT2Reading | null> {
+    if (!this.link.isReady()) return null;
+    const symbol = ticker.toUpperCase();
+    const tf: EmaTimeframe =
+      opts.candleMinutes === 1
+        ? "1m"
+        : opts.candleMinutes === 2
+          ? "2m"
+          : opts.candleMinutes === 3
+            ? "3m"
+            : opts.candleMinutes === 5
+              ? "5m"
+              : "15m";
+    const barSize =
+      opts.candleMinutes === 30
+        ? BarSizeSetting.MINUTES_THIRTY
+        : opts.candleMinutes === 60
+          ? BarSizeSetting.HOURS_ONE
+          : EMA_TF_BAR_SIZE[tf];
+    const barSec = opts.candleMinutes * 60;
+    const duration =
+      opts.candleMinutes === 30 || opts.candleMinutes === 60
+        ? "20 D"
+        : emaHistoryDuration(tf, Math.max(opts.emaLen, opts.slowEmaLen));
+    const contract = this.ibContract(await this.resolveContract(symbol));
+    let bars: Candle[];
+    try {
+      bars = await this.link.candles(contract, nowMs, duration, this.emaCandlesTimeoutMs, barSize);
+    } catch {
+      return null;
+    }
+    const inWindow = bars.filter((bar) => bar.t * 1000 <= nowMs);
+    const minBars = Math.max(opts.emaLen + 2, opts.slowEmaLen);
+    const eth = inWindow.filter((bar) => isNyEthSession(bar.t * 1000));
+    const ethTraded = eth.filter((bar) => bar.v > 0 || bar.n > 0);
+    const usable = ethTraded.length >= minBars ? ethTraded : eth;
+    return computeT2Reading(usable, opts.emaLen, opts.slowEmaLen, Math.floor(nowMs / 1000), barSec);
+  }
+
+  /**
    * The resting limit bracket Option A PULL automation would send, from settings + alert alone:
    * what "watch only" logs. Applies `limits.maxShares` and `limits.maxNotionalUsd`.
    */
   autoPullPlan(buy: AutoPullBuy): { plan: OrderPlan; goodUntilMs: number } {
     const request = this.autoPullRequest(buy);
     const profile = this.autoPullProfile(buy);
+    const plan = planOrder(profile.order, {
+      qty: null,
+      alertPrice: request.alertPrice,
+      alertStop: null,
+      ask: null,
+      entry: "limit",
+      limitPrice: request.limitPrice,
+    });
+    this.assertSize(plan, profile.order);
+    return { plan, goodUntilMs: this.goodUntil(this.clock(), profile, "limit") };
+  }
+
+  /**
+   * The static resting limit bracket 15m 2T automation would send, from settings + candle #3's
+   * Projected EMA 7. Applies `limits.maxShares` and `limits.maxNotionalUsd`.
+   */
+  autoT2Plan(buy: AutoT2Buy): { plan: OrderPlan; goodUntilMs: number } {
+    const request = this.autoT2Request(buy);
+    const profile = this.autoT2Profile(buy);
     const plan = planOrder(profile.order, {
       qty: null,
       alertPrice: request.alertPrice,
@@ -1490,6 +1600,21 @@ export class Bridge {
   async autoPullOrder(buy: AutoPullBuy): Promise<OrderRecord> {
     const request = this.autoPullRequest(buy);
     const profile = this.autoPullProfile(buy);
+    const record = await this.serial(async () => {
+      const { plan, contract, priceNote } = await this.prepare(request, profile);
+      return this.send(request, plan, contract, priceNote, profile);
+    });
+    await this.waitForAck(record);
+    if (record.error !== null) {
+      throw new BridgeError(502, "tws_refused", `TWS refused order ${record.order_id}: ${record.error}`);
+    }
+    return record;
+  }
+
+  /** Places a 15m 2T buy: STATIC resting GTD limit slightly above candle #3's Projected EMA 7 (`Follow = OFF`). */
+  async autoT2Order(buy: AutoT2Buy): Promise<OrderRecord> {
+    const request = this.autoT2Request(buy);
+    const profile = this.autoT2Profile(buy);
     const record = await this.serial(async () => {
       const { plan, contract, priceNote } = await this.prepare(request, profile);
       return this.send(request, plan, contract, priceNote, profile);
@@ -1575,8 +1700,51 @@ export class Bridge {
     const { auto, order } = this.config;
     return {
       source: "auto",
+      stage: "pull",
       order: autoPullOrderConfig(order, auto, buy.validSec, buy.amountUsd),
       maxOrdersPerDay: auto.maxOrdersPerDay,
+      paperOnly: auto.paperOnly,
+      notAfterMs: buy.notAfterMs,
+    };
+  }
+
+  private autoT2Request(buy: AutoT2Buy): OrderRequest {
+    if (!Number.isInteger(buy.validSec) || buy.validSec < 10 || buy.validSec > 28800) {
+      throw badRequest("the 2T buy must wait a whole number of seconds, from 10 to 28800");
+    }
+    if (!Number.isFinite(buy.notAfterMs)) throw badRequest("the 2T buy needs the time it may not wait past");
+    if (buy.alertId.length === 0 || buy.alertId.length > 80) throw badRequest("the alert's id must be 1 to 80 characters");
+    const at = parseAlertAt(buy.alertAt);
+    return {
+      ticker: parseTicker(buy.ticker),
+      alertPrice: parsePrice(buy.alertPrice, "the alert's price"),
+      alertStop: null,
+      qty: null,
+      stage: "t2",
+      alertAtMs: at.ms,
+      alertAt: at.text,
+      alertId: buy.alertId,
+      entry: "limit",
+      limitPrice: parsePrice(buy.limitPrice, "the 2T Projected EMA"),
+      quick: false,
+      emaLen: null,
+      emaTf: "15m",
+      emaOffsetPct: null,
+      takeProfitPct: null,
+      stopPct: null,
+      followEma: false,
+      projectEma: false,
+      validSec: null,
+    };
+  }
+
+  private autoT2Profile(buy: AutoT2Buy): Profile {
+    const { auto, order } = this.config;
+    return {
+      source: "auto",
+      stage: "t2",
+      order: autoT2OrderConfig(order, auto.t2, buy.validSec, buy.amountUsd),
+      maxOrdersPerDay: auto.t2.maxOrdersPerDay,
       paperOnly: auto.paperOnly,
       notAfterMs: buy.notAfterMs,
     };
@@ -1968,9 +2136,9 @@ export class Bridge {
       checks.push({ name: "shares", detail: `${shares} of ${limits.maxShares} allowed` });
     }
 
-    // Clicks and the automation are counted apart, each against its own limit: a busy morning of
-    // the one does not use up the other's day.
-    const placedToday = this.book.countOn(today, profile.source);
+    // Clicks and each automation channel ("pull" / "t2") are counted apart, each against its own limit:
+    // a busy morning of one does not use up another's day.
+    const placedToday = this.book.countOn(today, profile.source, profile.stage);
     const whose = profile.source === "auto" ? "the automation's daily order limit" : "the daily order limit";
     if (placedToday >= profile.maxOrdersPerDay) {
       throw new BridgeError(

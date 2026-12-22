@@ -410,9 +410,13 @@ export class OrderBook {
   }
 
   /** How many brackets were placed on that New York date: all of them, or those of one source. */
-  countOn(date: string, source?: OrderSource): number {
+  countOn(date: string, source?: OrderSource, stage?: string): number {
     const orders = this.ordersOn(date);
-    return source === undefined ? orders.length : orders.filter((record) => record.source === source).length;
+    return orders.filter(
+      (record) =>
+        (source === undefined || record.source === source) &&
+        (stage === undefined || record.asked.stage === stage),
+    ).length;
   }
 
   /** Every bracket on the book for this ticker that is still working or still holds shares, whatever day it is from. */

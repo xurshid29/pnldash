@@ -7,6 +7,7 @@ import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   AUTO_DEFAULTS,
+  AUTO_T2_DEFAULTS,
   ConfigError,
   defaultConfig,
   loadOrCreateConfig,
@@ -15,7 +16,7 @@ import {
   validateConfig,
   windowTrades,
 } from "../src/config.js";
-import type { AutoConfig, Config } from "../src/config.js";
+import type { AutoConfig, AutoT2Config, Config } from "../src/config.js";
 
 const TOKEN = "0123456789abcdef".repeat(4);
 
@@ -361,7 +362,38 @@ test("order.amountUsd may not be above limits.maxNotionalUsd", () => {
 
 // ------------------------------------------------------------ Option A PULL automation
 
+const AUTO_T2_RULE: AutoT2Config = {
+  enabled: true,
+  windows: [{ start: "07:00", end: "16:00", amountUsd: 500, budgetUsd: 3000 }],
+  maxWaiting: 3,
+  maxOrdersPerDay: 18,
+  maxPerTicker: 2,
+  maxStopsPerDay: 3,
+  emaLen: 7,
+  slowEmaLen: 20,
+  candleMinutes: 15,
+  waitForClose: true,
+  closeSettleMs: 3000,
+  confirmClose: true,
+  entryLimitOffsetPct: 0.5,
+  entryValidSec: 3600,
+  entryLimitMaxBelowPct: 3.0,
+  takeProfitPct: 25.0,
+  stopPct: 8.0,
+  stopLimitOffsetPct: 3.0,
+  maxAlertAgeSec: 240,
+  minPrice: 0,
+  minUsd30K: 150,
+  minSlopePct: 2.0,
+  maxSlopePct: 5.0,
+  minC1SlopePct: 1.0,
+  maxSpreadPct: 2.0,
+  maxRedDeltaPct: 40,
+  momentumOnly: true,
+};
+
 const AUTO_RULE: AutoConfig = {
+  pullEnabled: true,
   windows: [{ start: "04:00", end: "16:00", amountUsd: 500, budgetUsd: 2000 }],
   maxWaiting: 2,
   maxOrdersPerDay: 12,
@@ -388,6 +420,7 @@ const AUTO_RULE: AutoConfig = {
   tpGraceMs: 1500,
   stopGraceMs: 1000,
   resellMs: 2000,
+  t2: AUTO_T2_RULE,
 };
 
 test("auto: the defaults are Option A PULL, and a config.json without an auto section runs on them", (t) => {
@@ -423,7 +456,37 @@ test("auto: each config has its own copy of the default ranges", () => {
 });
 
 test("auto: each of its keys may be set independently", () => {
+  const customT2: AutoT2Config = {
+    enabled: false,
+    windows: [{ start: "08:00", end: "15:00", amountUsd: 400, budgetUsd: 2000 }],
+    maxWaiting: 4,
+    maxOrdersPerDay: 25,
+    maxPerTicker: 3,
+    maxStopsPerDay: 4,
+    emaLen: 9,
+    slowEmaLen: 21,
+    candleMinutes: 15,
+    waitForClose: false,
+    closeSettleMs: 5000,
+    confirmClose: false,
+    entryLimitOffsetPct: 0.75,
+    entryValidSec: 1800,
+    entryLimitMaxBelowPct: 4.0,
+    takeProfitPct: 20,
+    stopPct: 6,
+    stopLimitOffsetPct: 2,
+    maxAlertAgeSec: 180,
+    minPrice: 0.5,
+    minUsd30K: 250,
+    minSlopePct: 1.5,
+    maxSlopePct: 6.0,
+    minC1SlopePct: 0.5,
+    maxSpreadPct: 1.5,
+    maxRedDeltaPct: 30,
+    momentumOnly: false,
+  };
   const values: AutoConfig = {
+    pullEnabled: false,
     windows: [
       { start: "04:15", end: "08:00", amountUsd: 250, budgetUsd: 1000 },
       { start: "09:30", end: "15:30", amountUsd: 500, budgetUsd: 1500 },
@@ -453,13 +516,35 @@ test("auto: each of its keys may be set independently", () => {
     tpGraceMs: 500,
     stopGraceMs: 0,
     resellMs: 1000,
+    t2: customT2,
   };
   assert.deepEqual(Object.keys(values).sort(), Object.keys(AUTO_RULE).sort());
+  assert.deepEqual(Object.keys(customT2).sort(), Object.keys(AUTO_T2_DEFAULTS).sort());
   for (const [key, value] of Object.entries(values)) {
     const config = validateConfig(withChange((c) => (c.auto = { [key]: value })));
     assert.deepEqual(config.auto, { ...AUTO_RULE, [key]: value }, key);
   }
   assert.deepEqual(validateConfig(withChange((c) => (c.auto = values))).auto, values);
+});
+
+test("auto.t2: validates bounds, unknown keys, windows overlap, and maxSlopePct > minSlopePct", () => {
+  assert.deepEqual(AUTO_T2_DEFAULTS, AUTO_T2_RULE);
+  assert.equal(windowTrades(AUTO_T2_RULE.windows[0]!), 6);
+  assertRefused(withChange((c) => (c.auto = { t2: { typo: 1 } })), /^auto\.t2\.typo is not a known setting$/);
+  assertRefused(withChange((c) => (c.auto = { t2: { emaLen: 1 } })), /^auto\.t2\.emaLen must be at least 2$/);
+  assertRefused(withChange((c) => (c.auto = { t2: { minSlopePct: 4, maxSlopePct: 4 } })), /auto\.t2\.maxSlopePct \(4\) must be above auto\.t2\.minSlopePct \(4\)/);
+  assertRefused(withChange((c) => (c.auto = { t2: { takeProfitPct: 0 } })), /^auto\.t2\.takeProfitPct must be above 0$/);
+  assertRefused(withChange((c) => (c.auto = { t2: { stopPct: 100 } })), /^auto\.t2\.stopPct must be below 100$/);
+  assertRefused(
+    withChange((c) => (c.auto = { t2: { windows: [range({ start: "07:00", end: "12:00" }), range({ start: "11:00", end: "16:00" })] } })),
+    /^auto\.t2\.windows\[0\] and auto\.t2\.windows\[1\] overlap/,
+  );
+  assertRefused(withChange((c) => (c.auto = { pullEnabled: "yes" })), /^auto\.pullEnabled must be true or false$/);
+  // Each config gets its own copy of t2.windows
+  const a = defaultConfig(TOKEN);
+  const b = defaultConfig(TOKEN);
+  a.auto.t2.windows[0]!.budgetUsd = 9999;
+  assert.equal(b.auto.t2.windows[0]!.budgetUsd, 3000);
 });
 
 test("auto: unknown keys (including removed POP/BK settings) are refused", () => {
@@ -598,11 +683,15 @@ test("windowTrades: the buys that may fill in a range a day, floor(budgetUsd / a
 });
 
 test("auto: cashUsd is 0 (off) or at least the largest range's amountUsd; checkCash is a switch", () => {
-  const config = validateConfig(withChange((c) => (c.auto = { windows: [range({ amountUsd: 300, budgetUsd: 1200 })], cashUsd: 1200, checkCash: true })));
+  const config = validateConfig(withChange((c) => (c.auto = { windows: [range({ amountUsd: 300, budgetUsd: 1200 })], t2: { enabled: false }, cashUsd: 1200, checkCash: true })));
   assert.deepEqual([config.auto.cashUsd, config.auto.checkCash], [1200, true]);
   assertRefused(
-    withChange((c) => (c.auto = { windows: [range({ start: "04:00", end: "09:00", amountUsd: 300, budgetUsd: 1200 }), range({ start: "09:30", end: "16:00", amountUsd: 400, budgetUsd: 1200 })], cashUsd: 350 })),
+    withChange((c) => (c.auto = { windows: [range({ start: "04:00", end: "09:00", amountUsd: 300, budgetUsd: 1200 }), range({ start: "09:30", end: "16:00", amountUsd: 400, budgetUsd: 1200 })], t2: { enabled: false }, cashUsd: 350 })),
     /^auto\.cashUsd \(350\) is under a range's amountUsd \(400\): no buy of that range would fit; 0 turns it off$/,
+  );
+  assertRefused(
+    withChange((c) => (c.auto = { pullEnabled: false, t2: { windows: [range({ start: "07:00", end: "16:00", amountUsd: 500, budgetUsd: 3000 })] }, cashUsd: 450 })),
+    /^auto\.cashUsd \(450\) is under a range's amountUsd \(500\): no buy of that range would fit; 0 turns it off$/,
   );
   assertRefused(withChange((c) => (c.auto = { cashUsd: -1 })), /auto\.cashUsd/);
   assertRefused(withChange((c) => (c.auto = { checkCash: "yes" })), /auto\.checkCash/);

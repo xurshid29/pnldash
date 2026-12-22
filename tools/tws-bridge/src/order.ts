@@ -129,6 +129,92 @@ export function computeProjectedEma(
   return { projected, emaPrev, emaAtOpen, slope, boost };
 }
 
+/** Closed-candle verification and next-bar Projected EMA reading for 15m 2T automation. */
+export interface T2Reading {
+  /** Candle #2 start timestamp (epoch seconds). */
+  c2TimeSec: number;
+  /** Candle #2 close price. */
+  c2Close: number;
+  /** Fast EMA (default EMA 7) on closed candle #2. */
+  emaFast: number;
+  /** Slow EMA (default EMA 20) on closed candle #2, or null if not enough bars. */
+  emaSlow: number | null;
+  /** Fast EMA rise (%) from candle #1 to candle #2. */
+  slopePct: number;
+  /** Fast EMA rise (%) from candle #0 to candle #1 (v71 clean-trend filter), or null if unavailable. */
+  c1SlopePct: number | null;
+  /** Zero-lookahead Projected fast EMA for candle #3. */
+  projEma: number;
+  /** Number of usable ETH bars fed into the EMA calculation. */
+  bars: number;
+}
+
+/**
+ * Evaluates closed higher-timeframe bars (typically 15m ETH traded candles) at or just after
+ * candle #2's close for 2T automation: verifies candle #2's close against fast/slow EMAs,
+ * measures candle #2 and candle #1 EMA slopes, and computes candle #3's zero-lookahead Projected
+ * fast EMA (`computeProjectedEma`).
+ */
+export function computeT2Reading(
+  bars: readonly { t: number; o: number; c: number }[],
+  emaLen: number,
+  slowEmaLen: number,
+  nowSec: number,
+  barSec: number,
+  maxProjPct = EMA_PROJECT_MAX_PCT,
+): T2Reading | null {
+  if (!Number.isInteger(emaLen) || emaLen < 2 || bars.length === 0 || !(barSec > 0)) return null;
+  // A bar is closed once its end timestamp (t + barSec) is at or before nowSec (+1s clock slack).
+  const closed = bars.filter((bar) => bar.t + barSec <= nowSec + 1);
+  if (closed.length < emaLen + 1) return null;
+
+  let sumFast = 0;
+  for (let i = 0; i < emaLen; i++) {
+    const c = closed[i]!.c;
+    if (!Number.isFinite(c) || !(c > 0)) return null;
+    sumFast += c;
+  }
+  let emaFast = sumFast / emaLen;
+  let emaFastC1 = emaFast;
+  let emaFastC0: number | null = null;
+  const kFast = 2 / (emaLen + 1);
+  for (let i = emaLen; i < closed.length; i++) {
+    const c = closed[i]!.c;
+    if (!Number.isFinite(c) || !(c > 0)) return null;
+    emaFastC0 = i >= emaLen + 1 ? emaFastC1 : null;
+    emaFastC1 = emaFast;
+    emaFast = c * kFast + emaFast * (1 - kFast);
+  }
+  if (!Number.isFinite(emaFast) || !(emaFast > 0) || !(emaFastC1 > 0)) return null;
+
+  let emaSlow: number | null = null;
+  if (Number.isInteger(slowEmaLen) && slowEmaLen >= 2 && closed.length >= slowEmaLen) {
+    emaSlow = computeEma(
+      closed.map((bar) => bar.c),
+      slowEmaLen,
+    );
+  }
+
+  const proj = computeProjectedEma(bars, emaLen, nowSec, barSec, maxProjPct);
+  if (proj === null) return null;
+
+  const c2 = closed[closed.length - 1]!;
+  const slopePct = Math.round(((emaFast - emaFastC1) / emaFastC1) * 10_000) / 100;
+  const c1SlopePct =
+    emaFastC0 !== null && emaFastC0 > 0 ? Math.round(((emaFastC1 - emaFastC0) / emaFastC0) * 10_000) / 100 : null;
+
+  return {
+    c2TimeSec: c2.t,
+    c2Close: c2.c,
+    emaFast,
+    emaSlow,
+    slopePct,
+    c1SlopePct,
+    projEma: proj.projected,
+    bars: bars.length,
+  };
+}
+
 /** When a stop entry placed at `nowMs` stops waiting: `validSec` later, on a whole second (IB's time has no fractions). */
 export function stopEntryGoodUntil(nowMs: number, validSec: number): number {
   return Math.floor((nowMs + validSec * 1000) / 1000) * 1000;

@@ -1,9 +1,9 @@
 import { isDone, usesUpAlert } from "./book.js";
 import type { OrderRecord } from "./book.js";
 import { MIN_ENTRY_WAIT_MS } from "./bridge.js";
-import type { AutoBlocker, AutoPullBuy, AutoQuote, SettledCash } from "./bridge.js";
+import type { AutoBlocker, AutoPullBuy, AutoQuote, AutoT2Buy, AutoT2Reading, SettledCash } from "./bridge.js";
 import { minutesOfDay, windowTrades } from "./config.js";
-import type { AutoConfig, AutoWindow, Config } from "./config.js";
+import type { AutoConfig, AutoT2Config, AutoWindow, Config } from "./config.js";
 import { pullCandleDelta } from "./delta.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
 import type { FeedSetup, FeedStatus } from "./feed.js";
@@ -19,14 +19,17 @@ import type { Clock } from "./time.js";
 const MAX_DECISIONS = 80;
 /** How long a live TWS quote read waits for bid/ask before moving on (ms). */
 const SPREAD_WAIT_MS = 1500;
+/** Retry wait (ms) when TWS 15m candles haven't finalized candle #2 right at the close boundary. */
+const T2_CLOSE_RETRY_MS = 2000;
 /** Seconds of 1-second bars requested from TWS for the live RVD red-crash-bar filter. */
 const RVD_LOOKBACK_SEC = 120;
 /** Cap on the feed token length accepted by `POST /auto/feed`. */
 const MAX_FEED_TOKEN = 256;
 
 export type AutoAction = "placed" | "would_place" | "skipped" | "failed";
+export type AutoStage = "pull" | "t2";
 
-/** Why `GET /auto` says the automation is not buying right now; null = ready and waiting for a cyan PULL. */
+/** Why `GET /auto` says the automation is not buying right now; null = ready and waiting. */
 export type AutoBlocked =
   | "off"
   | "watch"
@@ -42,11 +45,12 @@ export type AutoBlocked =
   | "no_cash"
   | "no_slot";
 
-/** The order an Option A PULL alert produced (or would produce in WatchOnly mode). */
+/** The order an automation alert produced (or would produce in WatchOnly mode). */
 export interface AutoPlanSummary {
   qty: number;
   limit: number;
   ema: number;
+  proj_ema?: number | null;
   trigger: number | null;
   take_profit: number | null;
   stop: number | null;
@@ -54,15 +58,19 @@ export interface AutoPlanSummary {
   good_until: string;
 }
 
-/** One cyan PULL alert the automation decided on, newest first in `GET /auto`. */
+/** One automated alert (PULL or 2T) the automation decided on, newest first in `GET /auto`. */
 export interface AutoDecision {
   at: string;
   alert_id: string;
   alert_at: string;
   ticker: string;
-  stage: "pull";
+  stage: AutoStage;
   price: number | null;
   ema: number | null;
+  proj_ema?: number | null;
+  c2_close?: number | null;
+  slope_pct?: number | null;
+  c1_slope_pct?: number | null;
   mode: AutoMode;
   action: AutoAction;
   reason: string;
@@ -71,6 +79,80 @@ export interface AutoDecision {
   plan: AutoPlanSummary | null;
   spread_pct: number | null;
   delta_pct: number | null;
+}
+
+/** A 2T heads-up currently waiting for its 15m candle #2 to close before confirming & placing. */
+export interface AutoT2Pending {
+  ticker: string;
+  alert_id: string;
+  alert_at: string;
+  ready_at: string;
+  price: number | null;
+  ema: number | null;
+  proj_ema: number | null;
+}
+
+/** Status of the 15m 2T channel inside `GET /auto`. */
+export interface AutoT2Status {
+  enabled: boolean;
+  blocked: AutoBlocked | null;
+  blocked_text: string | null;
+  window: {
+    start: string;
+    end: string;
+    tz: "America/New_York";
+    start_at: string;
+    end_at: string;
+    open: boolean;
+  };
+  windows: AutoWindowStatus[];
+  rule: {
+    stage: "t2";
+    strong_only: true;
+    momentum_only: boolean;
+    amount_usd: number;
+    budget_usd: number;
+    max_trades: number;
+    max_waiting: number;
+    max_orders: number;
+    max_per_ticker: number;
+    max_stops_per_day: number;
+    ema_len: number;
+    slow_ema_len: number;
+    candle_minutes: number;
+    wait_for_close: boolean;
+    confirm_close: boolean;
+    entry_limit_offset_pct: number;
+    entry_valid_sec: number;
+    entry_limit_max_below_pct: number;
+    take_profit_pct: number;
+    stop_pct: number;
+    stop_limit_offset_pct: number;
+    max_alert_age_sec: number;
+    min_price: number;
+    min_usd30_k: number;
+    min_slope_pct: number;
+    max_slope_pct: number;
+    min_c1_slope_pct: number;
+    max_spread_pct: number;
+    max_red_delta_pct: number;
+    paper_only: boolean;
+  };
+  today: {
+    date: string;
+    strong_t2s: number;
+    weak_t2s: number;
+    offlist_t2s: number;
+    stops: number;
+    max_stops: number;
+    placed: number;
+    trades: number;
+    waiting: number;
+    held: number;
+    pending: number;
+    slots_free: number;
+  };
+  pending: AutoT2Pending[];
 }
 
 /** Bid-ask spread as a percent of their midpoint, rounded to 0.01%; null when either side is missing/invalid. */
@@ -97,6 +179,7 @@ export interface AutoWindowStatus {
 
 export interface AutoStatus {
   mode: AutoMode;
+  pull_enabled: boolean;
   blocked: AutoBlocked | null;
   blocked_text: string | null;
   window: {
@@ -163,6 +246,7 @@ export interface AutoStatus {
     check_cash: boolean;
     settled_cash: (SettledCash & { at: string }) | null;
   };
+  t2: AutoT2Status;
   back: null;
 }
 
@@ -175,6 +259,13 @@ export interface AutoBridge {
   autoBlocker(): AutoBlocker | null;
   autoPullPlan(buy: AutoPullBuy): { plan: OrderPlan; goodUntilMs: number };
   autoPullOrder(buy: AutoPullBuy): Promise<OrderRecord>;
+  autoT2Plan(buy: AutoT2Buy): { plan: OrderPlan; goodUntilMs: number };
+  autoT2Order(buy: AutoT2Buy): Promise<OrderRecord>;
+  autoT2Reading(
+    ticker: string,
+    nowMs: number,
+    opts: { emaLen: number; slowEmaLen: number; candleMinutes: number },
+  ): Promise<AutoT2Reading | null>;
   autoQuote(ticker: string, waitMs: number): Promise<AutoQuote>;
   autoSecondCandles(ticker: string, endMs: number, seconds: number): Promise<Candle[]>;
   settledCash(): Promise<SettledCash>;
@@ -199,7 +290,9 @@ export interface AutoOptions {
   say?: (message: string) => void;
   /** How long a live quote check waits for TWS bid/ask (default 1500 ms). */
   spreadWaitMs?: number;
-  /** Notified after each cyan PULL decision is logged (for passive candle savers). */
+  /** Retry delay (ms) if TWS 15m candles haven't published candle #2 yet right after close (default 2000 ms). */
+  t2RetryDelayMs?: number;
+  /** Notified after each automated decision (PULL or 2T) is logged (for passive candle savers). */
   onDecided?: (decision: AutoDecision) => void;
 }
 
@@ -230,6 +323,27 @@ interface ImaginedBuy {
   untilMs: number;
 }
 
+interface PendingT2Entry {
+  key: string;
+  ticker: string;
+  alertId: string;
+  setup: FeedSetup;
+  bucketCloseMs: number;
+  readyAtMs: number;
+  price: number | null;
+  ema: number | null;
+  projEma: number | null;
+  timer: NodeJS.Timeout;
+}
+
+function isT2Order(record: OrderRecord): boolean {
+  return record.source === "auto" && record.asked.stage === "t2";
+}
+
+function isPullOrder(record: OrderRecord): boolean {
+  return record.source === "auto" && record.asked.stage !== "t2";
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -246,9 +360,9 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** Parses TradingView's `candle_tf` string ("1", "3", "30S") into minutes; missing defaults to 1. */
-function candleMinutesOf(tf: unknown): number | null {
-  if (tf === undefined || tf === null || tf === "") return 1;
+/** Parses TradingView's `candle_tf` string ("1", "3", "15", "30S") into minutes; missing uses `defaultMin`. */
+function candleMinutesOf(tf: unknown, defaultMin: number | null = 1): number | null {
+  if (tf === undefined || tf === null || tf === "") return defaultMin;
   if (typeof tf === "number" && Number.isFinite(tf) && tf > 0) return tf;
   if (typeof tf !== "string") return null;
   const trimmed = tf.trim().toUpperCase();
@@ -288,11 +402,12 @@ export function isStoppedAutoOrder(record: OrderRecord): boolean {
   return (record.legs.stop?.filled_qty ?? 0) > 0;
 }
 
-function toPlanSummary(plan: OrderPlan, ema: number, goodUntilMs: number): AutoPlanSummary {
+function toPlanSummary(plan: OrderPlan, ema: number, goodUntilMs: number, projEma?: number | null): AutoPlanSummary {
   return {
     qty: plan.qty,
     limit: plan.limit,
     ema,
+    ...(projEma !== undefined ? { proj_ema: projEma } : {}),
     trigger: null,
     take_profit: plan.takeProfit,
     stop: plan.stop,
@@ -316,8 +431,9 @@ function decisionFromJournal(event: JournalFields): AutoDecision | null {
   ) {
     return null;
   }
-  // Ignore historical POP/BK decisions from before the Option A PULL switch.
-  if (event["stage"] !== "pull") return null;
+  const rawStage = event["stage"];
+  if (rawStage !== "pull" && rawStage !== "t2") return null;
+  const stage: AutoStage = rawStage;
   const rawMode = event["mode"];
   const mode: AutoMode = rawMode === "on" || rawMode === "watch" || rawMode === "off" ? rawMode : "watch";
   const rawPlan = isPlainObject(event["plan"]) ? event["plan"] : null;
@@ -330,6 +446,7 @@ function decisionFromJournal(event: JournalFields): AutoDecision | null {
           qty: rawPlan["qty"] as number,
           limit: rawPlan["limit"] as number,
           ema: finite(rawPlan["ema"]) ?? finite(event["ema"]) ?? (rawPlan["limit"] as number),
+          ...(rawPlan["proj_ema"] !== undefined ? { proj_ema: finite(rawPlan["proj_ema"]) } : {}),
           trigger: null,
           take_profit: finite(rawPlan["take_profit"]),
           stop: finite(rawPlan["stop"]),
@@ -342,9 +459,13 @@ function decisionFromJournal(event: JournalFields): AutoDecision | null {
     alert_id: alertId,
     alert_at: alertAt,
     ticker,
-    stage: "pull",
+    stage,
     price: finite(event["price"]),
     ema: finite(event["ema"]),
+    ...(event["proj_ema"] !== undefined ? { proj_ema: finite(event["proj_ema"]) } : {}),
+    ...(event["c2_close"] !== undefined ? { c2_close: finite(event["c2_close"]) } : {}),
+    ...(event["slope_pct"] !== undefined ? { slope_pct: finite(event["slope_pct"]) } : {}),
+    ...(event["c1_slope_pct"] !== undefined ? { c1_slope_pct: finite(event["c1_slope_pct"]) } : {}),
     mode,
     action,
     reason: typeof event["reason"] === "string" ? event["reason"] : "",
@@ -357,14 +478,16 @@ function decisionFromJournal(event: JournalFields): AutoDecision | null {
 }
 
 /**
- * Option A PULL automation: listens for cyan `PULL` alerts on the server's setup feed and places
- * (or logs in WatchOnly mode) a resting GTD limit buy slightly above the 20 EMA with a fixed
- * +12% / -6% bracket, protected by live TWS spread, anti-knife, 1-second RVD red-crash-bar,
- * per-ticker cap, and daily 2-stop kill-switch rails.
+ * Automated strategy runner supporting two independent channels:
+ *   - Option A `PULL`: 1m cyan 20 EMA pullback → resting GTD limit @ 20 EMA + 0.5%, +12% / -6% (10m GTD)
+ *   - `2T`: 15m Momentum-only 2-consecutive EMA 7 touch → waits for candle #2 close, verifies
+ *     candle #2 held >= 15m EMA 7 (EMA 7 > EMA 20, clean slopes) via live TWS candles, and rests a
+ *     STATIC GTD limit @ candle #3 Projected 15m EMA 7 + 0.5%, +25% / -8% (60m GTD, Follow = OFF).
  */
 export class AutoTrader {
   private readonly config: Config;
   private readonly auto: AutoConfig;
+  private readonly t2: AutoT2Config;
   private readonly bridge: AutoBridge;
   private readonly journal: Journal;
   private readonly state: BridgeState;
@@ -373,6 +496,7 @@ export class AutoTrader {
   private readonly clock: Clock;
   private readonly say: (message: string) => void;
   private readonly spreadWaitMs: number;
+  private readonly t2RetryDelayMs: number;
   private readonly onDecided: (decision: AutoDecision) => void;
   private readonly unlisten: () => void;
 
@@ -381,10 +505,19 @@ export class AutoTrader {
   private decisions: AutoDecision[] = [];
   private strongPulls = 0;
   private weakPulls = 0;
-  /** In WatchOnly: simulated waiting buys and per-ticker would_place counts. */
+  private strongT2s = 0;
+  private weakT2s = 0;
+  private offlistT2s = 0;
+  /** In WatchOnly: simulated waiting buys and per-ticker would_place counts for PULL. */
   private imagined: ImaginedBuy[] = [];
   private wouldPlaced = 0;
   private watchTickerCounts = new Map<string, number>();
+  /** In WatchOnly: simulated waiting buys and per-ticker would_place counts for 2T. */
+  private imaginedT2: ImaginedBuy[] = [];
+  private wouldPlacedT2 = 0;
+  private watchT2TickerCounts = new Map<string, number>();
+  /** 2T heads-ups currently waiting for candle #2 to close (key = `${ticker}|${bucketCloseMs}`). */
+  private pendingT2 = new Map<string, PendingT2Entry>();
   /** Positions carried from an earlier day at their highest cost seen today (`auto.cashUsd`). */
   private carried = new Map<number, number>();
   private lastCash: (SettledCash & { at: string }) | null = null;
@@ -395,6 +528,7 @@ export class AutoTrader {
   constructor(options: AutoOptions) {
     this.config = options.config;
     this.auto = options.config.auto;
+    this.t2 = options.config.auto.t2;
     this.bridge = options.bridge;
     this.journal = options.journal;
     this.state = options.state;
@@ -402,6 +536,7 @@ export class AutoTrader {
     this.clock = options.clock ?? systemClock;
     this.say = options.say ?? (() => undefined);
     this.spreadWaitMs = options.spreadWaitMs ?? SPREAD_WAIT_MS;
+    this.t2RetryDelayMs = options.t2RetryDelayMs ?? T2_CLOSE_RETRY_MS;
     this.onDecided = options.onDecided ?? (() => undefined);
     this.day = nyDate(this.clock());
     this.restore();
@@ -412,6 +547,7 @@ export class AutoTrader {
 
   close(): void {
     this.closed = true;
+    this.clearPendingT2();
     this.unlisten();
     this.feed.stop();
   }
@@ -425,27 +561,110 @@ export class AutoTrader {
     return this.queue;
   }
 
+  /**
+   * Triggers any pending 2T candle-#2 close timers whose `readyAtMs <= clock()` immediately and
+   * awaits their decisions. Handy for deterministic fake-clock tests.
+   */
+  async flushPendingT2(): Promise<void> {
+    const now = this.clock();
+    const due = [...this.pendingT2.values()].filter((entry) => entry.readyAtMs <= now);
+    for (const entry of due) {
+      clearTimeout(entry.timer);
+      this.pendingT2.delete(entry.key);
+      this.enqueue(() => this.decideT2(entry.setup, entry.alertId, entry.bucketCloseMs));
+    }
+    await this.idle();
+  }
+
+  private clearPendingT2(): void {
+    for (const entry of this.pendingT2.values()) clearTimeout(entry.timer);
+    this.pendingT2.clear();
+  }
+
+  private enqueue(task: () => Promise<void>): void {
+    this.queue = this.queue.then(task).catch((err: unknown) => {
+      this.journal.write("internal_error", { where: "the automation", message: errorMessage(err) });
+      console.error("tws-bridge: error in the automation:", err);
+    });
+  }
+
+  private activeChannelsLabel(): string {
+    const names: string[] = [];
+    if (this.auto.pullEnabled) names.push("Option A PULL");
+    if (this.t2.enabled) names.push("15m 2T");
+    return names.length > 0 ? names.join(" + ") : "automation";
+  }
+
   // ------------------------------------------------------------- over HTTP
 
   status(): AutoStatus {
     const now = this.clock();
     this.rollDay(now);
-    const { auto } = this;
+    const { auto, t2 } = this;
     const day = this.dayAt(now);
+    const t2Day = this.t2DayAt(now);
     const feed = this.feed.status();
-    const blocked = this.blockedNow(day, feed);
-    const shown =
-      day.open ??
-      [...day.ranges].sort((a, b) => a.startMs - b.startMs).find((range) => range.startMs > now) ??
-      day.ranges.reduce((last, range) => (range.startMs > last.startMs ? range : last));
+    const pullBlocked = this.blockedChannel(day, feed, {
+      enabled: auto.pullEnabled,
+      maxStopsPerDay: auto.maxStopsPerDay,
+      maxOrdersPerDay: auto.maxOrdersPerDay,
+      maxWaiting: auto.maxWaiting,
+      windows: auto.windows,
+      label: "Option A PULL",
+    });
+    const t2Blocked = this.blockedChannel(t2Day, feed, {
+      enabled: t2.enabled,
+      maxStopsPerDay: t2.maxStopsPerDay,
+      maxOrdersPerDay: t2.maxOrdersPerDay,
+      maxWaiting: t2.maxWaiting,
+      windows: t2.windows,
+      label: "15m 2T",
+    });
+    const blocked = auto.pullEnabled ? pullBlocked : t2Blocked;
+    const pickShown = (d: Day): Range =>
+      d.open ??
+      [...d.ranges].sort((a, b) => a.startMs - b.startMs).find((range) => range.startMs > now) ??
+      d.ranges.reduce((last, range) => (range.startMs > last.startMs ? range : last));
+    const shown = pickShown(day);
+    const t2Shown = pickShown(t2Day);
     const stoppedOut = auto.maxStopsPerDay > 0 && day.stops >= auto.maxStopsPerDay;
     const free =
-      day.open === null || stoppedOut || day.open.trades >= day.open.maxTrades
+      !auto.pullEnabled || day.open === null || stoppedOut || day.open.trades >= day.open.maxTrades
         ? 0
         : Math.max(0, auto.maxWaiting - day.waiting);
+    const t2StoppedOut = t2.maxStopsPerDay > 0 && t2Day.stops >= t2.maxStopsPerDay;
+    const t2Free =
+      !t2.enabled || t2Day.open === null || t2StoppedOut || t2Day.open.trades >= t2Day.open.maxTrades
+        ? 0
+        : Math.max(0, t2.maxWaiting - t2Day.waiting);
     const money = this.moneyAt();
+    const mapRange = (range: Range): AutoWindowStatus => ({
+      start: range.window.start,
+      end: range.window.end,
+      start_at: new Date(range.startMs).toISOString(),
+      end_at: new Date(range.endMs).toISOString(),
+      open: range.open,
+      amount_usd: range.window.amountUsd,
+      budget_usd: range.window.budgetUsd,
+      max_trades: range.maxTrades,
+      placed: range.placed,
+      trades: range.trades,
+      waiting: range.waiting,
+    });
+    const pendingList: AutoT2Pending[] = [...this.pendingT2.values()]
+      .sort((a, b) => a.readyAtMs - b.readyAtMs)
+      .map((entry) => ({
+        ticker: entry.ticker,
+        alert_id: entry.alertId,
+        alert_at: entry.setup.at,
+        ready_at: new Date(entry.readyAtMs).toISOString(),
+        price: entry.price,
+        ema: entry.ema,
+        proj_ema: entry.projEma,
+      }));
     return {
       mode: this.mode,
+      pull_enabled: auto.pullEnabled,
       blocked: blocked?.code ?? null,
       blocked_text: blocked?.text ?? null,
       window: {
@@ -456,19 +675,7 @@ export class AutoTrader {
         end_at: new Date(shown.endMs).toISOString(),
         open: shown.open,
       },
-      windows: day.ranges.map((range) => ({
-        start: range.window.start,
-        end: range.window.end,
-        start_at: new Date(range.startMs).toISOString(),
-        end_at: new Date(range.endMs).toISOString(),
-        open: range.open,
-        amount_usd: range.window.amountUsd,
-        budget_usd: range.window.budgetUsd,
-        max_trades: range.maxTrades,
-        placed: range.placed,
-        trades: range.trades,
-        waiting: range.waiting,
-      })),
+      windows: day.ranges.map(mapRange),
       rule: {
         stage: "pull",
         strong_only: true,
@@ -522,6 +729,67 @@ export class AutoTrader {
         check_cash: auto.checkCash,
         settled_cash: this.lastCash === null ? null : { ...this.lastCash },
       },
+      t2: {
+        enabled: t2.enabled,
+        blocked: t2Blocked?.code ?? null,
+        blocked_text: t2Blocked?.text ?? null,
+        window: {
+          start: t2Shown.window.start,
+          end: t2Shown.window.end,
+          tz: "America/New_York",
+          start_at: new Date(t2Shown.startMs).toISOString(),
+          end_at: new Date(t2Shown.endMs).toISOString(),
+          open: t2Shown.open,
+        },
+        windows: t2Day.ranges.map(mapRange),
+        rule: {
+          stage: "t2",
+          strong_only: true,
+          momentum_only: t2.momentumOnly,
+          amount_usd: t2Shown.window.amountUsd,
+          budget_usd: t2Shown.window.budgetUsd,
+          max_trades: t2Shown.maxTrades,
+          max_waiting: t2.maxWaiting,
+          max_orders: t2.maxOrdersPerDay,
+          max_per_ticker: t2.maxPerTicker,
+          max_stops_per_day: t2.maxStopsPerDay,
+          ema_len: t2.emaLen,
+          slow_ema_len: t2.slowEmaLen,
+          candle_minutes: t2.candleMinutes,
+          wait_for_close: t2.waitForClose,
+          confirm_close: t2.confirmClose,
+          entry_limit_offset_pct: t2.entryLimitOffsetPct,
+          entry_valid_sec: t2.entryValidSec,
+          entry_limit_max_below_pct: t2.entryLimitMaxBelowPct,
+          take_profit_pct: t2.takeProfitPct,
+          stop_pct: t2.stopPct,
+          stop_limit_offset_pct: t2.stopLimitOffsetPct,
+          max_alert_age_sec: t2.maxAlertAgeSec,
+          min_price: t2.minPrice,
+          min_usd30_k: t2.minUsd30K,
+          min_slope_pct: t2.minSlopePct,
+          max_slope_pct: t2.maxSlopePct,
+          min_c1_slope_pct: t2.minC1SlopePct,
+          max_spread_pct: t2.maxSpreadPct,
+          max_red_delta_pct: t2.maxRedDeltaPct,
+          paper_only: auto.paperOnly,
+        },
+        today: {
+          date: this.day,
+          strong_t2s: this.strongT2s,
+          weak_t2s: this.weakT2s,
+          offlist_t2s: this.offlistT2s,
+          stops: t2Day.stops,
+          max_stops: t2.maxStopsPerDay,
+          placed: t2Day.placed,
+          trades: t2Day.trades,
+          waiting: t2Day.waiting,
+          held: t2Day.held,
+          pending: pendingList.length,
+          slots_free: t2Free,
+        },
+        pending: pendingList,
+      },
       back: null,
     };
   }
@@ -539,12 +807,16 @@ export class AutoTrader {
       this.state.auto.mode = mode;
       this.imagined = [];
       this.watchTickerCounts.clear();
+      this.imaginedT2 = [];
+      this.watchT2TickerCounts.clear();
+      if (mode === "off") this.clearPendingT2();
       this.journal.write("auto_mode", { mode, was });
+      const label = this.activeChannelsLabel();
       this.say(
         mode === "on"
-          ? "automation ON: Option A PULL places orders by itself"
+          ? `automation ON: ${label} places orders by itself`
           : mode === "watch"
-            ? "automation on WATCH ONLY: Option A PULL logs what it would do and places nothing"
+            ? `automation on WATCH ONLY: ${label} logs what it would do and places nothing`
             : "automation off",
       );
       this.applyFeed();
@@ -606,8 +878,9 @@ export class AutoTrader {
 
   onSetup(setup: FeedSetup): void {
     if (this.closed || this.mode === "off") return;
-    // Option A automation trades PULL alerts exclusively; ignore POP, BACK, TAP, BRK, LINE, JUMP, etc.
-    if (setup.stage !== "pull") return;
+    if (setup.stage !== "pull" && setup.stage !== "t2") return;
+    if (setup.stage === "pull" && !this.auto.pullEnabled) return;
+    if (setup.stage === "t2" && !this.t2.enabled) return;
     const now = this.clock();
     this.rollDay(now);
     const id = String(setup.id);
@@ -616,27 +889,68 @@ export class AutoTrader {
 
     const ticker = setup.ticker.toUpperCase();
     const ema = finite(setup.setup["ema"]);
+
+    if (setup.stage === "pull") {
+      if (setup.setup["weak"] === true) {
+        this.weakPulls += 1;
+        this.journal.write("auto_alert", {
+          stage: "pull",
+          ticker,
+          price: setup.price,
+          ema,
+          weak: true,
+          alert_id: id,
+          alert_at: setup.at,
+        });
+        return;
+      }
+
+      this.strongPulls += 1;
+      this.enqueue(() => this.decide(setup, id));
+      return;
+    }
+
+    // stage === "t2"
+    const projEma = finite(setup.setup["proj_ema"]);
     if (setup.setup["weak"] === true) {
-      this.weakPulls += 1;
+      this.weakT2s += 1;
       this.journal.write("auto_alert", {
-        stage: "pull",
+        stage: "t2",
         ticker,
         price: setup.price,
         ema,
+        proj_ema: projEma,
         weak: true,
         alert_id: id,
         alert_at: setup.at,
       });
       return;
     }
+    if (this.t2.momentumOnly) {
+      const onScreen = setup.setup["on_screen"];
+      const offList =
+        onScreen === false ||
+        setup.why === "offlist" ||
+        (onScreen === undefined && setup.mode !== "notify");
+      if (offList) {
+        this.offlistT2s += 1;
+        this.journal.write("auto_alert", {
+          stage: "t2",
+          ticker,
+          price: setup.price,
+          ema,
+          proj_ema: projEma,
+          weak: false,
+          off_list: true,
+          alert_id: id,
+          alert_at: setup.at,
+        });
+        return;
+      }
+    }
 
-    this.strongPulls += 1;
-    this.queue = this.queue
-      .then(() => this.decide(setup, id))
-      .catch((err: unknown) => {
-        this.journal.write("internal_error", { where: "the automation", message: errorMessage(err) });
-        console.error("tws-bridge: error in the automation:", err);
-      });
+    this.strongT2s += 1;
+    this.enqueue(() => this.onT2Arrive(setup, id));
   }
 
   private async decide(setup: FeedSetup, alertId: string): Promise<void> {
@@ -792,16 +1106,19 @@ export class AutoTrader {
 
     // 8. Ticker currently open (any auto or click order working or holding shares, or active WatchOnly buy)
     const openOnTicker = this.bridge.openOrdersFor(ticker);
-    const imaginedOpen = this.mode === "watch" && this.imagined.some((b) => b.ticker === ticker && b.untilMs > now);
+    const imaginedOpen =
+      this.mode === "watch" &&
+      (this.imagined.some((b) => b.ticker === ticker && b.untilMs > now) ||
+        this.imaginedT2.some((b) => b.ticker === ticker && b.untilMs > now));
     if (openOnTicker.length > 0 || imaginedOpen) {
       record("skipped", "ticker_open", `${ticker} already has an open order or position`);
       return;
     }
 
-    // 9. Per-ticker daily cap (max 2 trades per ticker/day)
+    // 9. Per-ticker daily cap (max 2 trades per ticker/day on PULL)
     const realTickerTrades = this.bridge
       .orders()
-      .filter((o) => o.source === "auto" && o.ticker === ticker && o.filled_qty > 0).length;
+      .filter((o) => isPullOrder(o) && o.ticker === ticker && o.filled_qty > 0).length;
     const watchTickerTrades = this.mode === "watch" ? (this.watchTickerCounts.get(ticker) ?? 0) : 0;
     const tickerTrades = realTickerTrades + watchTickerTrades;
     if (tickerTrades >= auto.maxPerTicker) {
@@ -966,6 +1283,611 @@ export class AutoTrader {
     }
   }
 
+  // ------------------------------------------------------------- 15m 2T channel
+
+  private recordT2(
+    now: number,
+    setup: FeedSetup,
+    alertId: string,
+    action: AutoAction,
+    reason: string,
+    desc: string,
+    extra: {
+      ema?: number | null;
+      proj_ema?: number | null;
+      c2_close?: number | null;
+      slope_pct?: number | null;
+      c1_slope_pct?: number | null;
+      order_id?: number | null;
+      plan?: AutoPlanSummary | null;
+      spread_pct?: number | null;
+      delta_pct?: number | null;
+    } = {},
+  ): void {
+    const ticker = setup.ticker.toUpperCase();
+    const ema = extra.ema !== undefined ? extra.ema : finite(setup.setup["ema"]);
+    const projEma = extra.proj_ema !== undefined ? extra.proj_ema : finite(setup.setup["proj_ema"]);
+    const decision: AutoDecision = {
+      at: new Date(now).toISOString(),
+      alert_id: alertId,
+      alert_at: setup.at,
+      ticker,
+      stage: "t2",
+      price: setup.price,
+      ema,
+      proj_ema: projEma,
+      ...(extra.c2_close !== undefined ? { c2_close: extra.c2_close } : {}),
+      ...(extra.slope_pct !== undefined ? { slope_pct: extra.slope_pct } : {}),
+      ...(extra.c1_slope_pct !== undefined ? { c1_slope_pct: extra.c1_slope_pct } : {}),
+      mode: this.mode,
+      action,
+      reason,
+      text: desc,
+      order_id: extra.order_id ?? null,
+      plan: extra.plan ?? null,
+      spread_pct: extra.spread_pct ?? null,
+      delta_pct: extra.delta_pct ?? null,
+    };
+    this.decisions.unshift(decision);
+    if (this.decisions.length > MAX_DECISIONS) this.decisions.length = MAX_DECISIONS;
+    this.journal.write("auto_decision", {
+      alert_id: decision.alert_id,
+      alert_at: decision.alert_at,
+      ticker: decision.ticker,
+      stage: decision.stage,
+      price: decision.price,
+      ema: decision.ema,
+      proj_ema: decision.proj_ema ?? null,
+      c2_close: decision.c2_close ?? null,
+      slope_pct: decision.slope_pct ?? null,
+      c1_slope_pct: decision.c1_slope_pct ?? null,
+      mode: decision.mode,
+      action: decision.action,
+      reason: decision.reason,
+      text: decision.text,
+      order_id: decision.order_id,
+      plan: decision.plan,
+      spread_pct: decision.spread_pct,
+      delta_pct: decision.delta_pct,
+    });
+    const prefix = this.mode === "watch" ? "auto [watch]" : "auto";
+    this.say(
+      `${prefix} ${ticker} 2T${setup.price !== null ? ` ${formatPrice(setup.price)}` : ""}` +
+        `${projEma !== null ? ` (Proj EMA ${formatPrice(projEma)})` : ""}: ${desc}`,
+    );
+    try {
+      this.onDecided(decision);
+    } catch (err) {
+      this.journal.write("internal_error", { where: "onDecided", message: errorMessage(err) });
+    }
+  }
+
+  /**
+   * Arrival handler for a strong Momentum `2T` heads-up. Runs fast pre-checks immediately, then:
+   * - if `waitForClose` is on and candle #2 is still open (`rem_min > 0`), schedules `decideT2`
+   *   for `candle #2 close + closeSettleMs` (e.g. `:00/:15/:30/:45 + 3s`);
+   * - otherwise evaluates candle #2 immediately.
+   */
+  private async onT2Arrive(setup: FeedSetup, alertId: string): Promise<void> {
+    if (this.closed || this.mode === "off" || !this.t2.enabled) return;
+    const now = this.clock();
+    this.rollDay(now);
+    const { t2 } = this;
+    const ticker = setup.ticker.toUpperCase();
+    const fields = setup.setup;
+    const ema = finite(fields["ema"]);
+    const projEma = finite(fields["proj_ema"]);
+    const usd30K = finite(fields["usd30_k"]);
+    const slopePct = finite(fields["slope_pct"]);
+    const remMin = finite(fields["rem_min"]);
+    const candleMin = candleMinutesOf(fields["candle_tf"], 15);
+    const t2Day = this.t2DayAt(now);
+
+    const skip = (reason: string, desc: string): void => this.recordT2(now, setup, alertId, "skipped", reason, desc);
+
+    // 1. Candle timeframe check (15m by default)
+    if (t2.candleMinutes > 0 && candleMin !== t2.candleMinutes) {
+      const got = fields["candle_tf"] === undefined || fields["candle_tf"] === null ? "unknown" : String(fields["candle_tf"]);
+      skip("wrong_candle", `2T candle timeframe is ${got} (needs ${t2.candleMinutes}m)`);
+      return;
+    }
+
+    // 2. Valid alert price required
+    const alertPrice = setup.price;
+    if (alertPrice === null || !(alertPrice > 0)) {
+      skip("no_price", "the 2T alert carries no valid price");
+      return;
+    }
+
+    // 3. Session hours check (07:00–16:00 NY by default)
+    const alertMs = Date.parse(setup.at);
+    if (!Number.isFinite(alertMs)) {
+      skip("bad_alert", "the alert has no valid timestamp");
+      return;
+    }
+    const range = t2Day.open;
+    if (range === null || alertMs < range.startMs || alertMs >= range.endMs) {
+      skip("outside_hours", `outside 2T trading hours (${this.hoursWords(t2.windows)} New York)`);
+      return;
+    }
+
+    // 4. Arrival staleness check (checked before any deliberate wait for candle #2 close)
+    const ageMs = now - alertMs;
+    if (ageMs > t2.maxAlertAgeSec * 1000) {
+      skip("stale_alert", `alert is ${Math.round(ageMs / 1000)}s old (limit ${t2.maxAlertAgeSec}s)`);
+      return;
+    }
+
+    // 5. Defense-in-depth alert-level gates (fail fast before waiting 3 min)
+    if (t2.minPrice > 0 && alertPrice < t2.minPrice - 1e-9) {
+      skip("low_price", `price ${formatPrice(alertPrice)} is below 2T minPrice ${formatUsd(t2.minPrice)}`);
+      return;
+    }
+    if (t2.minUsd30K > 0 && (usd30K === null || usd30K < t2.minUsd30K - 1e-9)) {
+      skip(
+        "low_liquidity",
+        usd30K === null
+          ? `missing 30m dollar volume (needs >= $${t2.minUsd30K}K)`
+          : `30m dollar volume $${Math.round(usd30K)}K is under $${t2.minUsd30K}K`,
+      );
+      return;
+    }
+    if (t2.minSlopePct > 0 && slopePct !== null && slopePct < t2.minSlopePct - 1e-9) {
+      skip("flat_ema", `15m EMA slope ${slopePct.toFixed(1)}% is under +${t2.minSlopePct}%`);
+      return;
+    }
+    if (t2.maxSlopePct > 0 && slopePct !== null && slopePct >= t2.maxSlopePct - 1e-9) {
+      skip("parabolic_ema", `15m EMA slope ${slopePct.toFixed(1)}% is parabolic (>= +${t2.maxSlopePct}%)`);
+      return;
+    }
+
+    // 6. Fast-fail if 2T kill-switch already hit or duplicate alert already on book
+    if (t2.maxStopsPerDay > 0 && t2Day.stops >= t2.maxStopsPerDay) {
+      skip(
+        "stop_limit",
+        `${t2Day.stops} of ${t2.maxStopsPerDay} 2T stops hit today: 2T trading stopped for the rest of the day`,
+      );
+      return;
+    }
+    const dup = this.bridge.orders().find((o) => o.asked.alert_id === alertId && usesUpAlert(o));
+    if (dup !== undefined) {
+      skip("duplicate_alert", `alert already has order ${dup.order_id}`);
+      return;
+    }
+
+    // 7. Compute candle #2 close boundary (aligned to UTC/NY 15m clock)
+    const candleMs = t2.candleMinutes * 60_000;
+    const isEarlyHeadsUp = remMin !== null && remMin > 0;
+    const bucketCloseMs = isEarlyHeadsUp
+      ? (Math.floor(alertMs / candleMs) + 1) * candleMs
+      : Math.round(alertMs / candleMs) * candleMs;
+    const readyAtMs = bucketCloseMs + t2.closeSettleMs;
+
+    // If candle #2 closes at/after window end (e.g. 15:57 NY -> 16:00 NY after-hours), skip now.
+    if (range.endMs - Math.max(now, readyAtMs) < MIN_ENTRY_WAIT_MS) {
+      skip(
+        "window_closing",
+        `${t2.candleMinutes}m candle #2 closes too close to or after ${range.window.end} New York`,
+      );
+      return;
+    }
+
+    if (t2.waitForClose && isEarlyHeadsUp && now < readyAtMs) {
+      const key = `${ticker}|${bucketCloseMs}`;
+      if (this.pendingT2.has(key)) {
+        skip("duplicate_candle", `${ticker} is already waiting for this ${t2.candleMinutes}m candle #2 close`);
+        return;
+      }
+      const delayMs = Math.max(0, readyAtMs - now);
+      const timer = setTimeout(() => {
+        const current = this.pendingT2.get(key);
+        if (current === undefined || current.alertId !== alertId) return;
+        this.pendingT2.delete(key);
+        this.enqueue(() => this.decideT2(setup, alertId, bucketCloseMs));
+      }, delayMs);
+      timer.unref();
+      this.pendingT2.set(key, {
+        key,
+        ticker,
+        alertId,
+        setup,
+        bucketCloseMs,
+        readyAtMs,
+        price: setup.price,
+        ema,
+        projEma,
+        timer,
+      });
+      this.journal.write("auto_t2_waiting", {
+        ticker,
+        alert_id: alertId,
+        alert_at: setup.at,
+        ready_at: new Date(readyAtMs).toISOString(),
+        rem_min: remMin,
+        price: setup.price,
+        ema,
+        proj_ema: projEma,
+      });
+      const prefix = this.mode === "watch" ? "auto [watch]" : "auto";
+      this.say(
+        `${prefix} ${ticker} 2T ${formatPrice(alertPrice)}: heads-up (rem ${Math.round(remMin)}m), ` +
+          `waiting for ${t2.candleMinutes}m candle #2 close at ${new Date(readyAtMs).toTimeString().slice(0, 8)}`,
+      );
+      return;
+    }
+
+    await this.decideT2(setup, alertId, bucketCloseMs);
+  }
+
+  /**
+   * Evaluates a `2T` candidate right after candle #2 closes: confirms candle #2 closed >= EMA 7
+   * (EMA 7 > EMA 20, clean candle #1 & #2 slopes) from live TWS 15m candles, computes candle #3's
+   * fresh Projected EMA 7, checks spread / anti-knife / 1s RVD, and rests a STATIC GTD limit buy.
+   */
+  private async decideT2(setup: FeedSetup, alertId: string, bucketCloseMs: number): Promise<void> {
+    if (this.closed || this.mode === "off" || !this.t2.enabled) return;
+    const now = this.clock();
+    this.rollDay(now);
+    const { t2 } = this;
+    const ticker = setup.ticker.toUpperCase();
+    const fields = setup.setup;
+    const alertEma = finite(fields["ema"]);
+    const alertProjEma = finite(fields["proj_ema"]);
+    const t2Day = this.t2DayAt(now);
+
+    const record = (
+      action: AutoAction,
+      reason: string,
+      desc: string,
+      extra: Parameters<AutoTrader["recordT2"]>[6] = {},
+    ): void => this.recordT2(now, setup, alertId, action, reason, desc, extra);
+
+    // 1. Active 2T window check at placement time
+    const range = t2Day.open;
+    if (range === null || now >= range.endMs) {
+      record("skipped", "outside_hours", `outside 2T trading hours (${this.hoursWords(t2.windows)} New York)`);
+      return;
+    }
+
+    // 2. Don't place late if candle #2 closed too long ago (e.g. long disconnect / queue lag)
+    const maxLateMs = Math.max(90_000, t2.closeSettleMs + 60_000);
+    if (now - bucketCloseMs > maxLateMs) {
+      record("skipped", "stale_alert", `${t2.candleMinutes}m candle #2 closed ${Math.round((now - bucketCloseMs) / 1000)}s ago`);
+      return;
+    }
+
+    // 3. Daily 2T stop kill-switch
+    if (t2.maxStopsPerDay > 0 && t2Day.stops >= t2.maxStopsPerDay) {
+      record(
+        "skipped",
+        "stop_limit",
+        `${t2Day.stops} of ${t2.maxStopsPerDay} 2T stops hit today: 2T trading stopped for the rest of the day`,
+      );
+      return;
+    }
+
+    // 4. Duplicate alert already on book
+    const dup = this.bridge.orders().find((o) => o.asked.alert_id === alertId && usesUpAlert(o));
+    if (dup !== undefined) {
+      record("skipped", "duplicate_alert", `alert already has order ${dup.order_id}`);
+      return;
+    }
+
+    // 5. Ticker currently open across ALL channels (real orders + WatchOnly PULL & 2T)
+    const openOnTicker = this.bridge.openOrdersFor(ticker);
+    const imaginedOpen =
+      this.mode === "watch" &&
+      (this.imagined.some((b) => b.ticker === ticker && b.untilMs > now) ||
+        this.imaginedT2.some((b) => b.ticker === ticker && b.untilMs > now));
+    if (openOnTicker.length > 0 || imaginedOpen) {
+      record("skipped", "ticker_open", `${ticker} already has an open order or position`);
+      return;
+    }
+
+    // 6. Per-ticker daily 2T cap (max 2 trades/ticker/day)
+    const realTickerTrades = this.bridge
+      .orders()
+      .filter((o) => isT2Order(o) && o.ticker === ticker && o.filled_qty > 0).length;
+    const watchTickerTrades = this.mode === "watch" ? (this.watchT2TickerCounts.get(ticker) ?? 0) : 0;
+    const tickerTrades = realTickerTrades + watchTickerTrades;
+    if (tickerTrades >= t2.maxPerTicker) {
+      record("skipped", "ticker_done", `${ticker} already reached ${tickerTrades} of ${t2.maxPerTicker} 2T trades today`);
+      return;
+    }
+
+    // 7. Range trade budget ($500 × 6 = $3,000), daily order cap, shared cash cap, waiting slots
+    if (range.trades >= range.maxTrades) {
+      record(
+        "skipped",
+        "day_full",
+        `${range.trades} of ${plural(range.maxTrades, "2T trade")} filled in ${range.window.start}–${range.window.end}`,
+      );
+      return;
+    }
+    if (t2Day.placed >= t2.maxOrdersPerDay) {
+      record("skipped", "day_full", `${t2Day.placed} of ${t2.maxOrdersPerDay} 2T orders placed today`);
+      return;
+    }
+    const moneyWhy = this.moneyWords(range.window.amountUsd);
+    if (moneyWhy !== null) {
+      record("skipped", "no_cash", moneyWhy);
+      return;
+    }
+    if (t2Day.waiting >= t2.maxWaiting) {
+      record("skipped", "no_slot", `${plural(t2Day.waiting, "2T buy is", "2T buys are")} already waiting (max ${t2.maxWaiting})`);
+      return;
+    }
+
+    // 8. Live TWS 15m candle #2 close confirmation + fresh candle #3 Projected EMA 7
+    let c2Ema = alertEma;
+    let projEma = alertProjEma ?? alertEma;
+    let c2Close: number | null = null;
+    let slopePct = finite(fields["slope_pct"]);
+    let c1SlopePct: number | null = null;
+    let unconfirmedNote = "";
+
+    if (t2.confirmClose) {
+      const candleMs = t2.candleMinutes * 60_000;
+      const isFreshC2 = (r: AutoT2Reading | null): r is AutoT2Reading =>
+        r !== null && r.c2TimeSec * 1000 + candleMs >= bucketCloseMs - 60_000;
+
+      let reading = await this.readT2Candles(ticker, now);
+      if (!isFreshC2(reading) && this.t2RetryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, this.t2RetryDelayMs));
+        if (this.closed || this.state.auto.mode === "off") return;
+        reading = await this.readT2Candles(ticker, this.clock());
+      }
+
+      if (isFreshC2(reading)) {
+        c2Ema = reading.emaFast;
+        projEma = reading.projEma;
+        c2Close = reading.c2Close;
+        slopePct = reading.slopePct;
+        c1SlopePct = reading.c1SlopePct;
+        const meta = { ema: c2Ema, proj_ema: projEma, c2_close: c2Close, slope_pct: slopePct, c1_slope_pct: c1SlopePct };
+
+        // Must hold fast EMA on candle #2's actual close (0.1% feed-rounding slack).
+        if (reading.c2Close < reading.emaFast * 0.999) {
+          record(
+            "skipped",
+            "c2_broke_ema",
+            `${t2.candleMinutes}m candle #2 closed at ${formatPrice(reading.c2Close)} below EMA ${t2.emaLen} ${formatPrice(reading.emaFast)} — broke before close`,
+            meta,
+          );
+          return;
+        }
+        // Fast EMA must still sit above slow EMA (EMA 7 > EMA 20).
+        if (t2.slowEmaLen > 0 && reading.emaSlow !== null && reading.emaFast <= reading.emaSlow) {
+          record(
+            "skipped",
+            "c2_trend_lost",
+            `${t2.candleMinutes}m EMA ${t2.emaLen} (${formatPrice(reading.emaFast)}) is not above EMA ${t2.slowEmaLen} (${formatPrice(reading.emaSlow)}) at close`,
+            meta,
+          );
+          return;
+        }
+        // Candle #2 EMA slope bounds [minSlopePct, maxSlopePct).
+        if (t2.minSlopePct > 0 && reading.slopePct < t2.minSlopePct - 1e-9) {
+          record(
+            "skipped",
+            "flat_ema",
+            `closed ${t2.candleMinutes}m EMA slope ${reading.slopePct.toFixed(1)}% is under +${t2.minSlopePct}%`,
+            meta,
+          );
+          return;
+        }
+        if (t2.maxSlopePct > 0 && reading.slopePct >= t2.maxSlopePct - 1e-9) {
+          record(
+            "skipped",
+            "parabolic_ema",
+            `closed ${t2.candleMinutes}m EMA slope ${reading.slopePct.toFixed(1)}% is parabolic (>= +${t2.maxSlopePct}%)`,
+            meta,
+          );
+          return;
+        }
+        // Candle #1 rising EMA slope (v71 filter: cuts chop-into-POP spikes like KITT/MODD).
+        if (t2.minC1SlopePct > 0 && reading.c1SlopePct !== null && reading.c1SlopePct < t2.minC1SlopePct - 1e-9) {
+          record(
+            "skipped",
+            "flat_c1_ema",
+            `candle #1 EMA slope ${reading.c1SlopePct.toFixed(1)}% is under +${t2.minC1SlopePct}% (flat chop before spike)`,
+            meta,
+          );
+          return;
+        }
+      } else if (this.mode === "on") {
+        record(
+          "skipped",
+          "no_c2_candles",
+          `could not confirm ${t2.candleMinutes}m candle #2 close from TWS: refusing unverified 2T buy`,
+        );
+        return;
+      } else {
+        unconfirmedNote = " [unconfirmed: no TWS 15m bars]";
+      }
+    }
+
+    if (projEma === null || !(projEma > 0)) {
+      record("skipped", "no_ema", "the 2T setup carries no valid Projected EMA price");
+      return;
+    }
+    if (t2.minPrice > 0 && projEma < t2.minPrice - 1e-9) {
+      record("skipped", "low_price", `Proj EMA ${formatPrice(projEma)} is below 2T minPrice ${formatUsd(t2.minPrice)}`, {
+        ema: c2Ema,
+        proj_ema: projEma,
+        c2_close: c2Close,
+        slope_pct: slopePct,
+        c1_slope_pct: c1SlopePct,
+      });
+      return;
+    }
+
+    // 9. Plan the STATIC resting limit order @ candle #3 Projected 15m EMA 7 + 0.5% (60m GTD, Follow OFF)
+    const refPrice = c2Close ?? setup.price ?? projEma;
+    const buy: AutoT2Buy = {
+      ticker,
+      alertPrice: refPrice,
+      limitPrice: projEma,
+      alertAt: setup.at,
+      alertId,
+      validSec: t2.entryValidSec,
+      amountUsd: range.window.amountUsd,
+      notAfterMs: range.endMs,
+    };
+    let planned: { plan: OrderPlan; goodUntilMs: number };
+    try {
+      planned = this.bridge.autoT2Plan(buy);
+    } catch (err) {
+      const code = err instanceof BridgeError ? err.code : "bad_prices";
+      record("skipped", code, errorMessage(err), {
+        ema: c2Ema,
+        proj_ema: projEma,
+        c2_close: c2Close,
+        slope_pct: slopePct,
+        c1_slope_pct: c1SlopePct,
+      });
+      return;
+    }
+    if (planned.goodUntilMs - now < MIN_ENTRY_WAIT_MS) {
+      record("skipped", "window_closing", `2T window ${range.window.start}–${range.window.end} ends too soon for a resting buy`);
+      return;
+    }
+    const planSummary = toPlanSummary(planned.plan, c2Ema ?? projEma, planned.goodUntilMs, projEma);
+    const meta = {
+      ema: c2Ema,
+      proj_ema: projEma,
+      c2_close: c2Close,
+      slope_pct: slopePct,
+      c1_slope_pct: c1SlopePct,
+      plan: planSummary,
+    };
+
+    // 10. Live TWS microstructure checks: bid-ask spread, anti-knife below_level, 1s RVD crash bar
+    let spreadPct: number | null = null;
+    let deltaPct: number | null = null;
+    if (t2.maxSpreadPct > 0 || t2.entryLimitMaxBelowPct > 0) {
+      const quote = await this.readLiveQuote(ticker);
+      if (quote !== null) {
+        spreadPct = spreadPctOf(quote.bid, quote.ask);
+        if (spreadPct !== null && t2.maxSpreadPct > 0 && spreadPct > t2.maxSpreadPct + 1e-9) {
+          record(
+            "skipped",
+            "wide_spread",
+            `spread ${spreadPct}% (bid ${formatPrice(quote.bid as number)} / ask ${formatPrice(quote.ask as number)}) exceeds ${t2.maxSpreadPct}%`,
+            { ...meta, spread_pct: spreadPct },
+          );
+          return;
+        }
+        if (quote.ask !== null && quote.ask > 0 && t2.entryLimitMaxBelowPct > 0) {
+          const belowPct = ((planned.plan.limit - quote.ask) / planned.plan.limit) * 100;
+          if (belowPct > t2.entryLimitMaxBelowPct + 1e-9) {
+            record(
+              "skipped",
+              "below_level",
+              `live ask ${formatPrice(quote.ask)} is already ${belowPct.toFixed(1)}% below limit ${formatPrice(planned.plan.limit)} (max ${t2.entryLimitMaxBelowPct}%): falling knife`,
+              { ...meta, spread_pct: spreadPct },
+            );
+            return;
+          }
+        }
+      }
+    }
+
+    if (t2.maxRedDeltaPct > 0) {
+      const rvd = await this.readLiveDelta(ticker, this.clock());
+      if (rvd !== null) {
+        deltaPct = rvd.deltaPct;
+        if (rvd.red && rvd.deltaPct <= -t2.maxRedDeltaPct + 1e-9) {
+          record(
+            "skipped",
+            "red_delta_crash",
+            `1m candle is red with ${rvd.deltaPct}% RVD delta (crash threshold -${t2.maxRedDeltaPct}%)`,
+            { ...meta, spread_pct: spreadPct, delta_pct: deltaPct },
+          );
+          return;
+        }
+      }
+    }
+
+    const planWords =
+      `${planSummary.qty} @ ${formatPrice(planSummary.limit)}` +
+      `${planSummary.take_profit !== null ? `, TP ${formatPrice(planSummary.take_profit)}` : ""}` +
+      `${planSummary.stop !== null ? `, stop ${formatPrice(planSummary.stop)}` : ""}` +
+      `${c2Close !== null ? `, c2 ${formatPrice(c2Close)}` : ""}` +
+      `${slopePct !== null ? `, slp +${slopePct.toFixed(1)}%` : ""}` +
+      `${c1SlopePct !== null ? `/c1 +${c1SlopePct.toFixed(1)}%` : ""}` +
+      `${spreadPct !== null ? `, spread ${spreadPct}%` : ""}` +
+      `${deltaPct !== null ? `, RVD ${deltaPct >= 0 ? "+" : ""}${deltaPct}%` : ""}` +
+      unconfirmedNote;
+
+    // 11. WatchOnly: log realistic would_place without sending any order
+    if (this.mode === "watch") {
+      this.wouldPlacedT2 += 1;
+      this.imaginedT2.push({ ticker, atMs: now, untilMs: planned.goodUntilMs });
+      this.watchT2TickerCounts.set(ticker, (this.watchT2TickerCounts.get(ticker) ?? 0) + 1);
+      record("would_place", "watch", `would rest static 2T limit ${planWords}`, {
+        ...meta,
+        spread_pct: spreadPct,
+        delta_pct: deltaPct,
+      });
+      return;
+    }
+
+    // 12. On mode: check bridge blocker + optional TWS SettledCash, then place STATIC limit bracket
+    const blocker = this.bridge.autoBlocker();
+    if (blocker !== null) {
+      record("skipped", blocker.code, blocker.text, { ...meta, spread_pct: spreadPct, delta_pct: deltaPct });
+      return;
+    }
+    const cashWhy = await this.cashWords(range.window.amountUsd);
+    if (cashWhy !== null) {
+      record("skipped", "no_cash", cashWhy, { ...meta, spread_pct: spreadPct, delta_pct: deltaPct });
+      return;
+    }
+
+    try {
+      const placed = await this.bridge.autoT2Order(buy);
+      const sentPlan: AutoPlanSummary = {
+        qty: placed.sent.qty,
+        limit: placed.sent.limit,
+        ema: c2Ema ?? projEma,
+        proj_ema: projEma,
+        trigger: null,
+        take_profit: placed.sent.take_profit,
+        stop: placed.sent.stop,
+        stop_limit: placed.sent.stop_limit,
+        good_until: placed.sent.good_until ?? planSummary.good_until,
+      };
+      record("placed", "placed", `static 2T limit order ${placed.order_id}: ${planWords}`, {
+        ...meta,
+        order_id: placed.order_id,
+        plan: sentPlan,
+        spread_pct: spreadPct,
+        delta_pct: deltaPct,
+      });
+    } catch (err) {
+      const code = err instanceof BridgeError ? err.code : "internal";
+      const isFailure = !(err instanceof BridgeError) || err.status >= 500;
+      record(isFailure ? "failed" : "skipped", code, errorMessage(err), {
+        ...meta,
+        spread_pct: spreadPct,
+        delta_pct: deltaPct,
+      });
+    }
+  }
+
+  private async readT2Candles(ticker: string, nowMs: number): Promise<AutoT2Reading | null> {
+    try {
+      return await this.bridge.autoT2Reading(ticker, nowMs, {
+        emaLen: this.t2.emaLen,
+        slowEmaLen: this.t2.slowEmaLen,
+        candleMinutes: this.t2.candleMinutes,
+      });
+    } catch {
+      return null;
+    }
+  }
+
   private async readLiveQuote(ticker: string): Promise<AutoQuote | null> {
     try {
       return await this.bridge.autoQuote(ticker, this.spreadWaitMs);
@@ -985,17 +1907,23 @@ export class AutoTrader {
 
   // ------------------------------------------------------------- ranges & accounting
 
-  private rangesOn(instantMs: number): Array<{ window: AutoWindow; startMs: number; endMs: number }> {
+  private rangesOn(instantMs: number, windows: readonly AutoWindow[] = this.auto.windows): Array<{ window: AutoWindow; startMs: number; endMs: number }> {
     const day = nyDate(instantMs);
-    return this.auto.windows.map((window) => ({
+    return windows.map((window) => ({
       window,
       startMs: nyInstant(day, minutesOfDay(window.start) ?? 0),
       endMs: nyInstant(day, minutesOfDay(window.end) ?? 0),
     }));
   }
 
-  private dayAt(now: number): Day {
-    const ranges: Range[] = this.rangesOn(now).map((range) => ({
+  private dayForChannel(
+    now: number,
+    windows: readonly AutoWindow[],
+    match: (record: OrderRecord) => boolean,
+    imagined: ImaginedBuy[],
+    wouldPlaced: number,
+  ): { day: Day; activeImagined: ImaginedBuy[] } {
+    const ranges: Range[] = this.rangesOn(now, windows).map((range) => ({
       ...range,
       open: now >= range.startMs && now < range.endMs,
       maxTrades: windowTrades(range.window),
@@ -1004,7 +1932,7 @@ export class AutoTrader {
       waiting: 0,
     }));
     const of = (ms: number): Range | undefined => ranges.find((range) => ms >= range.startMs && ms < range.endMs);
-    const today = this.bridge.orders().filter((o) => o.source === "auto");
+    const today = this.bridge.orders().filter(match);
     let trades = 0;
     let waiting = 0;
     let stops = 0;
@@ -1021,17 +1949,33 @@ export class AutoTrader {
       if (waits) range.waiting += 1;
     }
     let placed = today.length;
+    let activeImagined = imagined;
     if (this.mode === "watch") {
-      this.imagined = this.imagined.filter((buy) => buy.untilMs > now);
-      for (const buy of this.imagined) {
+      activeImagined = imagined.filter((buy) => buy.untilMs > now);
+      for (const buy of activeImagined) {
         waiting += 1;
         const range = of(buy.atMs);
         if (range !== undefined) range.waiting += 1;
       }
-      placed += this.wouldPlaced;
+      placed += wouldPlaced;
     }
-    const held = this.bridge.allOrders().filter((o) => o.source === "auto" && o.held_qty > 0).length;
-    return { ranges, open: ranges.find((range) => range.open) ?? null, placed, trades, waiting, held, stops };
+    const held = this.bridge.allOrders().filter((o) => match(o) && o.held_qty > 0).length;
+    return {
+      day: { ranges, open: ranges.find((range) => range.open) ?? null, placed, trades, waiting, held, stops },
+      activeImagined,
+    };
+  }
+
+  private dayAt(now: number): Day {
+    const { day, activeImagined } = this.dayForChannel(now, this.auto.windows, isPullOrder, this.imagined, this.wouldPlaced);
+    this.imagined = activeImagined;
+    return day;
+  }
+
+  private t2DayAt(now: number): Day {
+    const { day, activeImagined } = this.dayForChannel(now, this.t2.windows, isT2Order, this.imaginedT2, this.wouldPlacedT2);
+    this.imaginedT2 = activeImagined;
+    return day;
   }
 
   private moneyAt(): { spent: number; held: number; free: number | null } {
@@ -1082,8 +2026,14 @@ export class AutoTrader {
     if (this.auto.cashUsd <= 0) return;
     this.rollDay(this.clock());
     const money = this.moneyAt();
-    const smallest = Math.min(...this.auto.windows.map((window) => window.amountUsd));
+    const amounts = [
+      ...(this.auto.pullEnabled ? this.auto.windows.map((w) => w.amountUsd) : []),
+      ...(this.t2.enabled ? this.t2.windows.map((w) => w.amountUsd) : []),
+    ];
+    if (amounts.length === 0) return;
+    const smallest = Math.min(...amounts);
     if (money.free === null || money.free + 0.005 >= smallest) return;
+    this.clearPendingT2();
     const waiting = this.bridge
       .orders()
       .filter((record) => record.source === "auto" && record.filled_qty === 0 && !isDone(record.status) && record.status !== "PendingCancel");
@@ -1097,51 +2047,62 @@ export class AutoTrader {
     });
   }
 
-  private onStopLimitHit(): void {
-    if (this.auto.maxStopsPerDay <= 0) return;
+  private onStopLimitHit(stage: AutoStage): void {
+    const maxStops = stage === "t2" ? this.t2.maxStopsPerDay : this.auto.maxStopsPerDay;
+    if (maxStops <= 0) return;
     this.rollDay(this.clock());
-    const stops = this.bridge.orders().filter(isStoppedAutoOrder).length;
-    if (stops < this.auto.maxStopsPerDay) return;
+    const match = stage === "t2" ? isT2Order : isPullOrder;
+    const stops = this.bridge.orders().filter((record) => match(record) && isStoppedAutoOrder(record)).length;
+    if (stops < maxStops) return;
+    if (stage === "t2") this.clearPendingT2();
     const waiting = this.bridge
       .orders()
-      .filter((record) => record.source === "auto" && record.filled_qty === 0 && !isDone(record.status) && record.status !== "PendingCancel");
+      .filter((record) => match(record) && record.filled_qty === 0 && !isDone(record.status) && record.status !== "PendingCancel");
     if (waiting.length === 0) return;
+    const label = stage === "t2" ? "2T" : "PULL";
     const cancelled = this.bridge.cancelAutoWaiting(
-      `daily stop kill-switch reached (${stops} of ${this.auto.maxStopsPerDay} stops)`,
+      `daily ${label} stop kill-switch reached (${stops} of ${maxStops} stops)`,
+      match,
     );
     this.journal.write("auto_stop_limit", {
+      stage,
       stops,
-      max_stops: this.auto.maxStopsPerDay,
+      max_stops: maxStops,
       cancelled,
     });
   }
 
-  private hoursWords(): string {
-    return this.auto.windows.map((window) => `${window.start}–${window.end}`).join(", ");
+  private hoursWords(windows: readonly AutoWindow[] = this.auto.windows): string {
+    return windows.map((window) => `${window.start}–${window.end}`).join(", ");
   }
 
   private onOrderChanged(record: OrderRecord): void {
     if (this.closed || record.source !== "auto" || !(record.filled_qty > 0)) return;
+    const stage: AutoStage = isT2Order(record) ? "t2" : "pull";
+    const match = stage === "t2" ? isT2Order : isPullOrder;
+    const windows = stage === "t2" ? this.t2.windows : this.auto.windows;
     this.onMoneySpent();
-    if (isStoppedAutoOrder(record)) this.onStopLimitHit();
+    if (isStoppedAutoOrder(record)) this.onStopLimitHit(stage);
 
     const placedMs = Date.parse(record.placed_at);
     if (!Number.isFinite(placedMs)) return;
-    const range = this.rangesOn(placedMs).find((candidate) => placedMs >= candidate.startMs && placedMs < candidate.endMs);
+    const range = this.rangesOn(placedMs, windows).find((candidate) => placedMs >= candidate.startMs && placedMs < candidate.endMs);
     if (range === undefined) return;
     const within = (other: OrderRecord): boolean => {
       const ms = Date.parse(other.placed_at);
-      return other.source === "auto" && ms >= range.startMs && ms < range.endMs;
+      return match(other) && ms >= range.startMs && ms < range.endMs;
     };
     const inRange = this.bridge.allOrders().filter(within);
     const trades = inRange.filter((other) => other.filled_qty > 0).length;
     const maxTrades = windowTrades(range.window);
     if (trades < maxTrades) return;
+    if (stage === "t2") this.clearPendingT2();
     const waiting = inRange.filter((other) => other.filled_qty === 0 && !isDone(other.status) && other.status !== "PendingCancel");
     if (waiting.length === 0) return;
     const hours = `${range.window.start}–${range.window.end}`;
     const cancelled = this.bridge.cancelAutoWaiting(`the range ${hours} has its ${plural(maxTrades, "trade")}`, within);
     this.journal.write("auto_range_full", {
+      stage,
       start: range.window.start,
       end: range.window.end,
       trades,
@@ -1150,11 +2111,22 @@ export class AutoTrader {
     });
   }
 
-  private blockedNow(day: Day, feed: FeedStatus): { code: AutoBlocked; text: string } | null {
-    const { auto } = this;
+  private blockedChannel(
+    day: Day,
+    feed: FeedStatus,
+    cfg: {
+      enabled: boolean;
+      maxStopsPerDay: number;
+      maxOrdersPerDay: number;
+      maxWaiting: number;
+      windows: readonly AutoWindow[];
+      label: string;
+    },
+  ): { code: AutoBlocked; text: string } | null {
+    if (!cfg.enabled) return { code: "off", text: `${cfg.label} is disabled in config.json.` };
     if (this.mode === "off") return { code: "off", text: "The automation is off." };
     if (this.mode === "watch") {
-      return { code: "watch", text: "Watch only: Option A PULL logs what it would do and places nothing." };
+      return { code: "watch", text: `Watch only: ${this.activeChannelsLabel()} logs what it would do and places nothing.` };
     }
     const blocker = this.bridge.autoBlocker();
     if (blocker !== null) {
@@ -1167,17 +2139,17 @@ export class AutoTrader {
     if (feed.state !== "connected") {
       return { code: "no_feed", text: `No alerts are coming in: ${feed.error ?? "connecting to the server"}.` };
     }
-    if (auto.maxStopsPerDay > 0 && day.stops >= auto.maxStopsPerDay) {
+    if (cfg.maxStopsPerDay > 0 && day.stops >= cfg.maxStopsPerDay) {
       return {
         code: "stop_limit",
-        text: `Daily kill-switch active: ${day.stops} of ${auto.maxStopsPerDay} auto stops hit today. No more buys until tomorrow.`,
+        text: `Daily kill-switch active: ${day.stops} of ${cfg.maxStopsPerDay} ${cfg.label} stops hit today. No more buys until tomorrow.`,
       };
     }
     const range = day.open;
     if (range === null) {
       return {
         code: "outside_hours",
-        text: `Outside its hours (${this.hoursWords()} New York): it buys nothing now. Open positions are still watched.`,
+        text: `Outside its hours (${this.hoursWords(cfg.windows)} New York): it buys nothing now. Open positions are still watched.`,
       };
     }
     if (range.trades >= range.maxTrades) {
@@ -1186,15 +2158,15 @@ export class AutoTrader {
         text: `${range.trades} of ${plural(range.maxTrades, "trade")} filled in this range (${range.window.start}–${range.window.end}): it buys nothing more in it.`,
       };
     }
-    if (day.placed >= auto.maxOrdersPerDay) {
-      return { code: "day_full", text: `${day.placed} buys placed today (the limit is ${auto.maxOrdersPerDay}): it buys nothing more today.` };
+    if (day.placed >= cfg.maxOrdersPerDay) {
+      return { code: "day_full", text: `${day.placed} buys placed today (the limit is ${cfg.maxOrdersPerDay}): it buys nothing more today.` };
     }
     const money = this.moneyWords(range.window.amountUsd);
     if (money !== null) {
       return { code: "no_cash", text: `${money}. It buys nothing more today.` };
     }
-    if (day.waiting >= auto.maxWaiting) {
-      return { code: "no_slot", text: `${plural(day.waiting, "buy is", "buys are")} waiting (at most ${auto.maxWaiting} at once): the next goes out when one fills or ends.` };
+    if (day.waiting >= cfg.maxWaiting) {
+      return { code: "no_slot", text: `${plural(day.waiting, "buy is", "buys are")} waiting (at most ${cfg.maxWaiting} at once): the next goes out when one fills or ends.` };
     }
     return null;
   }
@@ -1203,38 +2175,61 @@ export class AutoTrader {
     const today = nyDate(now);
     if (today === this.day) return;
     this.day = today;
+    this.clearPendingT2();
     this.seen = new Set();
     this.decisions = [];
     this.strongPulls = 0;
     this.weakPulls = 0;
+    this.strongT2s = 0;
+    this.weakT2s = 0;
+    this.offlistT2s = 0;
     this.imagined = [];
     this.wouldPlaced = 0;
     this.watchTickerCounts = new Map();
+    this.imaginedT2 = [];
+    this.wouldPlacedT2 = 0;
+    this.watchT2TickerCounts = new Map();
     this.carried = new Map();
   }
 
   private restore(): void {
     const now = this.clock();
     for (const event of this.journal.readDay(this.day)) {
-      if (event["type"] === "auto_alert" && event["stage"] === "pull") {
+      if (event["type"] === "auto_alert") {
+        const stage = event["stage"];
+        if (stage !== "pull" && stage !== "t2") continue;
         const id = text(event["alert_id"]);
         if (id === null || this.seen.has(id)) continue;
         this.seen.add(id);
-        if (event["weak"] === true) this.weakPulls += 1;
+        if (stage === "pull") {
+          if (event["weak"] === true) this.weakPulls += 1;
+        } else {
+          if (event["weak"] === true) this.weakT2s += 1;
+          else if (event["off_list"] === true) this.offlistT2s += 1;
+        }
       } else if (event["type"] === "auto_decision") {
         const decision = decisionFromJournal(event);
         if (decision === null || this.seen.has(decision.alert_id)) continue;
         this.seen.add(decision.alert_id);
-        this.strongPulls += 1;
+        if (decision.stage === "t2") this.strongT2s += 1;
+        else this.strongPulls += 1;
         this.decisions.unshift(decision);
         if (decision.action !== "would_place") continue;
-        this.wouldPlaced += 1;
-        this.watchTickerCounts.set(decision.ticker, (this.watchTickerCounts.get(decision.ticker) ?? 0) + 1);
         const until = decision.plan?.good_until ?? null;
         const untilMs = until === null ? Number.NaN : Date.parse(until);
         const atMs = Date.parse(decision.at);
-        if (Number.isFinite(untilMs) && untilMs > now) {
-          this.imagined.push({ ticker: decision.ticker, atMs: Number.isFinite(atMs) ? atMs : now, untilMs });
+        if (decision.stage === "t2") {
+          this.wouldPlacedT2 += 1;
+          this.watchT2TickerCounts.set(decision.ticker, (this.watchT2TickerCounts.get(decision.ticker) ?? 0) + 1);
+          if (Number.isFinite(untilMs) && untilMs > now) {
+            this.imaginedT2.push({ ticker: decision.ticker, atMs: Number.isFinite(atMs) ? atMs : now, untilMs });
+          }
+        } else {
+          this.wouldPlaced += 1;
+          this.watchTickerCounts.set(decision.ticker, (this.watchTickerCounts.get(decision.ticker) ?? 0) + 1);
+          if (Number.isFinite(untilMs) && untilMs > now) {
+            this.imagined.push({ ticker: decision.ticker, atMs: Number.isFinite(atMs) ? atMs : now, untilMs });
+          }
         }
       }
     }
