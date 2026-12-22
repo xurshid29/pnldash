@@ -131,6 +131,15 @@ export interface BridgeArmedBounce {
   ask: number | null;
   last_tick_at?: string | null;
   quote_error?: string | null;
+  follow?: {
+    ema_len: number;
+    ema_tf: string;
+    offset_pct: number;
+    project_ema: boolean;
+    ema: number;
+    moves: number;
+    last_checked_at: string | null;
+  } | null;
   note: string | null;
   reason: string | null;
   order_id: number | null;
@@ -1107,7 +1116,7 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const sl = params.stopPct > 0 ? `SL −${params.stopPct}%` : 'no SL';
   const min = bridgeQuickEmaValidMin(order, params, bridgeScalesByTf);
   const validMin = min != null ? ` · ${fmtGtdMin(min)}` : '';
-  const follow = params.followEma && !params.confirmBounce ? ' · follow ↑' : '';
+  const follow = params.followEma ? ' · follow ↑' : '';
   const bounce = params.confirmBounce ? 'touch ≤ lvl → +1.5% bounce · abort −5% · ' : '';
   const kind = params.projectEma ? `Proj EMA${params.emaLen}` : `EMA${params.emaLen}`;
   return {
@@ -1126,6 +1135,7 @@ export function bridgeArmedText(a: BridgeArmedBounce): string {
       : null;
   if (a.state === 'waiting') {
     const parts = [`armed @ ${bridgePx(a.target)}`, 'waiting for touch', `abort < ${bridgePx(a.floor)}`];
+    if (a.follow != null) parts.push(a.follow.moves > 0 ? `follow ↑ (${a.follow.moves}×)` : 'follow ↑');
     if (liveQuote != null) parts.push(liveQuote);
     if (until != null) parts.push(`until ${until}`);
     return parts.join(' · ');

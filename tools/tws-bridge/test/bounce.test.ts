@@ -171,12 +171,6 @@ test("bounce: disarm, halt, duplicate guards, and Quick EMA arming work cleanly"
     "bad_request",
     /entry: "limit"/,
   );
-  await refuses(
-    r.bridge.arm({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "15m", follow_ema: true }),
-    400,
-    "bad_request",
-    /follow_ema/,
-  );
 
   // Quick EMA arming works
   const armed = await r.bridge.arm({
@@ -320,4 +314,67 @@ test("bounce: flags silent quote stream when TWS delivers zero ticks", async (t)
   tick(r, armed.conid, "ask", 2.08);
   assert.equal(r.bridge.status().armed[0]?.quote_error, null);
   assert.ok(r.bridge.status().armed[0]?.last_tick_at !== null);
+});
+
+test("bounce + follow_ema: steps target & floor upward while waiting (zero TWS churn), locks once touched, and triggers on +1.5% bounce", async (t) => {
+  const mkBars = (base: number) => {
+    const bars = [];
+    for (let i = 0; i < 12; i++) {
+      const px = base + i * 0.02;
+      bars.push({ t: T0 / 1000 - (12 - i) * 900, o: px - 0.01, h: px + 0.02, l: px - 0.02, c: px, v: 5000, n: 20 });
+    }
+    return bars;
+  };
+  const r = await rig(t, {
+    emaFollowIntervalMs: 25,
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 1.0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.5);
+      w.history.set("ABCD|15 mins", mkBars(2.0));
+    },
+  });
+
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    ema_len: 7,
+    ema_tf: "15m",
+    ema_offset_pct: 1.0,
+    project_ema: true,
+    follow_ema: true,
+    take_profit_pct: 20,
+    stop_pct: 10,
+  });
+  assert.equal(armed.state, "waiting");
+  assert.ok(armed.follow !== null);
+  const startTarget = armed.target;
+  tick(r, armed.conid, "last", 2.5);
+
+  // Price & 15m EMA rise -> armed target steps upward locally without placing any TWS order
+  r.world.history.set("ABCD|15 mins", mkBars(2.2));
+  await until(() => (r.bridge.status().armed[0]?.follow?.moves ?? 0) >= 1, "armed bounce target stepped up");
+  const moved = r.bridge.status().armed[0]!;
+  assert.ok(moved.target > startTarget, `expected target ${moved.target} > ${startTarget}`);
+  assert.equal(r.world.allPlaced().length, 0, "no TWS order sent during follow step");
+
+  // If EMA dips slightly, target never steps downward
+  const raisedTarget = moved.target;
+  r.world.history.set("ABCD|15 mins", mkBars(1.9));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(r.bridge.status().armed[0]?.target, raisedTarget);
+
+  // Touch at raisedTarget -> locks target & triggers on +1.5% rebound!
+  tick(r, armed.conid, "last", raisedTarget);
+  const touched = r.bridge.status().armed[0]!;
+  assert.equal(touched.state, "touched");
+  assert.ok(touched.trigger_price !== null);
+
+  tick(r, armed.conid, "ask", touched.trigger_price);
+  tick(r, armed.conid, "last", touched.trigger_price);
+  await until(() => r.bridge.status().armed[0]?.state === "triggered", "followed bounce triggers real order");
+  assert.equal(r.bridge.orders().length, 1);
 });

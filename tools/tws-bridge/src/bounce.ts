@@ -4,6 +4,7 @@ import { BridgeError, errorMessage } from "./errors.js";
 import type { Journal } from "./journal.js";
 import type { QuoteField, QuoteListener } from "./link.js";
 import { formatPrice, roundDown, roundNearest, roundUp } from "./order.js";
+import type { EmaTimeframe } from "./order.js";
 import { nyDate, nyTime, systemClock } from "./time.js";
 import type { Clock } from "./time.js";
 import type { QuoteSource } from "./watch.js";
@@ -23,6 +24,18 @@ const ASK_FRESH_MS = 5000;
 const STREAM_RETRY_MS = 15_000;
 /** Warn in UI if an armed quote stream receives zero ticks for this long after subscribing. */
 const STREAM_SILENT_MS = 15_000;
+/** Default interval (ms) for stepping an armed bounce's EMA target upward while still waiting for touch. */
+const FOLLOW_INTERVAL_MS = 30_000;
+
+export interface ArmedBounceFollow {
+  ema_len: number;
+  ema_tf: EmaTimeframe;
+  offset_pct: number;
+  project_ema: boolean;
+  ema: number;
+  moves: number;
+  last_checked_at: string | null;
+}
 /** Default rebound (%) above the post-touch dip low required to confirm buyers stepped in. */
 export const BOUNCE_DEFAULT_PCT = 1.5;
 /** Default maximum drop (%) below the target level before aborting the armed entry as a falling knife. */
@@ -78,6 +91,8 @@ export interface ArmedBounceRecord {
   last_tick_at: string | null;
   /** Non-null when TWS refused or dropped the quote stream (e.g. code 10197) or no ticks arrived yet. */
   quote_error: string | null;
+  /** Upward EMA follow state while still waiting for touch (`follow_ema: true`); null when static. */
+  follow: ArmedBounceFollow | null;
   note: string | null;
   reason: string | null;
   order_id: number | null;
@@ -103,10 +118,19 @@ export interface ArmBounceSpec {
   amountUsd: number | null;
   initialAsk: number | null;
   note: string | null;
+  follow?: {
+    emaLen: number;
+    emaTf: EmaTimeframe;
+    offsetPct: number;
+    projectEma: boolean;
+    ema: number;
+  } | null;
 }
 
 export interface BounceHost {
   fireBounce(record: ArmedBounceRecord, contract: Contract, buyLimit: number): Promise<OrderRecord>;
+  /** Re-computes live EMA target for an armed bounce with `follow` enabled while still waiting for touch. */
+  readFollowTarget?(record: ArmedBounceRecord): Promise<{ ema: number; target: number } | null>;
 }
 
 export interface BounceWatchOptions {
@@ -119,6 +143,8 @@ export interface BounceWatchOptions {
   streamRetryMs?: number;
   /** Warn after this many ms with zero ticks on a newly opened stream (default 15 s; 0 = off). */
   streamSilentMs?: number;
+  /** How often an armed bounce with `follow_ema: true` checks live EMA while waiting (default 30 s; 0 = off). */
+  followIntervalMs?: number;
 }
 
 interface Entry {
@@ -132,6 +158,8 @@ interface Entry {
   expiryTimer: NodeJS.Timeout | null;
   retryTimer: NodeJS.Timeout | null;
   silentTimer: NodeJS.Timeout | null;
+  followTimer: NodeJS.Timeout | null;
+  followInFlight: boolean;
 }
 
 export function isArmedActive(state: ArmedBounceState): boolean {
@@ -148,7 +176,7 @@ export function computeBounceTrigger(dipLow: number, bouncePct: number): number 
 }
 
 function cloneRecord(r: ArmedBounceRecord): ArmedBounceRecord {
-  return { ...r };
+  return { ...r, follow: r.follow === null ? null : { ...r.follow } };
 }
 
 export class BounceWatch {
@@ -159,6 +187,7 @@ export class BounceWatch {
   private readonly say: (message: string) => void;
   private readonly streamRetryMs: number;
   private readonly streamSilentMs: number;
+  private readonly followIntervalMs: number;
   private readonly entries = new Map<string, Entry>();
   private seq = 0;
   private closed = false;
@@ -171,6 +200,7 @@ export class BounceWatch {
     this.say = options.say ?? (() => undefined);
     this.streamRetryMs = options.streamRetryMs ?? STREAM_RETRY_MS;
     this.streamSilentMs = options.streamSilentMs ?? STREAM_SILENT_MS;
+    this.followIntervalMs = options.followIntervalMs ?? FOLLOW_INTERVAL_MS;
   }
 
   close(): void {
@@ -275,6 +305,17 @@ export class BounceWatch {
       ask: spec.initialAsk,
       last_tick_at: null,
       quote_error: null,
+      follow: spec.follow
+        ? {
+            ema_len: spec.follow.emaLen,
+            ema_tf: spec.follow.emaTf,
+            offset_pct: spec.follow.offsetPct,
+            project_ema: spec.follow.projectEma,
+            ema: spec.follow.ema,
+            moves: 0,
+            last_checked_at: new Date(now).toISOString(),
+          }
+        : null,
       note: spec.note,
       reason: null,
       order_id: null,
@@ -292,6 +333,8 @@ export class BounceWatch {
       expiryTimer: null,
       retryTimer: null,
       silentTimer: null,
+      followTimer: null,
+      followInFlight: false,
     };
     this.entries.set(armId, entry);
 
@@ -304,12 +347,14 @@ export class BounceWatch {
     this.say(
       `armed bounce ${armId} ${ticker}: touch <= ${formatPrice(record.target)} -> +${record.bounce_pct}% bounce ` +
         `(abort < ${formatPrice(record.floor)}, max ${formatPrice(record.max_chase)}, until ${nyTime(spec.goodUntilMs)} New York)` +
+        (record.follow ? ` [follow ${record.follow.ema_tf} ${record.follow.project_ema ? "Proj " : ""}EMA ${record.follow.ema_len} upward]` : "") +
         (alreadyTouched && dipLow !== null && triggerPrice !== null
           ? ` [already touched ${formatPrice(dipLow)}, trigger >= ${formatPrice(triggerPrice)}]`
           : ""),
     );
 
     if (this.link.isReady()) this.openStream(entry);
+    if (record.state === "waiting" && record.follow !== null) this.startFollow(entry);
     return cloneRecord(record);
   }
 
@@ -437,8 +482,95 @@ export class BounceWatch {
     }
   }
 
+  private clearFollowTimer(entry: Entry): void {
+    if (entry.followTimer !== null) {
+      clearInterval(entry.followTimer);
+      entry.followTimer = null;
+    }
+  }
+
+  private startFollow(entry: Entry): void {
+    if (this.closed || !(this.followIntervalMs > 0) || this.host.readFollowTarget === undefined) return;
+    if (entry.record.follow === null || entry.record.state !== "waiting") return;
+    this.clearFollowTimer(entry);
+    const armId = entry.record.arm_id;
+    const timer = setInterval(() => {
+      void this.tickFollow(armId);
+    }, this.followIntervalMs);
+    timer.unref();
+    entry.followTimer = timer;
+  }
+
+  private async tickFollow(armId: string): Promise<void> {
+    const entry = this.entries.get(armId);
+    if (entry === undefined || this.closed || entry.followInFlight) return;
+    const rec = entry.record;
+    if (rec.state !== "waiting" || rec.follow === null || this.host.readFollowTarget === undefined) {
+      this.clearFollowTimer(entry);
+      return;
+    }
+    if (!this.link.isReady()) return;
+    if (this.clock() >= entry.goodUntilMs) {
+      this.onExpire(armId);
+      return;
+    }
+    entry.followInFlight = true;
+    try {
+      const reading = await this.host.readFollowTarget(cloneRecord(rec));
+      if (reading === null || this.closed || rec.state !== "waiting" || rec.follow === null) return;
+      const now = this.clock();
+      rec.follow.last_checked_at = new Date(now).toISOString();
+      if (!(reading.target > rec.target + PRICE_EPS)) return;
+
+      const newFloor = roundDown(reading.target * (1 - rec.max_dip_pct / 100));
+      const livePx = rec.last ?? rec.ask;
+      // Never step target upward if live price is already below the new abort floor.
+      if (livePx !== null && livePx < newFloor - PRICE_EPS) return;
+
+      const prevTarget = rec.target;
+      rec.target = reading.target;
+      rec.floor = newFloor;
+      rec.max_chase = roundNearest(reading.target * (1 + BOUNCE_MAX_CHASE_PCT / 100));
+      rec.follow.ema = reading.ema;
+      rec.follow.moves += 1;
+      this.journal.write("bounce_follow_move", {
+        arm_id: armId,
+        ticker: rec.ticker,
+        prev_target: prevTarget,
+        target: rec.target,
+        floor: rec.floor,
+        ema: reading.ema,
+        moves: rec.follow.moves,
+      });
+      this.say(
+        `armed bounce ${armId} ${rec.ticker}: target moved up ${formatPrice(prevTarget)} -> ${formatPrice(rec.target)} ` +
+          `(floor ${formatPrice(rec.floor)}, move #${rec.follow.moves})`,
+      );
+
+      // If live price is already at/below the stepped-up target (and above floor), enter touched state now and lock target.
+      if (livePx !== null && livePx <= rec.target + PRICE_EPS) {
+        this.clearFollowTimer(entry);
+        rec.state = "touched";
+        rec.dip_low = livePx;
+        rec.trigger_price = computeBounceTrigger(livePx, rec.bounce_pct);
+        this.journal.write("bounce_touched", {
+          arm_id: armId,
+          ticker: rec.ticker,
+          target: rec.target,
+          dip_low: rec.dip_low,
+          trigger_price: rec.trigger_price,
+        });
+      }
+    } catch (err) {
+      this.journal.write("bounce_follow_error", { arm_id: armId, ticker: rec.ticker, message: errorMessage(err) });
+    } finally {
+      entry.followInFlight = false;
+    }
+  }
+
   private release(entry: Entry): void {
     this.clearStreamTimers(entry);
+    this.clearFollowTimer(entry);
     if (entry.expiryTimer !== null) {
       clearTimeout(entry.expiryTimer);
       entry.expiryTimer = null;
@@ -529,6 +661,7 @@ export class BounceWatch {
     // 2. Waiting -> Touched phase: last trade or ask dips to/below target level.
     if (rec.state === "waiting") {
       if ((field === "last" || field === "ask") && price <= rec.target + PRICE_EPS) {
+        this.clearFollowTimer(entry); // Target & floor lock permanently once touched.
         rec.state = "touched";
         rec.dip_low = price;
         rec.trigger_price = computeBounceTrigger(price, rec.bounce_pct);

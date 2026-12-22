@@ -832,9 +832,6 @@ function parseArmRequest(body: unknown): ArmAsk {
   if (order.entry !== "limit") {
     throw badRequest('armed bounce entry requires entry: "limit" (with ema_len or limit_price)');
   }
-  if (order.followEma) {
-    throw badRequest("follow_ema cannot be combined with armed bounce confirmation");
-  }
   return { order, bouncePct, maxDipPct };
 }
 
@@ -1181,11 +1178,13 @@ export class Bridge {
     this.bounce = new BounceWatch({
       host: {
         fireBounce: (record, contract, buyLimit) => this.fireBounceOrder(record, contract, buyLimit),
+        readFollowTarget: (record) => this.readBounceFollowTarget(record),
       },
       link: this.link,
       journal: this.journal,
       clock: this.clock,
       say: this.say,
+      followIntervalMs: this.emaFollowIntervalMs,
       ...(options.bounceStreamRetryMs === undefined ? {} : { streamRetryMs: options.bounceStreamRetryMs }),
       ...(options.bounceStreamSilentMs === undefined ? {} : { streamSilentMs: options.bounceStreamSilentMs }),
     });
@@ -1353,6 +1352,7 @@ export class Bridge {
       const takeProfitPct = request.takeProfitPct ?? orderCfg.takeProfitPct;
       const stopPct = request.stopPct ?? orderCfg.stopPct;
       const amountUsd = request.qty === null && orderCfg.amountUsd > 0 ? orderCfg.amountUsd : null;
+      const offsetPct = request.emaOffsetPct ?? orderCfg.entryLimitOffsetPct;
       return this.bounce.arm({
         ticker: request.ticker,
         conid: contract.conid,
@@ -1372,8 +1372,33 @@ export class Bridge {
         amountUsd,
         initialAsk: ask,
         note: priceNote,
+        follow:
+          request.followEma && request.emaLen !== null && request.limitPrice !== null
+            ? {
+                emaLen: request.emaLen,
+                emaTf: request.emaTf,
+                offsetPct,
+                projectEma: request.projectEma,
+                ema: request.limitPrice,
+              }
+            : null,
       });
     });
+  }
+
+  private async readBounceFollowTarget(armed: ArmedBounceRecord): Promise<{ ema: number; target: number } | null> {
+    if (armed.follow === null || !this.config.enabled || this.config.halted || !this.link.isReady()) return null;
+    const contract: ResolvedContract = { conid: armed.conid, symbol: armed.ticker, primaryExch: null };
+    const { ema } = await this.readEma(
+      armed.ticker,
+      contract,
+      this.clock(),
+      armed.follow.ema_tf,
+      armed.follow.ema_len,
+      armed.follow.project_ema,
+    );
+    const target = roundNearest(ema * (1 + armed.follow.offset_pct / 100));
+    return target > 0 ? { ema, target } : null;
   }
 
   /** Cancels an active armed bounce watch locally without touching TWS. */

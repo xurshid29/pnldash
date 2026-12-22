@@ -558,7 +558,7 @@ export class TwsBridgeController {
   };
 
   quickArm = (ticker: string, params: BridgeEmaParams): void =>
-    this.arm(quickKey(ticker), bridgeQuickEmaRequest(ticker, { ...params, followEma: false }));
+    this.arm(quickKey(ticker), bridgeQuickEmaRequest(ticker, params));
 
   disarm = (armId: string, ticker: string): void => {
     if (!this.state.settings.enabled || this.armInFlight.has(armId)) return;

@@ -161,7 +161,7 @@ function loadEmaParams(): BridgeEmaParams {
     const takeProfitPct = typeof v.takeProfitPct === 'number' && Number.isFinite(v.takeProfitPct) && v.takeProfitPct >= 0 && v.takeProfitPct <= 100 ? v.takeProfitPct : EMA_DEFAULTS.takeProfitPct;
     const stopPct = typeof v.stopPct === 'number' && Number.isFinite(v.stopPct) && v.stopPct >= 0 && v.stopPct <= 50 ? v.stopPct : EMA_DEFAULTS.stopPct;
     const confirmBounce = typeof v.confirmBounce === 'boolean' ? v.confirmBounce : false;
-    const followEma = confirmBounce ? false : (typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma);
+    const followEma = typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma;
     const projectEma = typeof v.projectEma === 'boolean' ? v.projectEma : EMA_DEFAULTS.projectEma;
     const validMin = typeof v.validMin === 'number' && Number.isInteger(v.validMin) && v.validMin >= 1 && v.validMin <= 480 ? v.validMin : null;
     return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, confirmBounce, validMin };
@@ -181,7 +181,7 @@ function toEmaDraft(p: BridgeEmaParams): EmaDraft {
     offsetPct: String(p.offsetPct),
     takeProfitPct: String(p.takeProfitPct),
     stopPct: String(p.stopPct),
-    followEma: p.confirmBounce ? false : p.followEma,
+    followEma: p.followEma,
     projectEma: p.projectEma,
     confirmBounce: p.confirmBounce === true,
     validMin: p.validMin != null ? String(p.validMin) : '',
@@ -205,7 +205,7 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
   }
   return {
     emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct,
-    followEma: d.confirmBounce ? false : d.followEma,
+    followEma: d.followEma,
     projectEma: d.projectEma,
     confirmBounce: d.confirmBounce,
     validMin,
@@ -1389,10 +1389,15 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             </div>
             <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px' }}>
               <Checkbox
-                checked={emaDraft.followEma && !emaDraft.confirmBounce}
-                onChange={(e) => updateEmaDraft({ followEma: e.target.checked, ...(e.target.checked ? { confirmBounce: false } : {}) })}
+                checked={emaDraft.followEma}
+                onChange={(e) => updateEmaDraft({ followEma: e.target.checked })}
               >
-                <span style={{ fontSize: 10, color: '#bfbfbf' }}>Follow ↑</span>
+                <span
+                  style={{ fontSize: 10, color: '#bfbfbf' }}
+                  title="Step target upward every 30s as EMA rises (with Confirm bounce, steps upward locally before touch and locks once touched)"
+                >
+                  Follow ↑
+                </span>
               </Checkbox>
               <Checkbox checked={emaDraft.projectEma} onChange={(e) => updateEmaDraft({ projectEma: e.target.checked })}>
                 <span
@@ -1404,7 +1409,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               </Checkbox>
               <Checkbox
                 checked={emaDraft.confirmBounce}
-                onChange={(e) => updateEmaDraft({ confirmBounce: e.target.checked, ...(e.target.checked ? { followEma: false } : {}) })}
+                onChange={(e) => updateEmaDraft({ confirmBounce: e.target.checked })}
               >
                 <span
                   style={{ fontSize: 10, color: '#faad14', fontWeight: 600 }}
