@@ -10,7 +10,7 @@ detection chain** (📰/🤫/📈/👀/🛰️ — how each layer works, knobs, 
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-22, 12:10 Tashkent (12-22 02:10 New York).** The
+**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-22, 13:00 Tashkent (12-22 03:00 New York).** The
 snapshot further down describes v31; the dated bullets under this block have each step since, newest first.
 
 **Where things stand (2026-12-22 — Manual Paper Trading + `15m 2T` & `1m PULL` Automation in `WatchOnly`)**
@@ -23,7 +23,8 @@ snapshot further down describes v31; the dated bullets under this block have eac
 - **TradingView alerts (`mvwap-bb-setup.pine` v71, `rvol-delta.pine` v9, `projected-ema.pine` v2):**
   - One active 1-minute watchlist alert (`mVWAP-BB 1 min`); 3-minute alert was deleted on 12-12.
   - Active setups in `mVWAP-BB` **v71** (`56` inputs, `11` Style plots; `TAP`, `BRK/LINE`, `JUMP` hidden as constants): **`POP + BACK`** (`ppTf = ""` Chart), **`PULL`** (Option A 1m 20 EMA pullback — v66 front-side HOD proximity `<=12%` & 2-pull cap, v67 strong-intrabar / weak-on-close alert split), and **`2T`** (v68–v71 15m 2-consecutive EMA 7 touch → 3rd-candle Projected EMA heads-up, v69 clean-trend candle #1 rule, v70 optional `t2FromHour = 7` & `t2SlopeMax = 5.0%`, v71 optional `t2C1SlopeMin = 1.0%` requiring rising EMA on candle #1, Momentum-only, fires 3 min early `rem 3m`, optional VWAP toggle, `$0` default min price; operator runs `t2MinUsd = 150`, `t2MaxOffHod = 18`, `t2VwapOn = true` live on TV).
-- **The `15m 2T` Playbook (calibrated on 16 days `11-30` → `12-21`, `2,619–2,916` stock-days; full ref `docs/vwap-setup.md` §27 & `research/ema-vwap/README.md`):**
+- **⚠ What the 2T earns, measured again on 12-22 (`docs/vwap-setup.md` §27.9):** the PF 2.7–3.1 it was built on does not hold up. On every Momentum-list stock with these settings and the account's caps: **170 trades in 42 days, 31% win, +1.5% a trade, PF 1.25** (90% interval −0.3% to +3.4%), and about break-even (+0.4%, PF 1.06) on the 26 days nobody tuned on. No filter change helps; **a wider target (+60%) did better than +25%** (+2.7% to +3.9% a trade), not proven, to be graded from Watch only. Keep it on `WatchOnly`; do not tune it on `11-30` → `12-21` again.
+- **The `15m 2T` Playbook (the rule and its settings; full ref `docs/vwap-setup.md` §27 & `research/ema-vwap/README.md`):**
   1. **Setup:** 2 consecutive `15m` candles touching (`low <= EMA 7 + 2.5%`) & closing `>= 15m EMA 7` in an established uptrend (`EMA 7 > EMA 20`, clean candle #1 with `c0 >= EMA 7`, `c1.open >= EMA 7`, `c1 slope >= 1.0%`, `c2 slope 2.0–5.0%`, `EMA 7 <= 18%` off HOD, Momentum-only, `>= $150K / 30m`, `$0` min price so sub-$1 runners like `OMSW`/`WFF` qualify).
   2. **Window:** **`07:00–16:00 NY`** (`17:00–02:00` Tashkent; skips `04:00–07:00` early PM and `16:00–20:00` AH).
   3. **Timing (critical):** `2T` chimes 3 min early (`rem 3m`) strictly as a heads-up — **never buy blindly before candle #2 closes** (`PF 0.84–0.89`). Wait until `:00 / :15 / :30 / :45`, confirm candle #2 closed **`>= 15m EMA 7`**, and avoid red RVD crash bars (`<= −40%`).
@@ -33,13 +34,14 @@ snapshot further down describes v31; the dated bullets under this block have eac
   2. **Execution:** click **`@ $X.XX`** on the `PULL` card to rest a `10m` GTD limit at **`20 EMA + 0.5%`** with **`+12% / −6%`** bracket (`$500` × `4` trades/day, max `2`/ticker, `2`-stop kill-switch).
 
 **Waiting on the operator**
-- **Restart `tools/tws-bridge`** (`Ctrl-C` + `npm start`) so it loads the new **`15m 2T`** automation channel in **`WatchOnly`** mode alongside Option A `PULL` (`paperOnly: true`, `auto.paperOnly: true`).
+- **Restart `tools/tws-bridge`** (`Ctrl-C` + `npm start`) so it loads the 12-22 afternoon fixes (late `rem 1m` heads-ups judged on their own candle; candles of gray `2T`s). The one running was last started at 12:45 Tashkent, before them; it already has the **`15m 2T`** channel, in **`WatchOnly`** (`paperOnly: true`, `auto.paperOnly: true`).
 - **Deploy `apps/web`** (pull `origin/main` + rebuild) so the dashboard **TWS** panel displays the separate `15m 2T` + `Option A PULL` cards, live `Waiting c2 close` indicator, and colored `2T` / `PULL` decision tags.
 - **Verify TradingView alert is on `mvwap-bb-setup.pine` v71** (`56` inputs, `11` plots, **NO Reset settings** if already on v68–v70) with `t2MinUsd = 150`, `t2MaxOffHod = 18`, `t2VwapOn = true`, `t2FromHour = 7`, `t2SlopeMax = 5.0`, `t2C1SlopeMin = 1.0`.
 - **Weekly `WatchOnly` grading audit:** grade both **`15m 2T`** and **Option A `PULL`** `auto_decision` logs (`tools/tws-bridge/logs/` + `logs/candles/` + `logs/candles-5s/`) alongside manual paper fills before ever considering switching `mode` from `watch` to `on`.
 
 **Open / parked items (including backup paths if micro-cap friction erodes live paper results)**
-- **Grade live `WatchOnly` `2T` + `PULL` logs first** before tuning further or enabling `mode: "on"`.
+- **Grade live `WatchOnly` `2T` + `PULL` logs first** before tuning further or enabling `mode: "on"`. For the `2T`: after ~40 trades (two weeks) export the new list rows, run `research/ema-vwap/t2_full_list_study.py --fetch` and compare +25% with +60%, and the 14:00 cut, on the new days only; apply the 6-trade cap and the 3-stop cut (Watch only fills nothing, so they never bind in its log). Read the `wide_spread` skips too: the 2% limit is not in the study.
+- **Option A `PULL`'s numbers (§26) are not checked:** they were chosen on the same saved candle files, `12-01` → `12-16`. Measure them the way §27.9 does before relying on them.
 - **Backup Path — Option B (Liquid `$10–$200` RTH Stocks-in-Play, `09:30–11:30` NY / `19:30–21:30` Tashkent):** if low-float penny friction (spreads, dilution, air-pockets, commissions) still erodes edge on paper, pivot manual trading to liquid `$10+` earnings/news gappers (`>1M` PM volume, `$0.01–$0.03` spreads, zero IBKR 404 held-exit issues) trading 5m Opening Range Breakouts or first pullbacks to VWAP / 9 EMA with the same Finviz + TV + TWS bracket workflow.
 - **Backup Path — Option C (Systematic Automation on Liquid RTH / Multi-Day Swings):** if micro-cap automation fills diverge materially from backtests, pivot automation to liquid `$15+` RTH or daily/hourly swing strategies (see `docs/swing-screener-spec.md`) where fills match backtests cleanly.
 - `pop_delta_entry_study.py --real` and `delta_entry_log.py` still need updating to read `auto_decision` / `auto_alert` (in addition to `auto_recorded`) for post-12-12 1m POP logs.
@@ -47,6 +49,12 @@ snapshot further down describes v31; the dated bullets under this block have eac
 - POP alert latency (>15s on half of 12-08 alerts) still uninvestigated.
 
 **The steps since the snapshot, newest first**
+- **12-22 (13:00 Tashkent): the `2T` measured on the whole Momentum list, a late-alert fix, candles of gray `2T`s (`tools/tws-bridge`, `docs/vwap-setup.md` §27.9, `research/ema-vwap/t2_full_list_study.py`)**
+  - The operator: "check if we can improve its profitability (with our current automation settings) or not?" Not by settings that can be trusted yet: the live rule earns +1.5% a trade, PF 1.25 over 42 days, not PF 3.07. The old figures were tuned and scored on the same 16 days, on the saved candle files (only stocks with an alert: 714 of 1,260 stock-days), with 72 of 164 trades closed where a file ended.
+  - The one change worth following is a wider target: +30% to +60% all beat +25%, +60% most (+$2,253 to +$3,068 against +$1,166 to +$1,290 at $500 a trade). It wins one trade in five and is not proven. The script's filters are fine as they are.
+  - Fixed: a `rem 1m` heads-up that reached the helper after the quarter-hour waited for the next 15m candle and was judged on that one (`src/auto.ts`, `onT2Arrive`). Its candle now comes from the alert's `rem`.
+  - A gray `2T` of a stock on the Momentum list has its 1-minute candles saved as it comes (they were saved only if the helper was restarted that day or the next), and its log line says `off_list`.
+  - Verified: helper typecheck, 551 of 551 tests, the three new ones failing on the old code. No script, server, dashboard or config change.
 - **12-22 (10:55 Tashkent): `15m 2T` Automation Channel in `WatchOnly` (`tools/tws-bridge`, `apps/web`, `docs/vwap-setup.md` §27.7)**
   - Added the **`15m 2T`** automation channel (`auto.t2` in `src/config.ts`, `computeT2Reading` in `src/order.ts`, `autoT2Reading`/`autoT2Plan`/`autoT2Order` in `src/bridge.ts`, deferred candle-#2 close flow in `src/auto.ts`) running alongside Option A `PULL` (`auto.pullEnabled`) in **`WatchOnly`** (`mode: "watch"`, `paperOnly: true`, `auto.paperOnly: true`).
   - **Best empirical settings applied:** `$500` × `6` trades/day (`$3,000` budget, `07:00–16:00 NY` / `17:00–02:00` Tashkent), Momentum-only (`on_screen === true`), `minPrice: 0` (sub-$1 allowed), `minUsd30K: 150`, `2% <= slope < 5%`, `c1 >= 1.0%` (v71 filter), waits for `rem 3m` heads-ups to reach candle #2 close (`:00/:15/:30/:45 + 3s`), verifies via live TWS `15m` ETH traded candles that candle #2 closed `>= EMA 7` (`c2_broke_ema`) and `EMA 7 > EMA 20` (`c2_trend_lost`), computes fresh candle-#3 Projected `15m EMA 7`, checks spread `<= 2%`, anti-knife `<= 3%`, and 1s RVD crash bar `<= −40%`, then rests a **STATIC** GTD limit (`Follow = OFF`) @ `Proj EMA 7 + 0.5%`, `60m` GTD, **`+25% / −8%`** (`stopLimitOffsetPct: 3%`), `maxWaiting: 3`, `maxPerTicker: 2`, independent `3`-stop kill-switch, and passive 1m + 5s candle saving.

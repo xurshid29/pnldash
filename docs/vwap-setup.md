@@ -4649,6 +4649,11 @@ On `2026-12-17` (`XPON`, `14:32` Tashkent / `04:32` NY), every non-candle gate p
 
 ## 27. 2T: 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA (script v68, 2026-12-21)
 
+> **⚠ The results in 27.1 and 27.4–27.6 do not hold up (measured again 2026-12-22, §27.9).** They were tuned and scored on
+> the same 16 days, on a sample chosen by alerts. On the whole Momentum list the live settings win 31%, +1.5% a trade,
+> PF 1.25 over 42 days, and about break-even on the 26 days nobody tuned on. The rule and its settings below are current;
+> the profit figures are not.
+
 The operator, 2026-12-21, walking through 15-minute charts of `JUNS`, `OMSW`, `TKLF` and `WFF`: when a runner makes **2 consecutive 15m candles** that dip down to a rising 15m EMA 7 and close above it, the **3rd 15m candle** often pulls back briefly into the next-bar Projected 15m EMA 7 and launches.
 
 ### 27.1 Empirical study (16 days `11-30` → `12-21`, 2,916 stock-days, strictly zero-lookahead 1m fills, `−0.6%` RT fee)
@@ -4778,8 +4783,36 @@ Wired `2T` as an independent automation channel (`auto.t2`) in `tools/tws-bridge
 **Live manual `2T` cheat sheet (1-line loop):**
 *Bright lime `2T` chimes on a `⭐` Momentum stock (`17:00–02:00` Tashkent / `07:00–16:00` NY) → open its **15m chart** and wait ~3 min until `:00 / :15 / :30 / :45` → confirm candle #2 closed **`>= 15m EMA 7`** (and no giant red RVD crash bar) → click **`15m`** (Preview) then **`@ 15m`** to rest a **STATIC** limit (`Follow ↑ = OFF`, `15m Proj EMA 7 + 0.5%`, `60m` GTD, `+25% / −8%`) → let it fill on candle #3–#6 dip or miss; manage winners with partial sells (`50%`/`25%`) + `SL→BE`/`SL→EMA` or leave untouched for `+25% / −8%`.*
 
+### 27.9 Measured on the whole Momentum list (2026-12-22): what to expect, and what could improve it
 
+The operator: "Check how 2T setup implemented, and check if we can improve its profitability (with our current automation
+settings) or not?" Study: `apps/api/scripts/research/ema-vwap/t2_full_list_study.py`; the full tables are in that folder's
+README, last section.
 
+The live settings (v71, `auto.t2` as in §27.8, the account's own caps, held to +25% / −8%) on every Momentum-list stock:
 
+| Days | Trades | Win | Avg | PF | $500 a trade |
+|---|---:|---:|---:|---:|---:|
+| 10-22 → 11-27, never tuned on | 105 | 28% | +0.4% | 1.06 | +$203 |
+| 11-30 → 12-21, the tuning days | 65 | 37% | +3.3% | 1.63 | +$1,087 |
+| **All 42** | **170** | **31%** | **+1.5%** | **1.25** | **+$1,290** |
 
+The 90% interval of the average is −0.3% to +3.4%. The earlier figures were higher because the filters were chosen and
+scored on the same 16 days, because a candle file exists only for a stock that had an alert (714 of 1,260 stock-days), and
+because 72 of 164 trades were closed at the price their file ended on, which the automation never does.
 
+- **Worth following: a wider target.** +60% in the place of +25% made +2.7% a trade (+$2,253), or +3.9% (+$3,068) on our
+  own list prices, and every target from +30% to +60% is ahead of +25%. Not proven: it wins one trade in five, holds about
+  two days, lost more in the bad stretch, and most of its intervals include zero. Watch only can grade it without any
+  change: the target hardly touches which trades are taken.
+- **Perhaps: no buys from 14:00 New York** (midnight Tashkent): +2.0% a trade, but on 17 removed trades, and other late
+  trend entries did well.
+- **The script's filters are fine as they are.** Without any one of them the account ends level or worse. New filters do
+  not carry over from one period to the other (correlation −0.12 over 38 of them): do not tune on these days again.
+- The two touches add about 1 to 2 points a trade over the same trend entry without them, in both periods.
+- Not measured: the helper's 2% spread limit, which may refuse many of these trades, and the red-delta check.
+- The automation has no day-end exit: 44 of the 170 trades were held past the day, one for 32 days.
+
+Two changes in `tools/tws-bridge` the same day: a heads-up of the last minute (`rem 1m`) that reaches the helper after the
+quarter-hour is judged on its own candle #2 (it waited for the next candle, 15 minutes late), and a gray 2T of a stock on
+the Momentum list has its 1-minute candles saved as it comes, so the filters can be graded on what they refuse.

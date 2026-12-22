@@ -4027,6 +4027,10 @@ Rules tested: `1m` traded bars, `>= $1.00`, within 90 min of first yellow POP, p
 
 ## 15m 2T (2-Consecutive EMA 7 Touch → 3rd Candle Projected EMA) — 16-Day Research (2026-12-21 → 2026-12-22)
 
+> **⚠ These numbers do not hold up; see the next section** (the whole Momentum list, 42 days: PF 1.25, not 3.07). They were
+> tuned and scored on the same 16 days, on stocks chosen by their alerts, with trades closed where a file ended. The
+> "do NOT re-propose" list below rests on the same sample.
+
 Prompted by the operator on 15m charts of `JUNS`, `OMSW`, `TKLF`, and `WFF`: when a trending runner makes **2 consecutive 15m candles** that dip into a rising `15m EMA 7` and close above it, rest a limit at candle #3's **Projected `15m EMA 7`** (`max(emaAtOpen, EMA[1] + capped upward slope)`). Tested across all **16 saved trading days** (`2026-11-30 → 2026-12-21`, `2,619–2,916` stock-days in `tools/tws-bridge/logs/candles/`), **strictly zero-lookahead 1m fills**, `−0.6%` round-trip fee, conservative SL-first same-minute ties, `$500`/trade, split H1 (`11-30..12-10`) vs H2 (`12-11..12-21`).
 
 ### 1. Core Progression (v68 → v71, all positive in both H1 and H2)
@@ -4055,3 +4059,141 @@ Prompted by the operator on 15m charts of `JUNS`, `OMSW`, `TKLF`, and `WFF`: whe
 ### 3. Deployed & Shadowing
 - Pine **v71** (`apps/web/src/tv/mvwap-bb-setup.pine` §14), dedicated `15m` / `@ 15m` static buttons on dashboard `2T` cards, and `tools/tws-bridge` **`auto.t2`** channel running in **`WatchOnly`** (`$500 × 6 = $3,000`, `07:00–16:00 NY`, `maxStopsPerDay: 3`, `Proj EMA 7 + 0.5%` static `60m` GTD, `+25% / −8%`, saving 1m + 5s TWS candles for live paper grading). Full reference: `docs/vwap-setup.md` §27.
 
+
+## 15m 2T on the whole Momentum list, under the automation's own rules (2026-12-22)
+
+The operator: "Check how 2T setup implemented, and check if we can improve its profitability (with our current
+automation settings) or not?"
+
+**The section above does not hold up.** Its 57% win and PF 3.07 come from the helper's saved candle files, on the 16
+days the filters were chosen on. On every stock of the Momentum list, with the account's rules and 26 earlier days beside
+them, the live settings win **31%, +1.5% a trade, PF 1.25** (170 trades, 42 days, +$1,290 at $500 a trade); the 90%
+interval over days is −0.3% to +3.4%. On the 26 earlier days alone: +0.4% a trade, PF 1.06.
+
+```bash
+cd apps/api/scripts/research/ema-vwap
+# data/list_rows_*.csv.gz: export-list-rows.sql, one file per stretch of days
+python3 -I -B t2_full_list_study.py data/list_rows_*.csv.gz --fetch    # Yahoo's candles; again later, it adds the new days
+python3 -I -B t2_full_list_study.py data/list_rows_*.csv.gz            # everything below, ~40 s
+```
+
+The signal is script v71 with the operator's settings, judged at candle #2's close as the helper judges it, for a stock
+that is on the Momentum list when the heads-up comes. The account: one position a stock, 3 waiting buys, 6 fills and 3
+stops a day, held to +25% / −8% however long it takes. Prices are Yahoo's 5-minute candles; dollars, the day's gain and
+the VWAP come from our own list rows; 0.6% is taken off each trade. "List prices" below is a second path, our own prices
+every ~20 s while the stock is on the list. "Unseen" is 10-22 → 11-27, "tuned" 11-30 → 12-21.
+
+### What made the first numbers too high (read before measuring on the saved candles again)
+
+1. **Tuned and scored on the same 16 days.** H1 / H2 split those days, but every filter had been picked on both halves.
+2. **The files are a chosen sample.** One exists only for a stock with a POP / PULL alert that day: 714 of the 1,260 list
+   stock-days that could have signalled. The automation trades the others too.
+3. **Trades were closed where the file ended.** 72 of 164 in a replay of the documented rule. A file ends 3 hours after
+   the stock's last alert, and the automation has no such exit.
+
+The other known trap, buying before the stock's first alert, was checked and is not it: few such trades, and they lose.
+
+### 1. The live settings
+
+| Days | Trades | Win | Avg | PF | $500 a trade |
+|---|---:|---:|---:|---:|---:|
+| 10-22 → 11-10 | 57 | 21% | −1.87% | 0.73 | −$534 |
+| 11-11 → 11-27 | 48 | 35% | +3.07% | 1.55 | +$737 |
+| 11-30 → 12-09 (tuned) | 28 | 36% | +3.16% | 1.57 | +$443 |
+| 12-10 → 12-21 (tuned) | 37 | 38% | +3.48% | 1.68 | +$644 |
+| **All** | **170** | **31%** | **+1.52%** | **1.25** | **+$1,290** |
+| All, list prices | 161 | 32% | +1.45% | 1.24 | +$1,166 |
+
+Three stretches of four made about +3% a trade and one lost. 44 trades were held past the day (+3.9% on average, the
+worst −13.4%, the longest 32 days); the running total fell by $706 at its deepest. A trade varies by 15%, so 40 trades
+give the average to ±4%, and telling +1.5% from zero takes about 270.
+
+### 2. The target: the one change worth following
+
+Stop −8%, everything else as it is. The last column is the difference to +25% on the same signals, 90% interval.
+
+| Target | Win | Yahoo: avg, PF, $ | List prices: avg, PF, $ | Held | Against +25%, Yahoo / list prices |
+|---|---:|---|---|---:|---|
+| +20% | 37% | +1.61%, 1.29, +$1,398 | +1.82%, 1.33, +$1,473 | 1 day | +0.1 (−0.7…+1.0) / 0.0 (−0.9…+1.0) |
+| **+25% (live)** | 31% | +1.52%, 1.25, +$1,290 | +1.45%, 1.24, +$1,166 | 1 day | |
+| +30% | 29% | +1.98%, 1.32, +$1,675 | +1.76%, 1.28, +$1,399 | 1.5 days | +0.8 (+0.2…+1.4) / +0.8 (+0.2…+1.5) |
+| +40% | 25% | +1.87%, 1.28, +$1,584 | +2.36%, 1.35, +$1,863 | 2 days | +0.3 (−0.8…+1.5) / +0.8 (−0.4…+2.3) |
+| +50% | 22% | +2.18%, 1.32, +$1,821 | +3.31%, 1.48, +$2,615 | 2 days | +0.8 (−0.8…+2.6) / +2.0 (+0.2…+4.0) |
+| **+60%** | 20% | +2.70%, 1.39, +$2,253 | +3.91%, 1.56, +$3,068 | 2 days | +1.0 (−0.9…+3.0) / +2.2 (−0.2…+4.6) |
+| +100% | 14% | +1.37%, 1.18, +$1,131 | +2.27%, 1.30, +$1,759 | 3 days | +0.5 (−2.5…+3.8) / +1.7 (−1.2…+5.1) |
+
+- Everything from +30% to +60% is ahead of +25% on both paths, so it is not one lucky number. +60% is also ahead without
+  its three best trades (+$1,310 against +$912, and +$2,091 against +$733), and when a candle has to open or close over
+  the target instead of only touching it (+$1,589 against +$593, and +$2,733 against +$463).
+- It fits what the POP exits showed (`pop_exit_study.py`, `pop_run_exit_study.py`): the money is in a few long runs, and
+  a near target cuts them.
+- **It is not proven.** Three of the four intervals for +60% against +25% (two paths, a target touched or closed over)
+  include zero, it was found among about 40 variations, it wins one trade in five, and in the bad stretch (10-22 → 11-10)
+  it lost more: −3.5% a trade against −1.9%.
+
+### 3. The other settings
+
+| Change | Yahoo: avg (unseen / tuned) | List prices: avg (unseen / tuned) |
+|---|---|---|
+| live | +1.52% (+0.39 / +3.34) | +1.45% (+0.92 / +2.36) |
+| no buys from 14:00 New York | +1.99% (+0.99 / +3.65) | +2.33% (+1.95 / +2.98) |
+| sold at 15:55 / at 19:55 | +1.41% / +1.02% | +1.64% / +1.12% |
+| stop −5% / −6% / −10% / −12% | +0.85% / +1.36% / +1.17% / +1.11% | +0.60% / +1.59% / +0.98% / +1.17% |
+| stop to the entry at +8% / +12% | +1.06% / +1.11% | +0.41% / +0.87% |
+| trail 10% from +12%; no target, trail 12% / 15% | +0.73%; +0.19% / +1.27% | +1.22%; +0.76% / +0.89% |
+| limit at the projected EMA −2 / −1 / 0 / +1 / +2% | +0.14 / +0.64 / +1.68 / +1.26 / +0.77% | +1.50 / +1.98 / +0.86 / +1.56 / +1.06% |
+| waits 15 / 30 / 120 minutes | +1.55% / +0.87% / +1.01% | +2.53% / +1.81% / +0.46% |
+| no 3-stop cut / 2-stop cut / one a stock / 10 fills | +1.37 / +1.38 / +1.62 / +1.62% | +1.39 / +1.77 / +1.65 / +1.78% |
+| every stop fills 1.5% worse | +0.49% | +0.43% |
+
+"No buys from 14:00" is ahead in all four columns, and so are 13:00 and 15:00. But it removes only 17 trades, and other
+trend entries in the same stocks did better from 14:00 on (+0.9% unseen, +2.9% tuned) than before it (+0.0% / +0.4%), so
+it may be chance. The 15-minute wait earns more a trade on the list prices only, on a quarter fewer trades.
+
+### 4. The filters
+
+What each filter refuses, bought all the same (a good filter refuses losers), and the account without it. The live rule's
+own signals, without the caps: unseen +0.11% (127), tuned +3.39% (73); the account: +1.52% (170), +$1,290.
+
+| 2Ts that fail only | Unseen | Tuned | The account without the filter (Yahoo / list prices) |
+|---|---:|---:|---|
+| (the live rule) | | | +$1,290 / +$1,166 |
+| v69: clean candle #1 | −0.83% (59) | −0.13% (40) | +$724 / +$900 |
+| v70: slope under 5% | −4.91% (17) | −6.06% (13) | +$852 / +$777 |
+| v71: candle #1 slope from 1% | +0.88% (57) | +1.42% (52) | +$1,001 / +$1,218 |
+| slope from 2% | −1.54% (329) | +0.44% (203) | +$660 / −$57 |
+| $150K in the two candles | +0.28% (15) | −0.76% (25) | +$1,095 / +$1,159 |
+| up 15% on the day | +3.78% (8) | −4.87% (13) | +$1,075 / +$667 |
+| EMA 7 within 18% of the high | +1.42% (55) | −0.66% (59) | +$1,060 / +$852 |
+| price over the VWAP (−2%) | −8.60% (4) | +5.69% (3) | +$1,326 / +$1,110 |
+
+The script's filters are fine as they are: without any one of them the account ends level or worse. v70's slope cap is the
+clearest (its refusals lose in both periods). v71's candle #1 filter refuses trades as good as the ones it keeps, but
+taking them back adds a fifth more trades for the same money, so there is no reason to touch it.
+
+**No new filter carries over:** 38 splits by hour, price, distance from the high, day's gain,
+dollars, slopes, float, time on the list, EMA distance and grade have an effect in one period that says nothing about the
+other (correlation −0.12, the same sign in 15 of 38). Do not tune filters on these days again.
+
+### 5. Is it the pattern?
+
+The same stocks, the same order and exits, at every 15m close with EMA 7 over EMA 20 (no caps):
+
+| | Unseen | Tuned |
+|---|---|---|
+| any such close | −0.40%, PF 0.94 (6,347) | −0.45%, PF 0.93 (4,808) |
+| the 2T's slopes and near the high, without the two touches | −0.36%, PF 0.94 (306) | +1.21%, PF 1.20 (238) |
+| the 2T | +0.70%, PF 1.11 (165) | +3.54%, PF 1.67 (91) |
+
+The two touches are worth about 1 to 2 points a trade in both periods. The pattern is real; it is small.
+
+### Limits, and what comes next
+
+- Not in it: the helper's 2% spread limit and its red-delta check. At the POP alerts it logged in regular hours only
+  about a third of the quotes were within 2%, so On may trade far less than this. Nobody has measured it at a 2T.
+- Yahoo against TWS: the same signals end the same way in 208 of 240. Signals only one of the two sees are the weaker
+  ones, so a small difference in the data changes which trades there are.
+- 12 of 83 signals since 12-08 were on list stocks without a single TradingView alert that day: probably not on the
+  alert's watchlist.
+- Next: with ~40 trades of Watch only (two weeks), run this again with the new days and grade +25% against +60%, and the
+  14:00 cut, on days none of this has seen. +5.9% a trade would show by then; a small edge will not.
