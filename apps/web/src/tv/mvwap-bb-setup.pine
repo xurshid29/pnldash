@@ -1,9 +1,9 @@
 //@version=6
-// mVWAP-BB — the operator's VWAP setups. Script version: v70 (2026-12-21). Since v30 the number
+// mVWAP-BB — the operator's VWAP setups. Script version: v71 (2026-12-22). Since v30 the number
 // follows TradingView's own version counter for the operator's saved script (their save 30 = v30).
 // Docs: docs/vwap-setup.md — the walkthrough, changelog, and the steps for shipping
 // a new version (bump the version above, recreate the alerts).
-// Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68–v70),
+// Three setups run: POP with its BACK (section 9), PULL (section 13, v65–v67), and 2T (section 14, v68–v71),
 // all sent from one watchlist alert on 1-minute candles. Seven older ones are switched off and their
 // settings/plots are hidden (PULLBACK, VWAP + BB cross, EMA cross, TURN since v57–v58; TAP, BRK/LINE,
 // JUMP since v68 — code kept, inputs are constants, plots commented out). Each running setup has its own
@@ -150,6 +150,12 @@
 // no cap). Failing either marks the bar gray `2t` (`| weak`, quiet, does not burn `t2MaxDay`). Lifts 2T
 // (+25% / -8%, static Proj +0.5%) from PF 2.34 (+$1,749) to PF 2.68–2.69 (+$1,758–$1,842, H1 +6.3–7.1% /
 // H2 +4.7–5.8%). Two new inputs strictly last (55 total); zero new plots; no Reset settings — edit alert to v70.
+// v71 adds optional `t2C1SlopeMin` (default 1.0%, strictly last — 56 inputs total, 11 plots unchanged, no Reset
+// settings) to filter flat-chop-into-single-bar-POP spikes caught on KITT 23:15 and MODD 01:30 (2026-12-21/22):
+// requires 15m EMA 7 to have ALREADY risen >= `t2C1SlopeMin` % on candle #1 (0 = off; failing marks gray `2t` /
+// `| weak` without burning `t2MaxDay`). Measured across 16 days (t2MinUsd = 0, +25% / -8%, static Proj +0.5%):
+// flat candle #1 (<0.5%) was PF 1.13 (H2 -1.00%), while rising candle #1 (>=1.0%) lifted 2T to WR 56.7%, Avg
+// +5.89%, PF 3.07, 15/16 green days (H1 +7.71% / H2 +4.17%) — edit alert to v71.
 // (Sections 1, 2, 4 and 8 below describe the setups that are switched off.)
 // 1) PULLBACK (v10): a fast run stretches price well above a VWAP line — the
 // session, month or (v14) year VWAP — and it comes back down to it.
@@ -2941,7 +2947,7 @@ plotshape(plShow and plFire and not plWeak, "PULL (v65)", shape.labelup, locatio
 plotshape(plShow and plFire and plWeak, "PULL, weak (v65)", shape.labelup, location.belowbar, color.gray, text = "pull", textcolor = color.white, size = size.tiny)
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 14) 2T (v68–v70): 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA setup
+// 14) 2T (v68–v71): 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA setup
 //
 // The operator, 2026-12-21, on 15m charts of JUNS, OMSW, TKLF and WFF: two consecutive 15m candles
 // dip down to a rising 15m EMA 7 and close above it, coiling for the 3rd 15m candle to launch.
@@ -2980,7 +2986,8 @@ t2LateOn    = input.bool(false,   "2T: also after regular hours, until 20:00 New
 t2GainOn    = input.bool(true,    "2T: gainers only (the gainer filter at the top)", group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
 t2Show      = input.bool(true,    "2T: draw the markers", group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
 t2FromHour  = input.int(7,        "2T: earliest New York hour for strong 2T (7 = 07:00 NY / 17:00 Tashkent; 4 = allow 04:00–07:00 early PM)", minval = 4, maxval = 15, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
-t2SlopeMax  = input.float(5.0,    "2T: maximum fast EMA rise per 15m candle, % — parabolic >= this is weak (0 = no cap)", minval = 0.0, step = 0.5, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2SlopeMax   = input.float(5.0,   "2T: maximum fast EMA rise per 15m candle, % — parabolic >= this is weak (0 = no cap)", minval = 0.0, step = 0.5, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
+t2C1SlopeMin = input.float(1.0,   "2T: minimum fast EMA rise on candle #1, % — flat chop before breakout is weak (0 = no test)", minval = 0.0, step = 0.5, group = "2T: 15m 2-consecutive EMA 7 touch (v68)")
 
 int   t2TfSec  = t2TfMin * 60
 bool  t2Run    = t2On and timeframe.isintraday and chartSec <= t2TfSec and t2TfSec % chartSec == 0
@@ -2997,6 +3004,7 @@ var float        t2Usd        = 0.0
 var float        t2PrevUsd    = 0.0
 var bool         t2PrevTouch  = false
 var bool         t2PrevAbove  = false
+var float        t2PrevSlope  = na
 var array<float> t2SeedF      = array.new<float>()
 var array<float> t2SeedS      = array.new<float>()
 var float        t2EmaF1      = na
@@ -3017,6 +3025,7 @@ if newDay
     t2N         := 0
     t2PrevTouch := false
     t2PrevAbove := false
+    t2PrevSlope := na
     t2PrevUsd   := 0.0
 
 if t2Run
@@ -3024,6 +3033,7 @@ if t2Run
     if t2NewBar
         if not na(t2CurBk) and not na(t2C)
             // Finalise the just-closed higher-TF candle (SMA-seeded EMA matching ta.ema).
+            float t2EmaFPrev = t2EmaF1
             if na(t2EmaF1)
                 array.push(t2SeedF, t2C)
                 if array.size(t2SeedF) == t2FastLen
@@ -3042,6 +3052,7 @@ if t2Run
             bool t2CleanC1 = t2PrevAbove and not na(t2EmaF1) and not na(t2EmaS1) and t2EmaF1 > t2EmaS1 and t2O >= t2EmaF1
             t2PrevTouch := newDay ? false : (t2CleanC1 and t2L <= t2EmaF1 * (1.0 + t2TouchPct / 100.0) and t2C >= t2EmaF1)
             t2PrevAbove := newDay ? false : (not na(t2EmaF1) and t2C >= t2EmaF1)
+            t2PrevSlope := newDay ? na : (not na(t2EmaFPrev) and t2EmaFPrev > 0 and not na(t2EmaF1) ? (t2EmaF1 / t2EmaFPrev - 1.0) * 100.0 : na)
             t2PrevUsd   := newDay ? 0.0 : t2Usd
         t2CurBk   := t2Bucket
         t2O       := open
@@ -3077,7 +3088,8 @@ if t2Run
             bool  t2Capped   = t2MaxDay > 0 and t2N >= t2MaxDay
             bool  t2EarlyPm  = t2Mins < t2FromHour * 60
             bool  t2SlopeCap = t2SlopeMax > 0 and not (t2Slope < t2SlopeMax)
-            bool  t2IsWeak   = t2EarlyPm or (t2MinPx > 0 and not (t2C >= t2MinPx)) or (t2MinUsd > 0 and not (t2Usd30 >= t2MinUsd)) or (t2SlopeMin > 0 and not (t2Slope >= t2SlopeMin)) or t2SlopeCap or (t2MaxOffHod > 0 and not (t2OffHod <= t2MaxOffHod)) or t2BelowV or (t2GainMin > 0 and not (t2Up >= t2GainMin)) or t2Capped
+            bool  t2C1Flat   = t2C1SlopeMin > 0 and not (t2PrevSlope >= t2C1SlopeMin)
+            bool  t2IsWeak   = t2EarlyPm or t2C1Flat or (t2MinPx > 0 and not (t2C >= t2MinPx)) or (t2MinUsd > 0 and not (t2Usd30 >= t2MinUsd)) or (t2SlopeMin > 0 and not (t2Slope >= t2SlopeMin)) or t2SlopeCap or (t2MaxOffHod > 0 and not (t2OffHod <= t2MaxOffHod)) or t2BelowV or (t2GainMin > 0 and not (t2Up >= t2GainMin)) or t2Capped
             // Next-bar Projected EMA (non-double-counting: max(emaAtOpen, EMA[1] + capped slope), matching tws-bridge).
             float t2NextSlope   = math.max(0.0, t2EmaFLive - t2EmaF1)
             float t2NextAtClose = t2EmaFLive * (1.0 - t2Kf) + t2C * t2Kf

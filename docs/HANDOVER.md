@@ -6,11 +6,11 @@ A running handover so a fresh session (Claude Code or `agy`) can continue withou
 "where we are right now + what's open" layer on top of it.
 **`docs/detection-layers.md` is the systematic reference for the early-
 detection chain** (📰/🤫/📈/👀/🛰️ — how each layer works, knobs, grading SQL).
-**`docs/vwap-setup.md` documents the TradingView Pine setups (`mvwap-bb-setup.pine` v70, `rvol-delta.pine` v9, `projected-ema.pine` v2).**
+**`docs/vwap-setup.md` documents the TradingView Pine setups (`mvwap-bb-setup.pine` v71, `rvol-delta.pine` v9, `projected-ema.pine` v2).**
 
 ## START HERE — state at 2026-11-01 (Sun, 02:20 ET), last code commit `a9c46f3` (script v31, deployed 10-30 07:14 ET)
 
-**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-21, 20:30 Tashkent (12-21 10:30 New York).** The
+**⚠ Newer than that snapshot. Read this block first: the state at 2026-12-22, 10:25 Tashkent (12-22 00:25 New York).** The
 snapshot further down describes v31; the dated bullets under this block have each step since, newest first.
 
 **Where things stand (2026-12-20 — Manual Paper Trading + Position Management Controls + Quick Live EMA Limit + Option A `WatchOnly`)**
@@ -19,9 +19,9 @@ snapshot further down describes v31; the dated bullets under this block have eac
   - **Account:** Paper TWS (`tws.port: 7497`, `paperOnly: true`, `auto.paperOnly: true`) — running the 20-day Option A validation.
   - **Click orders & Stop Guard:** **`amountUsd: 500`**, **`takeProfitPct: 12`**, **`stopPct: 6`** (`stopLimitOffsetPct: 3`, `useAlertStop: false`), **`limits.maxOrdersPerDay: 6`**, **`order.watchStop: true`** (opt-in Stop Guard for clicked orders: rescues stuck/jumped IBKR stops after 1.5 s grace by cancelling the stuck stop and selling at the bid until flat; never touches TP), 1-click Limit @ EMA (`entryLimitOffsetPct: 0.5`, `entryLimitValidSec: 600`, `entryLimitMaxBelowPct: 3.0`).
   - **Option A `PULL` automation (`state.json`: `mode: "watch"`):** `windows: 04:00–16:00 NY ($500 / $2,000 = 4 trades/day)`, `maxWaiting: 2`, `maxOrdersPerDay: 12`, `maxPerTicker: 2`, `maxStopsPerDay: 2` (daily kill-switch cancels waiting auto buys and blocks the rest of the day), `entryLimitOffsetPct: 0.5`, `entryValidSec: 600`, `entryLimitMaxBelowPct: 3.0`, `takeProfitPct: 12`, `stopPct: 6`, `stopLimitOffsetPct: 3`, `candleMinutes: 1`, `minPrice: 1.0`, `minUsd5K: 1000`, `minSlopePct: 0.8`, `maxSpreadPct: 2.0`, `maxRedDeltaPct: 40` (live TWS 1s RVD red-crash-bar filter), `saveCandles: true`, `saveFineCandles: true`, `paperOnly: true`.
-- **TradingView alerts (`mvwap-bb-setup.pine` v70, `rvol-delta.pine` v9, `projected-ema.pine` v2):**
+- **TradingView alerts (`mvwap-bb-setup.pine` v71, `rvol-delta.pine` v9, `projected-ema.pine` v2):**
   - One active 1-minute watchlist alert (`mVWAP-BB 1 min`); 3-minute alert was deleted on 12-12.
-  - Active setups in `mVWAP-BB` **v70** (`55` inputs, `11` Style plots; `TAP`, `BRK/LINE`, `JUMP` hidden as constants): **`POP + BACK`** (`ppTf = ""` Chart), **`PULL`** (Option A 1m 20 EMA pullback — v66 front-side HOD proximity `<=12%` & 2-pull cap, v67 strong-intrabar / weak-on-close alert split), and **`2T`** (v68–v70 15m 2-consecutive EMA 7 touch → 3rd-candle Projected EMA heads-up, v69 clean-trend candle #1 rule, v70 optional `t2FromHour = 7` & `t2SlopeMax = 5.0%` inputs strictly last, Momentum-only, fires 3 min early `rem 3m`, optional VWAP toggle, `$0` default min price).
+  - Active setups in `mVWAP-BB` **v71** (`56` inputs, `11` Style plots; `TAP`, `BRK/LINE`, `JUMP` hidden as constants): **`POP + BACK`** (`ppTf = ""` Chart), **`PULL`** (Option A 1m 20 EMA pullback — v66 front-side HOD proximity `<=12%` & 2-pull cap, v67 strong-intrabar / weak-on-close alert split), and **`2T`** (v68–v71 15m 2-consecutive EMA 7 touch → 3rd-candle Projected EMA heads-up, v69 clean-trend candle #1 rule, v70 optional `t2FromHour = 7` & `t2SlopeMax = 5.0%`, v71 optional `t2C1SlopeMin = 1.0%` requiring rising EMA on candle #1, Momentum-only, fires 3 min early `rem 3m`, optional VWAP toggle, `$0` default min price; operator runs `t2MinUsd = 150` live on TV).
 - **The 1-Setup Option A Playbook ("First Pullback to Rising 20 EMA", calibrated on 12 days `12-01` → `12-15`):**
   1. **Price `>= $1.00`** (cuts sub-$1 penny drags & ~2% IBKR commissions).
   2. **Liquidity `>= $1M` in last 5 minutes** (`price × 5m volume >= $1,000,000`, spread `<= 1–2%`).
@@ -31,7 +31,7 @@ snapshot further down describes v31; the dated bullets under this block have eac
   6. **Execution:** click **`@ $X.XX`** on the `PULL` card to rest a limit buy **AT the 20 EMA** (`+0.5%`, 10m GTD, never chase `+2–5%` above EMA 20 on green bounces); hands-off `+12% / −6%` bracket once filled (no manual early sells at `+3–7%` or panic sells at `−3%`; only sell manually on `NO WORKING STOP` / IBKR 404). Full live cheat sheet: `docs/vwap-setup.md` §26.4.
 
 **Waiting on the operator**
-- **Paste `apps/web/src/tv/mvwap-bb-setup.pine` v70** (`📐 Setups → ⋯ → Copy Pine script`) into TradingView Pine Editor → **Save (NO Reset settings if already on v68/v69** — 2 new optional inputs strictly last; reset once only if upgrading from v67 or earlier) → edit `"mVWAP-BB 1 min"` watchlist alert to run v70.
+- **Paste `apps/web/src/tv/mvwap-bb-setup.pine` v71** (`📐 Setups → ⋯ → Copy Pine script`) into TradingView Pine Editor → **Save (NO Reset settings if already on v68–v70** — 1 new optional input `t2C1SlopeMin = 1.0` strictly last) → edit `"mVWAP-BB 1 min"` watchlist alert to run v71 (keep your `t2MinUsd = 150`, `offHOD = 18`, VWAP on).
 - **Weekly scorecard audit (20-trading-day paper run):** review `tools/tws-bridge/logs/` weekly on 4 metrics — trades/day (`<= 4`), win rate (`>= 38%`), avg win / avg loss (`>= 1.8:1`), rule breaks (`0`), plus compare manual fills against Option A `PULL` `WatchOnly` `auto_decision` logs.
 
 **Open / parked items (including backup paths if Option A fails its 20-day test)**
@@ -43,6 +43,10 @@ snapshot further down describes v31; the dated bullets under this block have eac
 - POP alert latency (>15s on half of 12-08 alerts) still uninvestigated.
 
 **The steps since the snapshot, newest first**
+- **12-22 (10:25 Tashkent): `2T` v71 candle #1 rising-EMA filter `t2C1SlopeMin` (`mvwap-bb-setup.pine`, `docs/vwap-setup.md` §27.6)**
+  - Caught live on `KITT 23:15` and `MODD 01:30`: hours of flat chop (`15m EMA 7` flat on candle #1) followed by a single vertical `POP` spike on candle #2 fired green `2T` and immediately reversed.
+  - Backtested across all 16 days (`t2MinUsd = 0`, `+25% / −8%`, static `Proj +0.5%`): flat candle #1 (`slp1 < 0.5%`) was `PF 1.13` (`H2 −1.00%`), while requiring candle #1's `15m EMA 7` to have already risen `>= 1.0%` lifted `2T` to **`WR 56.7%`, `Avg +5.89%`, `PF 3.07`, `15/16` green days** (`H1 +7.71% / H2 +4.17%`).
+  - Shipped **Pine v71** (`56` inputs, `11` plots, **no Reset settings**): added optional **`t2C1SlopeMin = 1.0`** strictly last (`0` = off; failing marks gray `2t` / `| weak` without burning `t2MaxDay`).
 - **12-21 (20:30 Tashkent): `2T` v70 optional quality inputs + `Follow ↑ = OFF` on `2T` cards (`mvwap-bb-setup.pine`, `apps/web`, `docs/vwap-setup.md` §27.5)**
   - 16-day zero-lookahead study (`2,619` stock-days): `15m EMA 7` 2-touch (`PF 1.96–2.11`, green both halves) decisively beat `15m EMA 20` (negative in H2 across both 1-touch and 2-touch). Static `15m Proj EMA 7` (**`Follow ↑ = OFF`**) beat `Follow ↑ = ON` at every offset (`PF 2.69 / +$1,842` vs `1.98 / +$1,478` at `Proj +0.5%`, `+25% / −8%`), and early pre-market `04:00–07:00 NY` (`0/6`) + parabolic `slope >= 5%` (`2/11`) were clear drags.
   - Shipped **Pine v70** (`55` inputs, `11` plots, **no Reset settings**): added two optional inputs strictly last (`t2FromHour = 7` [set `4` for early PM] and `t2SlopeMax = 5.0` [set `0` for no cap]; failing either marks gray `2t` / `| weak` without burning `t2MaxDay`). Updated `2T` card `15m` / `@ 15m` buttons in `TvSetupsSidebar.tsx` to lock **`followEma: false`**.
