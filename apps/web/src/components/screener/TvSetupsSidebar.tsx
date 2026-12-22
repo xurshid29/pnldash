@@ -1192,6 +1192,11 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     return (
       <div key={a.arm_id} style={{ color: tone, width: '100%', fontSize: 11 }}>
         <div>{bridgeArmedText(a)}</div>
+        {active && a.quote_error && (
+          <div style={{ color: '#ff7875', fontSize: 10, marginTop: 2 }}>
+            ⚠ no live quotes: {a.quote_error}
+          </div>
+        )}
         {showDisarmBtn && active && a.state !== 'triggering' && (
           <div style={{ marginTop: 4 }}>
             <Button

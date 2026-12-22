@@ -129,6 +129,8 @@ export interface BridgeArmedBounce {
   last: number | null;
   bid: number | null;
   ask: number | null;
+  last_tick_at?: string | null;
+  quote_error?: string | null;
   note: string | null;
   reason: string | null;
   order_id: number | null;
@@ -1117,9 +1119,14 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
 
 export function bridgeArmedText(a: BridgeArmedBounce): string {
   const until = clockOf(a.good_until);
+  const liveQuote = a.last != null
+    ? `now ${bridgePx(a.last)}`
+    : a.last_tick_at != null && a.ask != null
+      ? `ask ${bridgePx(a.ask)}`
+      : null;
   if (a.state === 'waiting') {
     const parts = [`armed @ ${bridgePx(a.target)}`, 'waiting for touch', `abort < ${bridgePx(a.floor)}`];
-    if (a.last != null) parts.push(`now ${bridgePx(a.last)}`);
+    if (liveQuote != null) parts.push(liveQuote);
     if (until != null) parts.push(`until ${until}`);
     return parts.join(' · ');
   }
@@ -1129,7 +1136,7 @@ export function bridgeArmedText(a: BridgeArmedBounce): string {
       a.trigger_price != null ? `buys ≥ ${bridgePx(a.trigger_price)} (+${a.bounce_pct}%)` : `waiting +${a.bounce_pct}%`,
       `abort < ${bridgePx(a.floor)}`,
     ];
-    if (a.last != null) parts.push(`now ${bridgePx(a.last)}`);
+    if (liveQuote != null) parts.push(liveQuote);
     if (until != null) parts.push(`until ${until}`);
     return parts.join(' · ');
   }

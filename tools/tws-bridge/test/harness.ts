@@ -53,6 +53,8 @@ export interface RigOptions {
   groupLookupTimeoutMs?: number;
   /** How often an auto-following EMA buy checks TWS candles (default here: 0 = off unless set). */
   emaFollowIntervalMs?: number;
+  bounceStreamRetryMs?: number;
+  bounceStreamSilentMs?: number;
   now?: number;
   saveHalted?: (halted: boolean) => void;
 }
@@ -125,6 +127,8 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     repairConfirmMs: options.repairConfirmMs ?? 40,
     groupReportMs: options.groupReportMs ?? 1000,
     groupLookupTimeoutMs: options.groupLookupTimeoutMs ?? 1000,
+    ...(options.bounceStreamRetryMs === undefined ? {} : { bounceStreamRetryMs: options.bounceStreamRetryMs }),
+    ...(options.bounceStreamSilentMs === undefined ? {} : { bounceStreamSilentMs: options.bounceStreamSilentMs }),
   });
   t.after(() => {
     bridge.close();

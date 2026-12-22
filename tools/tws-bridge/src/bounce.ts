@@ -19,6 +19,10 @@ import type { QuoteSource } from "./watch.js";
 const PRICE_EPS = 1e-9;
 /** Freshness window for using the stream's ask when pricing the bounce trigger limit. */
 const ASK_FRESH_MS = 5000;
+/** Retry delay (ms) after TWS refuses an armed quote stream (e.g. code 10197 competing session). */
+const STREAM_RETRY_MS = 15_000;
+/** Warn in UI if an armed quote stream receives zero ticks for this long after subscribing. */
+const STREAM_SILENT_MS = 15_000;
 /** Default rebound (%) above the post-touch dip low required to confirm buyers stepped in. */
 export const BOUNCE_DEFAULT_PCT = 1.5;
 /** Default maximum drop (%) below the target level before aborting the armed entry as a falling knife. */
@@ -70,6 +74,10 @@ export interface ArmedBounceRecord {
   last: number | null;
   bid: number | null;
   ask: number | null;
+  /** ISO timestamp of the latest live tick received from TWS; null until the stream delivers one. */
+  last_tick_at: string | null;
+  /** Non-null when TWS refused or dropped the quote stream (e.g. code 10197) or no ticks arrived yet. */
+  quote_error: string | null;
   note: string | null;
   reason: string | null;
   order_id: number | null;
@@ -107,6 +115,10 @@ export interface BounceWatchOptions {
   journal: Journal;
   clock?: Clock;
   say?: (message: string) => void;
+  /** Retry delay (ms) after a quote stream error such as IBKR code 10197 (default 15 s). */
+  streamRetryMs?: number;
+  /** Warn after this many ms with zero ticks on a newly opened stream (default 15 s; 0 = off). */
+  streamSilentMs?: number;
 }
 
 interface Entry {
@@ -116,7 +128,10 @@ interface Entry {
   goodUntilMs: number;
   streamId: number | null;
   askAtMs: number;
+  heard: boolean;
   expiryTimer: NodeJS.Timeout | null;
+  retryTimer: NodeJS.Timeout | null;
+  silentTimer: NodeJS.Timeout | null;
 }
 
 export function isArmedActive(state: ArmedBounceState): boolean {
@@ -142,6 +157,8 @@ export class BounceWatch {
   private readonly journal: Journal;
   private readonly clock: Clock;
   private readonly say: (message: string) => void;
+  private readonly streamRetryMs: number;
+  private readonly streamSilentMs: number;
   private readonly entries = new Map<string, Entry>();
   private seq = 0;
   private closed = false;
@@ -152,6 +169,8 @@ export class BounceWatch {
     this.journal = options.journal;
     this.clock = options.clock ?? systemClock;
     this.say = options.say ?? (() => undefined);
+    this.streamRetryMs = options.streamRetryMs ?? STREAM_RETRY_MS;
+    this.streamSilentMs = options.streamSilentMs ?? STREAM_SILENT_MS;
   }
 
   close(): void {
@@ -254,6 +273,8 @@ export class BounceWatch {
       last: null,
       bid: null,
       ask: spec.initialAsk,
+      last_tick_at: null,
+      quote_error: null,
       note: spec.note,
       reason: null,
       order_id: null,
@@ -267,7 +288,10 @@ export class BounceWatch {
       goodUntilMs: spec.goodUntilMs,
       streamId: null,
       askAtMs: spec.initialAsk !== null ? now : 0,
+      heard: false,
       expiryTimer: null,
+      retryTimer: null,
+      silentTimer: null,
     };
     this.entries.set(armId, entry);
 
@@ -319,6 +343,10 @@ export class BounceWatch {
   onLinkDown(): void {
     for (const entry of this.entries.values()) {
       entry.streamId = null;
+      this.clearStreamTimers(entry);
+      if (entry.record.state === "waiting" || entry.record.state === "touched") {
+        entry.record.quote_error = "TWS disconnected — waiting to reconnect";
+      }
     }
   }
 
@@ -331,30 +359,86 @@ export class BounceWatch {
         this.onExpire(entry.record.arm_id);
         continue;
       }
+      entry.record.quote_error = null;
       if (entry.streamId === null) this.openStream(entry);
     }
   }
 
   // -------------------------------------------------------------- internals
 
+  private clearStreamTimers(entry: Entry): void {
+    if (entry.retryTimer !== null) {
+      clearTimeout(entry.retryTimer);
+      entry.retryTimer = null;
+    }
+    if (entry.silentTimer !== null) {
+      clearTimeout(entry.silentTimer);
+      entry.silentTimer = null;
+    }
+  }
+
+  private scheduleRetry(entry: Entry): void {
+    if (this.closed || entry.retryTimer !== null || !(this.streamRetryMs > 0)) return;
+    const armId = entry.record.arm_id;
+    const timer = setTimeout(() => {
+      entry.retryTimer = null;
+      if (this.closed) return;
+      if (entry.record.state !== "waiting" && entry.record.state !== "touched") return;
+      if (this.clock() >= entry.goodUntilMs) {
+        this.onExpire(armId);
+        return;
+      }
+      if (this.link.isReady() && entry.streamId === null) this.openStream(entry);
+    }, this.streamRetryMs);
+    timer.unref();
+    entry.retryTimer = timer;
+  }
+
   private openStream(entry: Entry): void {
     if (this.closed || !this.link.isReady() || entry.streamId !== null) return;
+    this.clearStreamTimers(entry);
+    entry.heard = false;
     const armId = entry.record.arm_id;
     const listener: QuoteListener = {
       onPrice: (field, price) => this.onPrice(armId, field, price),
       onError: (code, message) => {
-        // Subscription errors (e.g. missing real-time feed) are logged and fail the watch cleanly if terminal.
+        entry.streamId = null;
+        this.clearStreamTimers(entry);
+        const active = entry.record.state === "waiting" || entry.record.state === "touched";
+        if (active) {
+          entry.record.quote_error = `${message} (code ${code}) — retrying`;
+          this.scheduleRetry(entry);
+        }
         this.journal.write("bounce_quote_error", { arm_id: armId, ticker: entry.record.ticker, code, message });
+        this.say(`armed bounce ${armId} ${entry.record.ticker}: no live quotes from TWS (${message}, code ${code}) — retrying`);
       },
     };
     try {
       entry.streamId = this.link.watchQuotes(entry.contract, listener);
     } catch (err) {
-      this.journal.write("bounce_quote_error", { arm_id: armId, ticker: entry.record.ticker, message: errorMessage(err) });
+      const msg = errorMessage(err);
+      entry.record.quote_error = `${msg} — retrying`;
+      this.journal.write("bounce_quote_error", { arm_id: armId, ticker: entry.record.ticker, message: msg });
+      this.scheduleRetry(entry);
+      return;
+    }
+    if (this.streamSilentMs > 0) {
+      const silent = setTimeout(() => {
+        entry.silentTimer = null;
+        if (this.closed || entry.heard || entry.streamId === null) return;
+        if (entry.record.state !== "waiting" && entry.record.state !== "touched") return;
+        if (entry.record.quote_error === null) {
+          entry.record.quote_error = "no live ticks from TWS yet (check market data / competing session)";
+          this.journal.write("bounce_quote_silent", { arm_id: armId, ticker: entry.record.ticker });
+        }
+      }, this.streamSilentMs);
+      silent.unref();
+      entry.silentTimer = silent;
     }
   }
 
   private release(entry: Entry): void {
+    this.clearStreamTimers(entry);
     if (entry.expiryTimer !== null) {
       clearTimeout(entry.expiryTimer);
       entry.expiryTimer = null;
@@ -369,6 +453,7 @@ export class BounceWatch {
   private finish(entry: Entry, state: ArmedBounceState, reason: string | null): void {
     this.release(entry);
     entry.record.state = state;
+    entry.record.quote_error = null;
     entry.record.reason = reason;
     entry.record.ended_at = new Date(this.clock()).toISOString();
   }
@@ -403,6 +488,14 @@ export class BounceWatch {
       this.onExpire(armId);
       return;
     }
+
+    entry.heard = true;
+    if (entry.silentTimer !== null) {
+      clearTimeout(entry.silentTimer);
+      entry.silentTimer = null;
+    }
+    rec.quote_error = null;
+    rec.last_tick_at = new Date(now).toISOString();
 
     if (field === "bid") rec.bid = price;
     else if (field === "ask") {

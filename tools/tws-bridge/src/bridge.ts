@@ -605,6 +605,9 @@ export interface BridgeOptions {
   groupReportMs?: number;
   /** How long to wait for the ticker of a contract id a display group shows. */
   groupLookupTimeoutMs?: number;
+  /** Armed bounce quote stream retry & silent-stream warning timers (ms; tests shorten these). */
+  bounceStreamRetryMs?: number;
+  bounceStreamSilentMs?: number;
 }
 
 /**
@@ -1183,6 +1186,8 @@ export class Bridge {
       journal: this.journal,
       clock: this.clock,
       say: this.say,
+      ...(options.bounceStreamRetryMs === undefined ? {} : { streamRetryMs: options.bounceStreamRetryMs }),
+      ...(options.bounceStreamSilentMs === undefined ? {} : { streamSilentMs: options.bounceStreamSilentMs }),
     });
 
     this.link.handlers = {

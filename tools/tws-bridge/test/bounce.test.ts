@@ -257,3 +257,67 @@ test("bounce: starts touched when ask is already at/below target, and resumes qu
   await until(() => r.bridge.status().armed[0]?.state === "triggered", "reconnected bounce triggers");
   assert.equal(r.bridge.orders().length, 1);
 });
+
+test("bounce: surfaces IBKR code 10197 quote error, retries automatically, clears error on ticks, and handles silent stream", async (t) => {
+  const r = await rig(t, {
+    bounceStreamRetryMs: 25,
+    bounceStreamSilentMs: 30,
+    config: (c) => {
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.1);
+      // Simulate IBKR paper code 10197 competing live session rejecting the quote stream
+      w.refusedStreams.set(111, { code: 10197, message: "No market data during competing live session" });
+    },
+  });
+
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    alert_price: 2.1,
+    entry: "limit",
+    limit_price: 2.0,
+    alert_id: "t2h-10197",
+  });
+  await until(() => (r.bridge.status().armed[0]?.quote_error ?? "").includes("10197"), "10197 quote_error surfaced");
+  assert.match(r.bridge.status().armed[0]?.quote_error ?? "", /competing live session/i);
+
+  // Clear the refusal: automatic retry re-subscribes!
+  r.world.refusedStreams.delete(armed.conid);
+  await until(() => r.world.current.streams().length === 1, "bounce stream retried and opened");
+
+  // If no ticks arrive within silent window, silent warning shows; then clears on first tick and still guards floor
+  tick(r, armed.conid, "last", 2.05);
+  assert.equal(r.bridge.status().armed[0]?.quote_error, null);
+  assert.ok(r.bridge.status().armed[0]?.last_tick_at !== null);
+
+  // Now simulate flush below -5% floor (1.90) -> properly aborts after recovery!
+  tick(r, armed.conid, "last", 1.88);
+  assert.equal(r.bridge.status().armed[0]?.state, "aborted");
+  assert.equal(r.world.allPlaced().length, 0);
+});
+
+test("bounce: flags silent quote stream when TWS delivers zero ticks", async (t) => {
+  const r = await rig(t, {
+    bounceStreamRetryMs: 500,
+    bounceStreamSilentMs: 25,
+    config: (c) => {
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.1);
+    },
+  });
+
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    alert_price: 2.1,
+    entry: "limit",
+    limit_price: 2.0,
+    alert_id: "t2h-silent",
+  });
+  await until(() => (r.bridge.status().armed[0]?.quote_error ?? "").includes("no live ticks"), "silent warning shown");
+  tick(r, armed.conid, "ask", 2.08);
+  assert.equal(r.bridge.status().armed[0]?.quote_error, null);
+  assert.ok(r.bridge.status().armed[0]?.last_tick_at !== null);
+});
