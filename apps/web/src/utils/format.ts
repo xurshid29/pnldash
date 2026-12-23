@@ -31,6 +31,15 @@ export function fmtVolume(n: number | string | null | undefined): string {
   return String(Math.round(v));
 }
 
+export function fmtUsdCompact(n: number | string | null | undefined): string {
+  const v = asNum(n);
+  if (v == null) return '—';
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(1)}B`;
+  if (v >= 1e6) return v >= 100e6 ? `$${Math.round(v / 1e6)}M` : `$${(v / 1e6).toFixed(1)}M`;
+  if (v >= 1e3) return `$${Math.round(v / 1e3)}K`;
+  return `$${Math.round(v)}`;
+}
+
 export function fmtMcap(n: number | string | null | undefined): string {
   const v = asNum(n);
   if (v == null) return '—';
