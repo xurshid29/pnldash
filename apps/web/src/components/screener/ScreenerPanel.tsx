@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Table, Tabs, Tag, Typography, Tooltip, Badge, Button, Space, Popover, List } from 'antd';
-import { FilterOutlined, CloseOutlined, CopyOutlined, EyeInvisibleOutlined, PushpinOutlined } from '@ant-design/icons';
+import { FilterOutlined, CloseOutlined, CopyOutlined, EyeInvisibleOutlined, PushpinOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType, TableProps } from 'antd/es/table';
 import { LEAN_COMPONENT_FLAGS, type CatalystInfo, type CyclePayload, type EnrichedRow, type RowStatus, type TradingSession } from '../../api/types';
 import { useSelection } from '../../context/SelectionContext';
@@ -175,6 +175,20 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
   const [sort, setSort] = useState<MomentumSort>(() => loadMomentumSort());
   const [quickFilters, setQuickFilters] = useState<MomentumQuickFilters>(() => loadQuickFilters());
   const [frozenOrder, setFrozenOrder] = useState<string[] | null>(null);
+  const [tickerQuery, setTickerQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeTab !== 'momentum' || e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab]);
   const toggleQuickFilter = (key: keyof MomentumQuickFilters) => {
     setQuickFilters((prev) => {
       const next = { ...prev, [key]: !prev[key] };
@@ -575,13 +589,20 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
   );
 
   const allRows = payload?.rows ?? [];
+  const searchQ = tickerQuery.trim().toUpperCase();
+  const validSearchTicker = /^[A-Z]{1,6}(?:[.-][A-Z])?$/.test(searchQ);
   const unhiddenRows = useMemo(
     () => allRows.filter((r) => !hidden.has(r.ticker)),
     [allRows, hidden],
   );
   // Client-side display filters (never touch server Finviz polling or Telegram alerts).
-  const filteredRows = useMemo(
-    () => unhiddenRows.filter((r) => {
+  // While a ticker search query is active, bypass quick display filters and hidden-list
+  // filtering so any live Momentum ticker can always be found immediately.
+  const filteredRows = useMemo(() => {
+    if (searchQ !== '') {
+      return allRows.filter((r) => r.ticker.includes(searchQ));
+    }
+    return unhiddenRows.filter((r) => {
       if (momentumNewsOnly && !r.has_today_news) return false;
       if (quickFilters.minPrice1) {
         const px = num(r.price);
@@ -594,14 +615,35 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
       }
       if (quickFilters.noDumps && isDumpingRow(r, isWarned(r.ticker))) return false;
       return true;
-    }),
-    [unhiddenRows, momentumNewsOnly, quickFilters, isWarned],
-  );
-  const rows = useMemo(
-    () => orderMomentumRows(filteredRows, sort, frozenOrder),
-    [filteredRows, sort, frozenOrder],
-  );
-  const hasQuickFilter = momentumNewsOnly
+    });
+  }, [allRows, unhiddenRows, searchQ, momentumNewsOnly, quickFilters, isWarned]);
+  const rows = useMemo(() => {
+    const ordered = orderMomentumRows(filteredRows, sort, searchQ === '' ? frozenOrder : null);
+    if (searchQ === '') return ordered;
+    // Rank exact ticker match first, then prefix matches, then substring matches.
+    const score = (t: string) => (t === searchQ ? 0 : t.startsWith(searchQ) ? 1 : 2);
+    return [...ordered].sort((a, b) => score(a.ticker) - score(b.ticker));
+  }, [filteredRows, sort, frozenOrder, searchQ]);
+  const selectSearchMatch = () => {
+    if (searchQ === '') return;
+    const exact = allRows.find((r) => r.ticker === searchQ);
+    if (exact) {
+      setSelected(exact.ticker);
+      searchInputRef.current?.select();
+      return;
+    }
+    if (rows.length > 0) {
+      setSelected(rows[0].ticker);
+      searchInputRef.current?.select();
+      return;
+    }
+    if (validSearchTicker) {
+      setSelected(searchQ);
+      searchInputRef.current?.select();
+    }
+  };
+  const hasQuickFilter = searchQ !== ''
+    || momentumNewsOnly
     || quickFilters.minPrice1
     || quickFilters.aboveVwap
     || quickFilters.maxFloat20
@@ -635,6 +677,74 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
     <Space size={6} style={{ paddingRight: 8 }}>
       {activeTab === 'momentum' && (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              width: 118,
+              height: 22,
+              padding: '0 5px',
+              background: '#141414',
+              border: `1px solid ${searchQ !== '' ? '#1890ff' : '#383838'}`,
+              borderRadius: 4,
+              boxSizing: 'border-box',
+            }}
+          >
+            <SearchOutlined style={{ fontSize: 11, color: searchQ !== '' ? '#69c0ff' : '#737373', flexShrink: 0 }} />
+            <input
+              ref={searchInputRef}
+              type="text"
+              placeholder="Ticker (/)"
+              aria-label="Search ticker"
+              value={tickerQuery}
+              onChange={(e) => setTickerQuery(e.target.value.toUpperCase().replace(/\s+/g, ''))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  selectSearchMatch();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setTickerQuery('');
+                  searchInputRef.current?.blur();
+                }
+              }}
+              style={{
+                width: '100%',
+                minWidth: 0,
+                height: '100%',
+                padding: 0,
+                fontSize: 11,
+                fontWeight: searchQ !== '' ? 600 : 400,
+                color: '#f0f0f0',
+                background: 'transparent',
+                border: 'none',
+                outline: 'none',
+              }}
+            />
+            {tickerQuery !== '' && (
+              <button
+                type="button"
+                aria-label="Clear ticker search"
+                onClick={() => {
+                  setTickerQuery('');
+                  searchInputRef.current?.focus();
+                }}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: '#8c8c8c',
+                  cursor: 'pointer',
+                  padding: '0 1px',
+                  fontSize: 12,
+                  lineHeight: 1,
+                  flexShrink: 0,
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
           <FilterPill active={frozenOrder != null} tone="amber" onClick={toggleFreeze}>
             <PushpinOutlined style={{ fontSize: 10 }} />
             {frozenOrder != null ? 'Frozen' : 'Freeze'}
@@ -790,6 +900,27 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
                   onChange={handleTableChange}
                   pagination={false}
                   sticky
+                  locale={
+                    searchQ !== ''
+                      ? {
+                        emptyText: (
+                          <div style={{ padding: '14px 0', color: '#8c8c8c', fontSize: 12 }}>
+                            <div>No live Momentum row matching <b style={{ color: '#e6e6e6' }}>{searchQ}</b>.</div>
+                            {validSearchTicker && (
+                              <Button
+                                type="primary"
+                                size="small"
+                                onClick={selectSearchMatch}
+                                style={{ marginTop: 8 }}
+                              >
+                                Select {searchQ} for Quick Order &amp; Quote (Enter)
+                              </Button>
+                            )}
+                          </div>
+                        ),
+                      }
+                      : undefined
+                  }
                   rowClassName={(r) =>
                     [
                       isWarned(r.ticker) ? 'screener-row-warned' : '',
