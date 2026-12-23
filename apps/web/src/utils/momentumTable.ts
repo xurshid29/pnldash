@@ -28,6 +28,7 @@ export interface MomentumQuickFilters {
   minPrice1: boolean;
   aboveVwap: boolean;
   maxFloat20: boolean;
+  minUsd5_250k: boolean;
   noDumps: boolean;
 }
 
@@ -39,6 +40,7 @@ export const DEFAULT_QUICK_FILTERS: MomentumQuickFilters = {
   minPrice1: false,
   aboveVwap: false,
   maxFloat20: false,
+  minUsd5_250k: false,
   noDumps: false,
 };
 
@@ -72,6 +74,7 @@ export function loadQuickFilters(): MomentumQuickFilters {
       minPrice1: v.minPrice1 === true,
       aboveVwap: v.aboveVwap === true,
       maxFloat20: v.maxFloat20 === true,
+      minUsd5_250k: v.minUsd5_250k === true,
       noDumps: v.noDumps === true,
     };
   } catch { /* private mode */ }

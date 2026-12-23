@@ -613,6 +613,10 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
         const fl = num(r.float_m);
         if (fl != null && fl > 20) return false;
       }
+      if (quickFilters.minUsd5_250k) {
+        const u5 = usd5m(r);
+        if (u5 == null || u5 < 250_000) return false;
+      }
       if (quickFilters.noDumps && isDumpingRow(r, isWarned(r.ticker))) return false;
       return true;
     });
@@ -647,6 +651,7 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
     || quickFilters.minPrice1
     || quickFilters.aboveVwap
     || quickFilters.maxFloat20
+    || quickFilters.minUsd5_250k
     || quickFilters.noDumps;
   const toggleFreeze = () => {
     setFrozenOrder((prev) => (prev == null ? rows.map((r) => r.ticker) : null));
@@ -757,6 +762,9 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
           </FilterPill>
           <FilterPill active={quickFilters.maxFloat20} onClick={() => toggleQuickFilter('maxFloat20')}>
             ≤ 20M
+          </FilterPill>
+          <FilterPill active={quickFilters.minUsd5_250k} tone="green" onClick={() => toggleQuickFilter('minUsd5_250k')}>
+            ≥ $250K
           </FilterPill>
           <FilterPill active={quickFilters.noDumps} tone="green" onClick={() => toggleQuickFilter('noDumps')}>
             No dumps
