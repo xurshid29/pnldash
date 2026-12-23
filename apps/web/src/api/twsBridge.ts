@@ -87,8 +87,14 @@ export interface BridgeEmaParams {
   stopPct: number;
   followEma: boolean;
   projectEma: boolean;
-  /** When true, holds entry in local tws-bridge (POST /arm): touch -> +1.5% bounce, -5% knife abort. */
+  /** When true, holds entry in local tws-bridge (POST /arm): touch -> bounce confirmation + knife abort. */
   confirmBounce?: boolean;
+  /** Rebound (%) off post-touch dip low required to confirm bounce (default 2%). */
+  bouncePct?: number;
+  /** Max drop (%) below target before aborting as a falling knife (default 5%). */
+  maxDipPct?: number;
+  /** Require confirmed bounce to reclaim back >= target level (default true). */
+  reclaimTarget?: boolean;
   /** Explicit GTD expiry in minutes (e.g. 10..480), or null/undefined for auto-scaled by timeframe. */
   validMin?: number | null;
 }
@@ -119,6 +125,7 @@ export interface BridgeArmedBounce {
   max_chase: number;
   bounce_pct: number;
   max_dip_pct: number;
+  reclaim_target?: boolean;
   take_profit_pct: number;
   stop_pct: number;
   qty: number | null;
@@ -199,6 +206,7 @@ export interface BridgeStatus {
 export interface BridgeArmRequest extends BridgeOrderRequest {
   bounce_pct?: number;
   max_dip_pct?: number;
+  reclaim_target?: boolean;
 }
 
 // The body of /preview and /order. The bridge answers 400 to an unknown field, so only these.
@@ -1117,12 +1125,24 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const min = bridgeQuickEmaValidMin(order, params, bridgeScalesByTf);
   const validMin = min != null ? ` · ${fmtGtdMin(min)}` : '';
   const follow = params.followEma ? ' · follow ↑' : '';
-  const bounce = params.confirmBounce ? 'touch ≤ lvl → +1.5% bounce · abort −5% · ' : '';
+  const bp = params.bouncePct ?? 2;
+  const ap = params.maxDipPct ?? 5;
+  const recl = params.reclaimTarget !== false ? ' & ≥lvl' : '';
+  const bounce = params.confirmBounce ? `touch → +${bp}%${recl} · abort −${ap}% · ` : '';
   const kind = params.projectEma ? `Proj EMA${params.emaLen}` : `EMA${params.emaLen}`;
   return {
     main: `${bridgeSize(order)} @ ${params.emaTf} ${kind}${offset}`,
     detail: `${bounce}${tp} · ${sl}${validMin}${follow}`,
     short: `@ ${kind}${offset}`,
+  };
+}
+
+export function bridgeQuickArmRequest(ticker: string, params: BridgeEmaParams): BridgeArmRequest {
+  return {
+    ...bridgeQuickEmaRequest(ticker, params),
+    bounce_pct: params.bouncePct ?? 2,
+    max_dip_pct: params.maxDipPct ?? 5,
+    reclaim_target: params.reclaimTarget !== false,
   };
 }
 

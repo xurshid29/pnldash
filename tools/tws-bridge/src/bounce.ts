@@ -37,9 +37,11 @@ export interface ArmedBounceFollow {
   last_checked_at: string | null;
 }
 /** Default rebound (%) above the post-touch dip low required to confirm buyers stepped in. */
-export const BOUNCE_DEFAULT_PCT = 1.5;
+export const BOUNCE_DEFAULT_PCT = 2.0;
 /** Default maximum drop (%) below the target level before aborting the armed entry as a falling knife. */
 export const BOUNCE_DEFAULT_MAX_DIP_PCT = 5.0;
+/** Default: require price to reclaim back >= target level (prevents weak dead-cat bounces below a broken EMA). */
+export const BOUNCE_DEFAULT_RECLAIM = true;
 /** Hard ceiling (%) above the target level: never chase a runaway bounce beyond this. */
 export const BOUNCE_MAX_CHASE_PCT = 6.0;
 /** Small marketable buffer (%) above trigger/ask on confirmed bounce so the buy limit fills cleanly. */
@@ -75,6 +77,8 @@ export interface ArmedBounceRecord {
   max_chase: number;
   bounce_pct: number;
   max_dip_pct: number;
+  /** When true, bounce trigger is at least `target` (must reclaim back above EMA / level, not bounce below it). */
+  reclaim_target: boolean;
   take_profit_pct: number;
   stop_pct: number;
   qty: number | null;
@@ -112,6 +116,7 @@ export interface ArmBounceSpec {
   goodUntilMs: number;
   bouncePct: number;
   maxDipPct: number;
+  reclaimTarget?: boolean;
   takeProfitPct: number;
   stopPct: number;
   qty: number | null;
@@ -170,9 +175,10 @@ function oneTick(price: number): number {
   return price >= 1 - PRICE_EPS ? 0.01 : 0.0001;
 }
 
-export function computeBounceTrigger(dipLow: number, bouncePct: number): number {
+export function computeBounceTrigger(dipLow: number, bouncePct: number, reclaimFloor: number | null = null): number {
   const raw = roundUp(dipLow * (1 + bouncePct / 100));
-  return raw > dipLow + PRICE_EPS ? raw : roundUp(dipLow + oneTick(dipLow));
+  const stepped = raw > dipLow + PRICE_EPS ? raw : roundUp(dipLow + oneTick(dipLow));
+  return reclaimFloor !== null && reclaimFloor > stepped + PRICE_EPS ? reclaimFloor : stepped;
 }
 
 function cloneRecord(r: ArmedBounceRecord): ArmedBounceRecord {
@@ -272,9 +278,10 @@ export class BounceWatch {
       );
     }
 
+    const reclaimTarget = spec.reclaimTarget ?? BOUNCE_DEFAULT_RECLAIM;
     const alreadyTouched = spec.initialAsk !== null && spec.initialAsk <= spec.target + PRICE_EPS;
     const dipLow = alreadyTouched && spec.initialAsk !== null ? spec.initialAsk : null;
-    const triggerPrice = dipLow !== null ? computeBounceTrigger(dipLow, spec.bouncePct) : null;
+    const triggerPrice = dipLow !== null ? computeBounceTrigger(dipLow, spec.bouncePct, reclaimTarget ? spec.target : null) : null;
     this.seq += 1;
     const armId = `arm-${this.seq}`;
     const record: ArmedBounceRecord = {
@@ -293,6 +300,7 @@ export class BounceWatch {
       max_chase: maxChase,
       bounce_pct: spec.bouncePct,
       max_dip_pct: spec.maxDipPct,
+      reclaim_target: reclaimTarget,
       take_profit_pct: spec.takeProfitPct,
       stop_pct: spec.stopPct,
       qty: spec.qty,
@@ -552,7 +560,7 @@ export class BounceWatch {
         this.clearFollowTimer(entry);
         rec.state = "touched";
         rec.dip_low = livePx;
-        rec.trigger_price = computeBounceTrigger(livePx, rec.bounce_pct);
+        rec.trigger_price = computeBounceTrigger(livePx, rec.bounce_pct, rec.reclaim_target ? rec.target : null);
         this.journal.write("bounce_touched", {
           arm_id: armId,
           ticker: rec.ticker,
@@ -664,7 +672,7 @@ export class BounceWatch {
         this.clearFollowTimer(entry); // Target & floor lock permanently once touched.
         rec.state = "touched";
         rec.dip_low = price;
-        rec.trigger_price = computeBounceTrigger(price, rec.bounce_pct);
+        rec.trigger_price = computeBounceTrigger(price, rec.bounce_pct, rec.reclaim_target ? rec.target : null);
         this.journal.write("bounce_touched", {
           arm_id: armId,
           ticker: rec.ticker,
@@ -679,17 +687,20 @@ export class BounceWatch {
       return;
     }
 
-    // 3. Touched phase: track lower lows, or trigger on confirmed +bounce_pct rebound.
+    // 3. Touched phase: track lower lows, or trigger on confirmed rebound (with bid-lift spread guard).
     if (rec.dip_low !== null && (field === "last" || field === "ask") && price < rec.dip_low - PRICE_EPS) {
       rec.dip_low = price;
-      rec.trigger_price = computeBounceTrigger(price, rec.bounce_pct);
+      rec.trigger_price = computeBounceTrigger(price, rec.bounce_pct, rec.reclaim_target ? rec.target : null);
       return;
     }
 
     const trig = rec.trigger_price;
     if (trig === null) return;
+    // Spread-noise guard: when TWS has reported a live bid, require buyers to actually lift the
+    // bid above `dip_low` so bid->ask ping-pong prints inside a wide pre-market spread never fire.
+    const bidLifted = rec.bid === null || rec.dip_low === null || rec.bid > rec.dip_low + PRICE_EPS;
     const bounced =
-      (field === "last" && price >= trig - PRICE_EPS) ||
+      (field === "last" && price >= trig - PRICE_EPS && bidLifted) ||
       (field === "bid" && rec.ask !== null && rec.bid !== null && rec.bid >= trig - PRICE_EPS);
     if (!bounced) return;
 

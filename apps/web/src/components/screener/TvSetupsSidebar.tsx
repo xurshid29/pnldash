@@ -64,7 +64,7 @@ const EMA_INPUT = {
 const EMA_BTN = { ...BUY_BTN, background: '#13c2c2', borderColor: '#13c2c2', color: '#141414', marginTop: 5 } as const;
 const ARM_BTN = { ...BUY_BTN, background: '#faad14', borderColor: '#faad14', color: '#141414', marginTop: 0 } as const;
 const EMA_STORAGE_KEY = 'twsBridge.emaQuick';
-const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8, followEma: true, projectEma: false, confirmBounce: false, validMin: null };
+const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8, followEma: true, projectEma: false, confirmBounce: false, bouncePct: 2, maxDipPct: 5, reclaimTarget: true, validMin: null };
 const SL_EMA_STORAGE_KEY = 'twsBridge.slEma';
 
 interface SlEmaParams {
@@ -147,6 +147,9 @@ interface EmaDraft {
   followEma: boolean;
   projectEma: boolean;
   confirmBounce: boolean;
+  bouncePct: string;
+  maxDipPct: string;
+  reclaimTarget: boolean;
   validMin: string; // '' = Auto (by TF), else minutes (e.g. '30', '60', '120')
 }
 
@@ -161,10 +164,13 @@ function loadEmaParams(): BridgeEmaParams {
     const takeProfitPct = typeof v.takeProfitPct === 'number' && Number.isFinite(v.takeProfitPct) && v.takeProfitPct >= 0 && v.takeProfitPct <= 100 ? v.takeProfitPct : EMA_DEFAULTS.takeProfitPct;
     const stopPct = typeof v.stopPct === 'number' && Number.isFinite(v.stopPct) && v.stopPct >= 0 && v.stopPct <= 50 ? v.stopPct : EMA_DEFAULTS.stopPct;
     const confirmBounce = typeof v.confirmBounce === 'boolean' ? v.confirmBounce : false;
+    const bouncePct = typeof v.bouncePct === 'number' && Number.isFinite(v.bouncePct) && v.bouncePct >= 0.5 && v.bouncePct <= 5 ? v.bouncePct : 2;
+    const maxDipPct = typeof v.maxDipPct === 'number' && Number.isFinite(v.maxDipPct) && v.maxDipPct >= 1 && v.maxDipPct <= 15 ? v.maxDipPct : 5;
+    const reclaimTarget = typeof v.reclaimTarget === 'boolean' ? v.reclaimTarget : true;
     const followEma = typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma;
     const projectEma = typeof v.projectEma === 'boolean' ? v.projectEma : EMA_DEFAULTS.projectEma;
     const validMin = typeof v.validMin === 'number' && Number.isInteger(v.validMin) && v.validMin >= 1 && v.validMin <= 480 ? v.validMin : null;
-    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, confirmBounce, validMin };
+    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, confirmBounce, bouncePct, maxDipPct, reclaimTarget, validMin };
   } catch {
     return EMA_DEFAULTS;
   }
@@ -184,6 +190,9 @@ function toEmaDraft(p: BridgeEmaParams): EmaDraft {
     followEma: p.followEma,
     projectEma: p.projectEma,
     confirmBounce: p.confirmBounce === true,
+    bouncePct: String(p.bouncePct ?? 2),
+    maxDipPct: String(p.maxDipPct ?? 5),
+    reclaimTarget: p.reclaimTarget !== false,
     validMin: p.validMin != null ? String(p.validMin) : '',
   };
 }
@@ -193,10 +202,16 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
   const offsetPct = Number(d.offsetPct);
   const takeProfitPct = Number(d.takeProfitPct);
   const stopPct = Number(d.stopPct);
+  const bouncePct = Number(d.bouncePct);
+  const maxDipPct = Number(d.maxDipPct);
   if (d.emaLen.trim() === '' || !Number.isInteger(emaLen) || emaLen < 2 || emaLen > 200) return null;
   if (d.offsetPct.trim() === '' || !Number.isFinite(offsetPct) || offsetPct < 0 || offsetPct > 10) return null;
   if (d.takeProfitPct.trim() === '' || !Number.isFinite(takeProfitPct) || takeProfitPct < 0 || takeProfitPct > 100) return null;
   if (d.stopPct.trim() === '' || !Number.isFinite(stopPct) || stopPct < 0 || stopPct > 50) return null;
+  if (d.confirmBounce) {
+    if (d.bouncePct.trim() === '' || !Number.isFinite(bouncePct) || bouncePct < 0.5 || bouncePct > 5) return null;
+    if (d.maxDipPct.trim() === '' || !Number.isFinite(maxDipPct) || maxDipPct < 1 || maxDipPct > 15) return null;
+  }
   let validMin: number | null = null;
   if (d.validMin !== '') {
     const parsed = Number(d.validMin);
@@ -208,6 +223,9 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
     followEma: d.followEma,
     projectEma: d.projectEma,
     confirmBounce: d.confirmBounce,
+    bouncePct: Number.isFinite(bouncePct) && bouncePct >= 0.5 && bouncePct <= 5 ? bouncePct : 2,
+    maxDipPct: Number.isFinite(maxDipPct) && maxDipPct >= 1 && maxDipPct <= 15 ? maxDipPct : 5,
+    reclaimTarget: d.reclaimTarget,
     validMin,
   };
 }
@@ -728,7 +746,10 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       const level = limitLevelOf(e.setup);
       if (level == null) return;
       if (e.setup.stage === 't2h' && emaDraft.confirmBounce && tws.status?.bounce_entry === true) {
-        tws.arm(e.id, { ...req, entry: 'limit', limit_price: level });
+        const bp = emaParams?.bouncePct ?? 2;
+        const ap = emaParams?.maxDipPct ?? 5;
+        const recl = emaParams?.reclaimTarget !== false;
+        tws.arm(e.id, { ...req, entry: 'limit', limit_price: level, bounce_pct: bp, max_dip_pct: ap, reclaim_target: recl });
         return;
       }
       tws.buy(e.id, { ...req, entry: 'limit', limit_price: level });
@@ -1413,7 +1434,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               >
                 <span
                   style={{ fontSize: 10, color: '#faad14', fontWeight: 600 }}
-                  title="Hold order in local tws-bridge (not TWS): wait for touch ≤ level, abort if price drops >5% below (knife guard), buy only on +1.5% rebound off dip low (max +6% chase). Also applies to amber 2T ✋ ½ clicks."
+                  title="Hold order in local tws-bridge (not TWS): wait for touch ≤ level, abort on knife flush, buy only on confirmed bid-lifted bounce. Also applies to amber 2T ✋ ½ clicks."
                 >
                   Confirm bounce
                 </span>
@@ -1437,6 +1458,46 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 </select>
               </label>
             </div>
+            {emaDraft.confirmBounce && (
+              <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px', padding: '3px 6px', borderRadius: 4, background: '#1e1910', border: '1px solid #4d3800' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Rebound % above dip low required to confirm bounce (default 2%)">
+                  <span style={{ fontSize: 9, color: '#ffd666', textTransform: 'uppercase' }}>Bounce +%</span>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={5}
+                    step={0.5}
+                    value={emaDraft.bouncePct}
+                    onChange={(e) => updateEmaDraft({ bouncePct: e.target.value })}
+                    style={{ ...EMA_INPUT, width: 42, height: 20, fontSize: 10, textAlign: 'center' }}
+                  />
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Max % drop below target before aborting as a falling knife (default 5%; try 3% on fast 1m–3m)">
+                  <span style={{ fontSize: 9, color: '#ff7875', textTransform: 'uppercase' }}>Abort −%</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={15}
+                    step={0.5}
+                    value={emaDraft.maxDipPct}
+                    onChange={(e) => updateEmaDraft({ maxDipPct: e.target.value })}
+                    style={{ ...EMA_INPUT, width: 42, height: 20, fontSize: 10, textAlign: 'center' }}
+                  />
+                </label>
+                <Checkbox
+                  checked={emaDraft.reclaimTarget}
+                  onChange={(e) => updateEmaDraft({ reclaimTarget: e.target.checked })}
+                  style={{ marginLeft: 'auto' }}
+                >
+                  <span
+                    style={{ fontSize: 10, color: '#ffd666' }}
+                    title="Require confirmed bounce to reclaim back >= target EMA/level (blocks below-EMA dead-cat bounces)"
+                  >
+                    Reclaim ≥ lvl
+                  </span>
+                </Checkbox>
+              </div>
+            )}
             <div style={BTN_CELL}>
               <div style={{ display: 'flex', alignItems: 'stretch', gap: 4, marginTop: 5 }}>
                 <span ref={holdRef(`limit:quick:${selected}`)} style={{ flex: 1, minWidth: 0 }}>
@@ -1526,7 +1587,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                   </div>
                   {emaDraft.confirmBounce && (
                     <div style={{ color: '#faad14' }}>
-                      Touch ≤ {bridgePx(activeEmaPreview.data.limit)} → +1.5% bounce · abort &lt; {bridgePx(activeEmaPreview.data.limit * 0.95)} · max {bridgePx(activeEmaPreview.data.limit * 1.06)}
+                      Touch ≤ {bridgePx(activeEmaPreview.data.limit)} → +{emaParams?.bouncePct ?? 2}%{emaParams?.reclaimTarget !== false ? ' & ≥lvl' : ''} · abort &lt; {bridgePx(activeEmaPreview.data.limit * (1 - (emaParams?.maxDipPct ?? 5) / 100))} · max {bridgePx(activeEmaPreview.data.limit * 1.06)}
                     </div>
                   )}
                   <div style={{ color: '#8c8c8c', display: 'flex', justifyContent: 'space-between', gap: 6 }}>
@@ -1727,7 +1788,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       ? {
           ...t.limitText,
           short: t.limitText.short.replace('½ ', '½↗ '),
-          detail: `Arm bounce (touch ≤ level → +1.5% bounce, abort −5%) · ${t.limitText.detail}`,
+          detail: `Arm bounce (touch ≤ lvl → +${emaParams?.bouncePct ?? 2}%${emaParams?.reclaimTarget !== false ? ' & ≥lvl' : ''}, abort −${emaParams?.maxDipPct ?? 5}%) · ${t.limitText.detail}`,
         }
       : t?.limitText ?? null;
     const headBtns = t == null ? null

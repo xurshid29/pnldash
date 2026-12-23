@@ -131,6 +131,7 @@ function logFields(body: unknown): JournalFields {
   if (typeof source["quick"] === "boolean") out["quick"] = source["quick"];
   if (typeof source["follow_ema"] === "boolean") out["follow_ema"] = source["follow_ema"];
   if (typeof source["project_ema"] === "boolean") out["project_ema"] = source["project_ema"];
+  if (typeof source["reclaim_target"] === "boolean") out["reclaim_target"] = source["reclaim_target"];
   if (typeof source["breakeven"] === "boolean") out["breakeven"] = source["breakeven"];
   if (typeof source["cancel"] === "boolean") out["cancel"] = source["cancel"];
   // `/auto`'s switch and `/auto/feed`'s server. The feed's token is a body field too, and is never taken.

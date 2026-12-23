@@ -53,7 +53,7 @@ test("bounce: falling knife (HAIN-style flush) aborts below -5% floor and sends 
   assert.equal(r.world.current.streams().length, 0, "quote stream released");
 });
 
-test("bounce: touches target, tracks lower dip low, confirms +1.5% rebound and places full TWS bracket once", async (t) => {
+test("bounce: touches target, tracks lower dip low, requires reclaim >= target (+2% default) and places full TWS bracket once", async (t) => {
   const r = await rig(t, {
     config: (c) => {
       c.order.amountUsd = 500;
@@ -77,23 +77,26 @@ test("bounce: touches target, tracks lower dip low, confirms +1.5% rebound and p
   assert.equal(armed.state, "waiting");
   assert.equal(armed.target, 2.0);
   assert.equal(armed.floor, 1.9);
+  assert.equal(armed.bounce_pct, 2.0);
+  assert.equal(armed.reclaim_target, true);
 
-  // Touch at 2.00, dip down to 1.96 (above 1.90 floor) -> trigger updates to ceil(1.96 * 1.015) = 1.99
+  // Touch at 2.00, dip down to 1.96 (above 1.90 floor) -> ceil(1.96 * 1.02) = 2.00 (and reclaim >= 2.00)
   tick(r, armed.conid, "last", 2.0);
   tick(r, armed.conid, "last", 1.96);
   const mid = r.bridge.status().armed[0]!;
   assert.equal(mid.state, "touched");
   assert.equal(mid.dip_low, 1.96);
-  assert.equal(mid.trigger_price, 1.99);
+  assert.equal(mid.trigger_price, 2.0);
   assert.equal(r.world.allPlaced().length, 0);
 
-  // Small uptick to 1.98 is not enough yet
-  tick(r, armed.conid, "last", 1.98);
-  assert.equal(r.world.allPlaced().length, 0);
-
-  // Ask at 2.00 and print at 1.99 -> bounce confirmed!
-  tick(r, armed.conid, "ask", 2.0);
+  // Small uptick to 1.99 is still below target reclaim (2.00) -> does NOT trigger!
   tick(r, armed.conid, "last", 1.99);
+  assert.equal(r.world.allPlaced().length, 0);
+
+  // Ask at 2.00 and print at 2.00 (with bid lifted above 1.96) -> bounce confirmed!
+  tick(r, armed.conid, "bid", 1.99);
+  tick(r, armed.conid, "ask", 2.0);
+  tick(r, armed.conid, "last", 2.0);
   await until(() => r.bridge.status().armed[0]?.state === "triggered", "armed bounce triggers order");
 
   const done = r.bridge.status().armed[0]!;
@@ -114,6 +117,67 @@ test("bounce: touches target, tracks lower dip low, confirms +1.5% rebound and p
 
   // Extra ticks after trigger never double-fire
   r.world.current.tick(armed.conid, "last", 2.05);
+  assert.equal(r.bridge.orders().length, 1);
+});
+
+test("bounce: LGHL-style spread ping-pong and weak below-EMA dead-cat bounce never trigger when reclaim_target is on", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+      c.limits.maxShares = 10000;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 0.81);
+    },
+  });
+
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    alert_price: 0.81,
+    entry: "limit",
+    limit_price: 0.7634,
+    bounce_pct: 2.0,
+    max_dip_pct: 5.0,
+    reclaim_target: true,
+    alert_id: "lghl-case",
+  });
+
+  // Dumps through 0.7634 down to 0.7300 (still above 0.7252 floor)
+  tick(r, armed.conid, "last", 0.76);
+  tick(r, armed.conid, "bid", 0.73);
+  tick(r, armed.conid, "ask", 0.7495);
+  tick(r, armed.conid, "last", 0.73);
+  // Trigger must be at least 0.7634 (target reclaim), NOT 0.7446!
+  assert.equal(r.bridge.status().armed[0]?.trigger_price, 0.7634);
+
+  // Dead-cat bounce to 0.7495 (below target 0.7634) -> ignored!
+  tick(r, armed.conid, "last", 0.7495);
+  assert.equal(r.world.allPlaced().length, 0);
+
+  // Even with reclaim_target: false, a spread-only ask print while bid stays glued at dip_low (0.73) must NOT fire!
+  r.bridge.disarm({ arm_id: armed.arm_id });
+  const a2 = await r.bridge.arm({
+    ticker: "ABCD",
+    alert_price: 0.81,
+    entry: "limit",
+    limit_price: 0.7634,
+    bounce_pct: 2.0,
+    max_dip_pct: 5.0,
+    reclaim_target: false,
+    alert_id: "lghl-spread-guard",
+  });
+  tick(r, a2.conid, "bid", 0.73);
+  tick(r, a2.conid, "ask", 0.7495);
+  tick(r, a2.conid, "last", 0.73);
+  // Trade hits ask 0.7495 while bid is STILL stuck at 0.7300 -> spread ping-pong rejected!
+  tick(r, a2.conid, "last", 0.7495);
+  assert.equal(r.world.allPlaced().length, 0, "spread bounce with unmoved bid must not trigger");
+
+  // Once bid actually lifts above 0.7300 and last >= trigger (0.7446) -> real bounce confirms!
+  tick(r, a2.conid, "bid", 0.74);
+  tick(r, a2.conid, "last", 0.748);
+  await until(() => r.bridge.status().armed.find((x) => x.arm_id === a2.arm_id)?.state === "triggered", "real bid-lifted bounce triggers");
   assert.equal(r.bridge.orders().length, 1);
 });
 
@@ -238,7 +302,7 @@ test("bounce: starts touched when ask is already at/below target, and resumes qu
   });
   assert.equal(armed.state, "touched");
   assert.equal(armed.dip_low, 1.98);
-  assert.equal(armed.trigger_price, 2.01); // ceil(1.98 * 1.015)
+  assert.equal(armed.trigger_price, 2.02); // ceil(1.98 * 1.02)
 
   // Drop and reconnect TWS -> quote stream automatically re-subscribes and triggers on rebound
   r.world.drop();
@@ -247,7 +311,7 @@ test("bounce: starts touched when ask is already at/below target, and resumes qu
   await until(() => r.world.current.streams().length === 1, "bounce stream restored");
 
   tick(r, armed.conid, "ask", 2.02);
-  tick(r, armed.conid, "last", 2.01);
+  tick(r, armed.conid, "last", 2.02);
   await until(() => r.bridge.status().armed[0]?.state === "triggered", "reconnected bounce triggers");
   assert.equal(r.bridge.orders().length, 1);
 });

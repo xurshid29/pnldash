@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_DEFAULT_URL, bridgeArmedActive, bridgeAutoMissing, bridgeBuyNumbers, bridgeGetAuto, bridgeOrderBusy,
-  bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickEmaRequest,
+  bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickArmRequest, bridgeQuickEmaRequest,
   bridgeQuickNumbers, bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeLimitText,
   bridgeQuickText, bridgeQuickStopText, bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
   type AutoMode, type AutoStatus, type BridgeArmedBounce, type BridgeArmRequest, type BridgeButtonText, type BridgeConn, type BridgeEmaParams, type BridgeEntry, type BridgeFailure, type BridgeLevel,
@@ -558,7 +558,7 @@ export class TwsBridgeController {
   };
 
   quickArm = (ticker: string, params: BridgeEmaParams): void =>
-    this.arm(quickKey(ticker), bridgeQuickEmaRequest(ticker, params));
+    this.arm(quickKey(ticker), bridgeQuickArmRequest(ticker, params));
 
   disarm = (armId: string, ticker: string): void => {
     if (!this.state.settings.enabled || this.armInFlight.has(armId)) return;

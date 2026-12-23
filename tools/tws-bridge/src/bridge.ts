@@ -2,7 +2,7 @@ import { BarSizeSetting, SecType } from "@stoqey/ib";
 import type { Contract, ContractDetails, Order } from "@stoqey/ib";
 import { isDone, OrderBook } from "./book.js";
 import type { BookLeg, ExitState, LegState, OrderRecord, OrderSource, PriceChange } from "./book.js";
-import { BOUNCE_DEFAULT_MAX_DIP_PCT, BOUNCE_DEFAULT_PCT, BounceWatch } from "./bounce.js";
+import { BOUNCE_DEFAULT_MAX_DIP_PCT, BOUNCE_DEFAULT_PCT, BOUNCE_DEFAULT_RECLAIM, BounceWatch } from "./bounce.js";
 import type { ArmedBounceRecord } from "./bounce.js";
 import type { AutoConfig, AutoT2Config, Config, LimitsConfig, OrderConfig } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
@@ -812,18 +812,24 @@ const ORDER_FIELDS = [
   "valid_sec",
 ] as const;
 
-const ARM_FIELDS = [...ORDER_FIELDS, "bounce_pct", "max_dip_pct"] as const;
+const ARM_FIELDS = [...ORDER_FIELDS, "bounce_pct", "max_dip_pct", "reclaim_target"] as const;
 
 interface ArmAsk {
   order: OrderAsk;
   bouncePct: number;
   maxDipPct: number;
+  reclaimTarget: boolean;
 }
 
 function parseArmRequest(body: unknown): ArmAsk {
   const f = fields(body, ARM_FIELDS);
   const bouncePct = given(f["bounce_pct"]) ? parsePctBound(f["bounce_pct"], "bounce_pct", 0.5, 5) : BOUNCE_DEFAULT_PCT;
   const maxDipPct = given(f["max_dip_pct"]) ? parsePctBound(f["max_dip_pct"], "max_dip_pct", 1, 15) : BOUNCE_DEFAULT_MAX_DIP_PCT;
+  let reclaimTarget = BOUNCE_DEFAULT_RECLAIM;
+  if (given(f["reclaim_target"])) {
+    if (typeof f["reclaim_target"] !== "boolean") throw badRequest("reclaim_target must be true or false");
+    reclaimTarget = f["reclaim_target"];
+  }
   const orderBody: Record<string, unknown> = {};
   for (const key of ORDER_FIELDS) {
     if (key in f) orderBody[key] = f[key];
@@ -832,7 +838,7 @@ function parseArmRequest(body: unknown): ArmAsk {
   if (order.entry !== "limit") {
     throw badRequest('armed bounce entry requires entry: "limit" (with ema_len or limit_price)');
   }
-  return { order, bouncePct, maxDipPct };
+  return { order, bouncePct, maxDipPct, reclaimTarget };
 }
 
 function parsePctBound(value: unknown, name: string, min: number, max: number): number {
@@ -1335,7 +1341,7 @@ export class Bridge {
    * a marketable buy bracket only on a `+bounce_pct` rebound off the post-touch dip low.
    */
   async arm(body: unknown): Promise<ArmedBounceRecord> {
-    const { order: asked, bouncePct, maxDipPct } = parseArmRequest(body);
+    const { order: asked, bouncePct, maxDipPct, reclaimTarget } = parseArmRequest(body);
     return this.serial(async () => {
       const { request, plan, contract, priceNote, goodUntilMs, ask } = await this.prepare(asked);
       if (goodUntilMs === null) {
@@ -1366,6 +1372,7 @@ export class Bridge {
         goodUntilMs,
         bouncePct,
         maxDipPct,
+        reclaimTarget,
         takeProfitPct,
         stopPct,
         qty: request.qty,
