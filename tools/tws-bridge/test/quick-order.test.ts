@@ -763,7 +763,7 @@ test("quick EMA limit: auto-scales GTD expiry by timeframe (1m=10m, 5m=30m, 15m=
   assert.equal(Date.parse(placed.good_until!) - r.clock.now, 2_700_000); // 45m
 
   // Validation
-  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, valid_sec: 1800 }), 400, "bad_request", /valid_sec is only accepted with ema_len/);
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, valid_sec: 1800 }), 400, "bad_request", /valid_sec is only accepted on a quick limit order/);
   await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, valid_sec: 30 }), 400, "bad_request", /valid_sec/);
   await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, valid_sec: 30000 }), 400, "bad_request", /valid_sec/);
 });

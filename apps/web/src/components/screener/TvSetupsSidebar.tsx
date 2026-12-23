@@ -16,7 +16,7 @@ import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceTex
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, quickKey, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
-import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickEmaText, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
+import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickBuyText, bridgeQuickEmaText, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeQuickBuyParams, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
@@ -54,7 +54,8 @@ const BUY_BTN = { height: 28, padding: '0 8px', fontSize: 12, lineHeight: '26px'
 const ORDER_BTN = { height: 28, padding: '0 8px', fontSize: 12, lineHeight: '26px', borderRadius: 4, width: '100%', overflow: 'hidden' } as const;
 const SELL_BTN = { ...ORDER_BTN, fontWeight: 600 } as const;
 const BTN_NOTE = { fontSize: 10, lineHeight: '13px', color: '#8c8c8c', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 1 } as const;
-const EMA_GRID = { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 4, marginTop: 6, paddingTop: 6, borderTop: '1px solid #262626' } as const;
+const SHARED_GRID = { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 4, marginTop: 5 } as const;
+const EMA_GRID = { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4, marginTop: 6, paddingTop: 6, borderTop: '1px solid #262626' } as const;
 const EMA_FIELD = { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } as const;
 const EMA_LABEL = { fontSize: 9, lineHeight: '11px', color: '#8c8c8c', textTransform: 'uppercase', letterSpacing: 0.3 } as const;
 const EMA_INPUT = {
@@ -64,7 +65,27 @@ const EMA_INPUT = {
 const EMA_BTN = { ...BUY_BTN, background: '#13c2c2', borderColor: '#13c2c2', color: '#141414', marginTop: 5 } as const;
 const ARM_BTN = { ...BUY_BTN, background: '#faad14', borderColor: '#faad14', color: '#141414', marginTop: 0 } as const;
 const EMA_STORAGE_KEY = 'twsBridge.emaQuick';
-const EMA_DEFAULTS: BridgeEmaParams = { emaLen: 20, emaTf: '1m', offsetPct: 1, takeProfitPct: 15, stopPct: 8, followEma: true, projectEma: false, confirmBounce: false, bouncePct: 2, maxDipPct: 5, reclaimTarget: true, validMin: null };
+interface QuickStoredSettings extends BridgeEmaParams {
+  askOffsetPct: number;
+  maxSpreadPct: number;
+}
+const EMA_DEFAULTS: QuickStoredSettings = {
+  amountUsd: null,
+  askOffsetPct: 1,
+  maxSpreadPct: 0,
+  emaLen: 20,
+  emaTf: '1m',
+  offsetPct: 1,
+  takeProfitPct: 15,
+  stopPct: 8,
+  followEma: true,
+  projectEma: false,
+  confirmBounce: false,
+  bouncePct: 2,
+  maxDipPct: 5,
+  reclaimTarget: true,
+  validMin: null,
+};
 const SL_EMA_STORAGE_KEY = 'twsBridge.slEma';
 
 interface SlEmaParams {
@@ -139,6 +160,9 @@ const MINI_INPUT = {
 const MANAGE_TAG = { fontSize: 10, color: '#8c8c8c', width: 18, flexShrink: 0, fontWeight: 600 } as const;
 
 interface EmaDraft {
+  amountUsd: string;      // '' = bridge config default
+  askOffsetPct: string;   // instant Buy ask +% (0..5)
+  maxSpreadPct: string;   // instant Buy max spread % (0 or '' = off)
   emaLen: string;
   emaTf: BridgeEmaTimeframe;
   offsetPct: string;
@@ -153,11 +177,14 @@ interface EmaDraft {
   validMin: string; // '' = Auto (by TF), else minutes (e.g. '30', '60', '120')
 }
 
-function loadEmaParams(): BridgeEmaParams {
+function loadEmaParams(): QuickStoredSettings {
   try {
     const raw = localStorage.getItem(EMA_STORAGE_KEY);
     if (!raw) return EMA_DEFAULTS;
-    const v = JSON.parse(raw) as Partial<Record<keyof BridgeEmaParams, unknown>>;
+    const v = JSON.parse(raw) as Partial<Record<keyof QuickStoredSettings, unknown>>;
+    const amountUsd = typeof v.amountUsd === 'number' && Number.isFinite(v.amountUsd) && v.amountUsd >= 1 && v.amountUsd <= 100_000 ? v.amountUsd : null;
+    const askOffsetPct = typeof v.askOffsetPct === 'number' && Number.isFinite(v.askOffsetPct) && v.askOffsetPct >= 0 && v.askOffsetPct <= 5 ? v.askOffsetPct : EMA_DEFAULTS.askOffsetPct;
+    const maxSpreadPct = typeof v.maxSpreadPct === 'number' && Number.isFinite(v.maxSpreadPct) && v.maxSpreadPct >= 0 && v.maxSpreadPct <= 20 ? v.maxSpreadPct : EMA_DEFAULTS.maxSpreadPct;
     const emaLen = typeof v.emaLen === 'number' && Number.isInteger(v.emaLen) && v.emaLen >= 2 && v.emaLen <= 200 ? v.emaLen : EMA_DEFAULTS.emaLen;
     const emaTf = typeof v.emaTf === 'string' && (BRIDGE_EMA_TIMEFRAMES as readonly string[]).includes(v.emaTf) ? (v.emaTf as BridgeEmaTimeframe) : EMA_DEFAULTS.emaTf;
     const offsetPct = typeof v.offsetPct === 'number' && Number.isFinite(v.offsetPct) && v.offsetPct >= 0 && v.offsetPct <= 10 ? v.offsetPct : EMA_DEFAULTS.offsetPct;
@@ -170,18 +197,21 @@ function loadEmaParams(): BridgeEmaParams {
     const followEma = typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma;
     const projectEma = typeof v.projectEma === 'boolean' ? v.projectEma : EMA_DEFAULTS.projectEma;
     const validMin = typeof v.validMin === 'number' && Number.isInteger(v.validMin) && v.validMin >= 1 && v.validMin <= 480 ? v.validMin : null;
-    return { emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, confirmBounce, bouncePct, maxDipPct, reclaimTarget, validMin };
+    return { amountUsd, askOffsetPct, maxSpreadPct, emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, confirmBounce, bouncePct, maxDipPct, reclaimTarget, validMin };
   } catch {
     return EMA_DEFAULTS;
   }
 }
 
-function saveEmaParams(p: BridgeEmaParams): void {
+function saveEmaParams(p: QuickStoredSettings): void {
   try { localStorage.setItem(EMA_STORAGE_KEY, JSON.stringify(p)); } catch { /* private mode */ }
 }
 
-function toEmaDraft(p: BridgeEmaParams): EmaDraft {
+function toEmaDraft(p: QuickStoredSettings): EmaDraft {
   return {
+    amountUsd: p.amountUsd != null ? String(p.amountUsd) : '',
+    askOffsetPct: String(p.askOffsetPct),
+    maxSpreadPct: String(p.maxSpreadPct),
     emaLen: String(p.emaLen),
     emaTf: p.emaTf,
     offsetPct: String(p.offsetPct),
@@ -197,7 +227,25 @@ function toEmaDraft(p: BridgeEmaParams): EmaDraft {
   };
 }
 
+function parseOptionalUsd(raw: string): { ok: true; value: number | null } | { ok: false } {
+  const s = raw.trim();
+  if (s === '') return { ok: true, value: null };
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 1 || n > 100_000) return { ok: false };
+  return { ok: true, value: n };
+}
+
+function parseCustomPrice(raw: string): { ok: true; value: number | null } | { ok: false } {
+  const s = raw.trim().replace(/^\$/, '').trim();
+  if (s === '') return { ok: true, value: null };
+  const n = Number(s);
+  if (!Number.isFinite(n) || n <= 0 || n >= 100_000) return { ok: false };
+  return { ok: true, value: n };
+}
+
 function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
+  const usd = parseOptionalUsd(d.amountUsd);
+  if (!usd.ok) return null;
   const emaLen = Number(d.emaLen);
   const offsetPct = Number(d.offsetPct);
   const takeProfitPct = Number(d.takeProfitPct);
@@ -219,6 +267,7 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
     validMin = parsed;
   }
   return {
+    amountUsd: usd.value,
     emaLen, emaTf: d.emaTf, offsetPct, takeProfitPct, stopPct,
     followEma: d.followEma,
     projectEma: d.projectEma,
@@ -227,6 +276,87 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
     maxDipPct: Number.isFinite(maxDipPct) && maxDipPct >= 1 && maxDipPct <= 15 ? maxDipPct : 5,
     reclaimTarget: d.reclaimTarget,
     validMin,
+  };
+}
+
+function parseQuickBuyDraft(d: EmaDraft, customPriceRaw: string): BridgeQuickBuyParams | null {
+  const usd = parseOptionalUsd(d.amountUsd);
+  if (!usd.ok) return null;
+  const custom = parseCustomPrice(customPriceRaw);
+  if (!custom.ok) return null;
+  const takeProfitPct = Number(d.takeProfitPct);
+  const stopPct = Number(d.stopPct);
+  if (d.takeProfitPct.trim() === '' || !Number.isFinite(takeProfitPct) || takeProfitPct < 0 || takeProfitPct > 100) return null;
+  if (d.stopPct.trim() === '' || !Number.isFinite(stopPct) || stopPct < 0 || stopPct > 50) return null;
+  const bouncePct = Number(d.bouncePct);
+  const maxDipPct = Number(d.maxDipPct);
+  let validMin: number | null = null;
+  if (d.validMin !== '') {
+    const parsed = Number(d.validMin);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 480) return null;
+    validMin = parsed;
+  }
+  if (custom.value != null) {
+    if (d.confirmBounce) {
+      if (d.bouncePct.trim() === '' || !Number.isFinite(bouncePct) || bouncePct < 0.5 || bouncePct > 5) return null;
+      if (d.maxDipPct.trim() === '' || !Number.isFinite(maxDipPct) || maxDipPct < 1 || maxDipPct > 15) return null;
+    }
+    return {
+      amountUsd: usd.value,
+      limitOffsetPct: 0,
+      takeProfitPct,
+      stopPct,
+      maxSpreadPct: 0,
+      customPrice: custom.value,
+      validMin,
+      confirmBounce: d.confirmBounce,
+      bouncePct: Number.isFinite(bouncePct) && bouncePct >= 0.5 && bouncePct <= 5 ? bouncePct : 2,
+      maxDipPct: Number.isFinite(maxDipPct) && maxDipPct >= 1 && maxDipPct <= 15 ? maxDipPct : 5,
+      reclaimTarget: d.reclaimTarget,
+    };
+  }
+  const askOffsetPct = Number(d.askOffsetPct);
+  const maxSpreadPct = d.maxSpreadPct.trim() === '' ? 0 : Number(d.maxSpreadPct);
+  if (d.askOffsetPct.trim() === '' || !Number.isFinite(askOffsetPct) || askOffsetPct < 0 || askOffsetPct > 5) return null;
+  if (!Number.isFinite(maxSpreadPct) || maxSpreadPct < 0 || maxSpreadPct > 20) return null;
+  return {
+    amountUsd: usd.value,
+    limitOffsetPct: askOffsetPct,
+    takeProfitPct,
+    stopPct,
+    maxSpreadPct,
+    customPrice: null,
+  };
+}
+
+function mergeStoredFromDraft(d: EmaDraft): QuickStoredSettings {
+  const prev = loadEmaParams();
+  const usd = parseOptionalUsd(d.amountUsd);
+  const askOffsetPct = Number(d.askOffsetPct);
+  const maxSpreadPct = d.maxSpreadPct.trim() === '' ? 0 : Number(d.maxSpreadPct);
+  const emaLen = Number(d.emaLen);
+  const offsetPct = Number(d.offsetPct);
+  const takeProfitPct = Number(d.takeProfitPct);
+  const stopPct = Number(d.stopPct);
+  const bouncePct = Number(d.bouncePct);
+  const maxDipPct = Number(d.maxDipPct);
+  const parsedValid = d.validMin === '' ? null : Number(d.validMin);
+  return {
+    amountUsd: usd.ok ? usd.value : prev.amountUsd,
+    askOffsetPct: d.askOffsetPct.trim() !== '' && Number.isFinite(askOffsetPct) && askOffsetPct >= 0 && askOffsetPct <= 5 ? askOffsetPct : prev.askOffsetPct,
+    maxSpreadPct: Number.isFinite(maxSpreadPct) && maxSpreadPct >= 0 && maxSpreadPct <= 20 ? maxSpreadPct : prev.maxSpreadPct,
+    emaLen: d.emaLen.trim() !== '' && Number.isInteger(emaLen) && emaLen >= 2 && emaLen <= 200 ? emaLen : prev.emaLen,
+    emaTf: d.emaTf,
+    offsetPct: d.offsetPct.trim() !== '' && Number.isFinite(offsetPct) && offsetPct >= 0 && offsetPct <= 10 ? offsetPct : prev.offsetPct,
+    takeProfitPct: d.takeProfitPct.trim() !== '' && Number.isFinite(takeProfitPct) && takeProfitPct >= 0 && takeProfitPct <= 100 ? takeProfitPct : prev.takeProfitPct,
+    stopPct: d.stopPct.trim() !== '' && Number.isFinite(stopPct) && stopPct >= 0 && stopPct <= 50 ? stopPct : prev.stopPct,
+    followEma: d.followEma,
+    projectEma: d.projectEma,
+    confirmBounce: d.confirmBounce,
+    bouncePct: d.bouncePct.trim() !== '' && Number.isFinite(bouncePct) && bouncePct >= 0.5 && bouncePct <= 5 ? bouncePct : prev.bouncePct,
+    maxDipPct: d.maxDipPct.trim() !== '' && Number.isFinite(maxDipPct) && maxDipPct >= 1 && maxDipPct <= 15 ? maxDipPct : prev.maxDipPct,
+    reclaimTarget: d.reclaimTarget,
+    validMin: parsedValid === null ? null : (Number.isInteger(parsedValid) && parsedValid >= 1 && parsedValid <= 480 ? parsedValid : prev.validMin),
   };
 }
 
@@ -240,6 +370,7 @@ function t2EmaParams(s: TvSetupInfo, current: EmaDraft): BridgeEmaParams {
   const parsed = parseEmaDraft(current);
   const emaLen = typeof s.ema_len === 'number' && Number.isInteger(s.ema_len) && s.ema_len >= 2 && s.ema_len <= 200 ? s.ema_len : 7;
   return {
+    amountUsd: parsed?.amountUsd ?? null,
     emaLen,
     emaTf: t2EmaTimeframe(s.candle_tf),
     offsetPct: parsed?.offsetPct ?? 0.5,
@@ -249,12 +380,15 @@ function t2EmaParams(s: TvSetupInfo, current: EmaDraft): BridgeEmaParams {
     followEma: false,
     projectEma: true,
     confirmBounce: false,
+    bouncePct: parsed?.bouncePct ?? 2,
+    maxDipPct: parsed?.maxDipPct ?? 5,
+    reclaimTarget: parsed?.reclaimTarget !== false,
     validMin: null,
   };
 }
 
 function makeEmaPreviewKey(ticker: string, p: BridgeEmaParams): string {
-  return `${ticker}|${p.emaLen}|${p.emaTf}|${p.offsetPct}|${p.takeProfitPct}|${p.stopPct}|${p.projectEma ? 1 : 0}|${p.validMin ?? 'auto'}`;
+  return `${ticker}|${p.amountUsd ?? 'def'}|${p.emaLen}|${p.emaTf}|${p.offsetPct}|${p.takeProfitPct}|${p.stopPct}|${p.projectEma ? 1 : 0}|${p.validMin ?? 'auto'}`;
 }
 // The same afternoon, with those buttons on screen (five cards filled half the sidebar): "maybe we remove the label
 // from buttons and place them before the minutes", and "leave QuickOrder button as-is". On a card the buttons now
@@ -559,11 +693,16 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<CopiedList | null>(() => loadCopied());
   const [emaDraft, setEmaDraft] = useState<EmaDraft>(() => toEmaDraft(loadEmaParams()));
+  const [customPrice, setCustomPrice] = useState('');
+  const [lastQuickMode, setLastQuickMode] = useState<'buy' | 'ema'>('buy');
+  // Safety: always clear the custom @ $ price whenever the selected ticker changes so an old
+  // ticker's price can never be sent on a new ticker.
+  useEffect(() => { setCustomPrice(''); }, [selected]);
   const emaParams = useMemo(() => parseEmaDraft(emaDraft), [emaDraft]);
+  const quickBuyParams = useMemo(() => parseQuickBuyDraft(emaDraft, customPrice), [emaDraft, customPrice]);
   const updateEmaDraft = (patch: Partial<EmaDraft>) => setEmaDraft((prev) => {
     const next = { ...prev, ...patch };
-    const valid = parseEmaDraft(next);
-    if (valid) saveEmaParams(valid);
+    saveEmaParams(mergeStoredFromDraft(next));
     return next;
   });
   const [emaPreview, setEmaPreview] = useState<{
@@ -1186,23 +1325,6 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       </>
     );
   };
-  // Single clean Quick Buy button (removed legacy "+5% stop-entry" button).
-  const buyPair = (
-    keys: { buy: string }, buy: BridgeButtonText | null,
-    sending: BridgeEntry | null, click: (entry: BridgeEntry) => void,
-  ) => {
-    if (buy == null) return null;
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', width: '100%', marginTop: 3 }}>
-        <span ref={holdRef(keys.buy)} style={BTN_CELL}>
-          <Button type="primary" danger={tws.view.live} disabled={sending != null} onClick={() => click('now')} style={BUY_BTN}>
-            {sending === 'now' ? 'sending…' : buy.main}
-          </Button>
-          <span style={BTN_NOTE}>{buy.detail}</span>
-        </span>
-      </div>
-    );
-  };
   const armedBlock = (a: BridgeArmedBounce, showDisarmBtn = true) => {
     const active = bridgeArmedActive(a);
     const tone = a.state === 'touched' ? '#5cdbd3'
@@ -1258,13 +1380,33 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   };
 
   // The quick-order strip (12-07): the click's bracket for the ticker selected on the page, priced
-  // by the bridge from TWS's live ask, with no alert behind it. Two buttons while no order of the
-  // ticker is working or holds shares; those orders, with their own buttons, while one is. A click
-  // right after the selection changed is held back like any button that has just moved.
+  // by the bridge from TWS's live ask (or a custom @ $ resting limit / armed bounce, or live TWS
+  // EMA). While an order or armed bounce of the ticker is active, shows that order/arm in place of
+  // the buy controls. A click right after the selection changed is held back like any moved button.
   const quick = twsOn && selected ? bridgeQuick(tws, selected, now) : null;
-  const quickBuy = (ticker: string, entry: BridgeEntry) => {
-    if (heldBack(`${entry === 'stop' ? 'stop' : 'buy'}:quick:${ticker}`, ticker, entry === 'stop' ? '“Buy if ≥”' : 'Buy')) return;
-    tws.quick(ticker, entry);
+  const quickPrimaryBuy = (ticker: string) => {
+    const usingCustom = customPrice.trim() !== '';
+    const what = usingCustom
+      ? (emaDraft.confirmBounce ? `Arm bounce @ ${customPrice.trim()}` : `Limit @ ${customPrice.trim()}`)
+      : 'Buy';
+    if (heldBack(`buy:quick:${ticker}`, ticker, what)) return;
+    setLastQuickMode('buy');
+    if (quick == null || !quick.quickControls) {
+      if (usingCustom) return;
+      tws.quick(ticker, 'now');
+      return;
+    }
+    if (!quickBuyParams) return;
+    if (quickBuyParams.customPrice != null) {
+      setCustomPrice('');
+      if (quickBuyParams.confirmBounce) {
+        tws.quickCustomArm(ticker, quickBuyParams);
+      } else {
+        tws.quickBuy(ticker, quickBuyParams);
+      }
+      return;
+    }
+    tws.quickBuy(ticker, quickBuyParams);
   };
   const emaPreviewKey = selected && emaParams ? makeEmaPreviewKey(selected, emaParams) : '';
   const activeEmaPreview = emaPreview != null && emaPreview.key === emaPreviewKey ? emaPreview : null;
@@ -1282,8 +1424,12 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     runEmaPreview(ticker, emaParams);
   };
   const applyEmaParams = (params: BridgeEmaParams) => {
-    saveEmaParams(params);
-    setEmaDraft(toEmaDraft(params));
+    setEmaDraft((prev) => {
+      const stored = mergeStoredFromDraft(prev);
+      const nextStored: QuickStoredSettings = { ...stored, ...params };
+      saveEmaParams(nextStored);
+      return toEmaDraft(nextStored);
+    });
   };
   const prepT2Card = (c: TickerCard) => {
     const params = t2EmaParams(c.current.setup, emaDraft);
@@ -1307,6 +1453,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   const quickEmaBuy = (ticker: string) => {
     if (!emaParams) return;
     if (heldBack(`limit:quick:${ticker}`, ticker, emaParams.confirmBounce ? `Arm bounce @ EMA${emaParams.emaLen}` : `Limit @ EMA${emaParams.emaLen}`)) return;
+    setLastQuickMode('ema');
     setEmaPreview(null);
     if (emaParams.confirmBounce) {
       tws.quickArm(ticker, emaParams);
@@ -1329,10 +1476,63 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     const q = r ? null : payload?.tv_quotes?.[selected] ?? null;
     const nowPx = r?.price != null ? Number(r.price) : q?.price ?? null;
     const nowChg = r?.change_pct != null ? Number(r.change_pct) : q?.change_pct ?? null;
-    const emaText = quick.buyText != null && quick.orderSettings != null && emaParams != null
-      ? bridgeQuickEmaText(quick.orderSettings, emaParams, quick.emaValidSec)
+    const parsedUsd = parseOptionalUsd(emaDraft.amountUsd);
+    const overMaxNotional = parsedUsd.ok && parsedUsd.value != null
+      && quick.maxNotionalUsd != null && parsedUsd.value > quick.maxNotionalUsd;
+    const usingCustomPrice = customPrice.trim() !== '';
+    const parsedCustomPx = parseCustomPrice(customPrice);
+    const customPriceValid = parsedCustomPx.ok && parsedCustomPx.value != null;
+    const customArmMode = usingCustomPrice && customPriceValid && emaDraft.confirmBounce;
+    const defaultUsdPlaceholder = quick.orderSettings?.amountUsd != null && quick.orderSettings.amountUsd > 0
+      ? String(quick.orderSettings.amountUsd)
+      : 'def';
+    const quickBuyText = quick.buyText != null && quick.orderSettings != null && quickBuyParams != null
+      ? bridgeQuickBuyText(quick.orderSettings, quickBuyParams)
       : null;
-    // 12-09: a box of its own under the tabs, with a gap over it: its name line first, the buttons a row lower,
+    const emaText = quick.buyText != null && quick.orderSettings != null && emaParams != null
+      ? bridgeQuickEmaText(quick.orderSettings, quick.quickControls ? emaParams : { ...emaParams, amountUsd: null }, quick.emaValidSec)
+      : null;
+    const buyDisabled = quick.sending != null
+      || overMaxNotional
+      || (usingCustomPrice && (!quick.quickControls || !customPriceValid))
+      || (customArmMode && !quick.bounceEntry)
+      || (quick.quickControls && quickBuyParams == null);
+    const buySending = quick.sending === 'now' || (quick.sending === 'limit' && lastQuickMode === 'buy');
+    const emaSending = quick.sending === 'limit' && lastQuickMode === 'ema';
+    const buyBtnLabel = buySending
+      ? (customArmMode ? 'arming…' : 'sending…')
+      : !quick.quickControls && !usingCustomPrice && quick.buyText != null
+        ? quick.buyText.main
+        : quickBuyText != null
+          ? usingCustomPrice
+            ? emaDraft.confirmBounce
+              ? `${tws.view.live ? 'Arm LIVE' : 'Arm bounce'} ${quickBuyText.main}`
+              : `${tws.view.live ? 'Limit LIVE' : 'Limit'} ${quickBuyText.main}`
+            : `${tws.view.live ? 'Buy LIVE' : 'Buy'} ${quickBuyText.main}`
+          : usingCustomPrice && !customPriceValid
+            ? 'Invalid @ price'
+            : 'Check Buy inputs';
+    const buyBtnStyle = tws.view.live
+      ? BUY_BTN
+      : customArmMode
+        ? ARM_BTN
+        : usingCustomPrice && customPriceValid
+          ? { ...EMA_BTN, marginTop: 0 }
+          : BUY_BTN;
+    const buyNoteText = overMaxNotional
+      ? `$${parsedUsd.ok ? parsedUsd.value : ''} exceeds bridge max ($${quick.maxNotionalUsd})`
+      : usingCustomPrice && !customPriceValid
+        ? 'Enter a valid price > 0 (or clear for live ask)'
+        : !quick.quickControls
+          ? usingCustomPrice
+            ? 'restart local tws-bridge to use custom @ $ limit'
+            : `${quick.buyText?.detail ?? 'ask'} · restart tws-bridge for custom $/TP/SL/spr`
+          : customArmMode && !quick.bounceEntry
+            ? 'restart local tws-bridge to enable Confirm bounce'
+            : quickBuyText != null
+              ? quickBuyText.detail
+              : '$ 1–100k · TP 0–100 · SL 0–50 · Ask +0–5 · Spr 0–20';
+    // 12-09: a box of its own under the tabs, with a gap over it: its name line first, the buttons lower,
     // so a click aimed at a tab lands on neither.
     return (
       <div style={{ flexShrink: 0, margin: '14px 8px 6px', padding: '6px 8px 7px', border: '1px solid #303030', borderRadius: 6, background: '#141414', fontSize: 11 }}>
@@ -1345,9 +1545,163 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             </span>
           )}
         </div>
-        {buyPair({ buy: `buy:quick:${selected}` }, quick.buyText, quick.sending, (entry) => quickBuy(selected, entry))}
         {quick.buyText != null && (
           <div>
+            {/* Row 1: shared trade settings ($ Size, TP%, SL%) + instant Buy controls (Ask +%, Max Spread %) */}
+            <div style={SHARED_GRID}>
+              <label
+                style={EMA_FIELD}
+                title={`Dollar size for both Buy and EMA orders (blank = bridge default $${defaultUsdPlaceholder}${quick.maxNotionalUsd != null ? `, hard cap $${quick.maxNotionalUsd}` : ''})`}
+              >
+                <span style={EMA_LABEL}>$</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={quick.maxNotionalUsd ?? 100_000}
+                  step={50}
+                  placeholder={defaultUsdPlaceholder}
+                  value={emaDraft.amountUsd}
+                  onChange={(e) => updateEmaDraft({ amountUsd: e.target.value })}
+                  style={{ ...EMA_INPUT, borderColor: overMaxNotional || !parsedUsd.ok ? '#ff4d4f' : '#3a3a3a' }}
+                />
+              </label>
+              <label style={EMA_FIELD} title="Take-profit % above entry for both Buy and EMA orders (0 = no TP / runner)">
+                <span style={EMA_LABEL}>TP%</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={emaDraft.takeProfitPct}
+                  onChange={(e) => updateEmaDraft({ takeProfitPct: e.target.value })}
+                  style={EMA_INPUT}
+                />
+              </label>
+              <label style={EMA_FIELD} title="Stop-loss % below entry for both Buy and EMA orders (0 = no SL)">
+                <span style={EMA_LABEL}>SL%</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  step={1}
+                  value={emaDraft.stopPct}
+                  onChange={(e) => updateEmaDraft({ stopPct: e.target.value })}
+                  style={EMA_INPUT}
+                />
+              </label>
+              <label
+                style={{ ...EMA_FIELD, opacity: usingCustomPrice ? 0.45 : 1 }}
+                title="Instant Buy limit offset % above live ask (0–5%; unused when custom @ $ price is set)"
+              >
+                <span style={EMA_LABEL}>Ask +%</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={5}
+                  step={0.5}
+                  value={emaDraft.askOffsetPct}
+                  onChange={(e) => updateEmaDraft({ askOffsetPct: e.target.value })}
+                  style={EMA_INPUT}
+                />
+              </label>
+              <label
+                style={{ ...EMA_FIELD, opacity: usingCustomPrice ? 0.45 : 1 }}
+                title="Max live bid-ask spread % allowed for instant Buy (0 = off; e.g. 3 blocks wide pre-market spreads)"
+              >
+                <span style={EMA_LABEL}>Spr ≤%</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={20}
+                  step={0.5}
+                  placeholder="0"
+                  value={emaDraft.maxSpreadPct}
+                  onChange={(e) => updateEmaDraft({ maxSpreadPct: e.target.value })}
+                  style={EMA_INPUT}
+                />
+              </label>
+            </div>
+            {/* Row 2: optional custom @ $ level + primary Buy button */}
+            <div style={BTN_CELL}>
+              <div style={{ display: 'flex', alignItems: 'stretch', gap: 4, marginTop: 5 }}>
+                <div
+                  title="Optional custom limit price ($) — auto-clears when switching ticker. Leave blank to buy immediately at live ask +%."
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    width: 88,
+                    height: 28,
+                    padding: '0 4px',
+                    background: '#1f1f1f',
+                    border: `1px solid ${usingCustomPrice ? (!customPriceValid ? '#ff4d4f' : customArmMode ? '#faad14' : '#13c2c2') : '#3a3a3a'}`,
+                    borderRadius: 4,
+                    boxSizing: 'border-box',
+                    flexShrink: 0,
+                  }}
+                >
+                  <span style={{ fontSize: 10, color: usingCustomPrice ? (customArmMode ? '#ffd666' : '#5cdbd3') : '#8c8c8c', marginRight: 2, userSelect: 'none' }}>@</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="ask"
+                    aria-label="Custom limit price"
+                    value={customPrice}
+                    onChange={(e) => setCustomPrice(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && usingCustomPrice) {
+                        e.preventDefault();
+                        setCustomPrice('');
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      minWidth: 0,
+                      height: '100%',
+                      padding: 0,
+                      fontSize: 11,
+                      color: '#f0f0f0',
+                      background: 'transparent',
+                      border: 'none',
+                      outline: 'none',
+                    }}
+                  />
+                  {usingCustomPrice && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomPrice('')}
+                      title="Clear custom price (back to live ask)"
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#8c8c8c',
+                        cursor: 'pointer',
+                        padding: '0 2px',
+                        fontSize: 12,
+                        lineHeight: 1,
+                        flexShrink: 0,
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <span ref={holdRef(`buy:quick:${selected}`)} style={{ flex: 1, minWidth: 0 }}>
+                  <Button
+                    type="primary"
+                    danger={tws.view.live}
+                    disabled={buyDisabled}
+                    onClick={() => quickPrimaryBuy(selected)}
+                    style={buyBtnStyle}
+                  >
+                    {buyBtnLabel}
+                  </Button>
+                </span>
+              </div>
+              <span style={{ ...BTN_NOTE, color: overMaxNotional || (usingCustomPrice && !customPriceValid) ? '#ff7875' : '#8c8c8c' }}>
+                {buyNoteText}
+              </span>
+            </div>
+            {/* Row 3: EMA Limit / Arm bounce section (shares $, TP%, SL% from top row) */}
             <div style={EMA_GRID}>
               <label style={EMA_FIELD}>
                 <span style={EMA_LABEL}>EMA</span>
@@ -1383,29 +1737,23 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                   style={EMA_INPUT}
                 />
               </label>
-              <label style={EMA_FIELD}>
-                <span style={EMA_LABEL}>TP%</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={emaDraft.takeProfitPct}
-                  onChange={(e) => updateEmaDraft({ takeProfitPct: e.target.value })}
-                  style={EMA_INPUT}
-                />
-              </label>
-              <label style={EMA_FIELD}>
-                <span style={EMA_LABEL}>SL%</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  step={1}
-                  value={emaDraft.stopPct}
-                  onChange={(e) => updateEmaDraft({ stopPct: e.target.value })}
-                  style={EMA_INPUT}
-                />
+              <label
+                style={EMA_FIELD}
+                title="Order GTD expiry for EMA & custom @ $ orders (Auto: 1m→10m, 2m→15m, 3m→20m, 5m→30m, 15m→60m; custom @ $ → 10m)"
+              >
+                <span style={EMA_LABEL}>GTD</span>
+                <select
+                  value={emaDraft.validMin}
+                  onChange={(e) => updateEmaDraft({ validMin: e.target.value })}
+                  style={{ ...EMA_INPUT, padding: '0 3px' }}
+                >
+                  <option value="">Auto</option>
+                  {BRIDGE_EMA_GTD_OPTIONS.map((m) => (
+                    <option key={m} value={String(m)}>
+                      {m >= 60 && m % 60 === 0 ? `${m / 60}h` : `${m}m`}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
             <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px' }}>
@@ -1434,29 +1782,11 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               >
                 <span
                   style={{ fontSize: 10, color: '#faad14', fontWeight: 600 }}
-                  title="Hold order in local tws-bridge (not TWS): wait for touch ≤ level, abort on knife flush, buy only on confirmed bid-lifted bounce. Also applies to amber 2T ✋ ½ clicks."
+                  title="Hold order in local tws-bridge (not TWS): wait for touch ≤ level, abort on knife flush, buy only on confirmed bid-lifted bounce. Applies to EMA, custom @ $, and amber 2T ✋ ½ clicks."
                 >
                   Confirm bounce
                 </span>
               </Checkbox>
-              <label
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}
-                title="Order GTD expiry (Auto: 1m→10m, 2m→15m, 3m→20m, 5m→30m, 15m→60m)"
-              >
-                <span style={{ fontSize: 9, color: '#8c8c8c', textTransform: 'uppercase' }}>GTD</span>
-                <select
-                  value={emaDraft.validMin}
-                  onChange={(e) => updateEmaDraft({ validMin: e.target.value })}
-                  style={{ ...EMA_INPUT, width: 54, height: 20, fontSize: 10, padding: '0 3px' }}
-                >
-                  <option value="">Auto</option>
-                  {BRIDGE_EMA_GTD_OPTIONS.map((m) => (
-                    <option key={m} value={String(m)}>
-                      {m >= 60 && m % 60 === 0 ? `${m / 60}h` : `${m}m`}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
             {emaDraft.confirmBounce && (
               <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px', padding: '3px 6px', borderRadius: 4, background: '#1e1910', border: '1px solid #4d3800' }}>
@@ -1506,6 +1836,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                     danger={tws.view.live}
                     disabled={
                       quick.sending != null
+                      || overMaxNotional
                       || !quick.emaLimit
                       || (emaDraft.projectEma && !quick.emaProject)
                       || (emaDraft.validMin !== '' && !quick.emaValidSec)
@@ -1515,7 +1846,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                     onClick={() => quickEmaBuy(selected)}
                     style={tws.view.live ? BUY_BTN : emaDraft.confirmBounce ? ARM_BTN : { ...EMA_BTN, marginTop: 0 }}
                   >
-                    {quick.sending === 'limit'
+                    {emaSending
                       ? (emaDraft.confirmBounce ? 'arming…' : 'calculating EMA…')
                       : emaText != null
                         ? emaDraft.confirmBounce
@@ -1527,6 +1858,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 <Button
                   disabled={
                     quick.sending != null
+                    || overMaxNotional
                     || !quick.emaLimit
                     || (emaDraft.projectEma && !quick.emaProject)
                     || (emaDraft.validMin !== '' && !quick.emaValidSec)

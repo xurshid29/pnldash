@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_DEFAULT_URL, bridgeArmedActive, bridgeAutoMissing, bridgeBuyNumbers, bridgeGetAuto, bridgeOrderBusy,
-  bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickArmRequest, bridgeQuickEmaRequest,
+  bridgeOrderCancellable, bridgeOrderCounts, bridgeOrderLive, bridgeOrderView, bridgeOrigin, bridgePairFeed, bridgeQuickArmRequest, bridgeQuickBuyArmRequest, bridgeQuickBuyRequest, bridgeQuickEmaRequest,
   bridgeQuickNumbers, bridgeQuickRequest, bridgeQuickStopNumbers, bridgeSentText, bridgeBuyText, bridgeStopText, bridgeLimitText,
   bridgeQuickText, bridgeQuickStopText, bridgeSetAutoMode, bridgeStopNumbers, describeBridge, toBridgeFailure, twsBridge,
   type AutoMode, type AutoStatus, type BridgeArmedBounce, type BridgeArmRequest, type BridgeButtonText, type BridgeConn, type BridgeEmaParams, type BridgeEntry, type BridgeFailure, type BridgeLevel,
-  type BridgeOrder, type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderSettings, type BridgeOrderView, type BridgePreview,
+  type BridgeOrder, type BridgeOrderRecord, type BridgeOrderRequest, type BridgeOrderSettings, type BridgeOrderView, type BridgePreview, type BridgeQuickBuyParams,
   type BridgeStatus, type BridgeStopParams, type BridgeTargetParams, type BridgeView,
 } from '../api/twsBridge';
 import { tvApi } from '../api/tv';
@@ -497,12 +497,15 @@ export class TwsBridgeController {
           // A helper started before 2026-12-07 does not know a quick order: it says so in its own
           // words ("unknown field "quick""), which tell the operator nothing.
           const oldQuick = req.quick === true && /^unknown field "quick"/.test(f.message);
+          const oldQuickControls = req.quick === true && (/^unknown field "(amount_usd|limit_offset_pct|max_spread_pct)"/.test(f.message) || /override is only accepted with ema_len/.test(f.message));
           const oldLimit = req.entry === 'limit' && (/^unknown field "limit_price"/.test(f.message) || /entry must be "now" or "stop"/.test(f.message));
           const text = oldQuick
             ? 'This helper is older than the quick order: stop it (Ctrl-C) and start it again (npm start). Nothing was sent.'
-            : oldLimit
-              ? 'This helper is older than the resting limit order: stop it (Ctrl-C) and start it again (npm start). Nothing was sent.'
-              : f.message;
+            : oldQuickControls
+              ? 'This helper is older than the upgraded Quick Buy controls: stop it (Ctrl-C) and start it again (npm start). Nothing was sent.'
+              : oldLimit
+                ? 'This helper is older than the resting limit order: stop it (Ctrl-C) and start it again (npm start). Nothing was sent.'
+                : f.message;
           this.setClick(alertId, { phase: 'error', at: Date.now(), ticker: req.ticker, text });
           if (f.status > 0) void this.loadOrders();   // an order TWS refused is in the bridge's list
         }
@@ -522,8 +525,13 @@ export class TwsBridgeController {
   // ticker's own key.
   quick = (ticker: string, entry: BridgeEntry): void => this.buy(quickKey(ticker), bridgeQuickRequest(ticker, entry));
 
+  // Upgraded quick buy: instant ask +% (with $, TP%, SL%, offset, max spread) or custom resting limit @ $.
+  quickBuy = (ticker: string, params: BridgeQuickBuyParams): void =>
+    this.buy(quickKey(ticker), bridgeQuickBuyRequest(ticker, params));
+
   // Quick EMA resting limit click: the bridge computes the live TWS EMA and rests a GTD limit bracket.
-  quickEma = (ticker: string, params: BridgeEmaParams): void => this.buy(quickKey(ticker), bridgeQuickEmaRequest(ticker, params));
+  quickEma = (ticker: string, params: BridgeEmaParams): void =>
+    this.buy(quickKey(ticker), bridgeQuickEmaRequest(ticker, params, this.state.status?.quick_controls === true));
 
   // Arms a bounce-confirmed entry locally in tws-bridge (POST /arm): nothing sent to TWS until touch + rebound.
   arm = (alertId: string, req: BridgeArmRequest): void => {
@@ -558,7 +566,10 @@ export class TwsBridgeController {
   };
 
   quickArm = (ticker: string, params: BridgeEmaParams): void =>
-    this.arm(quickKey(ticker), bridgeQuickArmRequest(ticker, params));
+    this.arm(quickKey(ticker), bridgeQuickArmRequest(ticker, params, this.state.status?.quick_controls === true));
+
+  quickCustomArm = (ticker: string, params: BridgeQuickBuyParams): void =>
+    this.arm(quickKey(ticker), bridgeQuickBuyArmRequest(ticker, params));
 
   disarm = (armId: string, ticker: string): void => {
     if (!this.state.settings.enabled || this.armInFlight.has(armId)) return;
@@ -587,7 +598,7 @@ export class TwsBridgeController {
     const conn = this.conn();
     if (conn == null) return { preview: null, error: 'TWS bridge is not configured' };
     try {
-      const preview = await twsBridge.preview(conn, bridgeQuickEmaRequest(ticker, params));
+      const preview = await twsBridge.preview(conn, bridgeQuickEmaRequest(ticker, params, this.state.status?.quick_controls === true));
       return { preview, error: null };
     } catch (err) {
       return { preview: null, error: toBridgeFailure(err).message };
@@ -901,6 +912,8 @@ export interface BridgeQuick {
   emaProject: boolean;           // true when the connected bridge supports Fast Projected EMA (`ema_project`)
   emaValidSec: boolean;          // true when the connected bridge supports TF-scaled / custom GTD expiry (`ema_valid_sec`)
   bounceEntry: boolean;          // true when the connected bridge supports armed bounce confirmation (`bounce_entry`)
+  quickControls: boolean;        // true when the connected bridge supports custom $/TP/SL/offset/spread/@ price on quick buys
+  maxNotionalUsd: number | null; // bridge's hard notional cap (`limits.maxNotionalUsd`)
   orderSettings: BridgeOrderSettings | null;
   sending: BridgeEntry | null;   // whose call is in flight: all buy buttons are disabled
   orders: BridgeOrderBlock[];    // the ticker's orders that are working or hold shares, newest first
@@ -958,8 +971,10 @@ export function bridgeQuick(
   const emaProject = tws.status?.ema_project === true;
   const emaValidSec = tws.status?.ema_valid_sec === true;
   const bounceEntry = tws.status?.bounce_entry === true;
+  const quickControls = tws.status?.quick_controls === true;
+  const maxNotionalUsd = tws.status?.limits.maxNotionalUsd ?? null;
   return {
-    buyLabel, stopLabel, buyText, stopText, emaLimit, emaProject, emaValidSec, bounceEntry, orderSettings, sending, orders, armed: recentArm, error, note,
+    buyLabel, stopLabel, buyText, stopText, emaLimit, emaProject, emaValidSec, bounceEntry, quickControls, maxNotionalUsd, orderSettings, sending, orders, armed: recentArm, error, note,
     any: buyLabel != null || orders.length > 0 || recentArm != null || error != null || note != null,
   };
 }
@@ -1074,9 +1089,11 @@ export interface TwsBridge extends TwsBridgeState {
   update: (patch: Partial<TwsBridgeSettings>) => void;
   buy: (alertId: string, req: BridgeOrderRequest) => void;
   quick: (ticker: string, entry: BridgeEntry) => void;
+  quickBuy: (ticker: string, params: BridgeQuickBuyParams) => void;
   quickEma: (ticker: string, params: BridgeEmaParams) => void;
   arm: (alertId: string, req: BridgeArmRequest) => void;
   quickArm: (ticker: string, params: BridgeEmaParams) => void;
+  quickCustomArm: (ticker: string, params: BridgeQuickBuyParams) => void;
   disarm: (armId: string, ticker: string) => void;
   previewQuickEma: (
     ticker: string,
@@ -1116,8 +1133,8 @@ export function useTwsBridge(): TwsBridge {
   const active = settings.enabled && settings.token !== '' && bridgeOrigin(settings.url) != null;
   return {
     ...state, active, view,
-    update: controller.update, buy: controller.buy, quick: controller.quick, quickEma: controller.quickEma,
-    arm: controller.arm, quickArm: controller.quickArm, disarm: controller.disarm,
+    update: controller.update, buy: controller.buy, quick: controller.quick, quickBuy: controller.quickBuy, quickEma: controller.quickEma,
+    arm: controller.arm, quickArm: controller.quickArm, quickCustomArm: controller.quickCustomArm, disarm: controller.disarm,
     previewQuickEma: controller.previewQuickEma, cancel: controller.cancel,
     chase: controller.chase, sell: controller.sell, moveStop: controller.moveStop, moveTarget: controller.moveTarget, halt: controller.halt, note: controller.note,
     setAutoMode: controller.setAutoMode,

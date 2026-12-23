@@ -123,7 +123,7 @@ function logFields(body: unknown): JournalFields {
     if (typeof value === "string") out[key] = value.slice(0, 80);
     else if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
   }
-  for (const key of ["alert_price", "alert_stop", "limit_price", "qty", "order_id", "ema_len", "ema_offset_pct", "take_profit_pct", "stop_pct", "valid_sec", "pct", "price", "bounce_pct", "max_dip_pct"]) {
+  for (const key of ["alert_price", "alert_stop", "limit_price", "qty", "order_id", "ema_len", "ema_offset_pct", "take_profit_pct", "stop_pct", "valid_sec", "pct", "price", "bounce_pct", "max_dip_pct", "amount_usd", "limit_offset_pct", "max_spread_pct"]) {
     const value = source[key];
     if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
   }

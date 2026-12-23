@@ -80,6 +80,8 @@ const BRIDGE_EMA_TF_DEFAULT_MIN: Record<BridgeEmaTimeframe, number> = {
 };
 
 export interface BridgeEmaParams {
+  /** Optional dollar size override (null/undefined = bridge default order.amountUsd). */
+  amountUsd?: number | null;
   emaLen: number;
   emaTf: BridgeEmaTimeframe;
   offsetPct: number;
@@ -97,6 +99,28 @@ export interface BridgeEmaParams {
   reclaimTarget?: boolean;
   /** Explicit GTD expiry in minutes (e.g. 10..480), or null/undefined for auto-scaled by timeframe. */
   validMin?: number | null;
+}
+
+export interface BridgeQuickBuyParams {
+  /** Optional dollar size override (null/undefined = bridge default order.amountUsd). */
+  amountUsd?: number | null;
+  /** Limit offset (%) above live ask for instant buy (0..5). */
+  limitOffsetPct: number;
+  /** Take-profit (%) above entry (0..100; 0 = none). */
+  takeProfitPct: number;
+  /** Stop-loss (%) below entry (0..50; 0 = none). */
+  stopPct: number;
+  /** Max live bid-ask spread (%) allowed on instant buy (0..20; 0 = off). */
+  maxSpreadPct: number;
+  /** Optional custom resting limit price ($). When set, places a resting limit (or arms bounce) at this exact price instead of instant buy at ask. */
+  customPrice?: number | null;
+  /** Explicit GTD expiry in minutes (1..480) for custom price limit/arm; null/undefined = bridge default. */
+  validMin?: number | null;
+  /** When true with customPrice, arms bounce confirmation locally instead of resting limit in TWS. */
+  confirmBounce?: boolean;
+  bouncePct?: number;
+  maxDipPct?: number;
+  reclaimTarget?: boolean;
 }
 
 export type BridgeArmedState =
@@ -200,6 +224,7 @@ export interface BridgeStatus {
   ema_project?: boolean;
   ema_valid_sec?: boolean;
   bounce_entry?: boolean;
+  quick_controls?: boolean;
   armed?: BridgeArmedBounce[];
 }
 
@@ -235,6 +260,9 @@ export interface BridgeOrderRequest {
   follow_ema?: boolean;
   project_ema?: boolean;
   valid_sec?: number;
+  amount_usd?: number;
+  limit_offset_pct?: number;
+  max_spread_pct?: number;
 }
 
 export interface BridgePreview {
@@ -1071,6 +1099,10 @@ export interface BridgeButtonText { main: string; detail: string; short: string 
 function bridgeSize(order: BridgeOrderSettings): string {
   return order.amountUsd != null && order.amountUsd > 0 ? bridgeUsd(order.amountUsd) : String(order.qty);
 }
+function effectiveQuickSize(order: BridgeOrderSettings, amountUsd?: number | null): string {
+  if (amountUsd != null && amountUsd > 0) return bridgeUsd(amountUsd);
+  return bridgeSize(order);
+}
 export function bridgeBuyText(order: BridgeOrderSettings, alertPrice: number): BridgeButtonText {
   const usd = order.amountUsd != null && order.amountUsd > 0 ? order.amountUsd : null;
   if (order.priceFrom === 'ask') return { main: bridgeSize(order), detail: `ask +${order.limitOffsetPct}%`, short: '' };
@@ -1131,15 +1163,49 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const bounce = params.confirmBounce ? `touch → +${bp}%${recl} · abort −${ap}% · ` : '';
   const kind = params.projectEma ? `Proj EMA${params.emaLen}` : `EMA${params.emaLen}`;
   return {
-    main: `${bridgeSize(order)} @ ${params.emaTf} ${kind}${offset}`,
+    main: `${effectiveQuickSize(order, params.amountUsd)} @ ${params.emaTf} ${kind}${offset}`,
     detail: `${bounce}${tp} · ${sl}${validMin}${follow}`,
     short: `@ ${kind}${offset}`,
   };
 }
 
-export function bridgeQuickArmRequest(ticker: string, params: BridgeEmaParams): BridgeArmRequest {
+export function bridgeQuickBuyText(order: BridgeOrderSettings, params: BridgeQuickBuyParams): BridgeButtonText {
+  const size = effectiveQuickSize(order, params.amountUsd);
+  const tp = params.takeProfitPct > 0 ? `TP +${params.takeProfitPct}%` : 'no TP';
+  const sl = params.stopPct > 0 ? `SL −${params.stopPct}%` : 'no SL';
+  if (params.customPrice != null && params.customPrice > 0) {
+    const px = bridgePx(params.customPrice);
+    const validMin = params.validMin != null
+      ? params.validMin
+      : order.entryLimitValidSec != null ? Math.round(order.entryLimitValidSec / 60) : 10;
+    const gtd = fmtGtdMin(validMin);
+    if (params.confirmBounce) {
+      const bp = params.bouncePct ?? 2;
+      const ap = params.maxDipPct ?? 5;
+      const recl = params.reclaimTarget !== false ? ' & ≥lvl' : '';
+      return {
+        main: `${size} @ ${px}`,
+        detail: `touch ≤ ${px} → +${bp}%${recl} · abort −${ap}% · ${tp} · ${sl} · ${gtd}`,
+        short: `@ ${px}`,
+      };
+    }
+    return {
+      main: `${size} @ ${px}`,
+      detail: `resting limit · ${tp} · ${sl} · ${gtd}`,
+      short: `@ ${px}`,
+    };
+  }
+  const spr = params.maxSpreadPct > 0 ? ` · spr ≤ ${params.maxSpreadPct}%` : '';
   return {
-    ...bridgeQuickEmaRequest(ticker, params),
+    main: size,
+    detail: `ask +${params.limitOffsetPct}%${spr} · ${tp} · ${sl}`,
+    short: '',
+  };
+}
+
+export function bridgeQuickArmRequest(ticker: string, params: BridgeEmaParams, includeAmountUsd = true): BridgeArmRequest {
+  return {
+    ...bridgeQuickEmaRequest(ticker, params, includeAmountUsd),
     bounce_pct: params.bouncePct ?? 2,
     max_dip_pct: params.maxDipPct ?? 5,
     reclaim_target: params.reclaimTarget !== false,
@@ -1254,7 +1320,7 @@ export function bridgeQuickRequest(ticker: string, entry: BridgeEntry): BridgeOr
 }
 
 // Quick EMA resting limit order: asks the bridge to compute the live TWS EMA and place a GTD limit bracket.
-export function bridgeQuickEmaRequest(ticker: string, params: BridgeEmaParams): BridgeOrderRequest {
+export function bridgeQuickEmaRequest(ticker: string, params: BridgeEmaParams, includeAmountUsd = true): BridgeOrderRequest {
   return {
     ticker: ticker.toUpperCase(),
     quick: true,
@@ -1265,9 +1331,47 @@ export function bridgeQuickEmaRequest(ticker: string, params: BridgeEmaParams): 
     ema_offset_pct: params.offsetPct,
     take_profit_pct: params.takeProfitPct,
     stop_pct: params.stopPct,
+    ...(includeAmountUsd && params.amountUsd != null ? { amount_usd: params.amountUsd } : {}),
     ...(params.followEma ? { follow_ema: true } : {}),
     ...(params.projectEma ? { project_ema: true } : {}),
     ...(params.validMin != null ? { valid_sec: Math.round(params.validMin * 60) } : {}),
+  };
+}
+
+// Upgraded quick buy: instant ask +% (with custom $, TP%, SL%, ask offset, max spread guard) or
+// custom exact resting limit @ $ (with custom $, TP%, SL%, GTD).
+export function bridgeQuickBuyRequest(ticker: string, params: BridgeQuickBuyParams): BridgeOrderRequest {
+  if (params.customPrice != null && params.customPrice > 0) {
+    return {
+      ticker: ticker.toUpperCase(),
+      quick: true,
+      entry: 'limit',
+      stage: 'manual_limit',
+      limit_price: params.customPrice,
+      take_profit_pct: params.takeProfitPct,
+      stop_pct: params.stopPct,
+      ...(params.amountUsd != null ? { amount_usd: params.amountUsd } : {}),
+      ...(params.validMin != null ? { valid_sec: Math.round(params.validMin * 60) } : {}),
+    };
+  }
+  return {
+    ticker: ticker.toUpperCase(),
+    quick: true,
+    stage: 'manual',
+    limit_offset_pct: params.limitOffsetPct,
+    take_profit_pct: params.takeProfitPct,
+    stop_pct: params.stopPct,
+    ...(params.amountUsd != null ? { amount_usd: params.amountUsd } : {}),
+    ...(params.maxSpreadPct > 0 ? { max_spread_pct: params.maxSpreadPct } : {}),
+  };
+}
+
+export function bridgeQuickBuyArmRequest(ticker: string, params: BridgeQuickBuyParams): BridgeArmRequest {
+  return {
+    ...bridgeQuickBuyRequest(ticker, params),
+    bounce_pct: params.bouncePct ?? 2,
+    max_dip_pct: params.maxDipPct ?? 5,
+    reclaim_target: params.reclaimTarget !== false,
   };
 }
 

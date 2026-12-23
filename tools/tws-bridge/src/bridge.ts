@@ -198,6 +198,8 @@ export interface StatusData {
   ema_valid_sec: true;
   /** True when this bridge supports armed bounce-confirmed entries (`POST /arm`, `POST /disarm`). */
   bounce_entry: true;
+  /** True when quick orders accept `amount_usd`, `limit_offset_pct`, `max_spread_pct`, and custom `limit_price`. */
+  quick_controls: true;
   /** Today's armed bounce watches (active and completed), newest first. */
   armed: ArmedBounceRecord[];
 }
@@ -360,8 +362,14 @@ interface OrderRequest {
   followEma: boolean;
   /** True when quick EMA limit uses Fast Projected EMA (`emaAtOpen + capped closed-bar slope`). */
   projectEma: boolean;
-  /** Optional explicit GTD expiry override in seconds (60..28800) for quick EMA limits; null = auto by timeframe. */
+  /** Optional explicit GTD expiry override in seconds (60..28800) for quick limit orders; null = auto by timeframe. */
   validSec: number | null;
+  /** Optional dollar sizing override for quick orders (capped by `limits.maxNotionalUsd`). */
+  amountUsd: number | null;
+  /** Optional limit offset (%) above live ask (0..5) for quick instant buys (`entry: "now"`). */
+  limitOffsetPct: number | null;
+  /** Optional maximum live bid-ask spread (%) allowed on quick instant buys (`entry: "now"`; 0 = off). */
+  maxSpreadPct: number | null;
 }
 
 /**
@@ -810,6 +818,9 @@ const ORDER_FIELDS = [
   "follow_ema",
   "project_ema",
   "valid_sec",
+  "amount_usd",
+  "limit_offset_pct",
+  "max_spread_pct",
 ] as const;
 
 const ARM_FIELDS = [...ORDER_FIELDS, "bounce_pct", "max_dip_pct", "reclaim_target"] as const;
@@ -860,7 +871,7 @@ function parseOrderRequest(body: unknown): OrderAsk {
     quick = f["quick"];
   }
   if (quick) {
-    for (const key of ["alert_price", "alert_stop", "limit_price", "alert_at", "alert_id"] as const) {
+    for (const key of ["alert_price", "alert_stop", "alert_at", "alert_id"] as const) {
       if (given(f[key])) throw badRequest(`a quick order has no ${key}: it is priced from TWS and belongs to no alert`);
     }
   }
@@ -949,15 +960,38 @@ function parseOrderRequest(body: unknown): OrderAsk {
     if (typeof value !== "number" || !Number.isInteger(value) || value < 60 || value > 28800) {
       throw badRequest("valid_sec must be a whole number of seconds from 60 to 28800");
     }
-    if (emaLen === null) throw badRequest("valid_sec is only accepted with ema_len");
+    if (!quick || entry !== "limit") throw badRequest('valid_sec is only accepted on a quick limit order (quick: true, entry: "limit")');
     validSec = value;
+  }
+  let amountUsd: number | null = null;
+  if (given(f["amount_usd"])) {
+    if (!quick) throw badRequest("amount_usd override is only accepted on quick orders");
+    if (qty !== null) throw badRequest("cannot set both qty and amount_usd");
+    const value = f["amount_usd"];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 1 || value > 100_000) {
+      throw badRequest("amount_usd must be a number from 1 to 100000");
+    }
+    amountUsd = value;
+  }
+  let limitOffsetPct: number | null = null;
+  if (given(f["limit_offset_pct"])) {
+    if (!quick || entry !== "now") throw badRequest('limit_offset_pct is only accepted on quick instant buys (quick: true, entry: "now")');
+    limitOffsetPct = parsePctBound(f["limit_offset_pct"], "limit_offset_pct", 0, 5);
+  }
+  let maxSpreadPct: number | null = null;
+  if (given(f["max_spread_pct"])) {
+    if (!quick || entry !== "now") throw badRequest('max_spread_pct is only accepted on quick instant buys (quick: true, entry: "now")');
+    maxSpreadPct = parsePctBound(f["max_spread_pct"], "max_spread_pct", 0, 20);
   }
 
   if (emaLen !== null && (!quick || entry !== "limit")) {
     throw badRequest('ema_len is only accepted on a quick limit order (quick: true, entry: "limit")');
   }
-  if (quick && entry === "limit" && emaLen === null) {
-    throw badRequest('a quick order cannot use entry "limit" without ema_len');
+  if (emaLen !== null && limitPrice !== null) {
+    throw badRequest("cannot set both ema_len and limit_price");
+  }
+  if (quick && entry === "limit" && emaLen === null && limitPrice === null) {
+    throw badRequest('a quick limit order requires ema_len or limit_price');
   }
   if (entry === "limit" && limitPrice === null && emaLen === null) {
     throw badRequest('entry "limit" requires limit_price or ema_len');
@@ -987,6 +1021,9 @@ function parseOrderRequest(body: unknown): OrderAsk {
     followEma,
     projectEma,
     validSec,
+    amountUsd,
+    limitOffsetPct,
+    maxSpreadPct,
   };
 }
 
@@ -1250,6 +1287,7 @@ export class Bridge {
       ema_project: true,
       ema_valid_sec: true,
       bounce_entry: true,
+      quick_controls: true,
       armed: this.bounce.listToday(),
     };
   }
@@ -1357,7 +1395,7 @@ export class Bridge {
       const orderCfg = this.config.order;
       const takeProfitPct = request.takeProfitPct ?? orderCfg.takeProfitPct;
       const stopPct = request.stopPct ?? orderCfg.stopPct;
-      const amountUsd = request.qty === null && orderCfg.amountUsd > 0 ? orderCfg.amountUsd : null;
+      const amountUsd = request.amountUsd ?? (request.qty === null && orderCfg.amountUsd > 0 ? orderCfg.amountUsd : null);
       const offsetPct = request.emaOffsetPct ?? orderCfg.entryLimitOffsetPct;
       return this.bounce.arm({
         ticker: request.ticker,
@@ -1499,6 +1537,9 @@ export class Bridge {
         followEma: false,
         projectEma: false,
         validSec: null,
+        amountUsd: armed.amount_usd,
+        limitOffsetPct: null,
+        maxSpreadPct: null,
       };
       const lowTxt = armed.dip_low !== null ? ` (low ${formatPrice(armed.dip_low)} -> +${armed.bounce_pct}% bounce)` : "";
       const note = `bounce confirmed @ ${formatPrice(armed.target)}${lowTxt}`;
@@ -1915,6 +1956,9 @@ export class Bridge {
       followEma: false,
       projectEma: false,
       validSec: null,
+      amountUsd: null,
+      limitOffsetPct: null,
+      maxSpreadPct: null,
     };
   }
 
@@ -1967,6 +2011,9 @@ export class Bridge {
       followEma: false,
       projectEma: false,
       validSec: null,
+      amountUsd: null,
+      limitOffsetPct: null,
+      maxSpreadPct: null,
     };
   }
 
@@ -2368,7 +2415,8 @@ export class Bridge {
     // The quantity: the click's own, else `amountUsd` dollars' worth, else `order.qty` shares. A
     // number of shares is checked here, before TWS is asked anything; dollars become shares only
     // once the limit is known, and are checked there. The check keeps its place in the list.
-    const sizedInUsd = request.qty === null && orderCfg.amountUsd > 0;
+    const effectiveAmountUsd = request.amountUsd ?? orderCfg.amountUsd;
+    const sizedInUsd = request.qty === null && effectiveAmountUsd > 0;
     const sharesCheckAt = checks.length;
     if (!sizedInUsd) {
       const shares = request.qty ?? orderCfg.qty;
@@ -2434,6 +2482,18 @@ export class Bridge {
         }
       }
       alertPrice = ask ?? ema;
+    } else if (limitEntry && request.quick && request.limitPrice !== null) {
+      // Custom quick limit at an exact chart price (no offset added unless ema_offset_pct).
+      priceNote = `custom price ${formatPrice(request.limitPrice)}`;
+      if (orderCfg.entryLimitMaxBelowPct > 0) {
+        try {
+          ask = await this.readQuote("ask", ticker, this.ibContract(contract));
+        } catch (err) {
+          if (!(err instanceof BridgeError) || err.code !== "no_ask") throw err;
+          priceNote += "; no live ask from TWS: below-level guard skipped";
+        }
+      }
+      alertPrice = ask ?? request.limitPrice;
     } else if (alertPrice === null) {
       // A quick order: no alert stands behind it, so the live ask is the price it starts from, for
       // a buy now and for a stop entry alike (the trigger is then `entryStopPct` over that ask).
@@ -2441,7 +2501,37 @@ export class Bridge {
       const live = await this.readQuote("ask", ticker, this.ibContract(contract));
       alertPrice = live;
       priceNote = `no alert behind it: priced from the live ask ${formatPrice(live)}`;
-      if (!stopEntry) ask = live;
+      if (!stopEntry) {
+        ask = live;
+        if (request.maxSpreadPct !== null && request.maxSpreadPct > 0) {
+          let bid: number;
+          try {
+            bid = await this.readQuote("bid", ticker, this.ibContract(contract));
+          } catch (err) {
+            if (err instanceof BridgeError && err.code === "no_bid") {
+              throw new BridgeError(
+                422,
+                "wide_spread",
+                `no live bid for ${ticker} to verify spread <= ${formatPct(request.maxSpreadPct)}: refusing instant buy`,
+              );
+            }
+            throw err;
+          }
+          const spreadPct = live > 0 ? ((live - bid) / live) * 100 : 100;
+          if (spreadPct > request.maxSpreadPct + 1e-9) {
+            throw new BridgeError(
+              422,
+              "wide_spread",
+              `live spread on ${ticker} is ${spreadPct.toFixed(1)}% (bid ${formatPrice(bid)} / ask ${formatPrice(live)}), ` +
+                `above max ${formatPct(request.maxSpreadPct)}: refusing instant buy`,
+            );
+          }
+          checks.push({
+            name: "spread",
+            detail: `spread ${spreadPct.toFixed(2)}% (bid ${formatPrice(bid)} / ask ${formatPrice(live)}) <= ${formatPct(request.maxSpreadPct)}`,
+          });
+        }
+      }
     } else if (limitEntry && orderCfg.entryLimitMaxBelowPct > 0) {
       // Anti-knife crash guard: check TWS's live ask so we don't rest a limit far above a broken level.
       // Missing live quote doesn't block placing the resting limit — only an ask clearly below the level does.
@@ -2473,8 +2563,12 @@ export class Bridge {
         : ask === null
           ? { ...orderCfg, priceFrom: "alert" as const }
           : orderCfg;
+    const customQuickLevel = limitEntry && request.quick && request.emaLen === null && request.limitPrice !== null;
     const pricing: OrderConfig = {
       ...basePricing,
+      ...(request.amountUsd !== null ? { amountUsd: request.amountUsd } : {}),
+      ...(request.limitOffsetPct !== null ? { limitOffsetPct: request.limitOffsetPct } : {}),
+      ...(customQuickLevel ? { entryLimitOffsetPct: 0 } : {}),
       ...(request.emaOffsetPct !== null ? { entryLimitOffsetPct: request.emaOffsetPct } : {}),
       ...(request.takeProfitPct !== null ? { takeProfitPct: request.takeProfitPct } : {}),
       ...(request.stopPct !== null ? { stopPct: request.stopPct } : {}),
@@ -2512,7 +2606,7 @@ export class Bridge {
       }
     }
     if (sizedInUsd) {
-      const amount = `${formatUsd(orderCfg.amountUsd)} at ${formatPrice(plan.limit)}`;
+      const amount = `${formatUsd(effectiveAmountUsd)} at ${formatPrice(plan.limit)}`;
       if (plan.qty > limits.maxShares) {
         throw new BridgeError(
           422,
@@ -2573,7 +2667,7 @@ export class Bridge {
         422,
         "too_large",
         `the order is $${plan.notional.toFixed(2)} (${plan.qty} × ${formatPrice(plan.limit)}` +
-          `${sizedInUsd ? `, sized from ${formatUsd(orderCfg.amountUsd)}` : ""}), ` +
+          `${sizedInUsd ? `, sized from ${formatUsd(effectiveAmountUsd)}` : ""}), ` +
           `above maxNotionalUsd ($${limits.maxNotionalUsd})`,
       );
     }

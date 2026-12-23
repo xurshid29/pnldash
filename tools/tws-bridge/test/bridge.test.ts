@@ -48,6 +48,7 @@ test("status: the shape the dashboard reads, with masked accounts", async (t) =>
     ema_project: true,
     ema_valid_sec: true,
     bounce_entry: true,
+    quick_controls: true,
     armed: [],
   });
   // The full account id is nowhere in the answer.
@@ -710,7 +711,7 @@ test('limit entry: places a resting GTD LMT at limit_price + offset, blocks chas
   // Validation: limit_price required for entry "limit", disallowed otherwise and on quick
   await refuses(r.bridge.order(buy({ entry: "limit" })), 400, "bad_request", /requires limit_price/);
   await refuses(r.bridge.order(buy({ entry: "now", limit_price: 4.95 })), 400, "bad_request", /only accepted with entry "limit"/);
-  await refuses(r.bridge.order({ ticker: "ABCD", entry: "limit", quick: true }), 400, "bad_request", /cannot use entry "limit"/);
+  await refuses(r.bridge.order({ ticker: "ABCD", entry: "limit", quick: true }), 400, "bad_request", /requires ema_len or limit_price/);
 
   // Crash guard: ask 4.75 is 4.4% below 4.97 limit -> 422 below_level
   await refuses(
