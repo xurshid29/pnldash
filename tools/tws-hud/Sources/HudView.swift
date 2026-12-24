@@ -27,9 +27,23 @@ struct HudView: View {
                 errorBox(cfgErr, actionLabel: "Locate config.json") {
                     store.chooseConfigFile()
                 }
+            } else if case .starting = store.bridgeProcessState, store.status == nil {
+                errorBox("Starting local tws-bridge…", actionLabel: "Log") {
+                    store.openBridgeLog()
+                }
+            } else if case .failed(let why) = store.bridgeProcessState, store.status == nil {
+                errorBox("tws-bridge failed: \(why)", actionLabel: "Start Bridge") {
+                    store.startBridge()
+                }
             } else if let connErr = store.connectionError {
-                errorBox(connErr, actionLabel: "Retry") {
-                    Task { await store.refreshNow() }
+                if store.bridgeProcessState.isManaged {
+                    errorBox("Waiting for tws-bridge…", actionLabel: "Log") {
+                        store.openBridgeLog()
+                    }
+                } else {
+                    errorBox(connErr, actionLabel: "Start Bridge") {
+                        store.startBridge()
+                    }
                 }
             } else if store.status?.isLiveAccount == true {
                 HStack(spacing: 5) {

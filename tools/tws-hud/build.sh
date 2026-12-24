@@ -3,6 +3,7 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 BRIDGE_CFG="$(cd "$DIR/.." && pwd)/tws-bridge/config.json"
+NODE_BIN="$(node -p 'process.execPath' 2>/dev/null || command -v node || true)"
 APP_DIR="$DIR/build/TWS HUD.app"
 BIN_DIR="$APP_DIR/Contents/MacOS"
 RES_DIR="$APP_DIR/Contents/Resources"
@@ -59,6 +60,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
   <string>TWS HUD reads the active TradingView tab title in Google Chrome to auto-fill the ticker symbol.</string>
   <key>TwsBridgeConfigPath</key>
   <string>${BRIDGE_CFG}</string>
+  <key>TwsNodePath</key>
+  <string>${NODE_BIN}</string>
 </dict>
 </plist>
 EOF

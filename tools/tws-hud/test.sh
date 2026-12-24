@@ -33,7 +33,12 @@ expect(BridgeFormat.usd(412.5) == "$412.50", "fractional usd")
 expect(BridgeFormat.gtdMin(60) == "1h GTD", "1h GTD")
 expect(BridgeFormat.gtdMin(15) == "15m GTD", "15m GTD")
 
-print("OK: all TWS HUD unit checks passed (14/14)")
+// BridgeSupervisor helper tests
+let nodePath = BridgeSupervisor.resolveNodePath()
+expect(nodePath != nil && FileManager.default.isExecutableFile(atPath: nodePath!), "resolves executable node binary")
+expect(BridgeSupervisor.bridgeDirectory(fromConfigPath: "/tmp/repo/tools/tws-bridge/config.json").path == "/tmp/repo/tools/tws-bridge", "bridge directory from config.json")
+
+print("OK: all TWS HUD unit checks passed (16/16)")
 EOF
 
 swiftc \
@@ -41,6 +46,7 @@ swiftc \
   -framework AppKit \
   "$DIR/Sources/Models.swift" \
   "$DIR/Sources/ChromeTickerDetector.swift" \
+  "$DIR/Sources/BridgeSupervisor.swift" \
   "$TMP_DIR/main.swift" \
   -o "$TMP_DIR/runner"
 

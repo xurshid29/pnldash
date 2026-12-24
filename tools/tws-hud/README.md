@@ -1,6 +1,6 @@
-# TWS HUD — Native macOS Floating Quick Order & Menu-Bar App
+# TWS HUD — Combined macOS Floating Quick Order HUD + `tws-bridge` Launcher
 
-A lightweight native Swift/SwiftUI macOS menu-bar utility (`tools/tws-hud`) that floats on top of **any** app (Google Chrome, TradingView Desktop, IBKR TWS, fullscreen Spaces) and talks directly to your local `tools/tws-bridge` (`127.0.0.1:8765`).
+A lightweight native Swift/SwiftUI macOS menu-bar app (`tools/tws-hud`) that **starts and manages `tools/tws-bridge` automatically** (no more opening a terminal to run `npm start`) and floats on top of **any** app (Google Chrome, TradingView Desktop, IBKR TWS, fullscreen Spaces).
 
 ## Build & Run
 
@@ -11,7 +11,14 @@ chmod +x build.sh test.sh
 open "build/TWS HUD.app"
 ```
 
-*(Optional)* Copy `build/TWS HUD.app` into `/Applications/` and add it to **System Settings → General → Login Items** so it starts automatically in your top menu bar.
+*(Optional)* Copy `build/TWS HUD.app` into `/Applications/` and add it to **System Settings → General → Login Items** — opening `TWS HUD.app` starts both the local `tws-bridge` (serving both the HUD and your web dashboard at `127.0.0.1:8765`) and the floating HUD.
+
+## Built-in `tws-bridge` Management
+
+- **Auto-start on launch (default ON):** checks `127.0.0.1:8765/status` first.
+  - If `tws-bridge` is **not running**, launches it directly as a single managed Node process (`node --import tsx src/main.ts`), logs stdout/stderr to `tools/tws-bridge/logs/hud-bridge.log`, and gracefully terminates it (`SIGTERM`) when you quit `TWS HUD.app`.
+  - If you **already started `npm start` in a terminal**, adopts it as `running (external)` without starting a duplicate or killing your terminal process on quit.
+- **Right-click the top menu-bar icon** for `Start Bridge`, `Restart Bridge`, `Stop Bridge`, `Auto-start Bridge on Launch`, and `Open Bridge Log…`.
 
 ## Shortcuts & Controls
 

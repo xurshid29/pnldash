@@ -11,6 +11,7 @@ final class HudStore: ObservableObject {
     @Published var status: BridgeStatus?
     @Published var connectionError: String?
     @Published var orders: [BridgeOrderRecord] = []
+    @Published var bridgeProcessState: BridgeProcessState = .stopped
 
     // MARK: - Active Ticker & Chrome Sync
     @Published var ticker: String = "" {
@@ -66,6 +67,7 @@ final class HudStore: ObservableObject {
     // MARK: - HUD Behavior Preferences
     @Published var pinned: Bool = false { didSet { persist("pinned", pinned); onPinChanged?(pinned) } }
     @Published var autoSyncChrome: Bool = true { didSet { persist("autoSyncChrome", autoSyncChrome) } }
+    @Published var autoStartBridge: Bool = true { didSet { persist("autoStartBridge", autoStartBridge) } }
     @Published var hotKeyPreset: HotKeyPreset = .optionSpace {
         didSet {
             persist("hotKeyPreset", hotKeyPreset.rawValue)
@@ -87,6 +89,7 @@ final class HudStore: ObservableObject {
     var onStatusBarNeedsUpdate: (() -> Void)?
 
     private let client = BridgeClient()
+    private let supervisor = BridgeSupervisor()
     private let defaults = UserDefaults.standard
     private let prefix = "twsHud."
     private var pollTask: Task<Void, Never>?
@@ -94,8 +97,13 @@ final class HudStore: ObservableObject {
     private var bannerTask: Task<Void, Never>?
     private var lastTickerChangeAt: Date = .distantPast
     private var lastFastPollUntil: Date = .distantPast
+    private var bootstrappedBridge = false
 
     init() {
+        supervisor.onStateChange = { [weak self] st in
+            self?.bridgeProcessState = st
+            self?.onStatusBarNeedsUpdate?()
+        }
         loadPrefs()
         reloadConfig()
         startPolling()
@@ -126,6 +134,7 @@ final class HudStore: ObservableObject {
         if let s = defaults.string(forKey: prefix + "slEmaOffsetPct") { slEmaOffsetPct = s }
         if defaults.object(forKey: prefix + "pinned") != nil { pinned = defaults.bool(forKey: prefix + "pinned") }
         if defaults.object(forKey: prefix + "autoSyncChrome") != nil { autoSyncChrome = defaults.bool(forKey: prefix + "autoSyncChrome") }
+        if defaults.object(forKey: prefix + "autoStartBridge") != nil { autoStartBridge = defaults.bool(forKey: prefix + "autoStartBridge") }
         if let s = defaults.string(forKey: prefix + "hotKeyPreset"), let hk = HotKeyPreset(rawValue: s) { hotKeyPreset = hk }
     }
 
@@ -139,7 +148,7 @@ final class HudStore: ObservableObject {
         case .ok(let conn):
             connection = conn
             configError = nil
-            Task { await refreshNow() }
+            Task { await bootstrapOrRefresh() }
         case .error(let msg):
             connection = nil
             configError = msg
@@ -147,6 +156,94 @@ final class HudStore: ObservableObject {
             orders = []
             onStatusBarNeedsUpdate?()
         }
+    }
+
+    private func bootstrapOrRefresh() async {
+        await refreshNow()
+        guard !bootstrappedBridge else { return }
+        bootstrappedBridge = true
+        guard autoStartBridge, status == nil, let conn = connection else { return }
+        // Bridge is not running yet — auto-start it as a managed child process!
+        supervisor.start(configPath: conn.configPath, autoRestartOnCrash: true)
+        lastFastPollUntil = Date().addingTimeInterval(15)
+        for _ in 0..<8 {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            await refreshNow()
+            if status != nil { break }
+        }
+    }
+
+    func startBridge() {
+        guard let conn = connection else {
+            chooseConfigFile()
+            return
+        }
+        if status != nil {
+            showBanner("tws-bridge is already running", isError: false)
+            return
+        }
+        supervisor.start(configPath: conn.configPath, autoRestartOnCrash: autoStartBridge)
+        lastFastPollUntil = Date().addingTimeInterval(15)
+        showBanner("Starting tws-bridge…", isError: false)
+        Task {
+            for _ in 0..<10 {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                await refreshNow()
+                if status != nil {
+                    showBanner("tws-bridge started", isError: false)
+                    break
+                }
+            }
+        }
+    }
+
+    func restartBridge() {
+        guard let conn = connection else { return }
+        if !supervisor.state.isManaged && status != nil {
+            showBanner("Bridge is running externally (restart it in your terminal)", isError: true)
+            return
+        }
+        supervisor.restart(configPath: conn.configPath, autoRestartOnCrash: autoStartBridge)
+        lastFastPollUntil = Date().addingTimeInterval(15)
+        showBanner("Restarting tws-bridge…", isError: false)
+        Task {
+            for _ in 0..<10 {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                await refreshNow()
+                if status != nil {
+                    showBanner("tws-bridge restarted", isError: false)
+                    break
+                }
+            }
+        }
+    }
+
+    func stopBridge() {
+        if !supervisor.state.isManaged && status != nil {
+            showBanner("Bridge is running externally (stop it in your terminal)", isError: true)
+            return
+        }
+        supervisor.stop()
+        status = nil
+        orders = []
+        connectionError = "tws-bridge stopped"
+        showBanner("tws-bridge stopped", isError: false)
+        onStatusBarNeedsUpdate?()
+    }
+
+    func openBridgeLog() {
+        if let url = supervisor.logFileURL, FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        if let conn = connection {
+            let logDir = BridgeSupervisor.bridgeDirectory(fromConfigPath: conn.configPath).appendingPathComponent("logs")
+            NSWorkspace.shared.open(logDir)
+        }
+    }
+
+    func shutdownManagedBridge() {
+        supervisor.stop()
     }
 
     func chooseConfigFile() {
@@ -205,12 +302,19 @@ final class HudStore: ObservableObject {
             self.status = st
             self.orders = ord
             self.connectionError = nil
+            if !supervisor.state.isManaged {
+                supervisor.markExternalRunning()
+            }
         } catch let err as BridgeApiError {
             self.status = nil
             self.connectionError = err.message
+            if err.code == "unreachable" {
+                supervisor.markExternalGone()
+            }
         } catch {
             self.status = nil
             self.connectionError = error.localizedDescription
+            supervisor.markExternalGone()
         }
         onStatusBarNeedsUpdate?()
     }
@@ -292,6 +396,9 @@ final class HudStore: ObservableObject {
     }
 
     var menuBarTitle: String {
+        if case .starting = bridgeProcessState {
+            return " starting…"
+        }
         if configError != nil || connectionError != nil {
             return " off"
         }

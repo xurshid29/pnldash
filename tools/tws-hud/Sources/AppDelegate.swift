@@ -30,6 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showPanel()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        store.shutdownManagedBridge()
+    }
+
     private func setupMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let btn = statusItem.button {
@@ -126,6 +130,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hkItem.submenu = hkMenu
         menu.addItem(hkItem)
 
+        menu.addItem(.separator())
+
+        // Bridge lifecycle controls
+        let bridgeInfo = NSMenuItem(title: "Bridge: \(store.bridgeProcessState.label)", action: nil, keyEquivalent: "")
+        bridgeInfo.isEnabled = false
+        menu.addItem(bridgeInfo)
+
+        if store.status == nil && !store.bridgeProcessState.isManaged {
+            let startItem = NSMenuItem(title: "Start Bridge", action: #selector(menuStartBridge), keyEquivalent: "")
+            startItem.target = self
+            menu.addItem(startItem)
+        }
+        if store.bridgeProcessState.isManaged {
+            let restartItem = NSMenuItem(title: "Restart Bridge", action: #selector(menuRestartBridge), keyEquivalent: "")
+            restartItem.target = self
+            menu.addItem(restartItem)
+
+            let stopItem = NSMenuItem(title: "Stop Bridge", action: #selector(menuStopBridge), keyEquivalent: "")
+            stopItem.target = self
+            menu.addItem(stopItem)
+        }
+
+        let autoStart = NSMenuItem(title: "Auto-start Bridge on Launch", action: #selector(menuToggleAutoStart), keyEquivalent: "")
+        autoStart.state = store.autoStartBridge ? .on : .off
+        autoStart.target = self
+        menu.addItem(autoStart)
+
+        let logItem = NSMenuItem(title: "Open Bridge Log…", action: #selector(menuOpenBridgeLog), keyEquivalent: "")
+        logItem.target = self
+        menu.addItem(logItem)
+
         if let st = store.status {
             let halt = NSMenuItem(
                 title: st.halted ? "Resume Bridge Orders" : "Halt Bridge Orders",
@@ -153,6 +188,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuToggle() { togglePanel() }
     @objc private func menuTogglePin() { store.pinned.toggle() }
     @objc private func menuToggleSync() { store.autoSyncChrome.toggle() }
+    @objc private func menuStartBridge() { store.startBridge() }
+    @objc private func menuRestartBridge() { store.restartBridge() }
+    @objc private func menuStopBridge() { store.stopBridge() }
+    @objc private func menuToggleAutoStart() { store.autoStartBridge.toggle() }
+    @objc private func menuOpenBridgeLog() { store.openBridgeLog() }
     @objc private func menuToggleHalt() { store.toggleHalt() }
     @objc private func menuChooseConfig() { store.chooseConfigFile() }
     @objc private func menuQuit() { NSApp.terminate(nil) }
