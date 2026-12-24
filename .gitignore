@@ -18,3 +18,7 @@ dist/
 db/schema.sql
 data/
 watchlist-*.txt
+
+# Local macOS HUD build artifacts
+tools/tws-hud/build/
+tools/tws-hud/.build/

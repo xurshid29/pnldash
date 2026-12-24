@@ -1,0 +1,505 @@
+import Foundation
+
+// MARK: - Bridge config discovery (reads local tools/tws-bridge/config.json; never prints token)
+
+struct BridgeConfigFile: Decodable {
+    struct HttpSection: Decodable {
+        let port: Int
+    }
+    let http: HttpSection?
+    let token: String
+}
+
+struct BridgeConnection: Equatable {
+    let baseURL: URL
+    let token: String
+    let configPath: String
+}
+
+enum ConfigLoadResult {
+    case ok(BridgeConnection)
+    case error(String)
+}
+
+enum BridgeConfigLoader {
+    private static let savedPathKey = "twsHud.bridgeConfigPath"
+
+    static func candidatePaths() -> [String] {
+        var paths: [String] = []
+        if let env = ProcessInfo.processInfo.environment["TWS_BRIDGE_CONFIG"], !env.isEmpty {
+            paths.append((env as NSString).expandingTildeInPath)
+        }
+        if let saved = UserDefaults.standard.string(forKey: savedPathKey), !saved.isEmpty {
+            paths.append((saved as NSString).expandingTildeInPath)
+        }
+        if let plistPath = Bundle.main.object(forInfoDictionaryKey: "TwsBridgeConfigPath") as? String, !plistPath.isEmpty {
+            paths.append((plistPath as NSString).expandingTildeInPath)
+        }
+        // Relative to <repo>/tools/tws-hud/build/TWS HUD.app
+        let bundleDir = Bundle.main.bundleURL.deletingLastPathComponent()
+        let repoTools = bundleDir.deletingLastPathComponent().deletingLastPathComponent()
+        paths.append(repoTools.appendingPathComponent("tws-bridge/config.json").path)
+        // Relative to current working directory
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        paths.append(cwd.appendingPathComponent("tools/tws-bridge/config.json").path)
+        paths.append(cwd.deletingLastPathComponent().appendingPathComponent("tws-bridge/config.json").path)
+        return paths
+    }
+
+    static func saveCustomPath(_ path: String) {
+        UserDefaults.standard.set(path, forKey: savedPathKey)
+    }
+
+    static func load() -> ConfigLoadResult {
+        let fm = FileManager.default
+        for path in candidatePaths() {
+            guard fm.fileExists(atPath: path) else { continue }
+            do {
+                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                let cfg = try JSONDecoder().decode(BridgeConfigFile.self, from: data)
+                let port = cfg.http?.port ?? 8765
+                guard !cfg.token.isEmpty else {
+                    return .error("config.json has an empty token")
+                }
+                guard let url = URL(string: "http://127.0.0.1:\(port)") else {
+                    return .error("invalid bridge port \(port)")
+                }
+                return .ok(BridgeConnection(baseURL: url, token: cfg.token, configPath: path))
+            } catch {
+                return .error("failed to parse bridge config.json")
+            }
+        }
+        return .error("tools/tws-bridge/config.json not found — pick it from the menu")
+    }
+}
+
+// MARK: - Bridge API models (mirror tools/tws-bridge/src/bridge.ts)
+
+struct BridgeEnvelope<T: Decodable>: Decodable {
+    let data: T
+}
+
+struct BridgeErrorEnvelope: Decodable {
+    let error: String?
+    let code: String?
+}
+
+struct BridgeApiError: Error, LocalizedError {
+    let message: String
+    let code: String
+    let status: Int
+
+    var errorDescription: String? { message }
+}
+
+struct BridgeTwsInfo: Decodable, Equatable {
+    let connected: Bool
+    let port: Int
+    let paper: Bool
+    let accounts: [String]
+    let offline: Bool?
+}
+
+struct BridgeOrderSettings: Decodable, Equatable {
+    let qty: Int
+    let priceFrom: String
+    let limitOffsetPct: Double
+    let quickLimitOffsetPct: Double?
+    let maxChasePct: Double
+    let takeProfitPct: Double
+    let stopPct: Double
+    let stopLimitOffsetPct: Double
+    let maxChases: Int?
+    let sellOffsetPct: Double?
+    let amountUsd: Double?
+    let entryLimitOffsetPct: Double?
+    let entryLimitValidSec: Int?
+    let entryLimitMaxBelowPct: Double?
+    let watchStop: Bool?
+}
+
+struct BridgeLimits: Decodable, Equatable {
+    let maxShares: Int
+    let maxNotionalUsd: Double
+    let maxOrdersPerDay: Int
+    let duplicateWindowSec: Int
+}
+
+struct BridgeToday: Decodable, Equatable {
+    let orders: Int
+    let filled: Int
+}
+
+struct BridgeArmedFollow: Decodable, Equatable {
+    let ema_len: Int
+    let ema_tf: String
+    let offset_pct: Double
+    let project_ema: Bool
+    let ema: Double
+    let moves: Int
+    let last_checked_at: String?
+}
+
+struct BridgeArmedBounce: Decodable, Equatable, Identifiable {
+    var id: String { arm_id }
+    let arm_id: String
+    let ticker: String
+    let armed_at: String
+    let good_until: String
+    let target: Double
+    let floor: Double
+    let max_chase: Double
+    let bounce_pct: Double
+    let max_dip_pct: Double
+    let reclaim_target: Bool?
+    let take_profit_pct: Double
+    let stop_pct: Double
+    let amount_usd: Double?
+    let state: String
+    let dip_low: Double?
+    let trigger_price: Double?
+    let last: Double?
+    let bid: Double?
+    let ask: Double?
+    let last_tick_at: String?
+    let quote_error: String?
+    let follow: BridgeArmedFollow?
+    let note: String?
+    let reason: String?
+    let order_id: Int?
+    let ended_at: String?
+
+    var isActive: Bool {
+        state == "waiting" || state == "touched" || state == "triggering"
+    }
+}
+
+struct BridgeStatus: Decodable, Equatable {
+    let version: String
+    let tws: BridgeTwsInfo
+    let enabled: Bool
+    let halted: Bool
+    let paper_only: Bool
+    let order: BridgeOrderSettings
+    let limits: BridgeLimits
+    let today: BridgeToday
+    let ema_limit: Bool?
+    let position_manage: Bool?
+    let ema_project: Bool?
+    let ema_valid_sec: Bool?
+    let bounce_entry: Bool?
+    let quick_controls: Bool?
+    let armed: [BridgeArmedBounce]?
+
+    var isLiveAccount: Bool {
+        !tws.accounts.isEmpty && !tws.paper
+    }
+
+    var canOrder: Bool {
+        guard tws.connected, tws.offline != true, !tws.accounts.isEmpty else { return false }
+        if !tws.paper && paper_only { return false }
+        if halted || !enabled { return false }
+        if today.orders >= limits.maxOrdersPerDay { return false }
+        return true
+    }
+
+    var canSell: Bool {
+        tws.connected && tws.offline != true
+    }
+
+    var statusLine: String {
+        if !tws.connected { return "TWS disconnected" }
+        if tws.offline == true { return "TWS offline" }
+        if tws.accounts.isEmpty { return "TWS connected (no account)" }
+        let acct = tws.paper ? "paper" : "LIVE"
+        if !tws.paper && paper_only { return "\(acct) · paper-only" }
+        if halted { return "\(acct) · halted" }
+        if !enabled { return "\(acct) · disabled" }
+        if today.orders >= limits.maxOrdersPerDay {
+            return "\(acct) · cap \(today.orders)/\(limits.maxOrdersPerDay)"
+        }
+        return "\(acct) · ready"
+    }
+}
+
+struct BridgeLeg: Decodable, Equatable {
+    let order_id: Int
+    let status: String
+    let filled_qty: Int
+    let avg_fill_price: Double?
+
+    var isAlive: Bool { !BridgeFormat.isDone(status) }
+}
+
+struct BridgeExit: Decodable, Equatable {
+    let via: String
+    let order_id: Int
+    let qty: Int
+    let limit: Double
+    let first_limit: Double?
+    let bid: Double?
+    let reprices: Int?
+    let status: String
+    let filled_qty: Int
+    let avg_fill_price: Double?
+    let exit_pct: Double?
+
+    var isWorking: Bool { !BridgeFormat.isDone(status) }
+}
+
+struct BridgeSentPrices: Decodable, Equatable {
+    let qty: Int
+    let limit: Double
+    let trigger: Double?
+    let good_until: String?
+    let take_profit: Double?
+    let stop: Double?
+    let stop_limit: Double?
+    let first_limit: Double?
+}
+
+struct BridgeLegs: Decodable, Equatable {
+    let take_profit: BridgeLeg?
+    let stop: BridgeLeg?
+}
+
+struct BridgeEmaFollow: Decodable, Equatable {
+    let active: Bool
+    let ema_len: Int
+    let ema_tf: String
+    let offset_pct: Double?
+    let project_ema: Bool?
+    let ema: Double
+    let moves: Int
+    let stopped_reason: String?
+}
+
+struct BridgeExitWatch: Decodable, Equatable {
+    let state: String
+    let sells: Int?
+    let last_error: String?
+}
+
+struct BridgeOrderRecord: Decodable, Equatable, Identifiable {
+    var id: Int { order_id }
+    let order_id: Int
+    let ticker: String
+    let placed_at: String
+    let entry: String?
+    let sent: BridgeSentPrices
+    let chases: Int?
+    let status: String
+    let filled_qty: Int
+    let avg_fill_price: Double?
+    let slip_pct: Double?
+    let held_qty: Int?
+    let legs: BridgeLegs
+    let exit: BridgeExit?
+    let loose_exit: Bool?
+    let error: String?
+    let note: String?
+    let source: String?
+    let watch: BridgeExitWatch?
+    let follow: BridgeEmaFollow?
+
+    var held: Int { held_qty ?? 0 }
+    var isDone: Bool { BridgeFormat.isDone(status) }
+    var isCancellable: Bool { !isDone && status != "PendingCancel" }
+    var isExitWorking: Bool { exit?.isWorking == true }
+    var isLive: Bool { !isDone || held > 0 || isExitWorking || loose_exit == true }
+    var hasWorkingTp: Bool { legs.take_profit?.isAlive == true }
+    var hasWorkingStop: Bool { legs.stop?.isAlive == true }
+    var canChase: Bool {
+        let e = entry ?? "now"
+        return e == "now" && !isDone && status != "PendingCancel" && filled_qty < sent.qty
+    }
+    var entryPrice: Double { avg_fill_price ?? sent.limit }
+}
+
+struct BridgePreview: Decodable, Equatable {
+    let ticker: String
+    let entry: String?
+    let qty: Int
+    let limit: Double
+    let good_until: String?
+    let take_profit: Double?
+    let stop: Double?
+    let stop_limit: Double?
+    let notional: Double
+    let note: String?
+}
+
+struct BridgeOrderResponse: Decodable {
+    let order_id: Int
+    let ticker: String
+    let qty: Int
+    let limit: Double
+    let take_profit: Double?
+    let stop: Double?
+    let status: String
+}
+
+struct BridgeHaltResponse: Decodable {
+    let halted: Bool
+}
+
+// MARK: - Formatting helpers
+
+enum BridgeFormat {
+    private static let doneStatuses: Set<String> = ["Filled", "Cancelled", "ApiCancelled", "Inactive"]
+    private static let tashkentTZ = TimeZone(identifier: "Asia/Tashkent") ?? .current
+
+    static func isDone(_ status: String) -> Bool {
+        doneStatuses.contains(status)
+    }
+
+    static func px(_ p: Double) -> String {
+        p >= 1.0 ? String(format: "%.2f", p) : String(format: "%.4f", p)
+    }
+
+    static func usd(_ v: Double) -> String {
+        if v.rounded() == v {
+            return "$\(Int(v))"
+        }
+        return String(format: "$%.2f", v)
+    }
+
+    static func pct(_ v: Double, decimals: Int = 1) -> String {
+        let sign = v > 0 ? "+" : (v < 0 ? "−" : "")
+        return "\(sign)\(String(format: "%.\(decimals)f", abs(v)))%"
+    }
+
+    static func gtdMin(_ min: Int) -> String {
+        if min >= 60 && min % 60 == 0 {
+            return "\(min / 60)h GTD"
+        }
+        return "\(min)m GTD"
+    }
+
+    static func clock(_ iso: String?) -> String? {
+        guard let iso else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var date = parser.date(from: iso)
+        if date == nil {
+            parser.formatOptions = [.withInternetDateTime]
+            date = parser.date(from: iso)
+        }
+        guard let d = date else { return nil }
+        let df = DateFormatter()
+        df.timeZone = tashkentTZ
+        df.dateFormat = "HH:mm:ss"
+        return df.string(from: d)
+    }
+
+    static func armedSummary(_ a: BridgeArmedBounce) -> String {
+        let until = clock(a.good_until)
+        let quote: String? = a.last.map { "now \(px($0))" }
+            ?? (a.last_tick_at != nil ? a.ask.map { "ask \(px($0))" } : nil)
+        switch a.state {
+        case "waiting":
+            var parts = ["armed @ \(px(a.target))", "waiting touch", "abort < \(px(a.floor))"]
+            if let f = a.follow {
+                parts.append(f.moves > 0 ? "follow ↑(\(f.moves)×)" : "follow ↑")
+            }
+            if let q = quote { parts.append(q) }
+            if let u = until { parts.append("until \(u)") }
+            return parts.joined(separator: " · ")
+        case "touched":
+            var parts = [
+                "touched low \(px(a.dip_low ?? a.target))",
+                a.trigger_price.map { "buys ≥ \(px($0)) (+\(trimNum(a.bounce_pct))%)" } ?? "waiting +\(trimNum(a.bounce_pct))%",
+                "abort < \(px(a.floor))",
+            ]
+            if let q = quote { parts.append(q) }
+            if let u = until { parts.append("until \(u)") }
+            return parts.joined(separator: " · ")
+        case "triggering":
+            return a.reason ?? "bounce confirmed · sending order…"
+        case "triggered":
+            return a.reason ?? "bounce confirmed → #\(a.order_id.map(String.init) ?? "?")"
+        default:
+            return a.reason ?? "\(a.state) @ \(px(a.target))"
+        }
+    }
+
+    static func orderSummary(_ o: BridgeOrderRecord) -> String {
+        if let ex = o.exit, ex.isWorking {
+            var s = "selling \(ex.qty) @ \(px(ex.limit))"
+            if let bid = ex.bid { s += " (bid \(px(bid)))" }
+            if ex.filled_qty > 0 { s += " · sold \(ex.filled_qty)" }
+            return s
+        }
+        if !o.isDone && o.status != "PendingCancel" {
+            let kind = (o.entry == "limit") ? "waiting LMT" : "working"
+            var parts = ["\(kind) \(o.sent.qty) @ \(px(o.sent.limit))"]
+            if let u = clock(o.sent.good_until) { parts.append("until \(u)") }
+            if let tp = o.sent.take_profit { parts.append("TP \(px(tp))") }
+            if let sl = o.sent.stop { parts.append("SL \(px(sl))") }
+            return parts.joined(separator: " · ")
+        }
+        if o.status == "PendingCancel" {
+            return "cancelling…"
+        }
+        if o.held > 0 {
+            var parts = ["holding \(o.held) @ \(px(o.entryPrice))"]
+            var exits: [String] = []
+            if o.hasWorkingTp, let tp = o.sent.take_profit { exits.append("TP \(px(tp))") }
+            if o.hasWorkingStop, let sl = o.sent.stop { exits.append("SL \(px(sl))") }
+            parts.append(exits.isEmpty ? "no exits" : exits.joined(separator: " · "))
+            return parts.joined(separator: " · ")
+        }
+        return o.status
+    }
+
+    static func trimNum(_ v: Double) -> String {
+        if v.rounded() == v { return String(Int(v)) }
+        return String(format: "%.2g", v)
+    }
+}
+
+enum EmaTimeframe: String, CaseIterable, Identifiable {
+    case m1 = "1m"
+    case m2 = "2m"
+    case m3 = "3m"
+    case m5 = "5m"
+    case m15 = "15m"
+
+    var id: String { rawValue }
+
+    var defaultGtdMin: Int {
+        switch self {
+        case .m1: return 10
+        case .m2: return 15
+        case .m3: return 20
+        case .m5: return 30
+        case .m15: return 60
+        }
+    }
+}
+
+enum GtdOption: String, CaseIterable, Identifiable {
+    case auto = ""
+    case m10 = "10"
+    case m15 = "15"
+    case m30 = "30"
+    case m45 = "45"
+    case m60 = "60"
+    case m120 = "120"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return "Auto"
+        case .m10: return "10m"
+        case .m15: return "15m"
+        case .m30: return "30m"
+        case .m45: return "45m"
+        case .m60: return "1h"
+        case .m120: return "2h"
+        }
+    }
+
+    var minutes: Int? { Int(rawValue) }
+}
