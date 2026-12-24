@@ -63,8 +63,12 @@ final class HotKeyManager {
             { _, _, userData in
                 guard let userData else { return noErr }
                 let mgr = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
-                DispatchQueue.main.async {
+                if Thread.isMainThread {
                     mgr.onTrigger()
+                } else {
+                    DispatchQueue.main.async {
+                        mgr.onTrigger()
+                    }
                 }
                 return noErr
             },

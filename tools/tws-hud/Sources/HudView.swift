@@ -1,66 +1,48 @@
+import AppKit
 import SwiftUI
+
+/// Native macOS frosted dark HUD backdrop (`NSVisualEffectView` `.hudWindow` + deep charcoal tint).
+private struct HudBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.wantsLayer = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
 
 struct HudView: View {
     @ObservedObject var store: HudStore
     var onClose: () -> Void
+    var onHeightChange: (CGFloat) -> Void
 
     @FocusState private var tickerFocused: Bool
 
-    private let bg = Color(red: 0.075, green: 0.08, blue: 0.09)
-    private let cardBg = Color(red: 0.11, green: 0.115, blue: 0.13)
-    private let fieldBg = Color(red: 0.13, green: 0.135, blue: 0.15)
-    private let border = Color.white.opacity(0.11)
-    private let muted = Color(white: 0.56)
-    private let blue = Color(red: 0.09, green: 0.47, blue: 0.95)
-    private let teal = Color(red: 0.075, green: 0.76, blue: 0.76)
-    private let amber = Color(red: 0.98, green: 0.68, blue: 0.08)
-    private let green = Color(red: 0.38, green: 0.80, blue: 0.25)
-    private let red = Color(red: 0.95, green: 0.30, blue: 0.31)
+    private let tintBg = Color(red: 0.065, green: 0.072, blue: 0.088).opacity(0.84)
+    private let cardBg = Color.white.opacity(0.055)
+    private let fieldBg = Color(red: 0.11, green: 0.12, blue: 0.14).opacity(0.92)
+    private let border = Color.white.opacity(0.12)
+    private let subtleBorder = Color.white.opacity(0.08)
+    private let muted = Color(white: 0.58)
+    private let blue = Color(red: 0.11, green: 0.49, blue: 0.96)
+    private let teal = Color(red: 0.08, green: 0.78, blue: 0.78)
+    private let amber = Color(red: 0.98, green: 0.69, blue: 0.10)
+    private let green = Color(red: 0.36, green: 0.82, blue: 0.28)
+    private let red = Color(red: 0.94, green: 0.29, blue: 0.31)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             headerBar
+
             if !store.activeTickersSummary.isEmpty {
                 activeTickersStrip
             }
-            if let cfgErr = store.configError {
-                errorBox(cfgErr, actionLabel: "Locate config.json") {
-                    store.chooseConfigFile()
-                }
-            } else if case .starting = store.bridgeProcessState, store.status == nil {
-                errorBox("Starting local tws-bridge…", actionLabel: "Log") {
-                    store.openBridgeLog()
-                }
-            } else if case .failed(let why) = store.bridgeProcessState, store.status == nil {
-                errorBox("tws-bridge failed: \(why)", actionLabel: "Start Bridge") {
-                    store.startBridge()
-                }
-            } else if let connErr = store.connectionError {
-                if store.bridgeProcessState.isManaged {
-                    errorBox("Waiting for tws-bridge…", actionLabel: "Log") {
-                        store.openBridgeLog()
-                    }
-                } else {
-                    errorBox(connErr, actionLabel: "Start Bridge") {
-                        store.startBridge()
-                    }
-                }
-            } else if store.status?.isLiveAccount == true {
-                HStack(spacing: 5) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10))
-                    Text("LIVE ACCOUNT")
-                        .font(.system(size: 10, weight: .bold))
-                    Spacer()
-                    Text(store.status?.paper_only == true ? "blocked (paperOnly)" : "REAL MONEY")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(red.opacity(0.85))
-                .cornerRadius(6)
-            }
+
+            statusAlerts
 
             if store.status != nil {
                 if let arm = store.tickerActiveArm {
@@ -75,49 +57,63 @@ struct HudView: View {
             }
 
             if let msg = store.bannerText {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(store.bannerIsError ? red : green)
-                        .frame(width: 6, height: 6)
-                    Text(msg)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(store.bannerIsError ? Color(red: 1.0, green: 0.60, blue: 0.60) : Color(red: 0.72, green: 0.93, blue: 0.56))
-                        .lineLimit(2)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background((store.bannerIsError ? red : green).opacity(0.12))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke((store.bannerIsError ? red : green).opacity(0.35), lineWidth: 1))
-                .cornerRadius(6)
+                bannerView(msg)
             }
         }
-        .padding(10)
-        .frame(width: 356)
-        .background(bg.opacity(0.96))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(store.status?.isLiveAccount == true ? red.opacity(0.6) : border, lineWidth: 1)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 10)
+        .frame(width: FloatingHudPanel.panelWidth)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(
+            ZStack {
+                HudBackdrop()
+                tintBg
+            }
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(
+                    store.status?.isLiveAccount == true ? red.opacity(0.75) : Color.white.opacity(0.16),
+                    lineWidth: 1
+                )
+        )
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear {
+                        let h = geo.size.height
+                        DispatchQueue.main.async { onHeightChange(h) }
+                    }
+                    .onChange(of: geo.size.height) { _, h in
+                        DispatchQueue.main.async { onHeightChange(h) }
+                    }
+            }
+        )
         .preferredColorScheme(.dark)
         .onChange(of: tickerFocused) { _, focused in
             store.isEditingTicker = focused
         }
     }
 
-    // MARK: - Header Bar
+    // MARK: - Header Bar (Always Visible, Draggable)
 
     private var headerBar: some View {
         HStack(spacing: 6) {
-            // Ticker input with Chrome indicator
+            // Subtle drag handle indicator
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(Color.white.opacity(0.28))
+                .padding(.trailing, 1)
+
+            // Ticker input + Chrome sync refresh button
             HStack(spacing: 4) {
                 TextField("TICKER", text: $store.ticker)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 15, weight: .bold, design: .monospaced))
+                    .font(.system(size: 14.5, weight: .bold, design: .monospaced))
                     .foregroundColor(.white)
                     .focused($tickerFocused)
-                    .frame(width: 78)
+                    .frame(width: 74)
                     .onSubmit {
                         tickerFocused = false
                     }
@@ -129,7 +125,7 @@ struct HudView: View {
                         .foregroundColor(store.detectedFromChrome ? teal : muted)
                 }
                 .buttonStyle(.plain)
-                .help("Sync ticker from Google Chrome's active TradingView tab (⌘R)")
+                .help("Sync ticker from Chrome's active TradingView tab (⌘R)")
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
@@ -137,7 +133,7 @@ struct HudView: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(tickerFocused ? blue : border, lineWidth: 1))
             .cornerRadius(6)
 
-            // Live status pill
+            // Bridge / TWS status pill
             HStack(spacing: 4) {
                 Circle()
                     .fill(statusDotColor)
@@ -147,47 +143,64 @@ struct HudView: View {
                     .foregroundColor(statusTextColor)
                     .lineLimit(1)
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(0.04))
+            .cornerRadius(5)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             // Chrome auto-sync toggle
-            Button {
+            headerIconBtn(
+                systemName: "link",
+                active: store.autoSyncChrome,
+                tint: teal,
+                help: store.autoSyncChrome ? "Chrome TV auto-sync ON" : "Chrome TV auto-sync OFF"
+            ) {
                 store.autoSyncChrome.toggle()
-            } label: {
-                Image(systemName: "link")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(store.autoSyncChrome ? teal : muted)
-                    .frame(width: 22, height: 22)
-                    .background(store.autoSyncChrome ? teal.opacity(0.15) : Color.clear)
-                    .cornerRadius(5)
             }
-            .buttonStyle(.plain)
-            .help(store.autoSyncChrome ? "Chrome auto-sync ON (follows active TV tab)" : "Chrome auto-sync OFF")
 
-            // Pin on top toggle
-            Button {
+            // Pin (ignore Esc) toggle
+            headerIconBtn(
+                systemName: store.pinned ? "pin.fill" : "pin",
+                active: store.pinned,
+                tint: amber,
+                help: store.pinned ? "Pinned (Esc won't hide HUD)" : "Pin to prevent Esc from hiding HUD"
+            ) {
                 store.pinned.toggle()
-            } label: {
-                Image(systemName: store.pinned ? "pin.fill" : "pin")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(store.pinned ? amber : muted)
-                    .frame(width: 22, height: 22)
-                    .background(store.pinned ? amber.opacity(0.16) : Color.clear)
-                    .cornerRadius(5)
             }
-            .buttonStyle(.plain)
-            .help(store.pinned ? "Pinned on top (click to unpin)" : "Pin floating over all windows")
 
-            // Hide button
+            // Hide HUD
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundColor(muted)
                     .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(0.04))
+                    .cornerRadius(5)
             }
             .buttonStyle(.plain)
-            .help("Hide (\(store.hotKeyPreset.label) or Esc)")
+            .help("Hide HUD (\(store.hotKeyPreset.label) or Esc)")
         }
+    }
+
+    private func headerIconBtn(
+        systemName: String,
+        active: Bool,
+        tint: Color,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(active ? tint : muted)
+                .frame(width: 22, height: 22)
+                .background(active ? tint.opacity(0.16) : Color.white.opacity(0.04))
+                .cornerRadius(5)
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     private var statusDotColor: Color {
@@ -199,12 +212,75 @@ struct HudView: View {
 
     private var statusTextColor: Color {
         guard let st = store.status else { return muted }
-        if st.isLiveAccount { return Color(red: 1.0, green: 0.55, blue: 0.55) }
-        if st.canOrder { return Color(red: 0.65, green: 0.89, blue: 0.45) }
+        if st.isLiveAccount { return Color(red: 1.0, green: 0.56, blue: 0.56) }
+        if st.canOrder { return Color(red: 0.66, green: 0.90, blue: 0.48) }
         return amber
     }
 
-    // MARK: - Active Tickers Strip (jump to any open position / arm in 1 click)
+    // MARK: - Status / Error / Live-Account Banners
+
+    @ViewBuilder
+    private var statusAlerts: some View {
+        if let cfgErr = store.configError {
+            errorBox(cfgErr, actionLabel: "Locate config.json") {
+                store.chooseConfigFile()
+            }
+        } else if case .starting = store.bridgeProcessState, store.status == nil {
+            errorBox("Starting local tws-bridge…", actionLabel: "Log") {
+                store.openBridgeLog()
+            }
+        } else if case .failed(let why) = store.bridgeProcessState, store.status == nil {
+            errorBox("tws-bridge failed: \(why)", actionLabel: "Start Bridge") {
+                store.startBridge()
+            }
+        } else if let connErr = store.connectionError {
+            if store.bridgeProcessState.isManaged {
+                errorBox("Waiting for tws-bridge…", actionLabel: "Log") {
+                    store.openBridgeLog()
+                }
+            } else {
+                errorBox(connErr, actionLabel: "Start Bridge") {
+                    store.startBridge()
+                }
+            }
+        } else if store.status?.isLiveAccount == true {
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10))
+                Text("LIVE ACCOUNT")
+                    .font(.system(size: 10, weight: .bold))
+                Spacer()
+                Text(store.status?.paper_only == true ? "blocked (paperOnly)" : "REAL MONEY")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(red.opacity(0.85))
+            .cornerRadius(6)
+        }
+    }
+
+    private func bannerView(_ msg: String) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(store.bannerIsError ? red : green)
+                .frame(width: 6, height: 6)
+            Text(msg)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(store.bannerIsError ? Color(red: 1.0, green: 0.62, blue: 0.62) : Color(red: 0.72, green: 0.94, blue: 0.56))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background((store.bannerIsError ? red : green).opacity(0.13))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke((store.bannerIsError ? red : green).opacity(0.38), lineWidth: 1))
+        .cornerRadius(6)
+    }
+
+    // MARK: - Active Tickers Strip (1-click jump to any open position / arm / limit)
 
     private var activeTickersStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -225,8 +301,8 @@ struct HudView: View {
                                 .foregroundColor(tone)
                         }
                         .foregroundColor(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, 7)
+                        .frame(height: 22)
                         .background(selected ? tone.opacity(0.22) : cardBg)
                         .overlay(RoundedRectangle(cornerRadius: 5).stroke(selected ? tone : border, lineWidth: 1))
                         .cornerRadius(5)
@@ -235,6 +311,7 @@ struct HudView: View {
                 }
             }
         }
+        .frame(height: 24)
     }
 
     // MARK: - Quick Order Entry Section
@@ -255,7 +332,7 @@ struct HudView: View {
             // Row 2: Optional @ $ + Primary Buy button
             VStack(spacing: 3) {
                 HStack(spacing: 5) {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 3) {
                         Text("@")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(store.usingCustomPrice ? (store.confirmBounce ? amber : teal) : muted)
@@ -273,7 +350,7 @@ struct HudView: View {
                         }
                     }
                     .padding(.horizontal, 6)
-                    .frame(width: 86, height: 30)
+                    .frame(width: 90, height: 31)
                     .background(fieldBg)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
@@ -294,11 +371,11 @@ struct HudView: View {
                             if store.canClickBuy {
                                 Text("⌘↩")
                                     .font(.system(size: 9.5, weight: .medium))
-                                    .opacity(0.7)
+                                    .opacity(0.75)
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: 30)
+                        .frame(height: 31)
                         .background(buyButtonBg)
                         .foregroundColor(buyButtonFg)
                         .cornerRadius(6)
@@ -310,50 +387,62 @@ struct HudView: View {
 
                 Text(store.buySubline)
                     .font(.system(size: 9.5))
-                    .foregroundColor(store.overMaxNotional || (store.usingCustomPrice && !store.customPriceValid) ? Color(red: 1.0, green: 0.52, blue: 0.52) : muted)
+                    .foregroundColor(store.overMaxNotional || (store.usingCustomPrice && !store.customPriceValid) ? Color(red: 1.0, green: 0.54, blue: 0.54) : muted)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
 
-            Divider().background(border)
+            // Collapsible EMA / Bounce Drawer Bar
+            Button {
+                store.showEmaSection.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: store.showEmaSection ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(muted)
+                    Text("EMA / Bounce")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(Color.white.opacity(0.78))
+                    if !store.showEmaSection {
+                        Text("· \(store.emaCollapsedSummary)")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundColor(store.confirmBounce ? amber.opacity(0.9) : teal.opacity(0.9))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Text(store.showEmaSection ? "hide" : "⌘⇧↩")
+                        .font(.system(size: 9))
+                        .foregroundColor(muted)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.04))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(subtleBorder, lineWidth: 1))
+                .cornerRadius(5)
+            }
+            .buttonStyle(.plain)
 
+            if store.showEmaSection {
+                emaExpandedControls
+            }
+        }
+    }
+
+    private var emaExpandedControls: some View {
+        VStack(alignment: .leading, spacing: 7) {
             // Row 3: EMA / TF / +% / GTD
             HStack(spacing: 5) {
                 numField("EMA", text: $store.emaLen, placeholder: "7", invalid: store.emaLenVal == nil)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("TF")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundColor(muted)
-                    Picker("", selection: $store.emaTf) {
-                        ForEach(EmaTimeframe.allCases) { tf in
-                            Text(tf.rawValue).tag(tf)
-                        }
+                darkMenuField("TF", label: store.emaTf.rawValue) {
+                    ForEach(EmaTimeframe.allCases) { tf in
+                        Button(tf.rawValue) { store.emaTf = tf }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 22)
-                    .background(fieldBg)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(border, lineWidth: 1))
-                    .cornerRadius(5)
                 }
                 numField("+%", text: $store.emaOffsetPct, placeholder: "1", invalid: store.emaOffVal == nil)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("GTD")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundColor(muted)
-                    Picker("", selection: $store.gtd) {
-                        ForEach(GtdOption.allCases) { opt in
-                            Text(opt.label).tag(opt)
-                        }
+                darkMenuField("GTD", label: store.gtd.label) {
+                    ForEach(GtdOption.allCases) { opt in
+                        Button(opt.label) { store.gtd = opt }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 22)
-                    .background(fieldBg)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(border, lineWidth: 1))
-                    .cornerRadius(5)
                 }
             }
 
@@ -369,15 +458,15 @@ struct HudView: View {
             if store.confirmBounce {
                 HStack(spacing: 8) {
                     inlineTinyField("BOUNCE +%", text: $store.bouncePct, tint: amber)
-                    inlineTinyField("ABORT −%", text: $store.maxDipPct, tint: Color(red: 1.0, green: 0.55, blue: 0.55))
+                    inlineTinyField("ABORT −%", text: $store.maxDipPct, tint: Color(red: 1.0, green: 0.56, blue: 0.56))
                     Spacer(minLength: 0)
                     toggleChip("Reclaim ≥ lvl", isOn: $store.reclaimTarget, tint: amber)
                 }
                 .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(Color(red: 0.14, green: 0.11, blue: 0.06))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(amber.opacity(0.35), lineWidth: 1))
-                .cornerRadius(5)
+                .padding(.vertical, 5)
+                .background(amber.opacity(0.09))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(amber.opacity(0.32), lineWidth: 1))
+                .cornerRadius(6)
             }
 
             // Row 5: EMA Limit / Arm bounce + Preview
@@ -388,10 +477,10 @@ struct HudView: View {
                             Text(store.emaButtonTitle)
                                 .font(.system(size: 11.5, weight: .bold))
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.85)
+                                .minimumScaleFactor(0.84)
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: 30)
+                        .frame(height: 31)
                         .background(emaButtonBg)
                         .foregroundColor(emaButtonFg)
                         .cornerRadius(6)
@@ -404,10 +493,10 @@ struct HudView: View {
                         Text(store.previewLoading ? "…" : "Preview")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(store.confirmBounce ? amber : teal)
-                            .padding(.horizontal, 8)
-                            .frame(height: 30)
-                            .background(bg)
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke((store.confirmBounce ? amber : teal).opacity(0.7), lineWidth: 1))
+                            .padding(.horizontal, 9)
+                            .frame(height: 31)
+                            .background(Color.white.opacity(0.04))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke((store.confirmBounce ? amber : teal).opacity(0.65), lineWidth: 1))
                             .cornerRadius(6)
                     }
                     .buttonStyle(.plain)
@@ -427,25 +516,35 @@ struct HudView: View {
             if let pErr = store.emaPreviewError {
                 Text("Preview: \(pErr)")
                     .font(.system(size: 10))
-                    .foregroundColor(Color(red: 1.0, green: 0.55, blue: 0.55))
+                    .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
+                    .fixedSize(horizontal: false, vertical: true)
             } else if let p = store.emaPreview {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(store.confirmBounce ? "Target" : "Limit") \(BridgeFormat.px(p.limit)) (\(p.qty) sh · $\(Int(p.notional.rounded()))) · TP \(p.take_profit.map(BridgeFormat.px) ?? "off") · SL \(p.stop.map(BridgeFormat.px) ?? "off")")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundColor(store.confirmBounce ? amber : teal)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let note = p.note, !note.isEmpty {
                         Text(note)
                             .font(.system(size: 9.5))
                             .foregroundColor(muted)
                             .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(6)
+                .padding(7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background((store.confirmBounce ? amber : teal).opacity(0.10))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke((store.confirmBounce ? amber : teal).opacity(0.35), lineWidth: 1))
                 .cornerRadius(6)
             }
+
+            // Subtle keyboard shortcut hint
+            Text("\(store.hotKeyPreset.label) toggle · ⌘↩ buy · ⌘⇧↩ EMA · ⌘P preview · ⌘R sync")
+                .font(.system(size: 9))
+                .foregroundColor(Color.white.opacity(0.35))
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 1)
         }
     }
 
@@ -458,10 +557,12 @@ struct HudView: View {
             Text(BridgeFormat.armedSummary(a))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(tone)
+                .fixedSize(horizontal: false, vertical: true)
             if let qErr = a.quote_error, !qErr.isEmpty {
                 Text("⚠ no live quotes: \(qErr)")
                     .font(.system(size: 10))
-                    .foregroundColor(Color(red: 1.0, green: 0.55, blue: 0.55))
+                    .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if a.state != "triggering" {
                 Button { store.disarm(a) } label: {
@@ -469,7 +570,7 @@ struct HudView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundColor(amber)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 28)
+                        .frame(height: 29)
                         .background(amber.opacity(0.12))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(amber, lineWidth: 1))
                         .cornerRadius(6)
@@ -478,7 +579,7 @@ struct HudView: View {
                 .disabled(store.sendingKind != nil)
             }
         }
-        .padding(8)
+        .padding(9)
         .background(cardBg)
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(tone.opacity(0.45), lineWidth: 1))
         .cornerRadius(8)
@@ -495,22 +596,25 @@ struct HudView: View {
         let live = store.status?.isLiveAccount == true
         let sellLabel = o.isExitWorking
             ? (live ? "Sell LIVE lower" : "Sell lower")
-            : (live ? "Sell LIVE \(o.held)" : (o.held == o.sent.qty ? "Sell" : "Sell \(o.held)"))
+            : (live ? "Sell LIVE \(o.held)" : (o.held == o.sent.qty ? "Sell \(o.held)" : "Sell \(o.held)"))
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 7) {
             Text(BridgeFormat.orderSummary(o))
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(isHeld ? Color(red: 0.65, green: 0.90, blue: 0.45) : .white)
+                .foregroundColor(isHeld ? Color(red: 0.66, green: 0.91, blue: 0.46) : .white)
+                .fixedSize(horizontal: false, vertical: true)
 
             if let f = o.follow, f.active {
                 Text("following \(f.ema_tf) \(f.project_ema == true ? "Proj " : "")EMA\(f.ema_len) (\(BridgeFormat.px(f.ema))\(f.moves > 0 ? ", moved \(f.moves)×" : ""))")
                     .font(.system(size: 10))
                     .foregroundColor(teal)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let err = o.error, !err.isEmpty {
                 Text(err)
                     .font(.system(size: 10))
-                    .foregroundColor(Color(red: 1.0, green: 0.55, blue: 0.55))
+                    .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             // Sell / Partial Sell row
@@ -521,7 +625,7 @@ struct HudView: View {
                             .font(.system(size: 12, weight: .bold))
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 28)
+                            .frame(height: 29)
                             .background(red)
                             .cornerRadius(6)
                     }
@@ -535,7 +639,7 @@ struct HudView: View {
                             .textFieldStyle(.plain)
                             .font(.system(size: 11, design: .monospaced))
                             .multilineTextAlignment(.center)
-                            .frame(width: 34, height: 28)
+                            .frame(width: 34, height: 29)
                             .background(fieldBg)
                             .overlay(RoundedRectangle(cornerRadius: 5).stroke(border, lineWidth: 1))
                             .cornerRadius(5)
@@ -557,7 +661,7 @@ struct HudView: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundColor(.white)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 26)
+                                .frame(height: 27)
                                 .background(fieldBg)
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(border, lineWidth: 1))
                                 .cornerRadius(6)
@@ -571,7 +675,7 @@ struct HudView: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundColor(.white)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 26)
+                                .frame(height: 27)
                                 .background(fieldBg)
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(border, lineWidth: 1))
                                 .cornerRadius(6)
@@ -582,84 +686,130 @@ struct HudView: View {
                 }
             }
 
-            // Position management: SL->BE, SL->EMA, custom SL, custom TP, × TP
+            // Position management: 1-click SL->BE & SL->EMA always visible; custom SL/TP drawer collapsible
             if isHeld && !o.isExitWorking && store.status?.position_manage == true {
-                Divider().background(border)
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     miniOutlineBtn("SL→BE", tint: green, disabled: busy || !canMoveSl) { store.moveStopBE(o) }
-                    miniOutlineBtn("SL→EMA", tint: teal, disabled: busy || !canMoveSl) { store.moveStopEma(o) }
-                    TextField("7", text: $store.slEmaLen)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .multilineTextAlignment(.center)
-                        .frame(width: 28, height: 22)
-                        .background(fieldBg)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
+                    miniOutlineBtn("SL→\(store.slEmaTf.rawValue) EMA\(store.slEmaLen)", tint: teal, disabled: busy || !canMoveSl) {
+                        store.moveStopEma(o)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        store.showPositionAdvanced.toggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("SL/TP")
+                                .font(.system(size: 10, weight: .semibold))
+                            Image(systemName: store.showPositionAdvanced ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 8.5, weight: .bold))
+                        }
+                        .foregroundColor(muted)
+                        .padding(.horizontal, 6)
+                        .frame(height: 23)
+                        .background(Color.white.opacity(0.05))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(subtleBorder, lineWidth: 1))
                         .cornerRadius(4)
-                    Picker("", selection: $store.slEmaTf) {
-                        ForEach(EmaTimeframe.allCases) { tf in
-                            Text(tf.rawValue).tag(tf)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if store.showPositionAdvanced {
+                    Divider().background(subtleBorder)
+
+                    // EMA SL tuning
+                    HStack(spacing: 4) {
+                        Text("EMA SL")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(muted)
+                        TextField("7", text: $store.slEmaLen)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .multilineTextAlignment(.center)
+                            .frame(width: 28, height: 22)
+                            .background(fieldBg)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
+                            .cornerRadius(4)
+                        Menu {
+                            ForEach(EmaTimeframe.allCases) { tf in
+                                Button(tf.rawValue) { store.slEmaTf = tf }
+                            }
+                        } label: {
+                            HStack(spacing: 2) {
+                                Text(store.slEmaTf.rawValue)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 7.5))
+                                    .foregroundColor(muted)
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .frame(height: 22)
+                            .background(fieldBg)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
+                            .cornerRadius(4)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        TextField("0.5", text: $store.slEmaOffsetPct)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .multilineTextAlignment(.center)
+                            .frame(width: 34, height: 22)
+                            .background(fieldBg)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
+                            .cornerRadius(4)
+                        Text("-%")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(muted)
+                        Spacer(minLength: 0)
+                    }
+
+                    // Custom SL
+                    HStack(spacing: 4) {
+                        Text("SL")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(muted)
+                            .frame(width: 18, alignment: .leading)
+                        TextField("$ or ±% (e.g. 2.10 / +5%)", text: $store.slInput)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11, design: .monospaced))
+                            .padding(.horizontal, 5)
+                            .frame(height: 23)
+                            .background(fieldBg)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
+                            .cornerRadius(4)
+                            .onSubmit { store.moveStopCustom(o) }
+                        miniOutlineBtn("Set SL", tint: .white, disabled: busy || !canMoveSl || store.slInput.isEmpty) {
+                            store.moveStopCustom(o)
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(width: 48, height: 22)
-                    TextField("0.5", text: $store.slEmaOffsetPct)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .multilineTextAlignment(.center)
-                        .frame(width: 34, height: 22)
-                        .background(fieldBg)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
-                        .cornerRadius(4)
-                    Text("-%")
-                        .font(.system(size: 9.5))
-                        .foregroundColor(muted)
-                }
 
-                HStack(spacing: 4) {
-                    Text("SL")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(muted)
-                        .frame(width: 18, alignment: .leading)
-                    TextField("$ or ±% (e.g. 2.10 / +5%)", text: $store.slInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11, design: .monospaced))
-                        .padding(.horizontal, 5)
-                        .frame(height: 22)
-                        .background(fieldBg)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
-                        .cornerRadius(4)
-                        .onSubmit { store.moveStopCustom(o) }
-                    miniOutlineBtn("Set SL", tint: .white, disabled: busy || !canMoveSl || store.slInput.isEmpty) {
-                        store.moveStopCustom(o)
-                    }
-                }
-
-                HStack(spacing: 4) {
-                    Text("TP")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(muted)
-                        .frame(width: 18, alignment: .leading)
-                    TextField("$ or +% (e.g. 3.10 / +30%)", text: $store.tpInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11, design: .monospaced))
-                        .padding(.horizontal, 5)
-                        .frame(height: 22)
-                        .background(fieldBg)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
-                        .cornerRadius(4)
-                        .onSubmit { store.moveTargetCustom(o) }
-                    miniOutlineBtn("Set TP", tint: .white, disabled: busy || !canMoveTp || store.tpInput.isEmpty) {
-                        store.moveTargetCustom(o)
-                    }
-                    miniOutlineBtn("× TP", tint: red, disabled: busy || !o.hasWorkingTp) {
-                        store.cancelTarget(o)
+                    // Custom TP
+                    HStack(spacing: 4) {
+                        Text("TP")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(muted)
+                            .frame(width: 18, alignment: .leading)
+                        TextField("$ or +% (e.g. 3.10 / +30%)", text: $store.tpInput)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11, design: .monospaced))
+                            .padding(.horizontal, 5)
+                            .frame(height: 23)
+                            .background(fieldBg)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
+                            .cornerRadius(4)
+                            .onSubmit { store.moveTargetCustom(o) }
+                        miniOutlineBtn("Set TP", tint: .white, disabled: busy || !canMoveTp || store.tpInput.isEmpty) {
+                            store.moveTargetCustom(o)
+                        }
+                        miniOutlineBtn("× TP", tint: red, disabled: busy || !o.hasWorkingTp) {
+                            store.cancelTarget(o)
+                        }
                     }
                 }
             }
         }
-        .padding(8)
+        .padding(9)
         .background(cardBg)
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(isHeld ? green.opacity(0.45) : border, lineWidth: 1))
         .cornerRadius(8)
@@ -703,13 +853,49 @@ struct HudView: View {
                 .lineLimit(1)
             TextField(placeholder, text: text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11.5, design: .monospaced))
                 .foregroundColor(.white)
                 .padding(.horizontal, 5)
-                .frame(height: 22)
+                .frame(height: 23)
                 .background(fieldBg)
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(invalid ? red : border, lineWidth: 1))
                 .cornerRadius(5)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func darkMenuField<MenuContent: View>(
+        _ title: String,
+        label: String,
+        @ViewBuilder content: () -> MenuContent
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(muted)
+                .lineLimit(1)
+            Menu {
+                content()
+            } label: {
+                HStack(spacing: 2) {
+                    Text(label)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 7.5))
+                        .foregroundColor(muted)
+                }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity)
+                .frame(height: 23)
+                .background(fieldBg)
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(border, lineWidth: 1))
+                .cornerRadius(5)
+            }
+            .menuStyle(.borderlessButton)
+            .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity)
     }
@@ -723,7 +909,7 @@ struct HudView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 10.5, design: .monospaced))
                 .multilineTextAlignment(.center)
-                .frame(width: 34, height: 20)
+                .frame(width: 34, height: 21)
                 .background(fieldBg)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
                 .cornerRadius(4)
@@ -748,9 +934,9 @@ struct HudView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Color(red: 1.0, green: 0.55, blue: 0.55))
+                .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
                 .padding(.horizontal, 6)
-                .frame(height: 28)
+                .frame(height: 29)
                 .background(red.opacity(0.14))
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(red.opacity(0.6), lineWidth: 1))
                 .cornerRadius(5)
@@ -765,9 +951,9 @@ struct HudView: View {
             Text(title)
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundColor(tint)
-                .padding(.horizontal, 6)
-                .frame(height: 22)
-                .background(tint.opacity(0.10))
+                .padding(.horizontal, 7)
+                .frame(height: 23)
+                .background(tint.opacity(0.11))
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(tint.opacity(0.55), lineWidth: 1))
                 .cornerRadius(4)
         }
@@ -782,6 +968,7 @@ struct HudView: View {
                 .font(.system(size: 10.5))
                 .foregroundColor(amber)
                 .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             Button(actionLabel, action: action)
                 .font(.system(size: 10.5, weight: .semibold))

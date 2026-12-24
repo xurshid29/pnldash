@@ -6,17 +6,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
     private var panel: FloatingHudPanel!
     private var hotKeyManager: HotKeyManager!
+    private var previousApp: NSRunningApplication?
     private let store = HudStore()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-
+        setupEditMenu()
         setupMenuBar()
         setupPanel()
         setupHotKey()
 
-        store.onPinChanged = { [weak self] pinned in
-            self?.panel.level = pinned ? .floating : .floating
+        store.onPinChanged = { [weak self] _ in
             self?.updateStatusItem()
         }
         store.onHotKeyChanged = { [weak self] preset in
@@ -32,6 +32,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         store.shutdownManagedBridge()
+    }
+
+    /// Gives text fields standard ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z even in a menu-bar (.accessory) app.
+    private func setupEditMenu() {
+        let mainMenu = NSMenu()
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupMenuBar() {
@@ -53,11 +70,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func setupPanel() {
-        let view = HudView(store: store) { [weak self] in
-            self?.hidePanel()
-        }
-        panel = FloatingHudPanel(rootView: view)
+        panel = FloatingHudPanel()
         panel.delegate = self
+
+        let view = HudView(
+            store: store,
+            onClose: { [weak self] in self?.hidePanel() },
+            onHeightChange: { [weak panel] height in
+                panel?.updateContentHeight(height)
+            }
+        )
+        panel.setContent(view)
+
         panel.onEscape = { [weak self] in
             guard let self else { return }
             if self.store.usingCustomPrice {
@@ -105,7 +129,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         toggle.target = self
         menu.addItem(toggle)
 
-        let pin = NSMenuItem(title: "Pin Floating on Top", action: #selector(menuTogglePin), keyEquivalent: "")
+        let emaToggle = NSMenuItem(title: "Show EMA / Bounce Controls", action: #selector(menuToggleEmaSection), keyEquivalent: "")
+        emaToggle.state = store.showEmaSection ? .on : .off
+        emaToggle.target = self
+        menu.addItem(emaToggle)
+
+        let pin = NSMenuItem(title: "Keep Open on Esc (Pin)", action: #selector(menuTogglePin), keyEquivalent: "")
         pin.state = store.pinned ? .on : .off
         pin.target = self
         menu.addItem(pin)
@@ -114,6 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sync.state = store.autoSyncChrome ? .on : .off
         sync.target = self
         menu.addItem(sync)
+
+        let resetPos = NSMenuItem(title: "Reset HUD Position", action: #selector(menuResetPosition), keyEquivalent: "")
+        resetPos.target = self
+        menu.addItem(resetPos)
 
         menu.addItem(.separator())
 
@@ -186,8 +219,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func menuToggle() { togglePanel() }
+    @objc private func menuToggleEmaSection() { store.showEmaSection.toggle() }
     @objc private func menuTogglePin() { store.pinned.toggle() }
     @objc private func menuToggleSync() { store.autoSyncChrome.toggle() }
+    @objc private func menuResetPosition() {
+        panel.resetPosition()
+        if !panel.isVisible { showPanel() }
+    }
     @objc private func menuStartBridge() { store.startBridge() }
     @objc private func menuRestartBridge() { store.restartBridge() }
     @objc private func menuStopBridge() { store.stopBridge() }
@@ -203,8 +241,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// Single-press toggle: visible -> instant hide, hidden -> instant show & focus.
     func togglePanel() {
-        if panel.isVisible && (NSApp.isActive || panel.isKeyWindow) {
+        if panel.isVisible {
             hidePanel()
         } else {
             showPanel()
@@ -212,19 +251,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func showPanel() {
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousApp = front
+        }
+        panel.syncHeightFromHosting()
         panel.orderFrontRegardless()
+        panel.makeKey()
         NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
         store.onPanelShown()
     }
 
     func hidePanel() {
+        let wasActive = NSApp.isActive
         panel.savePosition()
         panel.orderOut(nil)
         store.onPanelHidden()
+        if wasActive, let prev = previousApp, !prev.isTerminated {
+            prev.activate()
+        }
+        previousApp = nil
     }
 
     func windowDidMove(_ notification: Notification) {
-        panel.savePosition()
+        panel.savePositionIfUserMoved()
     }
 }

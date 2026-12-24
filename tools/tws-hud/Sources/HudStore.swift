@@ -68,6 +68,8 @@ final class HudStore: ObservableObject {
     @Published var pinned: Bool = false { didSet { persist("pinned", pinned); onPinChanged?(pinned) } }
     @Published var autoSyncChrome: Bool = true { didSet { persist("autoSyncChrome", autoSyncChrome) } }
     @Published var autoStartBridge: Bool = true { didSet { persist("autoStartBridge", autoStartBridge) } }
+    @Published var showEmaSection: Bool = true { didSet { persist("showEmaSection", showEmaSection) } }
+    @Published var showPositionAdvanced: Bool = false { didSet { persist("showPositionAdvanced", showPositionAdvanced) } }
     @Published var hotKeyPreset: HotKeyPreset = .optionSpace {
         didSet {
             persist("hotKeyPreset", hotKeyPreset.rawValue)
@@ -135,6 +137,8 @@ final class HudStore: ObservableObject {
         if defaults.object(forKey: prefix + "pinned") != nil { pinned = defaults.bool(forKey: prefix + "pinned") }
         if defaults.object(forKey: prefix + "autoSyncChrome") != nil { autoSyncChrome = defaults.bool(forKey: prefix + "autoSyncChrome") }
         if defaults.object(forKey: prefix + "autoStartBridge") != nil { autoStartBridge = defaults.bool(forKey: prefix + "autoStartBridge") }
+        if defaults.object(forKey: prefix + "showEmaSection") != nil { showEmaSection = defaults.bool(forKey: prefix + "showEmaSection") }
+        if defaults.object(forKey: prefix + "showPositionAdvanced") != nil { showPositionAdvanced = defaults.bool(forKey: prefix + "showPositionAdvanced") }
         if let s = defaults.string(forKey: prefix + "hotKeyPreset"), let hk = HotKeyPreset(rawValue: s) { hotKeyPreset = hk }
     }
 
@@ -274,9 +278,9 @@ final class HudStore: ObservableObject {
         chromeTask?.cancel()
         chromeTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self else { continue }
-                if self.isVisible && self.pinned && self.autoSyncChrome && !self.isEditingTicker {
+                if self.isVisible && self.autoSyncChrome && !self.isEditingTicker {
                     await self.syncTickerFromChrome(silent: true)
                 }
             }
@@ -340,11 +344,9 @@ final class HudStore: ObservableObject {
 
     func onPanelShown() {
         isVisible = true
-        Task {
-            await refreshNow()
-            if autoSyncChrome {
-                await syncTickerFromChrome(silent: true)
-            }
+        Task { await refreshNow() }
+        if autoSyncChrome {
+            Task { await syncTickerFromChrome(silent: true) }
         }
     }
 
@@ -576,6 +578,14 @@ final class HudStore: ObservableObject {
             return "\(live ? "Arm LIVE" : "Arm bounce") \(effectiveSizeLabel) @ \(emaTf.rawValue) \(kind)\(off)"
         }
         return "\(live ? "Limit LIVE" : "Limit") \(effectiveSizeLabel) @ \(emaTf.rawValue) \(kind)\(off)"
+    }
+
+    var emaCollapsedSummary: String {
+        let len = emaLenVal ?? 7
+        let kind = projectEma ? "Proj EMA\(len)" : "EMA\(len)"
+        let off = (emaOffVal ?? 0) > 0 ? " +\(BridgeFormat.trimNum(emaOffVal ?? 0))%" : ""
+        let mode = confirmBounce ? " · bounce" : ""
+        return "\(emaTf.rawValue) \(kind)\(off)\(mode)"
     }
 
     var emaSubline: String {

@@ -31,9 +31,10 @@ open "build/TWS HUD.app"
 | **`⌘ R`** | Re-sync ticker from Chrome's active TradingView tab |
 | **`Esc`** | Clear custom `@ $` price (if filled), otherwise hide unpinned HUD |
 
-- **Top macOS Menu Bar:** displays live bridge status (`paper`, `1 HOLD`, `1 ARM`, `1 LMT`, `LIVE`, `off`). Left-click toggles the HUD; right-click opens preferences (Pin on top, Chrome auto-sync, Global hotkey, Halt/Resume orders, Locate `config.json`, Quit).
-- **Pin (`📌`)**: keeps the HUD floating cleanly in your corner while watching charts (drag anywhere by the background/header — position is remembered).
-- **Position Management:** when the selected ticker holds shares, waits to fill, or has an armed bounce, the HUD switches automatically to show `Sell`, `50%`, `25%`, custom `%`, `SL→BE`, `SL→EMA`, custom `SL` / `TP`, `× TP`, `Chase`, `Cancel`, and `Disarm`. Active tickers on other symbols show as clickable status pills at the top.
+- **Top macOS Menu Bar:** displays live bridge status (`paper`, `1 HOLD`, `1 ARM`, `1 LMT`, `LIVE`, `off`). Left-click toggles the HUD; right-click opens preferences (Show EMA Controls, Pin, Chrome auto-sync, Reset HUD Position, Global hotkey, Bridge Start/Restart/Stop, Halt/Resume orders, Locate `config.json`, Quit).
+- **Compact & Expandable:** collapse **`EMA / Bounce`** into a single summary bar when you only need quick Buy/Sell, and expand **`SL/TP`** inside held positions when adjusting custom Stop / Target levels.
+- **Pin (`📌`)**: prevents `Esc` from hiding the HUD (single-press `⌥ Space` always toggles it cleanly; drag anywhere by the header/background — top-left position is remembered).
+- **Position Management:** when the selected ticker holds shares, waits to fill, or has an armed bounce, the HUD switches automatically to show `Sell`, `50%`, `25%`, custom `%`, `SL→BE`, `SL→EMA`, expandable custom `SL` / `TP` & `× TP`, `Chase`, `Cancel`, and `Disarm`. Active tickers on other symbols show as clickable status pills at the top.
 
 ## Security & Safety
 

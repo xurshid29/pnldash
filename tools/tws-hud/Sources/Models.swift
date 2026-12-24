@@ -1,4 +1,57 @@
+import CoreGraphics
 import Foundation
+
+// MARK: - Top-anchored HUD frame geometry (pure, unit-tested)
+
+enum HudGeometry {
+    static let margin: CGFloat = 8
+
+    /// Resizes a floating panel while anchoring its TOP edge (`maxY`) and keeping it strictly
+    /// inside `visibleFrame` (never overlapping the macOS menu bar or Dock).
+    static func resizedFrame(
+        current: CGRect,
+        width: CGFloat,
+        targetHeight: CGFloat,
+        visibleFrame: CGRect
+    ) -> CGRect {
+        let maxH = max(120, visibleFrame.height - margin * 2)
+        let h = min(max(ceil(targetHeight), 48), maxH)
+        let w = min(width, max(200, visibleFrame.width - margin * 2))
+        let topY = current.maxY
+        let raw = CGRect(x: current.minX, y: topY - h, width: w, height: h)
+        return clamped(raw, inside: visibleFrame)
+    }
+
+    static func defaultFrame(width: CGFloat, height: CGFloat, visibleFrame: CGRect) -> CGRect {
+        let maxH = max(120, visibleFrame.height - margin * 2)
+        let h = min(max(ceil(height), 48), maxH)
+        let x = visibleFrame.maxX - width - 16
+        let y = visibleFrame.maxY - h - 12
+        return clamped(CGRect(x: x, y: y, width: width, height: h), inside: visibleFrame)
+    }
+
+    static func frameFromTopLeft(
+        x: CGFloat,
+        topY: CGFloat,
+        width: CGFloat,
+        height: CGFloat,
+        visibleFrame: CGRect
+    ) -> CGRect {
+        let maxH = max(120, visibleFrame.height - margin * 2)
+        let h = min(max(ceil(height), 48), maxH)
+        return clamped(CGRect(x: x, y: topY - h, width: width, height: h), inside: visibleFrame)
+    }
+
+    static func clamped(_ rect: CGRect, inside vf: CGRect) -> CGRect {
+        let minX = vf.minX + margin
+        let maxX = max(minX, vf.maxX - rect.width - margin)
+        let minY = vf.minY + margin
+        let maxY = max(minY, vf.maxY - rect.height - margin)
+        let x = min(max(rect.origin.x, minX), maxX)
+        let y = min(max(rect.origin.y, minY), maxY)
+        return CGRect(x: floor(x), y: floor(y), width: rect.width, height: rect.height)
+    }
+}
 
 // MARK: - Bridge config discovery (reads local tools/tws-bridge/config.json; never prints token)
 

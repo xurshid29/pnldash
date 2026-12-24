@@ -38,7 +38,29 @@ let nodePath = BridgeSupervisor.resolveNodePath()
 expect(nodePath != nil && FileManager.default.isExecutableFile(atPath: nodePath!), "resolves executable node binary")
 expect(BridgeSupervisor.bridgeDirectory(fromConfigPath: "/tmp/repo/tools/tws-bridge/config.json").path == "/tmp/repo/tools/tws-bridge", "bridge directory from config.json")
 
-print("OK: all TWS HUD unit checks passed (16/16)")
+// HudGeometry top-anchored resize & screen clamping tests
+let screenVF = CGRect(x: 0, y: 0, width: 1728, height: 1050)
+let initial = HudGeometry.defaultFrame(width: 368, height: 160, visibleFrame: screenVF)
+expect(initial.maxY == 1038 && initial.minY == 878, "defaultFrame anchors cleanly below menu bar")
+
+// Expanding downwards keeps top edge (maxY) pinned so header never jumps
+let grown = HudGeometry.resizedFrame(current: initial, width: 368, targetHeight: 360, visibleFrame: screenVF)
+expect(grown.maxY == initial.maxY && grown.height == 360 && grown.minY == 678, "grow anchors top edge")
+
+// Shrinking back keeps top edge pinned
+let shrunk = HudGeometry.resizedFrame(current: grown, width: 368, targetHeight: 150, visibleFrame: screenVF)
+expect(shrunk.maxY == initial.maxY && shrunk.height == 150, "shrink anchors top edge")
+
+// Panel dragged near bottom nudges up instead of clipping below Dock
+let nearBottom = CGRect(x: 100, y: 20, width: 368, height: 140)
+let bottomGrown = HudGeometry.resizedFrame(current: nearBottom, width: 368, targetHeight: 360, visibleFrame: screenVF)
+expect(bottomGrown.minY >= screenVF.minY + HudGeometry.margin, "clamps above bottom edge")
+
+// Panel saved above menu bar clamps cleanly under menu bar
+let aboveMenu = HudGeometry.frameFromTopLeft(x: 1600, topY: 1120, width: 368, height: 260, visibleFrame: screenVF)
+expect(aboveMenu.maxY <= screenVF.maxY - HudGeometry.margin && aboveMenu.maxX <= screenVF.maxX - HudGeometry.margin, "clamps below menu bar and inside right edge")
+
+print("OK: all TWS HUD unit checks passed (21/21)")
 EOF
 
 swiftc \
