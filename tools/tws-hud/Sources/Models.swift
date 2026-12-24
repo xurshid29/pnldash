@@ -51,6 +51,22 @@ enum HudGeometry {
         let y = min(max(rect.origin.y, minY), maxY)
         return CGRect(x: floor(x), y: floor(y), width: rect.width, height: rect.height)
     }
+
+    /// Decides whether an incoming Chrome TradingView ticker should replace the HUD's active ticker.
+    /// - `force == true` (panel shown, ⌘R, manual sync click): always adopt Chrome's ticker.
+    /// - `force == false` (background tab-switch watcher): adopt when Chrome switched to a new
+    ///   tab/symbol (`detected != lastSynced`) or when the HUD ticker is currently empty, so manual
+    ///   selection (e.g. clicking a `JUNS HOLD` pill) isn't overwritten while Chrome stays put.
+    static func shouldAdoptChromeTicker(
+        detected: String,
+        currentTicker: String,
+        lastSynced: String?,
+        force: Bool
+    ) -> Bool {
+        if force { return true }
+        if currentTicker.isEmpty { return true }
+        return detected != lastSynced
+    }
 }
 
 // MARK: - Bridge config discovery (reads local tools/tws-bridge/config.json; never prints token)

@@ -60,7 +60,13 @@ expect(bottomGrown.minY >= screenVF.minY + HudGeometry.margin, "clamps above bot
 let aboveMenu = HudGeometry.frameFromTopLeft(x: 1600, topY: 1120, width: 368, height: 260, visibleFrame: screenVF)
 expect(aboveMenu.maxY <= screenVF.maxY - HudGeometry.margin && aboveMenu.maxX <= screenVF.maxX - HudGeometry.margin, "clamps below menu bar and inside right edge")
 
-print("OK: all TWS HUD unit checks passed (21/21)")
+// Chrome tab-switch vs manual override decision tests
+expect(HudGeometry.shouldAdoptChromeTicker(detected: "FOFO", currentTicker: "SGLY", lastSynced: "SGLY", force: false) == true, "tab switch SGLY -> FOFO adopts FOFO")
+expect(HudGeometry.shouldAdoptChromeTicker(detected: "SGLY", currentTicker: "JUNS", lastSynced: "SGLY", force: false) == false, "clicking JUNS pill keeps JUNS while Chrome stays on SGLY")
+expect(HudGeometry.shouldAdoptChromeTicker(detected: "SGLY", currentTicker: "JUNS", lastSynced: "SGLY", force: true) == true, "explicit sync (⌘R / reopen) adopts Chrome SGLY")
+expect(HudGeometry.shouldAdoptChromeTicker(detected: "SGLY", currentTicker: "", lastSynced: "SGLY", force: false) == true, "empty ticker adopts Chrome SGLY")
+
+print("OK: all TWS HUD unit checks passed (25/25)")
 EOF
 
 swiftc \

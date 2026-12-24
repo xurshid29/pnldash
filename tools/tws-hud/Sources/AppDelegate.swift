@@ -100,7 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.store.runEmaPreview()
         }
         panel.onCmdR = { [weak self] in
-            Task { await self?.store.syncTickerFromChrome(silent: false) }
+            Task { await self?.store.syncTickerFromChrome(silent: false, force: true) }
+        }
+        panel.onCmdL = { [weak self] in
+            self?.store.focusTickerRequest += 1
         }
     }
 
@@ -258,19 +261,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.syncHeightFromHosting()
         panel.orderFrontRegardless()
         panel.makeKey()
+        panel.makeFirstResponder(nil)
         NSApp.activate(ignoringOtherApps: true)
+        store.isPanelKey = true
+        store.isEditingTicker = false
         store.onPanelShown()
+        // Clear AppKit's automatic first-responder focus on the ticker field after activation
+        // unless the user explicitly focused it (⌘L or click).
+        let req = store.focusTickerRequest
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.store.focusTickerRequest == req else { return }
+            self.panel.makeFirstResponder(nil)
+            self.store.isEditingTicker = false
+        }
     }
 
     func hidePanel() {
         let wasActive = NSApp.isActive
         panel.savePosition()
+        panel.makeFirstResponder(nil)
         panel.orderOut(nil)
+        store.isPanelKey = false
+        store.isEditingTicker = false
         store.onPanelHidden()
         if wasActive, let prev = previousApp, !prev.isTerminated {
             prev.activate()
         }
         previousApp = nil
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        store.isPanelKey = true
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        store.isPanelKey = false
+        store.isEditingTicker = false
+        panel.makeFirstResponder(nil)
     }
 
     func windowDidMove(_ notification: Notification) {

@@ -13,6 +13,7 @@ final class FloatingHudPanel: NSPanel {
     var onCmdShiftEnter: (() -> Void)?
     var onCmdP: (() -> Void)?
     var onCmdR: (() -> Void)?
+    var onCmdL: (() -> Void)?
 
     // Stores [minX, maxY] (top-left anchor) so height changes never shift the top header bar.
     private static let topLeftKey = "twsHud.panelTopLeft"
@@ -103,6 +104,11 @@ final class FloatingHudPanel: NSPanel {
         // ⌘R -> Re-sync ticker from Chrome
         if flags == [.command] && event.charactersIgnoringModifiers?.lowercased() == "r" {
             onCmdR?()
+            return true
+        }
+        // ⌘L -> Focus ticker box for manual entry
+        if flags == [.command] && event.charactersIgnoringModifiers?.lowercased() == "l" {
+            onCmdL?()
             return true
         }
         return super.performKeyEquivalent(with: event)

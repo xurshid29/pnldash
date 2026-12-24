@@ -35,6 +35,9 @@ final class HudStore: ObservableObject {
     @Published var detectedFromChrome: Bool = false
     @Published var chromePermissionDenied: Bool = false
     @Published var isEditingTicker: Bool = false
+    @Published var isPanelKey: Bool = false
+    @Published var focusTickerRequest: Int = 0
+    private var lastSyncedChromeTicker: String?
 
     // MARK: - Quick Order Persisted Settings
     @Published var amountUsd: String = "" { didSet { persist("amountUsd", amountUsd) } }
@@ -278,10 +281,11 @@ final class HudStore: ObservableObject {
         chromeTask?.cancel()
         chromeTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(nanoseconds: 450_000_000)
                 guard let self else { continue }
-                if self.isVisible && self.autoSyncChrome && !self.isEditingTicker {
-                    await self.syncTickerFromChrome(silent: true)
+                let activelyTyping = self.isPanelKey && self.isEditingTicker
+                if self.isVisible && self.autoSyncChrome && !activelyTyping {
+                    await self.syncTickerFromChrome(silent: true, force: false)
                 }
             }
         }
@@ -323,14 +327,21 @@ final class HudStore: ObservableObject {
         onStatusBarNeedsUpdate?()
     }
 
-    func syncTickerFromChrome(silent: Bool = false) async {
+    func syncTickerFromChrome(silent: Bool = false, force: Bool = true) async {
         let res = await ChromeTickerDetector.detectActiveTicker()
         chromePermissionDenied = res.permissionDenied
         if let sym = res.ticker {
-            if sym != ticker {
-                ticker = sym
-                detectedFromChrome = true
-            } else {
+            let adopt = HudGeometry.shouldAdoptChromeTicker(
+                detected: sym,
+                currentTicker: ticker,
+                lastSynced: lastSyncedChromeTicker,
+                force: force
+            )
+            lastSyncedChromeTicker = sym
+            if adopt {
+                if sym != ticker {
+                    ticker = sym
+                }
                 detectedFromChrome = true
             }
         } else if !silent {
@@ -346,7 +357,7 @@ final class HudStore: ObservableObject {
         isVisible = true
         Task { await refreshNow() }
         if autoSyncChrome {
-            Task { await syncTickerFromChrome(silent: true) }
+            Task { await syncTickerFromChrome(silent: true, force: true) }
         }
     }
 

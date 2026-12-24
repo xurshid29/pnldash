@@ -94,6 +94,14 @@ struct HudView: View {
         .onChange(of: tickerFocused) { _, focused in
             store.isEditingTicker = focused
         }
+        .onChange(of: store.isPanelKey) { _, isKey in
+            if !isKey && tickerFocused {
+                tickerFocused = false
+            }
+        }
+        .onChange(of: store.focusTickerRequest) { _, _ in
+            tickerFocused = true
+        }
     }
 
     // MARK: - Header Bar (Always Visible, Draggable)
@@ -118,7 +126,7 @@ struct HudView: View {
                         tickerFocused = false
                     }
                 Button {
-                    Task { await store.syncTickerFromChrome(silent: false) }
+                    Task { await store.syncTickerFromChrome(silent: false, force: true) }
                 } label: {
                     Image(systemName: store.detectedFromChrome ? "globe" : "arrow.clockwise")
                         .font(.system(size: 10, weight: .semibold))
@@ -749,6 +757,7 @@ struct HudView: View {
                             .cornerRadius(4)
                         }
                         .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
                         .fixedSize()
                         TextField("0.5", text: $store.slEmaOffsetPct)
                             .textFieldStyle(.plain)
@@ -895,6 +904,7 @@ struct HudView: View {
                 .cornerRadius(5)
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity)
