@@ -724,11 +724,11 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (valid) saveSlEmaParams(valid);
     return next;
   });
-  // Per-order inline drafts for partial sell %, custom SL level, and custom TP level.
-  const [orderDrafts, setOrderDrafts] = useState<Record<number, { pct: string; sl: string; tp: string }>>({});
-  const getOrderDraft = (orderId: number) => orderDrafts[orderId] ?? { pct: '33', sl: '', tp: '' };
-  const patchOrderDraft = (orderId: number, patch: Partial<{ pct: string; sl: string; tp: string }>) =>
-    setOrderDrafts((prev) => ({ ...prev, [orderId]: { ...(prev[orderId] ?? { pct: '33', sl: '', tp: '' }), ...patch } }));
+  // Per-order inline drafts for partial sell %, optional manual sell limit $, custom SL, and custom TP.
+  const [orderDrafts, setOrderDrafts] = useState<Record<number, { pct: string; sl: string; tp: string; sellPx: string }>>({});
+  const getOrderDraft = (orderId: number) => orderDrafts[orderId] ?? { pct: '33', sl: '', tp: '', sellPx: '' };
+  const patchOrderDraft = (orderId: number, patch: Partial<{ pct: string; sl: string; tp: string; sellPx: string }>) =>
+    setOrderDrafts((prev) => ({ ...prev, [orderId]: { ...(prev[orderId] ?? { pct: '33', sl: '', tp: '', sellPx: '' }), ...patch } }));
   // TWS bridge (2026-11-26): off unless switched on in this browser. Then a fresh alert's row
   // has a Buy button that places the operator's bracket order — through a program on this
   // computer, never through our API — and the row shows that order with what can be asked of it:
@@ -979,13 +979,14 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (heldBack(`${scope}chase:${b.order_id}`, ticker, 'Chase')) return;
     tws.chase(b.order_id, ticker);
   };
-  const sellOrder = (b: BridgeOrderBlock, ticker: string, scope: string, pct?: number, holdTag?: string) => {
+  const sellOrder = (b: BridgeOrderBlock, ticker: string, scope: string, pct?: number, holdTag?: string, limitPrice?: number) => {
     const key = pct != null && pct < 100
       ? `${scope}sell:${b.order_id}:${holdTag ?? `p${pct}`}`
       : `${scope}sell:${b.order_id}:${b.sell?.lower ? 'lower' : 'first'}`;
     const label = pct != null && pct < 100 ? `Sell ${pct}%` : (b.sell?.label ?? 'Sell');
     if (b.sell == null || heldBack(key, ticker, label)) return;
-    tws.sell(b.order_id, ticker, pct);
+    if (limitPrice != null) patchOrderDraft(b.order_id, { sellPx: '' });
+    tws.sell(b.order_id, ticker, pct, limitPrice);
   };
   const stopOrderClick = (b: BridgeOrderBlock, ticker: string, params: BridgeStopParams) => {
     tws.moveStop(b.order_id, ticker, params);
@@ -1001,7 +1002,14 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     if (b.sell == null && !b.chase && b.cancel == null) return null;
     const m = b.manage;
     const showManage = b.sell != null && !b.sell.lower && m != null;
-    const draft = showManage ? getOrderDraft(b.order_id) : null;
+    const draft = b.sell != null ? getOrderDraft(b.order_id) : null;
+    const sellPxTrim = draft?.sellPx.trim().replace(/^\$/, '') ?? '';
+    const usingSellPx = sellPxTrim !== '';
+    const parsedSellPxRaw = usingSellPx ? Number(sellPxTrim) : Number.NaN;
+    const manualSellPx = usingSellPx && Number.isFinite(parsedSellPxRaw) && parsedSellPxRaw > 0 && parsedSellPxRaw < 100_000 ? parsedSellPxRaw : undefined;
+    const sellPxInvalid = usingSellPx && manualSellPx == null;
+    const supportsSellPx = tws.status?.sell_limit_price === true;
+    const dataDown = Boolean(tws.status?.tws.connected && tws.status?.tws.market_data_error);
     const parsedPct = draft != null && draft.pct.trim() !== '' ? Number(draft.pct) : Number.NaN;
     const validPct = Number.isFinite(parsedPct) && parsedPct >= 1 && parsedPct < 100 ? parsedPct : null;
     const parsedSl = draft != null ? parseLevelInput(draft.sl, 'sl') : null;
@@ -1010,8 +1018,8 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     const canMoveSl = m != null && (m.hasStop || !m.hasTp);
     const canMoveTp = m != null && (m.hasTp || !m.hasStop);
     const submitCustomPct = () => {
-      if (validPct == null || !canPartial || b.busy != null) return;
-      sellOrder(b, ticker, scope, validPct, 'pcustom');
+      if (validPct == null || !canPartial || b.busy != null || sellPxInvalid) return;
+      sellOrder(b, ticker, scope, validPct, 'pcustom', manualSellPx);
     };
     const submitSl = () => {
       if (parsedSl == null || !canMoveSl || b.busy != null) return;
@@ -1029,16 +1037,22 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           <>
             <div style={{ ...MANAGE_ROW, marginTop: 4 }}>
               <span ref={holdRef(`${scope}sell:${b.order_id}:first`)} style={{ flex: 1.4, minWidth: 0, display: 'flex' }}>
-                <Button type="primary" danger disabled={b.busy != null} onClick={() => sellOrder(b, ticker, scope)} style={SELL_BTN}>
-                  {b.busy === 'sell' ? 'selling…' : b.sell!.label}
+                <Button
+                  type="primary"
+                  danger
+                  disabled={b.busy != null || sellPxInvalid}
+                  onClick={() => sellOrder(b, ticker, scope, undefined, undefined, manualSellPx)}
+                  style={SELL_BTN}
+                >
+                  {b.busy === 'sell' ? 'selling…' : `${b.sell!.label}${manualSellPx != null ? ` @ ${bridgePx(manualSellPx)}` : ''}`}
                 </Button>
               </span>
               <span ref={holdRef(`${scope}sell:${b.order_id}:p50`)} style={{ display: 'inline-flex' }}>
                 <Button
                   danger
-                  disabled={b.busy != null || !canPartial}
-                  title={canPartial ? `Sell 50% (${Math.floor(m.heldQty * 0.5)} sh) at bid` : 'Only 1 share held — use Sell'}
-                  onClick={() => sellOrder(b, ticker, scope, 50)}
+                  disabled={b.busy != null || !canPartial || sellPxInvalid}
+                  title={canPartial ? `Sell 50% (${Math.floor(m.heldQty * 0.5)} sh)${manualSellPx != null ? ` @ ${bridgePx(manualSellPx)}` : ' at bid'}` : 'Only 1 share held — use Sell'}
+                  onClick={() => sellOrder(b, ticker, scope, 50, undefined, manualSellPx)}
                   style={MINI_SELL_BTN}
                 >
                   50%
@@ -1047,9 +1061,9 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               <span ref={holdRef(`${scope}sell:${b.order_id}:p25`)} style={{ display: 'inline-flex' }}>
                 <Button
                   danger
-                  disabled={b.busy != null || !canPartial}
-                  title={canPartial ? `Sell 25% (${Math.floor(m.heldQty * 0.25)} sh) at bid` : 'Only 1 share held — use Sell'}
-                  onClick={() => sellOrder(b, ticker, scope, 25)}
+                  disabled={b.busy != null || !canPartial || sellPxInvalid}
+                  title={canPartial ? `Sell 25% (${Math.floor(m.heldQty * 0.25)} sh)${manualSellPx != null ? ` @ ${bridgePx(manualSellPx)}` : ' at bid'}` : 'Only 1 share held — use Sell'}
+                  onClick={() => sellOrder(b, ticker, scope, 25, undefined, manualSellPx)}
                   style={MINI_SELL_BTN}
                 >
                   25%
@@ -1070,8 +1084,8 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               <span ref={holdRef(`${scope}sell:${b.order_id}:pcustom`)} style={{ display: 'inline-flex' }}>
                 <Button
                   danger
-                  disabled={b.busy != null || !canPartial || validPct == null}
-                  title={validPct != null ? `Sell ${validPct}% (${Math.floor(m.heldQty * validPct / 100)} sh) at bid` : 'Enter 1–99%'}
+                  disabled={b.busy != null || !canPartial || validPct == null || sellPxInvalid}
+                  title={validPct != null ? `Sell ${validPct}% (${Math.floor(m.heldQty * validPct / 100)} sh)${manualSellPx != null ? ` @ ${bridgePx(manualSellPx)}` : ' at bid'}` : 'Enter 1–99%'}
                   onClick={submitCustomPct}
                   style={{ ...MINI_SELL_BTN, padding: '0 6px' }}
                 >
@@ -1079,6 +1093,19 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 </Button>
               </span>
             </div>
+            {supportsSellPx && (dataDown || usingSellPx) && (
+              <div style={{ ...MANAGE_ROW, marginTop: 4 }}>
+                <span style={{ ...MANAGE_TAG, color: dataDown ? '#faad14' : '#5cdbd3' }}>@ $</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={dataDown ? 'TWS data down — enter TV price to sell' : 'manual sell limit $ (blank = bid)'}
+                  value={draft!.sellPx}
+                  onChange={(e) => patchOrderDraft(b.order_id, { sellPx: e.target.value })}
+                  style={{ ...MINI_INPUT, flex: 1, borderColor: sellPxInvalid ? '#ff4d4f' : dataDown ? '#faad14' : '#13c2c2' }}
+                />
+              </div>
+            )}
             {(b.chase || b.cancel != null) && (
               <div style={BTN_ROW}>
                 {b.chase && (
@@ -1216,10 +1243,28 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
             <div style={BTN_ROW}>
               {b.sell != null && (
                 <span ref={holdRef(`${scope}sell:${b.order_id}:${b.sell.lower ? 'lower' : 'first'}`)} style={BTN_CELL}>
-                  <Button type="primary" danger disabled={b.busy != null} onClick={() => sellOrder(b, ticker, scope)} style={SELL_BTN}>
-                    {b.busy === 'sell' ? 'selling…' : b.sell.label}
-                  </Button>
-                  <span style={BTN_NOTE}>at the bid</span>
+                  <div style={{ display: 'flex', gap: 4, width: '100%' }}>
+                    {supportsSellPx && (dataDown || usingSellPx) && (
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="@ $"
+                        value={draft!.sellPx}
+                        onChange={(e) => patchOrderDraft(b.order_id, { sellPx: e.target.value })}
+                        style={{ ...MINI_INPUT, width: 62, height: 28, borderColor: sellPxInvalid ? '#ff4d4f' : '#faad14' }}
+                      />
+                    )}
+                    <Button
+                      type="primary"
+                      danger
+                      disabled={b.busy != null || sellPxInvalid}
+                      onClick={() => sellOrder(b, ticker, scope, undefined, undefined, manualSellPx)}
+                      style={SELL_BTN}
+                    >
+                      {b.busy === 'sell' ? 'selling…' : `${b.sell.label}${manualSellPx != null ? ` @ ${bridgePx(manualSellPx)}` : ''}`}
+                    </Button>
+                  </div>
+                  <span style={BTN_NOTE}>{manualSellPx != null ? 'manual limit' : 'at the bid'}</span>
                 </span>
               )}
               {b.chase && (

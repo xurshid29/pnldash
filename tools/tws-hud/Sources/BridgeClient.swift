@@ -104,11 +104,14 @@ final class BridgeClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
         let _: Ack = try await send(conn: conn, method: "POST", path: "/chase", body: ["order_id": orderId], timeout: 6.0)
     }
 
-    func sell(conn: BridgeConnection, orderId: Int, pct: Double? = nil) async throws {
+    func sell(conn: BridgeConnection, orderId: Int, pct: Double? = nil, limitPrice: Double? = nil) async throws {
         struct Ack: Decodable { let order_id: Int }
         var body: [String: Any] = ["order_id": orderId]
         if let pct, pct > 0, pct < 100 {
             body["pct"] = pct
+        }
+        if let limitPrice, limitPrice > 0 {
+            body["limit_price"] = limitPrice
         }
         let _: Ack = try await send(conn: conn, method: "POST", path: "/sell", body: body, timeout: 8.0)
     }

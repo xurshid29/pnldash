@@ -173,7 +173,16 @@ export interface StatusData {
    * `offline`: TWS is connected to the bridge but says it has lost IB's servers; orders are
    * refused (`tws_offline`) until it is back. Always false while `connected` is false.
    */
-  tws: { connected: boolean; port: number; paper: boolean; accounts: string[]; offline: boolean };
+  tws: {
+    connected: boolean;
+    port: number;
+    paper: boolean;
+    accounts: string[];
+    offline: boolean;
+    /** Non-null when TWS reported broken US market data or a competing IBKR session. */
+    market_data_error: string | null;
+    market_data_code: number | null;
+  };
   enabled: boolean;
   halted: boolean;
   paper_only: boolean;
@@ -200,6 +209,8 @@ export interface StatusData {
   bounce_entry: true;
   /** True when quick orders accept `amount_usd`, `limit_offset_pct`, `max_spread_pct`, and custom `limit_price`. */
   quick_controls: true;
+  /** True when `POST /sell` accepts an optional manual `limit_price` fallback (works even if TWS market data is down). */
+  sell_limit_price: true;
   /** Today's armed bounce watches (active and completed), newest first. */
   armed: ArmedBounceRecord[];
 }
@@ -677,13 +688,23 @@ function parseOrderIdValue(value: unknown): number {
   return value;
 }
 
-/** The `{ order_id, pct? }` body of `/sell`: omitted or 100 = sell everything held; 1..<100 = partial sell. */
-function parseSellRequest(body: unknown): { orderId: number; pct: number | null } {
-  const f = fields(body, ["order_id", "pct"]);
+/** The `{ order_id, pct?, limit_price? }` body of `/sell`: omitted or 100 = sell everything held; 1..<100 = partial sell. */
+function parseSellRequest(body: unknown): { orderId: number; pct: number | null; limitPrice: number | null } {
+  const f = fields(body, ["order_id", "pct", "limit_price"]);
   const orderId = parseOrderIdValue(f["order_id"]);
-  if (!given(f["pct"])) return { orderId, pct: null };
-  const pct = parsePctBound(f["pct"], "pct", 1, 100);
-  return { orderId, pct: pct >= 100 - 1e-9 ? null : pct };
+  let pct: number | null = null;
+  if (given(f["pct"])) {
+    const parsed = parsePctBound(f["pct"], "pct", 1, 100);
+    pct = parsed >= 100 - 1e-9 ? null : parsed;
+  }
+  let limitPrice: number | null = null;
+  if (given(f["limit_price"])) {
+    const raw = parsePrice(f["limit_price"], "limit_price");
+    const rounded = roundDown(raw);
+    if (!(rounded > 0)) throw badRequest("limit_price rounds to zero");
+    limitPrice = rounded;
+  }
+  return { orderId, pct, limitPrice };
 }
 
 type StopMoveRequest =
@@ -1265,6 +1286,7 @@ export class Bridge {
     const accounts = this.link.getAccounts();
     const today = nyDate(this.clock());
     const connected = this.link.isReady();
+    const dataIssue = connected ? this.link.getMarketDataIssue() : null;
     return {
       version: this.version,
       tws: {
@@ -1273,6 +1295,8 @@ export class Bridge {
         paper: isPaper(accounts),
         accounts: accounts.map(maskAccount),
         offline: connected && this.link.isServerLinkLost(),
+        market_data_error: dataIssue?.message ?? null,
+        market_data_code: dataIssue?.code ?? null,
       },
       enabled: this.config.enabled,
       halted: this.config.halted,
@@ -1288,6 +1312,7 @@ export class Bridge {
       ema_valid_sec: true,
       bounce_entry: true,
       quick_controls: true,
+      sell_limit_price: true,
       armed: this.bounce.listToday(),
     };
   }
@@ -2137,9 +2162,9 @@ export class Bridge {
    * click: it cannot open a short.
    */
   async sell(body: unknown): Promise<SellData> {
-    const { orderId, pct } = parseSellRequest(body);
-    if (pct === null) return this.runSell(orderId, null);
-    return this.runPartialSell(orderId, pct);
+    const { orderId, pct, limitPrice } = parseSellRequest(body);
+    if (pct === null) return this.runSell(orderId, null, limitPrice);
+    return this.runPartialSell(orderId, pct, limitPrice);
   }
 
   /**
@@ -2198,8 +2223,12 @@ export class Bridge {
   }
 
   /** One sell, a click's (`auto` null) or the exit watch's. */
-  private async runSell(orderId: number, auto: { bid: number | null; scope: SellScope } | null): Promise<SellData> {
-    const { record, exit, change, filledBefore } = await this.managed(() => this.sellNow(orderId, auto));
+  private async runSell(
+    orderId: number,
+    auto: { bid: number | null; scope: SellScope } | null,
+    manualLimit: number | null = null,
+  ): Promise<SellData> {
+    const { record, exit, change, filledBefore } = await this.managed(() => this.sellNow(orderId, auto, manualLimit));
     await this.waitForWord(exit.order_id, change);
     if (change.refused !== null) {
       throw new BridgeError(
@@ -2753,6 +2782,15 @@ export class Bridge {
       throw this.linkError(err, ticker);
     }
     if (read === null) {
+      const issue = this.link.getMarketDataIssue();
+      if (issue !== null) {
+        const hint = side === "bid" ? "Reconnect/restart TWS or enter a manual @ $ sell limit" : "Reconnect/restart TWS";
+        throw new BridgeError(
+          504,
+          code,
+          `no ${side} for ${ticker} from TWS within ${this.askTimeoutMs} ms — TWS market data down (code ${issue.code}: ${issue.message}). ${hint}`,
+        );
+      }
       throw new BridgeError(504, code, `no ${side} for ${ticker} from TWS within ${this.askTimeoutMs} ms`);
     }
     // How far TWS's first answer stood from the one used, and how long the read took: what the settle time is tuned by.
@@ -3709,6 +3747,7 @@ export class Bridge {
   private async sellNow(
     orderId: number,
     auto: { bid: number | null; scope: SellScope } | null = null,
+    manualLimit: number | null = null,
   ): Promise<{ record: OrderRecord; exit: ExitState; change: SentChange; filledBefore: number }> {
     const scope: SellScope = auto?.scope ?? "all";
     // A click sells an order of today. The exit watch follows an order for as long as it holds
@@ -3739,21 +3778,25 @@ export class Bridge {
       }
       this.assertSellMayMove(record, step, auto !== null);
       const contract = this.contractOf(record);
-      const { bid, position } = await this.readBidAndPosition(record, contract, auto?.bid ?? null);
+      const { bid, position } =
+        manualLimit !== null
+          ? { bid: 0, position: await this.readPosition(record) }
+          : await this.readBidAndPosition(record, contract, auto?.bid ?? null);
       // The bid and the position took a moment: a fill or a cancel may have come in it.
       this.assertSellable(record);
       if (this.sellStep(record, scope) !== step) continue;
       // One sell order at a time. A stop that may be working as a sell order now is taken out, and
       // confirmed out, before the other order is moved under the market; then the order is looked
       // at afresh (the stop may have sold more, or everything, in the meantime).
-      if (this.stopMayBeLive(record, bid, scope, auto !== null)) {
+      const priceForStop = manualLimit !== null ? manualLimit : bid;
+      if (this.stopMayBeLive(record, priceForStop, scope, auto !== null, manualLimit !== null)) {
         // With nothing to sell the sell is refused here, and the stop stays where it is.
         this.sellTarget(record, position);
         this.stopOutForSell.add(record.order_id);
         await this.cancelExit(record, "stop");
         continue;
       }
-      return this.sendSell(record, step, contract, bid, position, auto !== null);
+      return this.sendSell(record, step, contract, bid, position, auto !== null, manualLimit);
     }
     throw new BridgeError(
       409,
@@ -3803,14 +3846,22 @@ export class Bridge {
    * A stop that still waits untriggered is no such order, and stays where it is: a click's Sell
    * above it, and the chase of a passed-over take-profit (`scope` "target"), leave it standing.
    */
-  private stopMayBeLive(record: OrderRecord, bid: number, scope: SellScope, byWatch: boolean): boolean {
+  private stopMayBeLive(
+    record: OrderRecord,
+    bid: number,
+    scope: SellScope,
+    byWatch: boolean,
+    isManualLimit = false,
+  ): boolean {
     const leg = record.legs.stop;
     if (leg === null || isDone(leg.status)) return false;
     if (leg.filled_qty > 0) return true;
     if (scope !== "all") return false;
     if (leg.status === "Submitted") return true;
     const stop = record.sent.stop;
-    if (!byWatch || stop === null) return false;
+    if (stop === null) return false;
+    if (isManualLimit) return bid <= stop + PRICE_EPS;
+    if (!byWatch) return false;
     if (bid <= stop + PRICE_EPS) return true;
     // Where the sell itself will sit: under the bid by the offset. (A bid that gives no usable limit is refused by the sell.)
     const limit = roundDown(bid * (1 - this.config.order.sellOffsetPct / 100));
@@ -3991,12 +4042,14 @@ export class Bridge {
     bid: number,
     position: number,
     byWatch = false,
+    manualLimit: number | null = null,
   ): { record: OrderRecord; exit: ExitState; change: SentChange; filledBefore: number } {
     const cfg = this.config.order;
     const id = record.order_id;
     const { ticker } = record;
-    const limit = sellLimit(cfg, bid);
-    const from = `the bid ${formatPrice(bid)} − ${formatPct(cfg.sellOffsetPct)}`;
+    const limit = manualLimit !== null ? manualLimit : sellLimit(cfg, bid);
+    const from =
+      manualLimit !== null ? `manual limit ${formatPrice(limit)}` : `the bid ${formatPrice(bid)} − ${formatPct(cfg.sellOffsetPct)}`;
 
     const target = this.sellTarget(record, position);
 
@@ -4158,8 +4211,8 @@ export class Bridge {
 
   // ----------------------------------------------------- partial sell, stop & target controls
 
-  private async runPartialSell(orderId: number, pct: number): Promise<SellData> {
-    const { record, exit, change, filledBefore } = await this.managed(() => this.sellPartialNow(orderId, pct));
+  private async runPartialSell(orderId: number, pct: number, manualLimit: number | null = null): Promise<SellData> {
+    const { record, exit, change, filledBefore } = await this.managed(() => this.sellPartialNow(orderId, pct, manualLimit));
     await this.waitForWord(exit.order_id, change);
     if (change.refused !== null) {
       throw new BridgeError(
@@ -4190,6 +4243,7 @@ export class Bridge {
   private async sellPartialNow(
     orderId: number,
     pct: number,
+    manualLimit: number | null = null,
   ): Promise<{ record: OrderRecord; exit: ExitState; change: SentChange; filledBefore: number }> {
     const record = this.todaysOrder(orderId);
     this.assertSellable(record);
@@ -4222,23 +4276,28 @@ export class Bridge {
     }
 
     const contract = this.contractOf(record);
-    const { bid, position } = await this.readBidAndPosition(record, contract);
+    const { bid, position } =
+      manualLimit !== null
+        ? { bid: 0, position: await this.readPosition(record) }
+        : await this.readBidAndPosition(record, contract);
     this.assertSellable(record);
     if (record.exit !== null && !isDone(record.exit.status)) {
       throw new BridgeError(409, "busy", `a sell order is already working for order ${orderId}`);
     }
+    const stopCheckPrice = manualLimit !== null ? manualLimit : bid;
     const stopLegNow = record.legs.stop;
     if (
       stopLegNow !== null &&
       !isDone(stopLegNow.status) &&
       (stopLegNow.filled_qty > 0 ||
         stopLegNow.status === "Submitted" ||
-        (record.sent.stop !== null && bid <= record.sent.stop + PRICE_EPS))
+        (record.sent.stop !== null && stopCheckPrice <= record.sent.stop + PRICE_EPS))
     ) {
+      const refWord = manualLimit !== null ? `the manual limit (${formatPrice(manualLimit)})` : `the bid (${formatPrice(bid)})`;
       throw new BridgeError(
         409,
         "stop_live",
-        `the bid (${formatPrice(bid)}) is at or under the stop (${record.sent.stop === null ? "?" : formatPrice(record.sent.stop)}): use full Sell instead`,
+        `${refWord} is at or under the stop (${record.sent.stop === null ? "?" : formatPrice(record.sent.stop)}): use full Sell instead`,
       );
     }
 
@@ -4278,8 +4337,9 @@ export class Bridge {
     }
 
     const cfg = this.config.order;
-    const limit = sellLimit(cfg, bid);
-    const from = `the bid ${formatPrice(bid)} − ${formatPct(cfg.sellOffsetPct)}`;
+    const limit = manualLimit !== null ? manualLimit : sellLimit(cfg, bid);
+    const from =
+      manualLimit !== null ? `manual limit ${formatPrice(limit)}` : `the bid ${formatPrice(bid)} − ${formatPct(cfg.sellOffsetPct)}`;
     let exitId: number;
     try {
       exitId = this.link.allocateOrderIds(1);

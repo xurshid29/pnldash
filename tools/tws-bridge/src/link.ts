@@ -34,6 +34,34 @@ const CODE_SERVER_LINK_BACK = [1101, 1102];
 /** "Market data farm connection is OK" and the like: said on every connect, not worth a log line. */
 const QUIET_INFO_CODES = new Set([2104, 2106, 2107, 2108, 2158]);
 
+/** Market-data / HMDS farm outage & recovery codes reported by TWS. */
+const CODE_MARKET_DATA_BROKEN = 2103;
+const CODE_MARKET_DATA_OK = 2104;
+const CODE_HMDS_BROKEN = 2105;
+const CODE_HMDS_OK = 2106;
+const CODE_COMPETING_SESSION = 10197;
+const CODE_HMDS_ERROR = 162;
+
+function isUsEquityMarketFarm(message: string): boolean {
+  // Ignore unrelated FX/EU/Asia farms (cashfarm, eufarm, hfarm...); flag usfarm* or unspecified farm.
+  return /\busfarm\b/i.test(message) || !/:[a-z0-9._-]+$/i.test(message.trim());
+}
+
+function isUsHmdsFarm(message: string): boolean {
+  return /\bushmds\b/i.test(message) || !/:[a-z0-9._-]+$/i.test(message.trim());
+}
+
+function isCompetingSessionError(code: number, message: string): boolean {
+  if (code === CODE_COMPETING_SESSION) return true;
+  if (code === CODE_HMDS_ERROR && /different ip address|competing/i.test(message)) return true;
+  return false;
+}
+
+export interface MarketDataIssue {
+  code: number;
+  message: string;
+}
+
 export class NotConnectedError extends Error {
   constructor(message = "TWS is not connected") {
     super(message);
@@ -265,6 +293,8 @@ export class TwsLink {
   private stopped = true;
   private accounts: string[] = [];
   private serverLinkLost = false;
+  /** Latest US equity market-data outage noticed on this connection (broken farm or competing session). */
+  private marketDataIssue: MarketDataIssue | null = null;
   /** How many times TWS has said it lost IB's servers, on any connection, since the bridge started. */
   private serverOutageCount = 0;
   private displayGroups: number[] | null = null;
@@ -326,6 +356,11 @@ export class TwsLink {
 
   isServerLinkLost(): boolean {
     return this.serverLinkLost;
+  }
+
+  /** Non-null when TWS has reported broken US market data or a competing live session on this connection. */
+  getMarketDataIssue(): MarketDataIssue | null {
+    return this.marketDataIssue === null ? null : { ...this.marketDataIssue };
   }
 
   /** The display groups TWS listed for this connection, or null when it has not answered. */
@@ -778,6 +813,20 @@ export class TwsLink {
       } else if (CODE_SERVER_LINK_BACK.includes(code)) {
         back = this.serverLinkLost;
         this.serverLinkLost = false;
+      } else if (isCompetingSessionError(code, message)) {
+        this.marketDataIssue = { code, message };
+      } else if (code === CODE_MARKET_DATA_BROKEN && isUsEquityMarketFarm(message)) {
+        this.marketDataIssue = { code, message };
+      } else if (code === CODE_HMDS_BROKEN && isUsHmdsFarm(message)) {
+        if (this.marketDataIssue === null) this.marketDataIssue = { code, message };
+      } else if (code === CODE_MARKET_DATA_OK && isUsEquityMarketFarm(message)) {
+        if (this.marketDataIssue !== null && (this.marketDataIssue.code === CODE_MARKET_DATA_BROKEN || this.marketDataIssue.code === CODE_HMDS_BROKEN)) {
+          this.marketDataIssue = null;
+        }
+      } else if (code === CODE_HMDS_OK && isUsHmdsFarm(message)) {
+        if (this.marketDataIssue !== null && this.marketDataIssue.code === CODE_HMDS_BROKEN) {
+          this.marketDataIssue = null;
+        }
       }
       if (!QUIET_INFO_CODES.has(code)) this.handlers.onNote?.("tws_notice", { code, message });
       if (back && this.ready) this.handlers.onServerLinkBack?.();
@@ -821,12 +870,14 @@ export class TwsLink {
       if (stream !== undefined) {
         const name = STREAM_FIELDS.get(field);
         if (name === undefined || !Number.isFinite(value) || value <= 0) return;
+        this.marketDataIssue = null;
         stream.listener.onPrice(name, value);
         return;
       }
       const pending = this.pending.get(reqId);
       if (pending?.kind !== "snapshot" || field !== pending.field) return;
       if (!Number.isFinite(value) || value <= 0) return;
+      this.marketDataIssue = null;
       this.settle(reqId);
       pending.resolve(value);
     });
@@ -965,6 +1016,9 @@ export class TwsLink {
 
   private onError(err: Error, code: number, reqId: number): void {
     const message = err instanceof Error ? err.message : String(err);
+    if (isCompetingSessionError(code, message)) {
+      this.marketDataIssue = { code, message };
+    }
 
     if (reqId === undefined || reqId === null || reqId < 0) {
       // About the connection itself (refused, client id in use, ...). `disconnected` follows.
@@ -1035,6 +1089,7 @@ export class TwsLink {
     this.ready = false;
     this.accounts = [];
     this.serverLinkLost = false;
+    this.marketDataIssue = null;
     this.displayGroups = null;
     this.groupSubscriptions.clear();
     this.groupShows.clear();

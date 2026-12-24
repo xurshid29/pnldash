@@ -12,7 +12,7 @@ test("status: the shape the dashboard reads, with masked accounts", async (t) =>
   const r = await rig(t);
   assert.deepEqual(r.bridge.status(), {
     version: "0.0.0-test",
-    tws: { connected: true, port: 7497, paper: true, accounts: ["DU…67"], offline: false },
+    tws: { connected: true, port: 7497, paper: true, accounts: ["DU…67"], offline: false, market_data_error: null, market_data_code: null },
     enabled: true,
     halted: false,
     paper_only: true,
@@ -49,6 +49,7 @@ test("status: the shape the dashboard reads, with masked accounts", async (t) =>
     ema_valid_sec: true,
     bounce_entry: true,
     quick_controls: true,
+    sell_limit_price: true,
     armed: [],
   });
   // The full account id is nowhere in the answer.
@@ -74,6 +75,8 @@ test("status: a live account and several accounts", async (t) => {
     paper: false,
     accounts: ["U7…21"],
     offline: false,
+    market_data_error: null,
+    market_data_code: null,
   });
 
   const mixed = await rig(t, { world: (w) => (w.accounts = "DU1234567,U7654321") });
@@ -84,7 +87,7 @@ test("status: a live account and several accounts", async (t) => {
 test("status: TWS not running", async (t) => {
   const r = await rig(t, { world: (w) => (w.mode = "refuse"), connect: false });
   await until(() => r.world.instances.length >= 2, "a retry");
-  assert.deepEqual(r.bridge.status().tws, { connected: false, port: 7497, paper: false, accounts: [], offline: false });
+  assert.deepEqual(r.bridge.status().tws, { connected: false, port: 7497, paper: false, accounts: [], offline: false, market_data_error: null, market_data_code: null });
 });
 
 test("status: tws.offline is true while TWS has lost IB's servers, and never while TWS is not connected", async (t) => {
@@ -92,7 +95,7 @@ test("status: tws.offline is true while TWS has lost IB's servers, and never whi
   assert.equal(r.bridge.status().tws.offline, false);
 
   r.world.current.emit("info", "Connectivity between IB and Trader Workstation has been lost.", 1100);
-  assert.deepEqual(r.bridge.status().tws, { connected: true, port: 7497, paper: true, accounts: ["DU…67"], offline: true });
+  assert.deepEqual(r.bridge.status().tws, { connected: true, port: 7497, paper: true, accounts: ["DU…67"], offline: true, market_data_error: null, market_data_code: null });
   await refuses(r.bridge.order(buy()), 503, "tws_offline"); // the same condition as the order rail
 
   r.world.current.emit("info", "Connectivity restored - data maintained.", 1102);
@@ -103,7 +106,7 @@ test("status: tws.offline is true while TWS has lost IB's servers, and never whi
   assert.equal(r.bridge.status().tws.offline, true);
   r.world.mode = "refuse";
   r.world.drop();
-  assert.deepEqual(r.bridge.status().tws, { connected: false, port: 7497, paper: false, accounts: [], offline: false });
+  assert.deepEqual(r.bridge.status().tws, { connected: false, port: 7497, paper: false, accounts: [], offline: false, market_data_error: null, market_data_code: null });
 });
 
 // ------------------------------------------------------- preview and order

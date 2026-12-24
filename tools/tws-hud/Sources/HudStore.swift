@@ -24,6 +24,7 @@ final class HudStore: ObservableObject {
             if oldValue != clean {
                 // Critical safety rule: never carry a custom price or preview across tickers!
                 customPrice = ""
+                sellLimitPrice = ""
                 emaPreview = nil
                 emaPreviewError = nil
                 slInput = ""
@@ -61,6 +62,7 @@ final class HudStore: ObservableObject {
 
     // MARK: - Position Management Drafts
     @Published var partialSellPct: String = "33"
+    @Published var sellLimitPrice: String = ""
     @Published var slInput: String = ""
     @Published var tpInput: String = ""
     @Published var slEmaLen: String = "7" { didSet { persist("slEmaLen", slEmaLen) } }
@@ -419,7 +421,9 @@ final class HudStore: ObservableObject {
         let heldCount = liveOrders.filter { $0.held > 0 }.count
         let waitCount = liveOrders.filter { $0.held == 0 }.count
         let armCount = activeArmed.count
-        if heldCount > 0 { return " \(heldCount) HOLD" }
+        let dataWarn = st.hasMarketDataIssue ? " ⚠" : ""
+        if heldCount > 0 { return " \(heldCount) HOLD\(dataWarn)" }
+        if st.hasMarketDataIssue { return " ⚠ DATA" }
         if armCount > 0 { return " \(armCount) ARM" }
         if waitCount > 0 { return " \(waitCount) LMT" }
         if st.isLiveAccount { return st.canOrder ? " LIVE" : " LIVE·off" }
@@ -471,6 +475,22 @@ final class HudStore: ObservableObject {
 
     var customPriceValid: Bool {
         guard let v = parsedCustomPrice else { return false }
+        return !v.isNaN
+    }
+
+    var usingSellLimitPrice: Bool {
+        !sellLimitPrice.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    var parsedSellLimitPrice: Double? {
+        let s = sellLimitPrice.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "$", with: "")
+        if s.isEmpty { return nil }
+        guard let v = Double(s), v > 0, v < 100_000 else { return .nan }
+        return v
+    }
+
+    var sellLimitPriceValid: Bool {
+        guard let v = parsedSellLimitPrice else { return false }
         return !v.isNaN
     }
 
@@ -790,9 +810,21 @@ final class HudStore: ObservableObject {
     }
 
     func sellOrder(_ o: BridgeOrderRecord, pct: Double? = nil) {
-        let lbl = pct != nil && pct! < 100 ? "Selling \(Int(pct!))% of \(o.ticker)…" : "Selling \(o.ticker) at bid…"
+        var manualPx: Double? = nil
+        if usingSellLimitPrice {
+            guard let px = parsedSellLimitPrice, !px.isNaN else {
+                showBanner("Enter a valid sell limit price > 0 (or clear for live bid)", isError: true)
+                return
+            }
+            manualPx = px
+            sellLimitPrice = ""
+        }
+        let pxTxt = manualPx.map { " @ \(BridgeFormat.px($0))" } ?? " at bid"
+        let lbl = pct != nil && pct! < 100
+            ? "Selling \(Int(pct!))% of \(o.ticker)\(pxTxt)…"
+            : "Selling \(o.ticker)\(pxTxt)…"
         runOrderAction(o, success: lbl) { conn in
-            try await self.client.sell(conn: conn, orderId: o.order_id, pct: pct)
+            try await self.client.sell(conn: conn, orderId: o.order_id, pct: pct, limitPrice: manualPx)
         }
     }
 

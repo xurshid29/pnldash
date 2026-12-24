@@ -212,7 +212,15 @@ export interface BridgeStatus {
   version: string;
   // `offline`: TWS is connected to the bridge but has lost IB's servers, so an order would wait
   // in TWS. Optional: an older bridge does not send it.
-  tws: { connected: boolean; port: number; paper: boolean; accounts: string[]; offline?: boolean };
+  tws: {
+    connected: boolean;
+    port: number;
+    paper: boolean;
+    accounts: string[];
+    offline?: boolean;
+    market_data_error?: string | null;
+    market_data_code?: number | null;
+  };
   enabled: boolean;
   halted: boolean;
   paper_only: boolean;
@@ -225,6 +233,7 @@ export interface BridgeStatus {
   ema_valid_sec?: boolean;
   bounce_entry?: boolean;
   quick_controls?: boolean;
+  sell_limit_price?: boolean;
   armed?: BridgeArmedBounce[];
 }
 
@@ -993,10 +1002,12 @@ export const twsBridge = {
   // Moves a working buy up to the live ask + offset, and its exits with it: one call = one move.
   // The page sends the order's id and nothing else; the bridge reads the ask itself.
   chase: async (conn: BridgeConn, orderId: number) => asChase(await call<unknown>(conn, 'POST', '/chase', { order_id: orderId }, CHASE_MS)),
-  // Sells what that order still holds (or `pct`% of it) just under the live bid; a call while that
-  // sell is working moves it lower. One call = one sell or one move. Not blocked by a halt.
-  sell: async (conn: BridgeConn, orderId: number, pct?: number) => {
-    const body = pct != null && pct < 100 ? { order_id: orderId, pct } : { order_id: orderId };
+  // Sells what that order still holds (or `pct`% of it) just under the live bid — or at an
+  // explicit manual `limitPrice` when provided (works even if TWS market data is down).
+  sell: async (conn: BridgeConn, orderId: number, pct?: number, limitPrice?: number) => {
+    const body: Record<string, unknown> = { order_id: orderId };
+    if (pct != null && pct < 100) body.pct = pct;
+    if (limitPrice != null && limitPrice > 0) body.limit_price = limitPrice;
     return asSell(await call<unknown>(conn, 'POST', '/sell', body, SELL_MS));
   },
   // Moves (or places when no exits are open) the stop-loss of a held order: breakeven, price, %, or live TWS EMA.
@@ -1568,7 +1579,8 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
     let selling: string;
     if (exitWorking) {
       const was = exit.reprices > 0 ? `, moved ${exit.reprices}×, first ${bridgePx(exit.first_limit)}` : '';
-      selling = `selling ${exit.qty} @ ${bridgePx(exit.limit)} (bid ${bridgePx(exit.bid)}${was})`;
+      const ref = exit.bid > 0 ? `bid ${bridgePx(exit.bid)}` : 'manual';
+      selling = `selling ${exit.qty} @ ${bridgePx(exit.limit)} (${ref}${was})`;
       if (exit.filled_qty > 0) selling += ` · sold ${exit.filled_qty}${at}, ${Math.max(0, exit.qty - exit.filled_qty)} left`;
     } else {
       selling = exit.filled_qty >= exit.qty ? `sold ${exit.filled_qty}${at}` : `sold ${exit.filled_qty} of ${exit.qty}${at}`;
@@ -1762,5 +1774,9 @@ export function describeBridge(
   if (!s.enabled) return blocked("orders off in the bridge's config");
   // The day's count stops new orders; a chase is not one.
   if (s.today.orders >= s.limits.maxOrdersPerDay) return blocked(`daily limit reached (${s.today.orders} of ${s.limits.maxOrdersPerDay})`, 'warn', true);
+  if (s.tws.market_data_error) {
+    const codeTxt = s.tws.market_data_code != null ? ` (${s.tws.market_data_code})` : '';
+    return { text: `${account} · NO DATA${codeTxt} — restart TWS`, tone: 'warn', canOrder: true, live: !paper, canChase: true, canSell: true, liveAccount };
+  }
   return { text: `${account} · ready`, tone, canOrder: true, live: !paper, canChase: true, canSell: true, liveAccount };
 }

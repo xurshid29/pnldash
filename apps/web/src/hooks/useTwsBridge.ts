@@ -613,10 +613,10 @@ export class TwsBridgeController {
   // The bridge reads the ask and holds the cap against the alert; the page sends the order's id.
   chase = (orderId: number, ticker: string): void => this.ask('chase', orderId, ticker);
 
-  // Sells what the order still holds (or `pct`% of it) just under the live bid; while a sell is
-  // working, a click moves it lower. One click, one sell or one move. A halt does not block it.
-  sell = (orderId: number, ticker: string, pct?: number): void =>
-    this.ask('sell', orderId, ticker, () => twsBridge.sell(this.conn(), orderId, pct));
+  // Sells what the order still holds (or `pct`% of it) just under the live bid (or at an explicit
+  // manual `limitPrice` if supplied). While a sell is working, a click moves it lower.
+  sell = (orderId: number, ticker: string, pct?: number, limitPrice?: number): void =>
+    this.ask('sell', orderId, ticker, () => twsBridge.sell(this.conn(), orderId, pct, limitPrice));
 
   // Moves (or places when no exits are open) the stop-loss of a held order.
   moveStop = (orderId: number, ticker: string, params: BridgeStopParams): void =>
@@ -1101,7 +1101,7 @@ export interface TwsBridge extends TwsBridgeState {
   ) => Promise<{ preview: BridgePreview; error: null } | { preview: null; error: string }>;
   cancel: (orderId: number, ticker: string) => void;
   chase: (orderId: number, ticker: string) => void;
-  sell: (orderId: number, ticker: string, pct?: number) => void;
+  sell: (orderId: number, ticker: string, pct?: number, limitPrice?: number) => void;
   moveStop: (orderId: number, ticker: string, params: BridgeStopParams) => void;
   moveTarget: (orderId: number, ticker: string, params: BridgeTargetParams) => void;
   halt: (halted: boolean) => Promise<string | null>;

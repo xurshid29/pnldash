@@ -1089,3 +1089,92 @@ test("sell and chase: across every scene, no sell-side quantity is above the ord
     [100, 100],
   );
 });
+
+// ----------------------------------------- market-data outage & manual sell limit_price
+
+test("status & sell: tracks TWS market-data outages (2103 usfarm / 162 competing IP / 10197) and clears on recovery", async (t) => {
+  const r = await rig(t);
+  const ib = await filled(r);
+
+  // Initially clean
+  assert.equal(r.bridge.status().tws.market_data_error, null);
+  assert.equal(r.bridge.status().tws.market_data_code, null);
+  assert.equal(r.bridge.status().sell_limit_price, true);
+
+  // Unrelated FX/EU farm blip does NOT raise a US equity market-data alarm
+  ib.emit("info", "Market data farm connection is broken:cashfarm", 2103);
+  assert.equal(r.bridge.status().tws.market_data_error, null);
+
+  // US equity farm broken (2103 usfarm) surfaces in status and enriches no_bid error
+  ib.emit("info", "Market data farm connection is broken:usfarm", 2103);
+  assert.equal(r.bridge.status().tws.market_data_code, 2103);
+  assert.match(r.bridge.status().tws.market_data_error ?? "", /usfarm/);
+  await refuses(
+    r.bridge.sell({ order_id: 1000 }),
+    504,
+    "no_bid",
+    /TWS market data down \(code 2103:.*usfarm.*manual @ \$ sell limit/,
+  );
+
+  // Farm recovery (2104 usfarm OK) clears 2103
+  ib.emit("info", "Market data farm connection is OK:usfarm", 2104);
+  assert.equal(r.bridge.status().tws.market_data_error, null);
+
+  // Competing TWS session (code 162 different IP) surfaces in status; 2104 does not blindly clear it
+  ib.emit(
+    "error",
+    new Error("Historical Market Data Service error message:Trading TWS session is connected from a different IP address"),
+    162,
+    900_000_005,
+  );
+  assert.equal(r.bridge.status().tws.market_data_code, 162);
+  assert.match(r.bridge.status().tws.market_data_error ?? "", /different IP address/);
+  ib.emit("info", "Market data farm connection is OK:usfarm", 2104);
+  assert.equal(r.bridge.status().tws.market_data_code, 162);
+
+  // Receiving a real-time quote tick clears the outage automatically
+  r.world.bids.set("ABCD", 2.4);
+  await r.bridge.sell({ order_id: 1000 });
+  assert.equal(r.bridge.status().tws.market_data_error, null);
+  assert.equal(r.bridge.status().tws.market_data_code, null);
+});
+
+test("sell: manual limit_price sells full or partial position even when TWS has no live bid", async (t) => {
+  // No bid in world (simulating broken TWS market data), no exits working
+  const r = await rig(t);
+  const ib = await heldWithoutExits(r, 60);
+  ib.emit("info", "Market data farm connection is broken:usfarm", 2103);
+
+  // Plain sell fails with no_bid; manual limit_price succeeds without needing market data
+  await refuses(r.bridge.sell({ order_id: 1000 }), 504, "no_bid");
+  const partial = await r.bridge.sell({ order_id: 1000, pct: 50, limit_price: 2.345 });
+  assert.deepEqual(partial, { order_id: 1000, qty: 30, limit: 2.34, status: "PendingSubmit", via: "new_order" });
+  assert.equal(r.bridge.orders()[0]?.exit?.bid, 0);
+  assert.equal(ib.callsOf("reqMktData").length, 1); // only from the failed plain sell, NOT from manual sell!
+
+  // Fill the partial, then exit remaining 30 with manual limit_price
+  fill(ib, 1003, "s1", 30, 2.35, 30);
+  ib.emit("orderStatus", 1003, "Filled", 30, 0, 2.35);
+  r.world.positions.set(111, 30);
+  r.clock.now += 1000;
+  const rest = await r.bridge.sell({ order_id: 1000, limit_price: 2.31 });
+  assert.deepEqual(rest, { order_id: 1000, qty: 30, limit: 2.31, status: "PendingSubmit", via: "new_order" });
+
+  // Repricing a working manual sell lower with another manual limit_price works too
+  r.clock.now += 1000;
+  const lower = await r.bridge.sell({ order_id: 1000, limit_price: 2.25 });
+  assert.deepEqual(lower, { order_id: 1000, qty: 30, limit: 2.25, status: "PendingSubmit", via: "new_order" });
+
+  // Bracket with a working stop: manual sell at or below stop cancels the stop first so two sells never race
+  const s = await rig(t);
+  const tws = await filled(s);
+  s.world.onCancel = (api, id) => queueMicrotask(() => api.emit("orderStatus", id, "Cancelled", 0, 100, 0));
+  const atStop = await s.bridge.sell({ order_id: 1000, limit_price: 2.2 }); // stop is ~2.26
+  assert.deepEqual(atStop, { order_id: 1000, qty: 100, limit: 2.2, status: "Submitted", via: "take_profit" });
+  assert.deepEqual(tws.callsOf("cancelOrder").map((c) => c.args), [[1002]]);
+
+  // Invalid limit_price is rejected cleanly
+  await refuses(r.bridge.sell({ order_id: 1000, limit_price: 0 }), 400, "bad_request");
+  await refuses(r.bridge.sell({ order_id: 1000, limit_price: -1 }), 400, "bad_request");
+  await refuses(r.bridge.sell({ order_id: 1000, limit_price: "3.75" }), 400, "bad_request");
+});

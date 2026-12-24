@@ -214,6 +214,7 @@ struct HudView: View {
     private var statusDotColor: Color {
         guard let st = store.status else { return amber }
         if st.isLiveAccount { return red }
+        if st.hasMarketDataIssue { return amber }
         if st.canOrder { return green }
         return amber
     }
@@ -221,6 +222,7 @@ struct HudView: View {
     private var statusTextColor: Color {
         guard let st = store.status else { return muted }
         if st.isLiveAccount { return Color(red: 1.0, green: 0.56, blue: 0.56) }
+        if st.hasMarketDataIssue { return amber }
         if st.canOrder { return Color(red: 0.66, green: 0.90, blue: 0.48) }
         return amber
     }
@@ -265,6 +267,33 @@ struct HudView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(red.opacity(0.85))
+            .cornerRadius(6)
+        }
+        if store.status?.hasMarketDataIssue == true {
+            let codeTxt = store.status?.tws.market_data_code.map { " (\($0))" } ?? ""
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(amber)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("TWS market data down\(codeTxt) — restart/reconnect TWS")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(amber)
+                    if let msg = store.status?.tws.market_data_error, !msg.isEmpty {
+                        Text(msg)
+                            .font(.system(size: 9.5))
+                            .foregroundColor(Color.white.opacity(0.76))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(amber.opacity(0.13))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(amber.opacity(0.45), lineWidth: 1))
             .cornerRadius(6)
         }
     }
@@ -602,9 +631,14 @@ struct HudView: View {
         let canMoveSl = o.hasWorkingStop || !o.hasWorkingTp
         let canMoveTp = o.hasWorkingTp || !o.hasWorkingStop
         let live = store.status?.isLiveAccount == true
+        let manualPx = store.sellLimitPriceValid ? store.parsedSellLimitPrice : nil
+        let manualInvalid = store.usingSellLimitPrice && !store.sellLimitPriceValid
+        let pxSuffix = manualPx.map { " @ \(BridgeFormat.px($0))" } ?? ""
         let sellLabel = o.isExitWorking
-            ? (live ? "Sell LIVE lower" : "Sell lower")
-            : (live ? "Sell LIVE \(o.held)" : (o.held == o.sent.qty ? "Sell \(o.held)" : "Sell \(o.held)"))
+            ? (live ? "Sell LIVE lower\(pxSuffix)" : "Sell lower\(pxSuffix)")
+            : (live ? "Sell LIVE \(o.held)\(pxSuffix)" : "Sell \(o.held)\(pxSuffix)")
+        let supportsSellPx = store.status?.sell_limit_price == true
+        let dataDown = store.status?.hasMarketDataIssue == true
 
         return VStack(alignment: .leading, spacing: 7) {
             Text(BridgeFormat.orderSummary(o))
@@ -628,9 +662,14 @@ struct HudView: View {
             // Sell / Partial Sell row
             if isHeld && store.status?.canSell == true {
                 HStack(spacing: 4) {
+                    if o.isExitWorking && supportsSellPx {
+                        sellLimitInput(height: 29, highlightAmber: dataDown)
+                    }
                     Button { store.sellOrder(o) } label: {
                         Text(busy ? "…" : sellLabel)
                             .font(.system(size: 12, weight: .bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 29)
@@ -638,11 +677,12 @@ struct HudView: View {
                             .cornerRadius(6)
                     }
                     .buttonStyle(.plain)
-                    .disabled(busy)
+                    .disabled(busy || manualInvalid)
+                    .opacity((busy || manualInvalid) ? 0.45 : 1.0)
 
                     if !o.isExitWorking && store.status?.position_manage == true {
-                        miniDangerBtn("50%", disabled: busy || !canPartial) { store.sellOrder(o, pct: 50) }
-                        miniDangerBtn("25%", disabled: busy || !canPartial) { store.sellOrder(o, pct: 25) }
+                        miniDangerBtn("50%", disabled: busy || !canPartial || manualInvalid) { store.sellOrder(o, pct: 50) }
+                        miniDangerBtn("25%", disabled: busy || !canPartial || manualInvalid) { store.sellOrder(o, pct: 25) }
                         TextField("33", text: $store.partialSellPct)
                             .textFieldStyle(.plain)
                             .font(.system(size: 11, design: .monospaced))
@@ -651,12 +691,17 @@ struct HudView: View {
                             .background(fieldBg)
                             .overlay(RoundedRectangle(cornerRadius: 5).stroke(border, lineWidth: 1))
                             .cornerRadius(5)
-                        miniDangerBtn("%", disabled: busy || !canPartial) {
+                        miniDangerBtn("%", disabled: busy || !canPartial || manualInvalid) {
                             if let p = Double(store.partialSellPct), p >= 1, p < 100 {
                                 store.sellOrder(o, pct: p)
                             }
                         }
                     }
+                }
+                if dataDown && supportsSellPx && manualPx == nil {
+                    Text("No TWS bid — type a @ $ limit from TradingView to sell immediately")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(amber.opacity(0.9))
                 }
             }
 
@@ -694,14 +739,17 @@ struct HudView: View {
                 }
             }
 
-            // Position management: 1-click SL->BE & SL->EMA always visible; custom SL/TP drawer collapsible
+            // Position management: 1-click SL->BE & SL->EMA + optional @ bid manual sell limit
             if isHeld && !o.isExitWorking && store.status?.position_manage == true {
                 HStack(spacing: 5) {
                     miniOutlineBtn("SL→BE", tint: green, disabled: busy || !canMoveSl) { store.moveStopBE(o) }
                     miniOutlineBtn("SL→\(store.slEmaTf.rawValue) EMA\(store.slEmaLen)", tint: teal, disabled: busy || !canMoveSl) {
                         store.moveStopEma(o)
                     }
-                    Spacer(minLength: 4)
+                    if supportsSellPx {
+                        sellLimitInput(height: 23, highlightAmber: dataDown)
+                    }
+                    Spacer(minLength: 2)
                     Button {
                         store.showPositionAdvanced.toggle()
                     } label: {
@@ -852,6 +900,35 @@ struct HudView: View {
 
     private var emaButtonFg: Color {
         store.status?.isLiveAccount == true ? .white : Color(white: 0.08)
+    }
+
+    private func sellLimitInput(height: CGFloat, highlightAmber: Bool) -> some View {
+        let strokeColor: Color = store.usingSellLimitPrice
+            ? (!store.sellLimitPriceValid ? red : teal)
+            : (highlightAmber ? amber : border)
+        return HStack(spacing: 2) {
+            Text("@")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(store.usingSellLimitPrice ? teal : (highlightAmber ? amber : muted))
+            TextField("bid", text: $store.sellLimitPrice)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.white)
+            if store.usingSellLimitPrice {
+                Button { store.sellLimitPrice = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(muted)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 5)
+        .frame(width: 78, height: height)
+        .background(fieldBg)
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(strokeColor, lineWidth: 1))
+        .cornerRadius(5)
+        .help("Optional manual sell limit $ (works even if TWS market data is down)")
     }
 
     private func numField(_ label: String, text: Binding<String>, placeholder: String, invalid: Bool) -> some View {

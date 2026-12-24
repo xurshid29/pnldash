@@ -167,6 +167,8 @@ struct BridgeTwsInfo: Decodable, Equatable {
     let paper: Bool
     let accounts: [String]
     let offline: Bool?
+    let market_data_error: String?
+    let market_data_code: Int?
 }
 
 struct BridgeOrderSettings: Decodable, Equatable {
@@ -258,10 +260,15 @@ struct BridgeStatus: Decodable, Equatable {
     let ema_valid_sec: Bool?
     let bounce_entry: Bool?
     let quick_controls: Bool?
+    let sell_limit_price: Bool?
     let armed: [BridgeArmedBounce]?
 
     var isLiveAccount: Bool {
         !tws.accounts.isEmpty && !tws.paper
+    }
+
+    var hasMarketDataIssue: Bool {
+        tws.connected && tws.market_data_error != nil
     }
 
     var canOrder: Bool {
@@ -286,6 +293,9 @@ struct BridgeStatus: Decodable, Equatable {
         if !enabled { return "\(acct) · disabled" }
         if today.orders >= limits.maxOrdersPerDay {
             return "\(acct) · cap \(today.orders)/\(limits.maxOrdersPerDay)"
+        }
+        if hasMarketDataIssue {
+            return "\(acct) · NO DATA"
         }
         return "\(acct) · ready"
     }
@@ -495,7 +505,8 @@ enum BridgeFormat {
     static func orderSummary(_ o: BridgeOrderRecord) -> String {
         if let ex = o.exit, ex.isWorking {
             var s = "selling \(ex.qty) @ \(px(ex.limit))"
-            if let bid = ex.bid { s += " (bid \(px(bid)))" }
+            if let bid = ex.bid, bid > 0 { s += " (bid \(px(bid)))" }
+            else if ex.bid == 0 { s += " (manual)" }
             if ex.filled_qty > 0 { s += " · sold \(ex.filled_qty)" }
             return s
         }
