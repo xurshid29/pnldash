@@ -1,15 +1,17 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.1, 2026-12-26)
+// pnldash BB-EMA Distance MACD (v2.2, 2026-12-26)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
-//   - Defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA "ghost cliff"
-//     during tight bull flags while staying crisp on multi-leg runners).
+//   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
+//     "ghost cliff" during tight bull flags while staying crisp on multi-leg runners).
+//   - Climax / Blow-Off defaults: separate Chart BB (default 20 SMA, mult 2.0) matching TradingView's
+//     standard red Upper BB on your main chart, so fast 10-EMA band jumps never hide true blow-offs!
 //   - Fresh Squeeze Entry Dot (green): fires only when Distance crosses ABOVE Signal while bullish
 //     AND recently coiled inside the tight squeeze cap (default <= 8%), filtering out late top-chases.
-//   - Upper-BB Climax Marker (magenta ▼ at pane top): candle pierces/closes above Upper BB while
-//     extended (>= 12%) — cue to trim partial into strength.
+//   - Upper-BB Climax Marker (magenta ▼ at pane top): candle pierces/closes above Chart Upper BB while
+//     extended (>= 10%) — cue to trim partial into strength.
 //   - Full-Body Blow-Off Marker (red ▼! at pane top): BOTH open and close sit completely above the
-//     Upper BB while extended — strong exhaustion cue that the move is nearly finished.
+//     Chart Upper BB while extended — strong exhaustion cue that the move is nearly finished.
 //   - Momentum Pinch Dot (amber): fires when Distance crosses BELOW Signal after an extended run.
 //   - Bear Flare Dimming (gray): dims bars when close < EMA so sell-off volatility isn't misread as upside.
 
@@ -52,9 +54,13 @@ showClimax   = input.bool(true, "Show Upper-BB climax markers (trim)", group = g
                  tooltip = "Marks candles that pierce/close above the Upper BB once already extended — great cue to scale out 50% on sharp V-spikes.")
 showBlowOff  = input.bool(true, "Show full-body blow-off (Open & Close > Upper BB)", group = grpSig,
                  tooltip = "Stronger red exhaustion marker when the ENTIRE candle body (both open and close) floats above the Upper BB — signals the move is almost done.")
-climaxMode   = input.string("High > Upper BB", "Climax trigger", options = ["High > Upper BB", "Close > Upper BB"], group = grpSig)
-climaxMinPct = input.float(12.0, "Climax min distance (%)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpSig,
-                 tooltip = "Prevents climax markers on the first breakout candle out of a tight squeeze; only flags spikes once distance >= this %.")
+climaxMode   = input.string("Close > Upper BB", "Climax trigger", options = ["High > Upper BB", "Close > Upper BB"], group = grpSig)
+climaxMinPct = input.float(10.0, "Climax / blow-off min distance (%)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpSig,
+                 tooltip = "Prevents markers on the first breakout candle out of a tight squeeze; only flags spikes once distance >= this %.")
+climaxBbLen  = input.int(20, "Climax / blow-off BB length", minval = 2, maxval = 200, group = grpSig,
+                 tooltip = "Matches your main chart's Bollinger Band (default 20 SMA, 2.0) so fast 10-EMA band jumps don't mask full-body blow-offs.")
+climaxBbMult = input.float(2.0, "Climax / blow-off BB mult", minval = 0.5, maxval = 5.0, step = 0.1, group = grpSig)
+climaxBbType = input.string("SMA", "Climax / blow-off BB type", options = ["SMA", "EMA"], group = grpSig)
 showTbl      = input.bool(true, "Show live readout badge", group = grpSig)
 tblPos       = input.string("Top right", "Badge position", options = ["Top right", "Bottom right", "Top left", "Bottom left"], group = grpSig)
 
@@ -88,9 +94,14 @@ bullExpand   = xUpRaw and bullish and emaRising and fromTightSqz
 pinchCross   = xDownRaw and bullish and (not isPct or roomLvl <= 0.0 or distPct[1] >= roomLvl * 0.7)
 sqzBreak     = isPct and sqzLvl > 0.0 and xSqzRaw and bullish
 
-extendedDist = climaxMinPct <= 0.0 or (not na(distPct) and distPct >= climaxMinPct)
-fullBodyOut  = not na(bbUpper) and math.min(open, close) > bbUpper
-piercedUpper = not na(bbUpper) and (climaxMode == "Close > Upper BB" ? close > bbUpper : high > bbUpper)
+// Separate Chart BB (default 20 SMA) for Climax / Full-Body Blow-Off detection
+cBbBasis     = climaxBbType == "EMA" ? ta.ema(src, climaxBbLen) : ta.sma(src, climaxBbLen)
+cBbUpper     = cBbBasis + climaxBbMult * ta.stdev(src, climaxBbLen)
+cDistPct     = (not na(refMa) and refMa > 0.0) ? ((cBbUpper - refMa) / refMa) * 100.0 : na
+
+extendedDist = climaxMinPct <= 0.0 or (not na(distPct) and distPct >= climaxMinPct) or (not na(cDistPct) and cDistPct >= climaxMinPct)
+fullBodyOut  = not na(cBbUpper) and math.min(open, close) > cBbUpper
+piercedUpper = not na(cBbUpper) and (climaxMode == "Close > Upper BB" ? close > cBbUpper : high > cBbUpper)
 blowOffBar   = bullish and fullBodyOut and extendedDist
 climaxBar    = bullish and piercedUpper and extendedDist and not blowOffBar
 
