@@ -1,13 +1,15 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2, 2026-12-26)
+// pnldash BB-EMA Distance MACD (v2.1, 2026-12-26)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA "ghost cliff"
 //     during tight bull flags while staying crisp on multi-leg runners).
 //   - Fresh Squeeze Entry Dot (green): fires only when Distance crosses ABOVE Signal while bullish
 //     AND recently coiled inside the tight squeeze cap (default <= 8%), filtering out late top-chases.
-//   - Upper-BB Climax Marker (magenta ▼ at pane top): fires when a candle pierces/closes above the
-//     Upper BB while already extended (>= 12%), highlighting fast V-top trim/scale-out bars.
+//   - Upper-BB Climax Marker (magenta ▼ at pane top): candle pierces/closes above Upper BB while
+//     extended (>= 12%) — cue to trim partial into strength.
+//   - Full-Body Blow-Off Marker (red ▼! at pane top): BOTH open and close sit completely above the
+//     Upper BB while extended — strong exhaustion cue that the move is nearly finished.
 //   - Momentum Pinch Dot (amber): fires when Distance crosses BELOW Signal after an extended run.
 //   - Bear Flare Dimming (gray): dims bars when close < EMA so sell-off volatility isn't misread as upside.
 
@@ -48,6 +50,8 @@ maxEntryPct  = input.float(8.0, "Fresh green dot: max prior squeeze (%)", minval
                  tooltip = "Green expansion dot only fires if distance was <= this % within the last 5 bars (catches fresh breakouts, skips late chases). Set 0 to show all crosses.")
 showClimax   = input.bool(true, "Show Upper-BB climax markers (trim)", group = grpSig,
                  tooltip = "Marks candles that pierce/close above the Upper BB once already extended — great cue to scale out 50% on sharp V-spikes.")
+showBlowOff  = input.bool(true, "Show full-body blow-off (Open & Close > Upper BB)", group = grpSig,
+                 tooltip = "Stronger red exhaustion marker when the ENTIRE candle body (both open and close) floats above the Upper BB — signals the move is almost done.")
 climaxMode   = input.string("High > Upper BB", "Climax trigger", options = ["High > Upper BB", "Close > Upper BB"], group = grpSig)
 climaxMinPct = input.float(12.0, "Climax min distance (%)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpSig,
                  tooltip = "Prevents climax markers on the first breakout candle out of a tight squeeze; only flags spikes once distance >= this %.")
@@ -84,8 +88,11 @@ bullExpand   = xUpRaw and bullish and emaRising and fromTightSqz
 pinchCross   = xDownRaw and bullish and (not isPct or roomLvl <= 0.0 or distPct[1] >= roomLvl * 0.7)
 sqzBreak     = isPct and sqzLvl > 0.0 and xSqzRaw and bullish
 
+extendedDist = climaxMinPct <= 0.0 or (not na(distPct) and distPct >= climaxMinPct)
+fullBodyOut  = not na(bbUpper) and math.min(open, close) > bbUpper
 piercedUpper = not na(bbUpper) and (climaxMode == "Close > Upper BB" ? close > bbUpper : high > bbUpper)
-climaxBar    = bullish and piercedUpper and (climaxMinPct <= 0.0 or (not na(distPct) and distPct >= climaxMinPct))
+blowOffBar   = bullish and fullBodyOut and extendedDist
+climaxBar    = bullish and piercedUpper and extendedDist and not blowOffBar
 
 // ── Colors ───────────────────────────────────────────────────────────────────
 histUpStrong = color.new(#26a69a, 10)
@@ -94,6 +101,7 @@ histDnStrong = color.new(#ef5350, 10)
 histDnEase   = color.new(#ef5350, 58)
 histBearCol  = color.new(#787b86, 65)
 climaxCol    = color.new(#e040fb, 0)
+blowOffCol   = color.new(#ff2e4c, 0)
 
 histColor = bearFlare ? histBearCol :
      (hist >= 0.0
@@ -133,27 +141,32 @@ plot(sig,  "Signal",            color = sigColor,  linewidth = 1)
 plot(showX and bullExpand ? sig : na, "Fresh squeeze expansion", color = color.new(#52c41a, 0), style = plot.style_circles, linewidth = 3, display = display.pane)
 plot(showX and pinchCross ? sig : na, "Momentum pinch",          color = color.new(#faad14, 0), style = plot.style_circles, linewidth = 3, display = display.pane)
 
-// Extended Upper-BB pierce/close climax cue along the top edge of the pane
+// Extended Upper-BB climax (trim) & full-body blow-off (exit) markers along the top edge of the pane
 plotshape(showClimax and climaxBar, "Upper-BB climax (trim)", style = shape.triangledown,
           location = location.top, color = climaxCol, size = size.tiny, display = display.pane)
+plotshape(showBlowOff and blowOffBar, "Full-body blow-off (exit)", style = shape.triangledown,
+          location = location.top, color = blowOffCol, text = "!", textcolor = color.white,
+          size = size.small, display = display.pane)
 
 // ── Corner Readout Badge ─────────────────────────────────────────────────────
 f_fmtPct(float v) => na(v) ? "—" : (v >= 0.0 ? "+" : "") + str.tostring(v, "#.##") + "%"
 f_fmtUsd(float v) => na(v) ? "—" : (math.abs(v) >= 1.0 ? str.tostring(v, "#.##") : str.tostring(v, "#.####"))
 
 stateTxt = bearFlare ? "BEAR FLARE" :
-     (climaxBar ? "CLIMAX · TRIM" :
-         (inSqueeze ? "SQUEEZE" :
-             (hist >= 0.0
-                 ? (hist >= hist[1] ? "EXPANDING" : "PEAKING")
-                 : (hist <= hist[1] ? "PINCHING" : "COILING"))))
+     (blowOffBar ? "BLOW-OFF · EXIT" :
+         (climaxBar ? "CLIMAX · TRIM" :
+             (inSqueeze ? "SQUEEZE" :
+                 (hist >= 0.0
+                     ? (hist >= hist[1] ? "EXPANDING" : "PEAKING")
+                     : (hist <= hist[1] ? "PINCHING" : "COILING")))))
 
 stateCol = bearFlare ? color.new(#a0a4b0, 0) :
-     (climaxBar ? climaxCol :
-         (inSqueeze ? color.new(#5cdbd3, 0) :
-             (hist >= 0.0
-                 ? (hist >= hist[1] ? color.new(#52c41a, 0) : color.new(#faad14, 0))
-                 : (hist <= hist[1] ? color.new(#ff6b6b, 0) : color.new(#4ea1ff, 0)))))
+     (blowOffBar ? blowOffCol :
+         (climaxBar ? climaxCol :
+             (inSqueeze ? color.new(#5cdbd3, 0) :
+                 (hist >= 0.0
+                     ? (hist >= hist[1] ? color.new(#52c41a, 0) : color.new(#faad14, 0))
+                     : (hist <= hist[1] ? color.new(#ff6b6b, 0) : color.new(#4ea1ff, 0))))))
 
 pos = tblPos == "Top left" ? position.top_left :
       tblPos == "Bottom left" ? position.bottom_left :
@@ -181,4 +194,5 @@ if showTbl and barstate.islast
 alertcondition(bullExpand, "Fresh Squeeze Expansion (Dist > Signal)", "BB-EMA fresh squeeze expansion on {{ticker}} ({{interval}})")
 alertcondition(sqzBreak,   "Squeeze Breakout",                        "BB-EMA Distance broke out of Squeeze on {{ticker}} ({{interval}})")
 alertcondition(climaxBar,  "Upper-BB Climax (Trim)",                  "Upper-BB extended climax spike on {{ticker}} ({{interval}})")
+alertcondition(blowOffBar, "Full-Body Blow-Off (Open & Close > BB↑)", "Full candle body above Upper BB (blow-off exhaustion) on {{ticker}} ({{interval}})")
 alertcondition(pinchCross, "Momentum Pinch (Dist < Signal)",          "BB-EMA Distance crossed BELOW Signal on {{ticker}} ({{interval}})")
