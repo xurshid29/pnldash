@@ -22,6 +22,7 @@ import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
 import rvdScript from '../../tv/rvol-delta.pine?raw';
 import projEmaScript from '../../tv/projected-ema.pine?raw';
+import bbEmaDistScript from '../../tv/bb-ema-distance.pine?raw';
 
 const { Text } = Typography;
 const LOCAL_TZ = 'Asia/Tashkent'; // UTC+5, the operator's clock
@@ -915,6 +916,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       { key: 'rvol', label: 'Copy RVol script' },
       { key: 'rvd', label: 'Copy RVol + delta script' },
       { key: 'projema', label: 'Copy Projected EMA script' },
+      { key: 'bbemadist', label: 'Copy BB-EMA Distance script' },
       { key: 'howto', label: 'How to set up the alerts' },
     ],
     onClick: ({ key }: { key: string }) => {
@@ -953,6 +955,10 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       } else if (key === 'projema') {
         navigator.clipboard.writeText(projEmaScript)
           .then(() => message.success('Projected EMA script copied — paste it into a new Pine Editor tab and Add to chart (no alert needed)'))
+          .catch(() => message.error('Clipboard blocked by the browser'));
+      } else if (key === 'bbemadist') {
+        navigator.clipboard.writeText(bbEmaDistScript)
+          .then(() => message.success('BB-EMA Distance MACD script copied — paste it into a new Pine Editor tab and Add to chart'))
           .catch(() => message.error('Clipboard blocked by the browser'));
       } else {
         setHowTo(true);

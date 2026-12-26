@@ -1,0 +1,164 @@
+//@version=6
+// pnldash BB-EMA Distance MACD (v1, 2026-12-26)
+// Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
+// in a familiar MACD-style lower pane:
+//   - Distance line (cyan/blue):  (Upper BB - EMA) / EMA * 100  (or raw $ spread)
+//   - Signal line   (amber):      EMA smoothing of the distance (default 9)
+//   - Histogram     (4-color):    MACD histogram (Distance - Signal) or Raw Distance bars
+//       * Bright green = expanding strongly (front-side run / active momentum)
+//       * Soft green   = wide but slowing down (peaking)
+//       * Bright red   = actively pinching / contracting (momentum fading)
+//       * Soft red     = pinch bottoming out (coiling for next move)
+//       * Muted gray   = bearish volatility flare (close < EMA — dump widening BB, NOT bullish!)
+//   - Dashed guide lines: Squeeze threshold (default 4%) and Min Pullback Room (default 10%).
+
+indicator("BB-EMA Distance MACD [pnldash]", shorttitle = "BB-EMA Dist", overlay = false, precision = 2)
+
+// ── Inputs ───────────────────────────────────────────────────────────────────
+grpBb   = "Bollinger Bands"
+src     = input.source(close, "Source", group = grpBb)
+bbLen   = input.int(20, "BB length", minval = 2, maxval = 200, group = grpBb)
+bbMult  = input.float(2.0, "BB StdDev mult", minval = 0.5, maxval = 5.0, step = 0.1, group = grpBb)
+bbType  = input.string("SMA", "BB basis MA type", options = ["SMA", "EMA"], group = grpBb)
+
+grpMa   = "Reference Moving Average"
+emaLen  = input.int(20, "EMA length", minval = 2, maxval = 200, group = grpMa,
+            tooltip = "Default 20 EMA (set to 25 or 7 to match your chart EMAs).")
+maType  = input.string("EMA", "Reference MA type", options = ["EMA", "SMA"], group = grpMa)
+
+grpMacd = "MACD Oscillator"
+sigLen  = input.int(9, "Signal length", minval = 2, maxval = 100, group = grpMacd)
+sigType = input.string("EMA", "Signal MA type", options = ["EMA", "SMA"], group = grpMacd)
+unitStr = input.string("Percent (%)", "Distance units", options = ["Percent (%)", "Price ($)"], group = grpMacd,
+            tooltip = "Percent (%) keeps $0.30 and $50 stocks on the exact same scale.")
+histStr = input.string("MACD Histogram (Dist - Signal)", "Histogram mode",
+            options = ["MACD Histogram (Dist - Signal)", "Raw Distance Bars", "Hidden"], group = grpMacd)
+histAmp = input.float(1.5, "MACD histogram scale", minval = 0.5, maxval = 5.0, step = 0.5, group = grpMacd,
+            tooltip = "Visual height multiplier for MACD histogram bars (does not affect the readout values).")
+
+grpRef  = "Levels & Trend Guard"
+dimBear = input.bool(true, "Dim bearish flares (close < EMA)", group = grpRef,
+            tooltip = "A sharp sell-off also widens the Upper BB via volatility. Dimming bars when close < EMA prevents mistaking a crash for bullish expansion.")
+sqzLvl  = input.float(4.0, "Squeeze level (%)", minval = 0.0, maxval = 50.0, step = 0.5, group = grpRef,
+            tooltip = "Below this %, Upper BB and EMA are tightly coiled (pre-breakout or dead chop). Set 0 to hide.")
+roomLvl = input.float(10.0, "Min room level (%)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpRef,
+            tooltip = "Reference line for healthy upside room between EMA and Upper BB. Set 0 to hide.")
+showX   = input.bool(true, "Show cross dots (expansion / pinch)", group = grpRef)
+showTbl = input.bool(true, "Show live readout badge", group = grpRef)
+tblPos  = input.string("Top right", "Badge position", options = ["Top right", "Bottom right", "Top left", "Bottom left"], group = grpRef)
+
+// ── Core calculations ────────────────────────────────────────────────────────
+bbBasis = bbType == "EMA" ? ta.ema(src, bbLen) : ta.sma(src, bbLen)
+bbDev   = bbMult * ta.stdev(src, bbLen)
+bbUpper = bbBasis + bbDev
+
+refMa   = maType == "SMA" ? ta.sma(src, emaLen) : ta.ema(src, emaLen)
+distUsd = bbUpper - refMa
+distPct = (not na(refMa) and refMa > 0.0) ? (distUsd / refMa) * 100.0 : na
+
+isPct   = unitStr == "Percent (%)"
+dist    = isPct ? distPct : distUsd
+sig     = sigType == "SMA" ? ta.sma(dist, sigLen) : ta.ema(dist, sigLen)
+hist    = dist - sig
+
+bullish   = not na(refMa) and close >= refMa
+emaRising = not na(refMa) and not na(refMa[1]) and refMa > refMa[1]
+bearFlare = dimBear and not bullish
+inSqueeze = isPct and sqzLvl > 0.0 and not na(distPct) and distPct <= sqzLvl
+
+// Crosses (called unconditionally every bar for Pine v6 safety)
+xUpRaw   = ta.crossover(dist, sig)
+xDownRaw = ta.crossunder(dist, sig)
+xSqzRaw  = ta.crossover(distPct, sqzLvl)
+
+bullExpand = xUpRaw and bullish and (not isPct or sqzLvl <= 0.0 or distPct > sqzLvl * 0.5)
+pinchCross = xDownRaw and bullish and (not isPct or roomLvl <= 0.0 or distPct[1] >= roomLvl * 0.7)
+sqzBreak   = isPct and sqzLvl > 0.0 and xSqzRaw and bullish
+
+// ── Colors ───────────────────────────────────────────────────────────────────
+histUpStrong = color.new(#26a69a, 10)
+histUpFade   = color.new(#26a69a, 58)
+histDnStrong = color.new(#ef5350, 10)
+histDnEase   = color.new(#ef5350, 58)
+histBearCol  = color.new(#787b86, 65)
+
+histColor = bearFlare ? histBearCol :
+     (hist >= 0.0
+         ? (hist >= hist[1] ? histUpStrong : histUpFade)
+         : (hist <= hist[1] ? histDnStrong : histDnEase))
+
+rawBarColor = bearFlare ? histBearCol :
+     (inSqueeze ? color.new(#5cdbd3, 72) :
+         (hist >= 0.0 ? color.new(#26a69a, 45) : color.new(#ef5350, 52)))
+
+distColor = bearFlare ? color.new(#787b86, 35) :
+     (inSqueeze ? color.new(#5cdbd3, 0) :
+         (dist >= sig ? color.new(#13c2c2, 0) : color.new(#4ea1ff, 0)))
+
+sigColor = color.new(#faad14, 10)
+
+// ── Plots ────────────────────────────────────────────────────────────────────
+hline(0.0, "Zero", color = color.new(color.white, 75), linestyle = hline.style_solid)
+
+plot(isPct and sqzLvl > 0.0 ? sqzLvl : na, "Squeeze %",
+     color = color.new(#5cdbd3, 62), linewidth = 1, style = plot.style_line,
+     display = display.all - display.status_line)
+
+plot(isPct and roomLvl > 0.0 ? roomLvl : na, "Min Room %",
+     color = color.new(#26a69a, 65), linewidth = 1, style = plot.style_line,
+     display = display.all - display.status_line)
+
+histPlotVal = histStr == "MACD Histogram (Dist - Signal)" ? (hist * histAmp) :
+              histStr == "Raw Distance Bars"              ? dist : na
+histPlotCol = histStr == "Raw Distance Bars" ? rawBarColor : histColor
+
+plot(histPlotVal, "Histogram", color = histPlotCol, style = plot.style_columns)
+plot(dist, "BB↑ − MA Distance", color = distColor, linewidth = 2)
+plot(sig,  "Signal",            color = sigColor,  linewidth = 1)
+
+// Subtle cross dots on the distance/signal crossover point
+plot(showX and bullExpand ? sig : na, "Bullish expansion cross", color = color.new(#52c41a, 0), style = plot.style_circles, linewidth = 3)
+plot(showX and pinchCross ? sig : na, "Momentum pinch cross",    color = color.new(#faad14, 0), style = plot.style_circles, linewidth = 3)
+
+// ── Corner Readout Badge ─────────────────────────────────────────────────────
+f_fmtPct(float v) => na(v) ? "—" : (v >= 0.0 ? "+" : "") + str.tostring(v, "#.##") + "%"
+f_fmtUsd(float v) => na(v) ? "—" : (math.abs(v) >= 1.0 ? str.tostring(v, "#.##") : str.tostring(v, "#.####"))
+
+stateTxt = bearFlare ? "BEAR FLARE" :
+     (inSqueeze ? "SQUEEZE" :
+         (hist >= 0.0
+             ? (hist >= hist[1] ? "EXPANDING" : "PEAKING")
+             : (hist <= hist[1] ? "PINCHING" : "COILING")))
+
+stateCol = bearFlare ? color.new(#a0a4b0, 0) :
+     (inSqueeze ? color.new(#5cdbd3, 0) :
+         (hist >= 0.0
+             ? (hist >= hist[1] ? color.new(#52c41a, 0) : color.new(#faad14, 0))
+             : (hist <= hist[1] ? color.new(#ff6b6b, 0) : color.new(#4ea1ff, 0))))
+
+pos = tblPos == "Top left" ? position.top_left :
+      tblPos == "Bottom left" ? position.bottom_left :
+      tblPos == "Bottom right" ? position.bottom_right : position.top_right
+
+var table tbl = na
+if showTbl and barstate.islast
+    if na(tbl)
+        tbl := table.new(pos, 2, 4, bgcolor = color.new(#121418, 12), border_width = 1, border_color = color.new(#2d3340, 20))
+    maLabel = maType + str.tostring(emaLen)
+    table.cell(tbl, 0, 0, "BB↑ − " + maLabel, text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(tbl, 1, 0, f_fmtPct(distPct) + " (" + f_fmtUsd(distUsd) + ")", text_color = distColor, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(tbl, 0, 1, "Signal (" + str.tostring(sigLen) + ")", text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(tbl, 1, 1, isPct ? f_fmtPct(sig) : f_fmtUsd(sig), text_color = sigColor, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(tbl, 0, 2, "Hist (Δ)", text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(tbl, 1, 2, (isPct ? f_fmtPct(hist) : f_fmtUsd(hist)) + (emaRising ? " · MA↑" : " · MA↓"),
+               text_color = hist >= 0.0 ? color.new(#52c41a, 0) : color.new(#ff6b6b, 0), text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(tbl, 0, 3, "State", text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(tbl, 1, 3, stateTxt, text_color = stateCol, text_size = size.tiny, text_halign = text.align_right)
+
+// ── Optional TradingView Alert Conditions ────────────────────────────────────
+alertcondition(bullExpand, "Bullish Expansion (Dist > Signal)", "BB-EMA Distance crossed ABOVE Signal on {{ticker}} ({{interval}})")
+alertcondition(sqzBreak,   "Squeeze Breakout",                  "BB-EMA Distance broke out of Squeeze on {{ticker}} ({{interval}})")
+alertcondition(pinchCross, "Momentum Pinch (Dist < Signal)",    "BB-EMA Distance crossed BELOW Signal on {{ticker}} ({{interval}})")
