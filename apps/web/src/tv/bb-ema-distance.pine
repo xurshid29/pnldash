@@ -102,11 +102,11 @@ hline(0.0, "Zero", color = color.new(color.white, 75), linestyle = hline.style_s
 
 plot(isPct and sqzLvl > 0.0 ? sqzLvl : na, "Squeeze %",
      color = color.new(#5cdbd3, 62), linewidth = 1, style = plot.style_line,
-     display = display.all - display.status_line)
+     display = display.pane)
 
 plot(isPct and roomLvl > 0.0 ? roomLvl : na, "Min Room %",
      color = color.new(#26a69a, 65), linewidth = 1, style = plot.style_line,
-     display = display.all - display.status_line)
+     display = display.pane)
 
 histPlotVal = histStr == "MACD Histogram (Dist - Signal)" ? (hist * histAmp) :
               histStr == "Raw Distance Bars"              ? dist : na
@@ -116,9 +116,9 @@ plot(histPlotVal, "Histogram", color = histPlotCol, style = plot.style_columns)
 plot(dist, "BB↑ − MA Distance", color = distColor, linewidth = 2)
 plot(sig,  "Signal",            color = sigColor,  linewidth = 1)
 
-// Subtle cross dots on the distance/signal crossover point
-plot(showX and bullExpand ? sig : na, "Bullish expansion cross", color = color.new(#52c41a, 0), style = plot.style_circles, linewidth = 3)
-plot(showX and pinchCross ? sig : na, "Momentum pinch cross",    color = color.new(#faad14, 0), style = plot.style_circles, linewidth = 3)
+// Subtle cross dots on the distance/signal crossover point (pane-only so no stale axis tags)
+plot(showX and bullExpand ? sig : na, "Bullish expansion cross", color = color.new(#52c41a, 0), style = plot.style_circles, linewidth = 3, display = display.pane)
+plot(showX and pinchCross ? sig : na, "Momentum pinch cross",    color = color.new(#faad14, 0), style = plot.style_circles, linewidth = 3, display = display.pane)
 
 // ── Corner Readout Badge ─────────────────────────────────────────────────────
 f_fmtPct(float v) => na(v) ? "—" : (v >= 0.0 ? "+" : "") + str.tostring(v, "#.##") + "%"
