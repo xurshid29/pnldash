@@ -55,7 +55,7 @@ showClimax   = input.bool(true, "Show Upper-BB climax markers (trim)", group = g
 showBlowOff  = input.bool(true, "Show full-body blow-off (Open & Close > Upper BB)", group = grpSig,
                  tooltip = "Stronger red exhaustion marker when the ENTIRE candle body (both open and close) floats above the Upper BB — signals the move is almost done.")
 climaxMode   = input.string("Close > Upper BB", "Climax trigger", options = ["High > Upper BB", "Close > Upper BB"], group = grpSig)
-climaxMinPct = input.float(10.0, "Climax / blow-off min distance (%)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpSig,
+climaxMinPct = input.float(16.0, "Climax / blow-off min distance (%)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpSig,
                  tooltip = "Prevents markers on the first breakout candle out of a tight squeeze; only flags spikes once distance >= this %.")
 climaxBbLen  = input.int(20, "Climax / blow-off BB length", minval = 2, maxval = 200, group = grpSig,
                  tooltip = "Matches your main chart's Bollinger Band (default 20 SMA, 2.0) so fast 10-EMA band jumps don't mask full-body blow-offs.")
