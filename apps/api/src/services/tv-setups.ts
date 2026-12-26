@@ -46,7 +46,7 @@
 
 import { escapeHtml } from './telegram.js';
 
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2' | 't2h';
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2' | 't2h' | 'sqz';
 // The PULLBACK setup's stages (script v10).
 export const PULLBACK_STAGES: ReadonlySet<TvStage> = new Set<TvStage>(['pullback', 'broken', 'held']);
 // The VWAP + BB cross (script v21): one stage, CROSS, on the candle timeframe's
@@ -396,6 +396,12 @@ export interface TvSetupSignal {
   hand_n?: number | null;         // the day's by-hand 2Ts sent on this ticker, this one included (`| hand 1`)
   hand_why?: string | null;       // what kept it from being green, joined by "+": steep, high, vwap (`| why steep+high`)
   half_px?: number | null;        // halfway between the price and the projected EMA (halfwayPrice): the by-hand card's limit
+  // SQZ (bb-ema-distance.pine v2.3, stage `sqz`): Fresh Squeeze Expansion on 5m (or chart tf) — Upper BB minus EMA
+  // distance crossed above Signal out of a tight prior squeeze; shares ema_len / ema / ema_pct / candle_tf.
+  dist_pct?: number | null;       // Upper BB vs reference EMA distance at the cross, % (`| dist 6.2%`)
+  sig_pct?: number | null;        // Signal line value at the cross, % (`| sig 5.4%`)
+  sqz_low_pct?: number | null;    // lowest prior 5-bar distance before the cross, % (`| low 3.8%`)
+  sqz_n?: number | null;          // the day's confirmed SQZ signals on this ticker, this one included (`| sqz 1`)
 }
 export type TvPullTo = 'basis' | 'vwap' | 'part';
 export type TvBounceFrom = 'ema' | 'vwap' | 'ema+vwap';
@@ -492,6 +498,8 @@ export const TV_SETUP = {
   // v72 2T by hand: at most 3 per ticker per day are announced (`hand N`), Momentum-only. Untested, like the other caps:
   // 14 of 264 stock-days had more (docs/vwap-setup.md §27.10).
   t2h_cap: 3,
+  // bb-ema-distance.pine v2.3 SQZ (Fresh Squeeze Expansion): at most 3 per ticker per day are announced (`sqz N`), Momentum-only.
+  sqz_cap: 3,
   // Priority (operator, 2026-10-04): a setup on a ticker that is on our Momentum
   // list right now is the one to act on — ⭐ and a normal (buzzing) Telegram push.
   // Off-list setups still go out, but as silent messages.
@@ -503,7 +511,7 @@ export const TV_SETUP = {
 const STAGES: Record<string, TvStage> = {
   pullback: 'pullback', broken: 'broken', held: 'held', cross: 'cross', retest: 'retest', ema: 'ema',
   bounce: 'bounce', band: 'band', turn: 'turn', pop: 'pop', back: 'back', tap: 'tap', brk: 'brk', line: 'line', jump: 'jump', pull: 'pull',
-  '2t': 't2', t2: 't2', t2h: 't2h',
+  '2t': 't2', t2: 't2', t2h: 't2h', sqz: 'sqz',
 };
 
 // v16: a PULLBACK past the day's cap on every line it names. Older scripts
@@ -528,6 +536,7 @@ export function pastCap(sig: TvSetupSignal): boolean {
   if (sig.stage === 'pull') return sig.weak !== true && sig.pull_n != null && sig.pull_n > TV_SETUP.pl_cap;   // v65
   if (sig.stage === 't2') return sig.weak !== true && sig.t2_n != null && sig.t2_n > TV_SETUP.t2_cap;       // v68
   if (sig.stage === 't2h') return sig.hand_n != null && sig.hand_n > TV_SETUP.t2h_cap;                      // v72
+  if (sig.stage === 'sqz') return sig.sqz_n != null && sig.sqz_n > TV_SETUP.sqz_cap;                        // bb-ema-distance v2.3
   if (sig.stage === 'cross') return sig.cross_n != null && sig.cross_n > TV_SETUP.vb_cap;
   if (sig.stage === 'retest') return sig.retest_n != null && sig.retest_n > TV_SETUP.vb_cap;
   return sig.stage === 'pullback' && sig.fails != null && sig.fails >= TV_SETUP.pb_cap;
@@ -769,6 +778,18 @@ export function t2Fields(sig: TvSetupSignal): {
   return { ...shared, t2_n: sig.t2_n ?? null, weak: sig.weak === true };
 }
 
+// bb-ema-distance.pine v2.3 SQZ's fields for the alert's setup info and its tier_events row; none on other stages.
+export function sqzFields(sig: TvSetupSignal): {
+  candle_tf?: string | null; ema_len?: number | null; ema?: number | null; ema_pct?: number | null;
+  dist_pct?: number | null; sig_pct?: number | null; sqz_low_pct?: number | null; sqz_n?: number | null;
+} {
+  if (sig.stage !== 'sqz') return {};
+  return {
+    candle_tf: sig.candle_tf ?? null, ema_len: sig.ema_len ?? null, ema: sig.ema ?? null, ema_pct: sig.ema_pct ?? null,
+    dist_pct: sig.dist_pct ?? null, sig_pct: sig.sig_pct ?? null, sqz_low_pct: sig.sqz_low_pct ?? null, sqz_n: sig.sqz_n ?? null,
+  };
+}
+
 // A stored tv_setup row's stage-specific fields (what vbFields / emaFields / turnFields / popFields
 // put in its meta) → the same fields for the alert's setup info, each kept only when the row has it. GET
 // /api/screener/alerts builds a reloaded page's rows from this. Until 2026-11-16 that endpoint
@@ -786,6 +807,7 @@ const STORED_NUM_FIELDS = ['upper', 'upper_pct', 'candle_open', 'cross_n', 'stop
   'jump_floor', 'jump_roof', 'band_wide_pct', 'wait_n', 'jump_n',              // the JUMP's (v64; it shares `gain_pct`)
   'ema_pct', 'slope_pct', 'usd5_k', 'pull_n',                                  // the PULL's (v65; it shares `ema_len`, `ema`, `brk_top`, `gain_pct`)
   'hand_n', 'half_px',                                                         // the by-hand 2T's (v72; it shares the 2T's others)
+  'dist_pct', 'sig_pct', 'sqz_low_pct', 'sqz_n',                               // BB-EMA Distance SQZ's (bb-ema-distance v2.3; shares `ema_len`, `ema`, `ema_pct`)
   'proj_ema', 'usd30_k', 'rem_min', 't2_n'] as const;                          // the 2T's (v68; it shares `ema_len`, `ema`, `ema_pct`, `slope_pct`, `gain_pct`)
 const STORED_STR_FIELDS = ['candle_tf', 'bb_tf', 'bounce_from', 'pull_to', 'hand_why'] as const;
 // `weak`: the EMA family's, and since v49 a POP's and a BACK's (popFields). Their `vol_x` is not
@@ -827,7 +849,7 @@ export function gradeAtLeast(grade: string | null | undefined, min: string): boo
 
 // Every stage, in the order the ⚙ menu lists them, and the stages announced
 // until the operator changes the switches.
-export const TV_STAGE_ORDER: readonly TvStage[] = ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'line', 'brk', 'jump', 'pull', 't2', 't2h', 'broken', 'held'];
+export const TV_STAGE_ORDER: readonly TvStage[] = ['pullback', 'cross', 'retest', 'ema', 'band', 'turn', 'pop', 'back', 'tap', 'line', 'brk', 'jump', 'pull', 't2', 't2h', 'sqz', 'broken', 'held'];
 export const DEFAULT_ANNOUNCED: readonly TvStage[] = TV_STAGE_ORDER.filter((s) => !TV_SETUP.quiet_stages.includes(s));
 
 // A stored or posted stage list → known stages in menu order; null if it isn't a list.
@@ -1014,6 +1036,11 @@ function fromJson(o: Record<string, unknown>): TvMessageAsSent | null {
     // v72 2T by hand
     hand_n: toNum(o.hand_n ?? o.hand),
     hand_why: toHandWhy(o.hand_why ?? o.why),
+    // bb-ema-distance v2.3 SQZ
+    dist_pct: toNum(o.dist_pct ?? o.dist),
+    sig_pct: toNum(o.sig_pct ?? o.sig),
+    sqz_low_pct: toNum(o.sqz_low_pct ?? o.low),
+    sqz_n: toNum(o.sqz_n ?? o.sqz),
     basis: toNum(o.basis),
   };
 }
@@ -1097,7 +1124,10 @@ export function parseTvMessage(body: unknown): TvSetupSignal | null {
   if (!stage) return null;
   // v72: a "2T …" message with `| hand N` is the by-hand one: a stage of its own, and not weak.
   const own = t2StageOf(stage, sig.hand_n ?? null);
-  return own === 't2h' ? { ...sig, stage: own, weak: false } : { ...sig, stage: own };
+  if (own === 't2h') return { ...sig, stage: own, weak: false };
+  // bb-ema-distance v2.3: a SQZ message without `| candle` still carries its bar timeframe in `tf`.
+  if (own === 'sqz') return { ...sig, stage: own, candle_tf: sig.candle_tf ?? toTf(sig.tf) };
+  return { ...sig, stage: own };
 }
 
 function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
@@ -1113,7 +1143,7 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     }
   }
   // The head word is the message's first word, whole: "PULLBACK …" is not a BACK, "POPULAR …" not a POP.
-  const head = /^(PULLBACK|BROKEN|HELD|CROSS|RETEST|EMA|BOUNCE|TURN|POP|BACK|TAP|BRK|LINE|JUMP|PULL|2T)\s+([A-Za-z0-9_.:-]+)(?:\s+\$?(\d*\.?\d+))?/i.exec(text);
+  const head = /^(PULLBACK|BROKEN|HELD|CROSS|RETEST|EMA|BOUNCE|TURN|POP|BACK|TAP|BRK|LINE|JUMP|PULL|2T|SQZ)\s+([A-Za-z0-9_.:-]+)(?:\s+\$?(\d*\.?\d+))?/i.exec(text);
   if (!head) return null;
   const ticker = normTicker(head[2]);
   if (!ticker) return null;
@@ -1232,6 +1262,11 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
   // v72 2T by hand: "| hand 1", "| why steep+high" (after `| weak`)
   const handN = /\|\s*hand\s+(\d+)\s*(?=\||$)/i.exec(text);
   const handWhy = /\|\s*why\s+([a-z]+(?:\+[a-z]+)*)\s*(?=\||$)/i.exec(text);
+  // bb-ema-distance v2.3 SQZ: "| dist 6.2%", "| sig 5.4%", "| low 3.8%", "| sqz 1" (after "|", never collides with head/ticker)
+  const distAt = /\|\s*dist\s+([-+]?\d*\.?\d+)\s*%\s*(?=\||$)/i.exec(text);
+  const sigAt = /\|\s*sig\s+([-+]?\d*\.?\d+)\s*%\s*(?=\||$)/i.exec(text);
+  const sqzLowAt = /\|\s*low\s+([-+]?\d*\.?\d+)\s*%\s*(?=\||$)/i.exec(text);
+  const sqzN = /\|\s*sqz\s+(\d+)\s*(?=\||$)/i.exec(text);
   return {
     stage: STAGES[head[1].toLowerCase()],
     ticker,
@@ -1315,6 +1350,10 @@ function parseTvMessageAsSent(body: unknown): TvMessageAsSent | null {
     t2_n: toNum(t2N?.[1]),
     hand_n: toNum(handN?.[1]),
     hand_why: toHandWhy(handWhy?.[1]),
+    dist_pct: toNum(distAt?.[1]),
+    sig_pct: toNum(sigAt?.[1]),
+    sqz_low_pct: toNum(sqzLowAt?.[1]),
+    sqz_n: toNum(sqzN?.[1]),
     basis: toNum(bsLine?.[1]),
   };
 }
@@ -1400,10 +1439,12 @@ export class TvSetupGate {
     // and a by-hand one are never each other's re-delivery. It is never weak: the stage itself says the automation is out.
     const isT2 = sig.stage === 't2' || sig.stage === 't2h';
     const weakT2 = sig.stage === 't2' && sig.weak === true;
+    // bb-ema-distance v2.3 SQZ: Fresh Squeeze Expansion (Momentum-only, cap 3/day, own ⚙ switch, never auto-traded).
+    const isSqz = sig.stage === 'sqz';
     // v40: a band cross and an EMA cross of one candle are two events (`|bb`).
-    const exact = `${sig.ticker}|${sig.stage}|${sig.tf ?? ''}|${sig.line ?? ''}${vb || ema || basis || tap || isT2 ? `|${sig.candle_tf ?? ''}` : ''}${weakPop || weakTap || weakT2 ? '|weak' : ''}`;   // the stage tells an EMA and a band cross of one candle apart
+    const exact = `${sig.ticker}|${sig.stage}|${sig.tf ?? ''}|${sig.line ?? ''}${vb || ema || basis || tap || isT2 || isSqz ? `|${sig.candle_tf ?? ''}` : ''}${weakPop || weakTap || weakT2 ? '|weak' : ''}`;   // the stage tells an EMA and a band cross of one candle apart
     const prev = this.lastExact.get(exact);
-    const dupSec = vb || ema || basis || tap || isT2 ? TV_SETUP.vb_dup_sec : TV_SETUP.dup_sec;
+    const dupSec = vb || ema || basis || tap || isT2 || isSqz ? TV_SETUP.vb_dup_sec : TV_SETUP.dup_sec;
     if (prev != null && nowSec - prev < dupSec) return 'drop';
     this.lastExact.set(exact, nowSec);
     // v47 TURN: one per bounce from the alert on the basis's timeframe alone, so a later one is a
@@ -1444,6 +1485,11 @@ export class TvSetupGate {
     // v72 2T by hand: its own switch, t2h_cap (3/day), and the list.
     if (isT2) {
       const quiet = !this.announced.has(sig.stage) || weakT2 || pastCap(sig) || (TV_SETUP.vb_momentum_only && !onMomentum);
+      return quiet ? 'quiet' : 'notify';
+    }
+    // bb-ema-distance v2.3 SQZ: Fresh Squeeze Expansion (Momentum-only, sqz_cap 3/day, own ⚙ switch).
+    if (isSqz) {
+      const quiet = !this.announced.has('sqz') || pastCap(sig) || (TV_SETUP.vb_momentum_only && !onMomentum);
       return quiet ? 'quiet' : 'notify';
     }
     // v35 EMA cross: one per candle and line from the 30s alert alone, limited like a CROSS —
@@ -1498,7 +1544,7 @@ export class TvSetupGate {
 
 export const TV_STAGE_LABEL: Record<TvStage, string> = {
   pullback: 'PULLBACK', broken: 'BROKEN', held: 'HELD', cross: 'CROSS', retest: 'RETEST', ema: 'EMA',
-  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE', jump: 'JUMP', pull: 'PULL', t2: '2T', t2h: '2T BY HAND',
+  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE', jump: 'JUMP', pull: 'PULL', t2: '2T', t2h: '2T BY HAND', sqz: 'SQZ',
 };
 // The band's (v40) label, as the checks have named it.
 export const EMA_BAND_LABEL = TV_STAGE_LABEL.band;
@@ -1514,6 +1560,7 @@ const STAGE_ICON: Record<TvStage, string> = {
   pull: '🧲',              // v65: Option A front-side pullback approaching rising 20 EMA above VWAP
   t2: '2️⃣',               // v68: 15m 2-consecutive EMA 7 touch -> 3rd candle Projected EMA heads-up
   t2h: '✋',               // v72: a 2T for the operator's eyes; the automation leaves it alone
+  sqz: '🟢',               // bb-ema-distance v2.3: Fresh Squeeze Expansion (BB↑ − EMA crossed above Signal)
 };
 const STAGE_HINT: Record<TvStage, string> = {
   pullback: 'back near VWAP after the run — be ready',
@@ -1534,6 +1581,7 @@ const STAGE_HINT: Record<TvStage, string> = {
   pull: 'front-side pullback approaching a rising 20 EMA above VWAP — ready for a resting limit at the EMA',
   t2: '2 consecutive 15m touches of rising EMA 7 — heads-up for 3rd-candle Projected EMA entry',
   t2h: '2 consecutive 15m touches of rising EMA 7 on a run the automation leaves alone — look at the chart, your call',
+  sqz: 'fresh BB-EMA squeeze expansion — Upper BB distance crossed above Signal out of a tight coil',
 };
 // A TradingView interval, short: "5" → "5m", "60" → "1h", "30S" → "30s".
 export function fmtTf(tf: string | null | undefined): string {
@@ -1584,6 +1632,7 @@ export function formatTvSetupAlert(
   if (sig.stage === 'pull') return formatPull(sig, tvSym, row);
   if (sig.stage === 't2') return formatT2(sig, tvSym, row);
   if (sig.stage === 't2h') return formatT2Hand(sig, tvSym, row);
+  if (sig.stage === 'sqz') return formatSqz(sig, tvSym, row);
   // PULLBACK / BROKEN / HELD. PULLBACK and BROKEN name the line: "back near the
   // session VWAP after the run — be ready".
   const tokens = lineTokens(sig.stage, sig.line);
@@ -2198,6 +2247,34 @@ function formatT2Hand(
   if (sig.gain_pct != null) what.push(`up ${fmtSigned(sig.gain_pct)} on the day`);
   if (what.length > 0) lines.push(what.join(' · '));
   if (sig.svwap != null) lines.push(`sVWAP ${fmtPx(sig.svwap)} (${fmtSigned(sig.spx_pct ?? null)})`);
+  lines.push(momentumLine(row));
+  const ctx = contextParts(sig);
+  if (ctx.length > 0) lines.push(ctx.join(' · '));
+  lines.push(linksLine(sig, tvSym));
+  return lines.join('\n');
+}
+
+// bb-ema-distance.pine v2.3 SQZ: Fresh Squeeze Expansion (Upper BB − EMA crossed above Signal out of a tight coil).
+function formatSqz(
+  sig: TvSetupSignal,
+  tvSym: string,
+  row: { change_pct: number | null; grade: string | null; float_m: number | null } | null,
+): string {
+  const tfTxt = fmtTf(sig.candle_tf ?? sig.tf ?? '5');
+  const lines = [
+    `${row ? '⭐ ' : ''}📐 ${STAGE_ICON.sqz} <b>${TV_STAGE_LABEL.sqz}</b>  <b>${escapeHtml(sig.ticker)}</b>  ${fmtPx(sig.price)}`.trimEnd(),
+    `<i>${tfTxt} fresh squeeze expansion — BB↑ − EMA ${sig.ema_len ?? 20} crossed above Signal out of a tight coil</i>`,
+  ];
+  const distParts = [
+    sig.dist_pct != null ? `dist <b>${fmtSigned(sig.dist_pct)}</b>` : null,
+    sig.sig_pct != null ? `sig ${fmtSigned(sig.sig_pct)}` : null,
+    sig.sqz_low_pct != null ? `coil ${sig.sqz_low_pct.toFixed(1)}%` : null,
+  ].filter((x): x is string => x != null);
+  if (distParts.length > 0) lines.push(distParts.join(' · '));
+  const what: string[] = [];
+  if (sig.sqz_n != null) what.push(`${sig.sqz_n} today${sig.sqz_n === 1 ? ' (first)' : ''}${pastCap(sig) ? ' — past the cap' : ''}`);
+  if (sig.ema != null) what.push(`EMA ${sig.ema_len ?? 20} ${fmtPx(sig.ema)}${sig.ema_pct != null ? ` (${fmtSigned(sig.ema_pct)})` : ''}`);
+  if (what.length > 0) lines.push(what.join(' · '));
   lines.push(momentumLine(row));
   const ctx = contextParts(sig);
   if (ctx.length > 0) lines.push(ctx.join(' · '));

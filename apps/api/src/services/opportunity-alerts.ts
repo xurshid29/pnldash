@@ -141,6 +141,11 @@ export interface TvSetupInfo {
   hand_n?: number | null;         // the day's by-hand 2Ts on the ticker, this one included
   hand_why?: string | null;       // what kept it from being green: steep, high, vwap, joined by "+"
   half_px?: number | null;        // halfway between the price and the projected EMA: its card's limit
+  // SQZ (bb-ema-distance.pine v2.3, stage `sqz`): Fresh Squeeze Expansion on 5m (or chart tf)
+  dist_pct?: number | null;       // Upper BB vs reference EMA distance at the cross, %
+  sig_pct?: number | null;        // Signal line value at the cross, %
+  sqz_low_pct?: number | null;    // lowest prior 5-bar distance before the cross, %
+  sqz_n?: number | null;          // the day's confirmed SQZ signals on the ticker, this one included
   vwap_src?: '30s' | 'chart' | null; // v28: which bars the script built its VWAP lines from (null = before v28)
   on_screen: boolean;         // on our Momentum screen at the signal
   notified: boolean;          // false = same stage already announced from another timeframe

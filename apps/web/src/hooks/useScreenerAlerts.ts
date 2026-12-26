@@ -198,7 +198,7 @@ function fmtAlertPrice(p: number | null): string {
 
 const TV_STAGE_TITLE: Record<TvStage, string> = {
   pullback: 'PULLBACK', broken: 'BROKEN', held: 'HELD', cross: 'CROSS', retest: 'RETEST', ema: 'EMA',
-  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE', jump: 'JUMP', pull: 'PULL', t2: '2T', t2h: '2T BY HAND',
+  bounce: 'BOUNCE', band: 'BAND', turn: 'TURN', pop: 'POP', back: 'BACK', tap: 'TAP', brk: 'BREAKOUT', line: 'LINE', jump: 'JUMP', pull: 'PULL', t2: '2T', t2h: '2T BY HAND', sqz: 'SQZ',
 };
 // "5" → "5m", "60" → "1h", "30S" → "30s"
 function shortTf(tf: string | null | undefined): string {
@@ -304,6 +304,13 @@ export function opportunityTitle(a: OpportunityAlert): string {
         + `${handWhyText(s.hand_why) ? ` · ${handWhyText(s.hand_why)}` : ''}`
         + `${s.gain_pct != null ? ` · up ${fmtSignedPct(Math.round(s.gain_pct)).replace('.0%', '%')}` : ''}${s.hand_n != null ? ` · #${s.hand_n}` : ''}`;
     }
+    // bb-ema-distance v2.3: "⭐ 📐 SQZ HTCR — 5m fresh squeeze · dist +6.2% > sig +5.4% · coil 3.8% · #1"
+    if (s.stage === 'sqz') {
+      return `${s.on_screen ? '⭐ ' : ''}📐 SQZ ${a.ticker} — ${shortTf(s.candle_tf ?? s.tf ?? '5')} fresh squeeze`
+        + `${s.dist_pct != null ? ` · dist ${fmtSignedPct(s.dist_pct)}` : ''}`
+        + `${s.sig_pct != null ? ` > sig ${fmtSignedPct(s.sig_pct)}` : ''}`
+        + `${s.sqz_low_pct != null ? ` · coil ${s.sqz_low_pct.toFixed(1)}%` : ''}${s.sqz_n != null ? ` · #${s.sqz_n}` : ''}`;
+    }
     // PULLBACK / BROKEN / HELD (the reclaim setup's stages went with script v27)
     const tokens = lineTokens(s.stage, s.line);
     const lineName = tokens.length > 0 ? `${tokens.join(' + ')} VWAP` : 'VWAP';
@@ -360,6 +367,10 @@ export function opportunityBody(a: OpportunityAlert): string {
     if (s.stage === 't2' && s.rem_min != null && s.rem_min > 0) bits.push(`closes in ${s.rem_min}m`);
     if (t2Any && s.usd30_k != null) bits.push(`30m ${s.usd30_k >= 1000 ? `$${(s.usd30_k / 1000).toFixed(1)}M` : `$${Math.round(s.usd30_k)}K`}`);
     if (t2Any && s.slope_pct != null) bits.push(`slope ${fmtSignedPct(s.slope_pct)}`);
+    // bb-ema-distance v2.3 SQZ: EMA level + dist/coil readout
+    if (s.stage === 'sqz' && s.ema != null) bits.push(`EMA ${s.ema_len ?? 20} ${fmtAlertPrice(s.ema)}${s.ema_pct != null ? ` (${fmtSignedPct(s.ema_pct)})` : ''}`);
+    if (s.stage === 'sqz' && s.dist_pct != null) bits.push(`dist ${fmtSignedPct(s.dist_pct)}${s.sig_pct != null ? ` > sig ${fmtSignedPct(s.sig_pct)}` : ''}`);
+    if (s.stage === 'sqz' && s.sqz_low_pct != null) bits.push(`coil ${s.sqz_low_pct.toFixed(1)}%`);
     // v47 TURN: how far the basis fell before it turned, the basis, how long after the close above it
     if (s.stage === 'turn' && s.fall_pct != null) bits.push(`fall ${fmtSignedPct(-Math.abs(s.fall_pct))}`);
     if (s.stage === 'turn' && s.sma != null) bits.push(`basis ${fmtAlertPrice(s.sma)}`);
@@ -404,7 +415,7 @@ export function tvFullPriority(a: OpportunityAlert): boolean {
 // 📐 BROKEN / HELD never arrive here while switched off: the server stores them quietly
 // (TV_SETUP.quiet_stages in tv-setups.ts).
 export type OpportunitySound = 'bright' | 'radar' | 'ready' | 'chime' | 'soft';
-const BRIGHT_STAGES: readonly TvStage[] = ['cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull', 't2', 't2h'];
+const BRIGHT_STAGES: readonly TvStage[] = ['cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull', 't2', 't2h', 'sqz'];
 export function opportunitySound(audible: OpportunityAlert[]): OpportunitySound {
   const tvStage = (st: TvStage) => audible.some((a) => a.kinds.includes('tv_setup') && a.setup?.stage === st && tvFullPriority(a));
   if (audible.some((a) => a.kinds.includes('grade_aplus')) || BRIGHT_STAGES.some(tvStage)) return 'bright';

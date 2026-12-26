@@ -377,8 +377,8 @@ export type OpportunityKind = 'grade_aplus' | 'fast_move' | 'news' | 'tv_setup';
 // 2T by hand (`t2h`, script v72, amber on the chart): a 2T whose only fault is the shape of the run — the EMA too steep,
 // too far below the day's high, or the price under the VWAP. For the operator's eyes: the automation never reads it.
 // Sent at candle #2's close, Momentum-only, its own ⚙ switch.
-export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2' | 't2h';
-export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull', 't2', 't2h'];
+export type TvStage = 'pullback' | 'broken' | 'held' | 'cross' | 'retest' | 'ema' | 'bounce' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2' | 't2h' | 'sqz';
+export const TV_STAGES: readonly TvStage[] = ['pullback', 'broken', 'held', 'cross', 'retest', 'ema', 'bounce', 'band', 'turn', 'pop', 'back', 'tap', 'brk', 'line', 'jump', 'pull', 't2', 't2h', 'sqz'];
 // The ⚙ switch a stage answers to (server: tv-setups.ts stageSwitch).
 export function stageSwitch(stage: TvStage): TvStage {
   return stage === 'bounce' ? 'ema' : stage;
@@ -513,6 +513,11 @@ export interface TvSetupInfo {
   hand_n?: number | null;         // the day's by-hand 2Ts on the ticker, this one included
   hand_why?: string | null;       // what kept it from being green: steep, high, vwap, joined by "+"
   half_px?: number | null;        // halfway between the price and the projected EMA: the card's limit
+  // SQZ (bb-ema-distance.pine v2.3, stage `sqz`): Fresh Squeeze Expansion on 5m (or chart tf).
+  dist_pct?: number | null;       // Upper BB vs reference EMA distance at the cross, %
+  sig_pct?: number | null;        // Signal line value at the cross, %
+  sqz_low_pct?: number | null;    // lowest prior 5-bar distance before the cross, %
+  sqz_n?: number | null;          // the day's confirmed SQZ signals on the ticker, this one included
   on_screen: boolean;
   notified: boolean;          // false = same stage already announced from another timeframe
 }

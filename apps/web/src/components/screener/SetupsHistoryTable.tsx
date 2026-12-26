@@ -16,7 +16,7 @@ import { useSelection } from '../../context/SelectionContext';
 import { useTvAlertStages } from '../../hooks/useTvAlertStages';
 import { TickerLink } from '../common/TickerLink';
 import { TickerLinks } from '../common/TickerLinks';
-import { TvStageTag, crossTfText, fmtSignedPct, fmtTf, lineDistanceText, lineTokens, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, pullEventKey, t2EventKey, t2hEventKey, tagNumber, isLineCross, isPopBack } from '../common/TvStageTag';
+import { TvStageTag, crossTfText, fmtSignedPct, fmtTf, lineDistanceText, lineTokens, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, pullEventKey, t2EventKey, t2hEventKey, sqzEventKey, tagNumber, isLineCross, isPopBack } from '../common/TvStageTag';
 import { GradeCell } from '../common/GradeCell';
 import { fmtBigPct, fmtPct, fmtPrice } from '../../utils/format';
 
@@ -37,7 +37,7 @@ interface SetupEvent {
   outcome: { stage: 'broken' | 'held'; at: number } | null;
 }
 
-type StageFilter = 'on' | 'all' | 'pullback' | 'cross' | 'retest' | 'ema' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2' | 't2h';
+type StageFilter = 'on' | 'all' | 'pullback' | 'cross' | 'retest' | 'ema' | 'band' | 'turn' | 'pop' | 'back' | 'tap' | 'brk' | 'line' | 'jump' | 'pull' | 't2' | 't2h' | 'sqz';
 
 function buildEvents(alerts: OpportunityAlert[]): SetupEvent[] {
   const sorted = alerts
@@ -51,7 +51,7 @@ function buildEvents(alerts: OpportunityAlert[]): SetupEvent[] {
     // A v21 CROSS / v28 RETEST comes from one alert: only a copy of the same one merges, not the next.
     // (A v47 TURN the same: its day's number tells one from the next. A v48 POP and a BACK too,
     // each by its own number; a weak one (v49) takes no number, so by its own readings.)
-    const k = `${a.ticker}|${s.stage}|${lineTokens(s.stage, s.line).join('+')}${s.stage === 'cross' ? `|${s.cross_n ?? ''}` : isLineCross(s.stage) || s.stage === 'bounce' ? `|${emaEventKey(s)}` : s.stage === 'retest' ? `|${s.retest_n ?? ''}` : s.stage === 'turn' ? `|${s.candle_tf ?? ''}|${s.turn_n ?? ''}` : isPopBack(s.stage) ? `|${s.candle_tf ?? ''}|${popEventKey(s)}` : s.stage === 'tap' ? `|${s.candle_tf ?? ''}|${tapEventKey(s)}` : s.stage === 'brk' ? `|${s.candle_tf ?? ''}|${brkEventKey(s)}` : s.stage === 'line' ? `|${s.candle_tf ?? ''}|${brkLineEventKey(s)}` : s.stage === 'jump' ? `|${s.candle_tf ?? ''}|${jumpEventKey(s)}` : s.stage === 'pull' ? `|${s.candle_tf ?? ''}|${pullEventKey(s)}` : s.stage === 't2' ? `|${s.candle_tf ?? ''}|${t2EventKey(s)}` : s.stage === 't2h' ? `|${s.candle_tf ?? ''}|${t2hEventKey(s)}` : ''}`;
+    const k = `${a.ticker}|${s.stage}|${lineTokens(s.stage, s.line).join('+')}${s.stage === 'cross' ? `|${s.cross_n ?? ''}` : isLineCross(s.stage) || s.stage === 'bounce' ? `|${emaEventKey(s)}` : s.stage === 'retest' ? `|${s.retest_n ?? ''}` : s.stage === 'turn' ? `|${s.candle_tf ?? ''}|${s.turn_n ?? ''}` : isPopBack(s.stage) ? `|${s.candle_tf ?? ''}|${popEventKey(s)}` : s.stage === 'tap' ? `|${s.candle_tf ?? ''}|${tapEventKey(s)}` : s.stage === 'brk' ? `|${s.candle_tf ?? ''}|${brkEventKey(s)}` : s.stage === 'line' ? `|${s.candle_tf ?? ''}|${brkLineEventKey(s)}` : s.stage === 'jump' ? `|${s.candle_tf ?? ''}|${jumpEventKey(s)}` : s.stage === 'pull' ? `|${s.candle_tf ?? ''}|${pullEventKey(s)}` : s.stage === 't2' ? `|${s.candle_tf ?? ''}|${t2EventKey(s)}` : s.stage === 't2h' ? `|${s.candle_tf ?? ''}|${t2hEventKey(s)}` : s.stage === 'sqz' ? `|${s.candle_tf ?? ''}|${sqzEventKey(s)}` : ''}`;
     const prev = last.get(k);
     if (prev && at - prev.at <= MERGE_MS) {
       if (s.tf && !prev.tfs.includes(s.tf)) prev.tfs.push(s.tf);
@@ -131,6 +131,7 @@ export function SetupsHistoryTable({ date }: { date: string }) {
       if (stageFilter === 'pull' && st !== 'pull') return false;             // Option A pullback toward rising 20 EMA (v65)
       if (stageFilter === 't2' && st !== 't2') return false;                 // 15m 2-consecutive EMA 7 touch (v68)
       if (stageFilter === 't2h' && st !== 't2h') return false;               // …the ones for the operator's eyes (v72)
+      if (stageFilter === 'sqz' && st !== 'sqz') return false;               // BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance v2.3)
       return !momentumOnly || e.setup.on_screen;
     });
   }, [events, settings, stageFilter, momentumOnly]);
@@ -151,6 +152,7 @@ export function SetupsHistoryTable({ date }: { date: string }) {
   const weakPops = visible.filter((e) => e.setup.stage === 'pop' && isWeakSetup(e.setup)).length;   // v49: the ones under the script's volume minimum
   const backs = visible.filter((e) => e.setup.stage === 'back').length;
   const weakBacks = visible.filter((e) => e.setup.stage === 'back' && isWeakSetup(e.setup)).length;  // …and the BACKs after them
+  const sqzs = visible.filter((e) => e.setup.stage === 'sqz').length;
 
   const columns: ColumnsType<SetupEvent> = useMemo(() => [
     {
@@ -254,6 +256,7 @@ export function SetupsHistoryTable({ date }: { date: string }) {
             { label: 'PULL', value: 'pull' },
             { label: '2T', value: 't2' },
             { label: '2T ✋', value: 't2h' },
+            { label: 'SQZ', value: 'sqz' },
           ]}
         />
         <Checkbox checked={momentumOnly} onChange={(e) => setMomentumOnly(e.target.checked)}>
@@ -272,6 +275,7 @@ export function SetupsHistoryTable({ date }: { date: string }) {
               {turns > 0 && <> · {turns} TURN</>}
               {pops > 0 && <> · {pops} POP{weakPops > 0 && <> ({weakPops} weak)</>}</>}
               {backs > 0 && <> · {backs} BACK{weakBacks > 0 && <> ({weakBacks} weak)</>}</>}
+              {sqzs > 0 && <> · {sqzs} SQZ</>}
             </>
           )}
         </Text>

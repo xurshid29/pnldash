@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.2, 2026-12-26)
+// pnldash BB-EMA Distance MACD (v2.3, 2026-12-26)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -8,6 +8,9 @@
 //     standard red Upper BB on your main chart, so fast 10-EMA band jumps never hide true blow-offs!
 //   - Fresh Squeeze Entry Dot (green): fires only when Distance crosses ABOVE Signal while bullish
 //     AND recently coiled inside the tight squeeze cap (default <= 8%), filtering out late top-chases.
+//   - Webhook Alert (v2.3): sends a structured `SQZ` alert() message on bar close to pnldash
+//     (`POST /api/tv/webhook`) when Fresh Squeeze Expansion confirms — choose Condition:
+//     "Any alert() function call" in TradingView to route into the 📐 Setups sidebar + Telegram.
 //   - Upper-BB Climax Marker (magenta ▼ at pane top): candle pierces/closes above Chart Upper BB while
 //     extended (>= 10%) — cue to trim partial into strength.
 //   - Full-Body Blow-Off Marker (red ▼! at pane top): BOTH open and close sit completely above the
@@ -64,6 +67,10 @@ climaxBbType = input.string("SMA", "Climax / blow-off BB type", options = ["SMA"
 showTbl      = input.bool(true, "Show live readout badge", group = grpSig)
 tblPos       = input.string("Top right", "Badge position", options = ["Top right", "Bottom right", "Top left", "Bottom left"], group = grpSig)
 
+grpAlert     = "Webhook Alert"
+sendSqzAl    = input.bool(true, "Send SQZ webhook alert (on bar close)", group = grpAlert,
+                 tooltip = "Fires a pnldash webhook message via alert() when Fresh Squeeze Expansion (green dot) confirms on bar close. Pick Condition: 'Any alert() function call' in TradingView.")
+
 // ── Core calculations ────────────────────────────────────────────────────────
 bbBasis = bbType == "EMA" ? ta.ema(src, bbLen) : ta.sma(src, bbLen)
 bbDev   = bbMult * ta.stdev(src, bbLen)
@@ -75,7 +82,9 @@ distPct = (not na(refMa) and refMa > 0.0) ? (distUsd / refMa) * 100.0 : na
 
 isPct   = unitStr == "Percent (%)"
 dist    = isPct ? distPct : distUsd
-sig     = sigType == "SMA" ? ta.sma(dist, sigLen) : ta.ema(dist, sigLen)
+sigPct  = sigType == "SMA" ? ta.sma(distPct, sigLen) : ta.ema(distPct, sigLen)
+sigUsd  = sigType == "SMA" ? ta.sma(distUsd, sigLen) : ta.ema(distUsd, sigLen)
+sig     = isPct ? sigPct : sigUsd
 hist    = dist - sig
 
 bullish   = not na(refMa) and close >= refMa
@@ -200,6 +209,30 @@ if showTbl and barstate.islast
 
     table.cell(tbl, 0, 3, "State", text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
     table.cell(tbl, 1, 3, stateTxt, text_color = stateCol, text_size = size.tiny, text_halign = text.align_right)
+
+// ── Webhook Alert (pnldash POST /api/tv/webhook) ─────────────────────────────
+newDay = timeframe.change("D")
+var int sqzDayN = 0
+if newDay
+    sqzDayN := 0
+
+sqzConfirmed = barstate.isconfirmed and bullExpand
+if sqzConfirmed
+    sqzDayN += 1
+
+if sendSqzAl and sqzConfirmed
+    emaPct = (not na(refMa) and refMa > 0.0) ? (close / refMa - 1.0) * 100.0 : na
+    string msg = "SQZ " + syminfo.ticker + " " + str.tostring(close, format.mintick)
+    if not na(refMa)
+        msg += " | ema " + str.tostring(emaLen) + " " + str.tostring(refMa, format.mintick) + (not na(emaPct) ? " (" + (emaPct >= 0.0 ? "+" : "") + str.tostring(emaPct, "0.0") + "%)" : "")
+    if not na(distPct)
+        msg += " | dist " + str.tostring(distPct, "0.0") + "%"
+    if not na(sigPct)
+        msg += " | sig " + str.tostring(sigPct, "0.0") + "%"
+    if not na(recentLowPct)
+        msg += " | low " + str.tostring(recentLowPct, "0.0") + "%"
+    msg += " | candle " + timeframe.period + " | sqz " + str.tostring(sqzDayN) + " | tf " + timeframe.period
+    alert(msg, alert.freq_once_per_bar_close)
 
 // ── Optional TradingView Alert Conditions ────────────────────────────────────
 alertcondition(bullExpand, "Fresh Squeeze Expansion (Dist > Signal)", "BB-EMA fresh squeeze expansion on {{ticker}} ({{interval}})")

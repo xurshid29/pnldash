@@ -12,7 +12,7 @@ import { setTvMomoOnly, useTvMomoOnly } from '../../hooks/useTvMomoOnly';
 import { useSelection } from '../../context/SelectionContext';
 import { TickerLink } from '../common/TickerLink';
 import { TickerLinks } from '../common/TickerLinks';
-import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, brkLineLeadText, jumpLeadText, pullLeadText, t2LeadText, t2hLeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, pullEventKey, t2EventKey, t2hEventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
+import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, brkLineLeadText, jumpLeadText, pullLeadText, t2LeadText, t2hLeadText, sqzLeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, pullEventKey, t2EventKey, t2hEventKey, sqzEventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, quickKey, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
@@ -32,7 +32,7 @@ const LOCAL_TZ = 'Asia/Tashkent'; // UTC+5, the operator's clock
 // v37 BOUNCE like a RETEST. Everything else is "earlier". A v48 POP stays live for the 20
 // minutes its BACK can come in (the script's default wait: 20 candles of 1m) unless a BACK or a
 // newer POP takes its place first; a BACK like a RETEST.
-const LIVE_MIN = { pullback: 60, cross: 15, retest: 15, ema: 15, bounce: 15, band: 15, turn: 15, pop: 20, back: 15, tap: 15, brk: 15, line: 30, jump: 15, pull: 15, t2: 20, t2h: 15 } as const;   // v72: by hand, candle #3; v68: 2T stays live 20m (3m heads-up + 15m candle #3); v65: PULL 15m; v64: JUMP like BRK; v60: LINE waits for break
+const LIVE_MIN = { pullback: 60, cross: 15, retest: 15, ema: 15, bounce: 15, band: 15, turn: 15, pop: 20, back: 15, tap: 15, brk: 15, line: 30, jump: 15, pull: 15, t2: 20, t2h: 15, sqz: 20 } as const;   // SQZ 20m; v72: by hand, candle #3; v68: 2T stays live 20m (3m heads-up + 15m candle #3); v65: PULL 15m; v64: JUMP like BRK; v60: LINE waits for break
 // The 1m and 2m alerts report the same stage separately; within this window
 // they are one event.
 const MERGE_MS = 5 * 60_000;
@@ -447,6 +447,7 @@ function threadOf(s: TvSetupInfo): string {
   if (s.stage === 'pull') return `pl:${s.candle_tf ?? ''}`;   // v65: Option A pullback toward rising 20 EMA, one thread per candle timeframe
   if (s.stage === 't2') return `t2:${s.candle_tf ?? '15'}`;   // v68: 15m 2-consecutive EMA 7 touch -> 3rd-candle Projected EMA heads-up
   if (s.stage === 't2h') return `t2h:${s.candle_tf ?? '15'}`; // v72: a 2T by hand, a thread of its own
+  if (s.stage === 'sqz') return `sqz:${s.candle_tf ?? '5'}`;  // bb-ema-distance v2.3: Fresh Squeeze Expansion, a thread of its own
   if (s.stage === 'turn') return `tn:${s.candle_tf ?? ''}`;   // v47: a setup of its own, one thread per basis timeframe (it has no VWAP line)
   if (isBandCross(s)) return `bd:${lineTokens(s.stage, s.line).join('+')}`;   // v40: the band's crosses, beside the EMA's
   if (s.stage === 'ema' || s.stage === 'bounce') return `em:${lineTokens(s.stage, s.line).join('+')}`;   // v35: its own thread per line, with its v37 BOUNCE
@@ -480,7 +481,8 @@ function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvSt
       && (s.stage !== 'jump' || jumpEventKey(e.setup) === jumpEventKey(s))     // v64: a JUMP by its day's number
       && (s.stage !== 'pull' || pullEventKey(e.setup) === pullEventKey(s))     // v65: a PULL by its day's number
       && (s.stage !== 't2' || t2EventKey(e.setup) === t2EventKey(s))           // v68: a 2T by its day's number
-      && (s.stage !== 't2h' || t2hEventKey(e.setup) === t2hEventKey(s)));      // v72: a by-hand one by its own
+      && (s.stage !== 't2h' || t2hEventKey(e.setup) === t2hEventKey(s))        // v72: a by-hand one by its own
+      && (s.stage !== 'sqz' || sqzEventKey(e.setup) === sqzEventKey(s)));      // bb-ema-distance v2.3: SQZ by its day's number
     if (dup) {
       if (s.tf && !dup.tfs.includes(s.tf)) dup.tfs.push(s.tf);
       if (!dup.ids.includes(a.id)) dup.ids.push(a.id);
@@ -512,7 +514,7 @@ function buildCards(alerts: OpportunityAlert[], now: number, shown: (stage: TvSt
       const closed = closer != null;
       const limit = (LIVE_MIN as Record<string, number | undefined>)[st];
       const live = !closed && limit != null && now - e.at <= limit * 60_000;
-      const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'line' || st === 'jump' || st === 'pull' || st === 't2' || st === 't2h' || st === 'held' || st === 'broken' || closed;
+      const resolved = st === 'cross' || st === 'retest' || st === 'ema' || st === 'bounce' || st === 'band' || st === 'turn' || st === 'pop' || st === 'back' || st === 'tap' || st === 'brk' || st === 'line' || st === 'jump' || st === 'pull' || st === 't2' || st === 't2h' || st === 'sqz' || st === 'held' || st === 'broken' || closed;
       const outcome = closed ? { stage: closer!.setup.stage as 'broken' | 'held', at: closer!.at } : null;
       cards.push({ ticker, events, current: e, live, resolved, outcome });
     }
@@ -2114,6 +2116,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       : s.stage === 'pull' ? pullLeadText(s)   // v65: Option A pullback — EMA 20 level, 5m $ vol, slope, day gain
       : s.stage === 't2' ? t2LeadText(s)       // v68: 15m 2-consecutive EMA 7 touch — Proj EMA 7, countdown, 30m $ vol, slope, day gain
       : s.stage === 't2h' ? t2hLeadText(s)     // v72: 2T by hand — the halfway level, why it isn't green, 30m $ vol, day gain
+      : s.stage === 'sqz' ? sqzLeadText(s)     // bb-ema-distance v2.3: Fresh Squeeze Expansion — dist > sig, coil low, EMA 20
       : s.stage === 'retest' || s.stage === 'bounce' || s.stage === 'turn' || s.stage === 'back' ? retestStopText(s, e.price) : null;
     // TWS bridge: the Buy button of a fresh alert, the order it made, a refusal's text.
     const t = twsOn ? bridgeCard(tws, { ticker: c.ticker, ids: e.ids, at: e.at, price: e.price, limitPrice: limitLevelOf(s), limitLevel: s.stage === 't2h' ? 'half' : 'ema', over: setupOver(c) }, now) : null;

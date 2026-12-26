@@ -55,6 +55,7 @@ export type AlertComponent =
   | 'tv_pull'       // 📐 PULL (script v65): Option A front-side pullback approaching a rising 20 EMA above VWAP
   | 'tv_t2'         // 📐 2T (script v68): 15m 2-consecutive EMA 7 touch → 3rd candle Projected EMA heads-up (Momentum only)
   | 'tv_t2h'        // 📐 2T by hand (script v72): a 2T too steep, too far below the high or under the VWAP for the automation
+  | 'tv_sqz'        // 📐 SQZ (bb-ema-distance v2.3): Fresh Squeeze Expansion (BB↑ − EMA crossed above Signal out of a tight coil)
   | 'tv_year';      // 📐 any setup message about the year VWAP alone (PULLBACK v14, VB v22)
 // (tv_rsi / tv_dip / tv_macd / tv_basis went with their stages on 2026-11-22, script v44.)
 let disabledAlerts: Set<string> | null = null;

@@ -24,6 +24,7 @@ const STAGE_LABEL: Record<TvStage, string> = {
   pull: 'PULL (Option A 20 EMA pullback)',
   t2: '2T (15m 2-touch EMA 7, Momentum)',
   t2h: '2T ✋ by hand (amber, for your eyes)',
+  sqz: 'SQZ (5m BB-EMA fresh squeeze)',
 };
 
 // Click-to-open switches for which opportunity alerts make a sound and a
