@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.4, 2026-12-27)
+// pnldash BB-EMA Distance MACD (v2.5, 2026-12-27)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -166,10 +166,12 @@ plot(sig,  "Signal",            color = sigColor,  linewidth = 1)
 plot(showX and bullExpand ? sig : na, "Fresh squeeze expansion", color = color.new(#52c41a, 0), style = plot.style_circles, linewidth = 3, display = display.pane)
 plot(showX and pinchCross ? sig : na, "Momentum pinch",          color = color.new(#faad14, 0), style = plot.style_circles, linewidth = 3, display = display.pane)
 
-// Extended Upper-BB climax (trim) & full-body blow-off (exit) markers along the top edge of the pane
-plotshape(showClimax and climaxBar, "Upper-BB climax (trim)", style = shape.triangledown,
+// Extended Upper-BB climax (trim) & full-body blow-off (exit) markers along the top edge of the pane.
+// Confirmed on bar close (`barstate.isconfirmed`) so a new candle opening above the previous Upper BB
+// never flashes a premature red ▼! on tick #1 before the candle body finishes forming.
+plotshape(showClimax and climaxBar and barstate.isconfirmed, "Upper-BB climax (trim)", style = shape.triangledown,
           location = location.top, color = climaxCol, size = size.tiny, display = display.pane)
-plotshape(showBlowOff and blowOffBar, "Full-body blow-off (exit)", style = shape.triangledown,
+plotshape(showBlowOff and blowOffBar and barstate.isconfirmed, "Full-body blow-off (exit)", style = shape.triangledown,
           location = location.top, color = blowOffCol, text = "!", textcolor = color.white,
           size = size.small, display = display.pane)
 
@@ -178,8 +180,8 @@ f_fmtPct(float v) => na(v) ? "—" : (v >= 0.0 ? "+" : "") + str.tostring(v, "#.
 f_fmtUsd(float v) => na(v) ? "—" : (math.abs(v) >= 1.0 ? str.tostring(v, "#.##") : str.tostring(v, "#.####"))
 
 stateTxt = bearFlare ? "BEAR FLARE" :
-     (blowOffBar ? "BLOW-OFF · EXIT" :
-         (climaxBar ? "CLIMAX · TRIM" :
+     (blowOffBar ? (barstate.isconfirmed ? "BLOW-OFF · EXIT" : "BLOW-OFF (live)") :
+         (climaxBar ? (barstate.isconfirmed ? "CLIMAX · TRIM" : "CLIMAX (live)") :
              (inSqueeze ? "SQUEEZE" :
                  (hist >= 0.0
                      ? (hist >= hist[1] ? "EXPANDING" : "PEAKING")
