@@ -982,7 +982,7 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
                       size="small"
                       icon={<CopyOutlined />}
                       onClick={handleCopyTvMissing}
-                      style={{ marginLeft: 'auto', flexShrink: 0 }}
+                      style={{ marginLeft: 4, flexShrink: 0 }}
                     >
                       Copy
                     </Button>
