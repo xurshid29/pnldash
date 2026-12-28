@@ -1,28 +1,31 @@
-// Server-side 5m BB-EMA Distance `SQZ` scanner (2026-12-28).
+// Server-side 15m BB-EMA Distance `SQZ` scanner (2026-12-28).
 //
 // Closes the TradingView watchlist "cold-start gap": when a brand-new stock spikes
 // onto our Momentum screener (e.g. an 08:00 ET news move) before the operator has
-// copied it into their TradingView watchlist, TradingView never sees its 5m SQZ
+// copied it into their TradingView watchlist, TradingView never sees its 15m SQZ
 // bar close. This service runs the exact same math as `bb-ema-distance.pine` v2.5
-// on Yahoo 5m extended-hours bars for live Momentum tickers:
+// on Yahoo 15m extended-hours bars for live Momentum tickers:
 //   1. Cold-start catch-up: the instant a brand-new ticker lands on Momentum (after
-//      server boot cycle #1), checks its last 1-2 closed 5m bars (<= 12m old) and
+//      server boot cycle #1), checks its last 1-2 closed 15m bars (<= 30m old) and
 //      emits SQZ if it just expanded AND isn't already blown out (dist <= 16%,
 //      still above EMA 20 and <= EMA 20 + 15%).
-//   2. 5-minute bar-close sweep: 20s after each 5m close during 04:00-16:00 ET,
-//      scans active Momentum tickers that TradingView didn't already alert on that
-//      bar — so even names not yet copied to TV get live 5m SQZ alerts.
-//   3. Two-way dedup with TradingView webhooks: TV fires at :00:01-:00:05 and
-//      registers via `noteExternalSqz`, so the :00:20 sweep skips that ticker with
-//      zero Yahoo call; and if the scanner fires first, `wasEmittedForBar` lets
-//      `POST /api/tv/webhook` drop any late duplicate for the same 5m bar.
+//   2. 15-minute bar-close sweep: 20s after each 15m close during 04:00-16:00 ET,
+//      scans active Momentum tickers not yet confirmed on TradingView — so names
+//      not yet copied to TV still get live 15m SQZ alerts.
+//   3. Two-way dedup & TV ownership: any real TV webhook today puts the ticker in
+//      `tvWatchedToday` so TV's clean chart feed owns it (0 Yahoo calls); and if
+//      the scanner fires first, `wasEmittedForBar` lets `POST /api/tv/webhook` drop
+//      any late duplicate for the same 15m bar.
 
 import { TV_SETUP, type TvSetupSignal } from './tv-setups.js';
+
+export const SQZ_BAR_SEC = 900; // 15m candles (matches TV `BB-EMA Dist 15 min` alert)
+export const SQZ_TF_STR = '15';
 
 export interface SqzBar {
   /** Bar open timestamp in UTC seconds (matches Pine `time`). */
   openTs: number;
-  /** Bar close timestamp in UTC seconds (`openTs + 300`). */
+  /** Bar close timestamp in UTC seconds (`openTs + SQZ_BAR_SEC`). */
   closeTs: number;
   close: number;
 }
@@ -61,13 +64,13 @@ export const DEFAULT_SQZ_CONFIG: SqzConfig = {
   emaLen: 20,
   sigLen: 7,
   maxCoilPct: 8.0,
-  minDistPct: 3.0, // matches operator's live TV alert setting (`Webhook: min distance = 3.0%`)
-  minHistPct: 0.5, // skips 0.1-0.2% Yahoo missing-bar chop flickers (e.g. MI 4.24% vs 3.98%)
-  minUsd5m: 15_000, // skips ultra-thin 4K-share penny chop where Yahoo pre-market bars miss ticks
+  minDistPct: 4.0, // matches operator's live TV alert setting (`Webhook: min distance = 4.0%`)
+  minHistPct: 0.5, // skips 0.1-0.2% Yahoo missing-bar chop flickers
+  minUsd5m: 15_000, // skips ultra-thin penny chop where Yahoo pre-market bars drop ticks
   maxDaySqzN: TV_SETUP.sqz_cap,
   noAfterHours: true, // 04:00-16:00 ET only (AH is PF 0.47 over 44d backtest)
-  liveMaxAgeSec: 180,
-  catchupMaxAgeSec: 12 * 60,
+  liveMaxAgeSec: 300,
+  catchupMaxAgeSec: 30 * 60,
   catchupMaxBarsBack: 2,
   catchupMaxCurrentDistPct: 16.0,
   catchupMaxLiveOverEmaPct: 15.0,
@@ -380,11 +383,11 @@ export function toSqzTvSignal(ticker: string, det: SqzDetection): TvSetupSignal 
     px_pct: null,
     day_gain: null,
     ah_gain: null,
-    tf: '5',
+    tf: SQZ_TF_STR,
     vol_x: null,
     run_pct: null,
     line: null,
-    candle_tf: '5',
+    candle_tf: SQZ_TF_STR,
     ema_len: 20,
     ema: det.ema20,
     ema_pct: round1(det.emaPct),
@@ -395,8 +398,8 @@ export function toSqzTvSignal(ticker: string, det: SqzDetection): TvSetupSignal 
   };
 }
 
-// Parse Yahoo v8 chart JSON into deduplicated ascending CLOSED 5m bars.
-export function parseYahoo5mChart(json: unknown, nowSec: number): SqzBar[] | null {
+// Parse Yahoo v8 chart JSON into deduplicated ascending CLOSED 15m bars.
+export function parseYahoo15mChart(json: unknown, nowSec: number): SqzBar[] | null {
   const root = json as {
     chart?: {
       result?: Array<{
@@ -416,8 +419,8 @@ export function parseYahoo5mChart(json: unknown, nowSec: number): SqzBar[] | nul
     const c = closes[i];
     if (typeof t !== 'number' || c == null || !Number.isFinite(c) || !(c > 0)) continue;
     if (isEtWeekendSec(t)) continue;
-    const openTs = Math.floor(t / 300) * 300;
-    const closeTs = openTs + 300;
+    const openTs = Math.floor(t / SQZ_BAR_SEC) * SQZ_BAR_SEC;
+    const closeTs = openTs + SQZ_BAR_SEC;
     // Drop the still-open candle (plus 15s grace so Yahoo finishes finalizing the bar).
     if (closeTs > nowSec - 15) continue;
     byOpen.set(openTs, { openTs, closeTs, close: c });
@@ -429,14 +432,14 @@ export function parseYahoo5mChart(json: unknown, nowSec: number): SqzBar[] | nul
 const YAHOO_TIMEOUT_MS = 6000;
 const MIN_WARMUP_BARS = 35;
 
-async function fetchYahoo5mRange(ticker: string, range: string, nowSec: number): Promise<SqzBar[] | null> {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=5m&range=${range}&includePrePost=true`;
+async function fetchYahoo15mRange(ticker: string, range: string, nowSec: number): Promise<SqzBar[] | null> {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=15m&range=${range}&includePrePost=true`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), YAHOO_TIMEOUT_MS);
   try {
     const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: ctrl.signal });
     if (!res.ok) return null;
-    return parseYahoo5mChart(await res.json(), nowSec);
+    return parseYahoo15mChart(await res.json(), nowSec);
   } catch {
     return null;
   } finally {
@@ -444,11 +447,11 @@ async function fetchYahoo5mRange(ticker: string, range: string, nowSec: number):
   }
 }
 
-export async function fetchYahoo5mBars(ticker: string, nowSec = Math.floor(Date.now() / 1000)): Promise<SqzBar[] | null> {
-  let bars = await fetchYahoo5mRange(ticker, '5d', nowSec);
+export async function fetchYahoo15mBars(ticker: string, nowSec = Math.floor(Date.now() / 1000)): Promise<SqzBar[] | null> {
+  let bars = await fetchYahoo15mRange(ticker, '5d', nowSec);
   if ((bars?.length ?? 0) < MIN_WARMUP_BARS) {
     await new Promise((r) => setTimeout(r, 250));
-    const deeper = await fetchYahoo5mRange(ticker, '1mo', nowSec);
+    const deeper = await fetchYahoo15mRange(ticker, '1mo', nowSec);
     if (deeper && deeper.length > (bars?.length ?? 0)) bars = deeper;
   }
   return bars;
@@ -500,7 +503,7 @@ export class SqzScanner {
     nowSec?: () => number;
   }) {
     this.cfg = { ...DEFAULT_SQZ_CONFIG, ...(opts?.config ?? {}) };
-    this.fetchBars = opts?.fetchBars ?? fetchYahoo5mBars;
+    this.fetchBars = opts?.fetchBars ?? fetchYahoo15mBars;
     this.nowSecFn = opts?.nowSec ?? (() => Math.floor(Date.now() / 1000));
   }
 
@@ -551,14 +554,14 @@ export class SqzScanner {
     this.resetIfNewDay(nowSec);
     const t = ticker.toUpperCase();
     this.tvWatchedToday.add(t);
-    // Round to nearest 5m boundary so a webhook at :04:59 or :05:02 maps cleanly to :05:00.
-    const barTs = Math.round(nowSec / 300) * 300;
+    // Round to nearest 15m boundary so a webhook at :14:59 or :15:02 maps cleanly to :15:00.
+    const barTs = Math.round(nowSec / SQZ_BAR_SEC) * SQZ_BAR_SEC;
     this.externalLatestBar.set(t, Math.max(this.externalLatestBar.get(t) ?? 0, barTs));
     this.externalLatestSec.set(t, nowSec);
   }
 
   /**
-   * Returns true if this scanner already emitted a `SQZ` for `ticker` on the same 5m bar
+   * Returns true if this scanner already emitted a `SQZ` for `ticker` on the same 15m bar
    * (used by `POST /api/tv/webhook` to drop a late TradingView duplicate for the same candle).
    */
   wasEmittedForBar(ticker: string, nowSec = this.nowSecFn()): boolean {
@@ -566,7 +569,7 @@ export class SqzScanner {
     const t = ticker.toUpperCase();
     const lastBar = this.emittedLatestBar.get(t);
     if (lastBar == null) return false;
-    const barTs = Math.round(nowSec / 300) * 300;
+    const barTs = Math.round(nowSec / SQZ_BAR_SEC) * SQZ_BAR_SEC;
     if (lastBar === barTs) {
       this.tvDedupedToday += 1;
       return true;
@@ -578,7 +581,7 @@ export class SqzScanner {
     const extBar = this.externalLatestBar.get(ticker);
     if (extBar != null && extBar === barCloseTs) return true;
     const extSec = this.externalLatestSec.get(ticker);
-    if (extSec != null && Math.abs(nowSec - extSec) <= 180) return true;
+    if (extSec != null && Math.abs(nowSec - extSec) <= 300) return true;
     return false;
   }
 
@@ -591,7 +594,7 @@ export class SqzScanner {
     const nowSec = this.nowSecFn();
     this.resetIfNewDay(nowSec);
 
-    const closedBarTs = Math.floor(nowSec / 300) * 300;
+    const closedBarTs = Math.floor(nowSec / SQZ_BAR_SEC) * SQZ_BAR_SEC;
 
     // On process startup, seed today's existing Momentum names + current 5m bucket so a
     // mid-session deploy never blasts catch-up alerts for bars that already happened.
@@ -726,7 +729,7 @@ export class SqzScanner {
         this.emittedToday += 1;
         if (catchup) this.catchupEmittedToday += 1;
         console.log(
-          `[sqz-scan] ${catchup ? 'catch-up' : 'live'} SQZ #${det.sqzN} ${ticker} $${det.close.toFixed(4)} ` +
+          `[sqz-scan] ${catchup ? 'catch-up' : 'live'} 15m SQZ #${det.sqzN} ${ticker} $${det.close.toFixed(4)} ` +
           `(dist +${det.distPct.toFixed(1)}% > sig +${det.sigPct.toFixed(1)}%, coil ${det.lowPct.toFixed(1)}%, ` +
           `ema20 $${det.ema20.toFixed(4)} ${det.emaPct >= 0 ? '+' : ''}${det.emaPct.toFixed(1)}%)`,
         );
@@ -740,6 +743,7 @@ export class SqzScanner {
   status() {
     return {
       enabled: this.deliver !== null,
+      tf: `${SQZ_TF_STR}m`,
       day: this.day || null,
       seen_today: this.seenToday.size,
       tv_watched_today: this.tvWatchedToday.size,
