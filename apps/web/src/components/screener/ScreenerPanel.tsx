@@ -44,6 +44,7 @@ import { MomoSetupsPanel } from './MomoSetupsPanel';
 import { EdgePanel } from './EdgePanel';
 import { WatchlistPanel } from './WatchlistPanel';
 import { useWatchlist } from '../../hooks/useWatchlist';
+import { bareSym, useTvWatchlistSync } from '../../hooks/useTvWatchlistSync';
 import { tvSymbols } from '../../api/tvSymbols';
 
 const { Text } = Typography;
@@ -198,6 +199,7 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
   };
   // Same TanStack Query cache as the panel itself — the tab label's count is free.
   const { entries: watchEntries } = useWatchlist();
+  const { copied: tvListCopied, missing: tvMissing, copyNew: copyTvMissing } = useTvWatchlistSync(payload);
   const tws = useTwsBridge();
   const twsByTicker = useMemo(() => {
     const m = new Map<string, TwsRowState>();
@@ -676,6 +678,16 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
       .catch(() => message.error('Clipboard blocked by the browser'));
   };
 
+  const handleCopyTvMissing = () => {
+    copyTvMissing()
+      .then((n) => {
+        if (n > 0) {
+          message.success(`Copied ${n} new symbol${n === 1 ? '' : 's'} — add them to the TradingView watchlist; the alerts pick them up by themselves`);
+        }
+      })
+      .catch(() => message.error('Clipboard blocked by the browser'));
+  };
+
   // Header controls — Filters & quick display chips are Momentum-specific;
   // hidden popover + live indicator are universal across tabs.
   const extraControls = (
@@ -897,56 +909,147 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
           },
           {
             key: 'momentum',
-            label: `Momentum · ${hasQuickFilter && rows.length !== unhiddenRows.length ? `${rows.length}/${unhiddenRows.length}` : rows.length}`,
+            label: (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <span>
+                  Momentum · {hasQuickFilter && rows.length !== unhiddenRows.length ? `${rows.length}/${unhiddenRows.length}` : rows.length}
+                </span>
+                {activeTab !== 'momentum' && tvListCopied && tvMissing.length > 0 && (
+                  <span
+                    style={{
+                      fontSize: 10,
+                      lineHeight: '14px',
+                      padding: '0 4px',
+                      borderRadius: 3,
+                      background: '#2b2111',
+                      border: '1px solid #614700',
+                      color: '#ffd666',
+                      fontWeight: 600,
+                    }}
+                  >
+                    ⚠ {tvMissing.length}
+                  </span>
+                )}
+              </span>
+            ),
             children: (
-              <div style={{ height: '100%', overflow: 'auto' }}>
-                <Table<EnrichedRow>
-                  rowKey="ticker"
-                  size="small"
-                  columns={columns}
-                  dataSource={rows}
-                  onChange={handleTableChange}
-                  pagination={false}
-                  sticky
-                  locale={
-                    searchQ !== ''
-                      ? {
-                        emptyText: (
-                          <div style={{ padding: '14px 0', color: '#8c8c8c', fontSize: 12 }}>
-                            <div>No live Momentum row matching <b style={{ color: '#e6e6e6' }}>{searchQ}</b>.</div>
-                            {validSearchTicker && (
-                              <Button
-                                type="primary"
-                                size="small"
-                                onClick={selectSearchMatch}
-                                style={{ marginTop: 8 }}
-                              >
-                                Select {searchQ} for Quick Order &amp; Quote (Enter)
-                              </Button>
-                            )}
-                          </div>
-                        ),
-                      }
-                      : undefined
-                  }
-                  rowClassName={(r) =>
-                    [
-                      isWarned(r.ticker) ? 'screener-row-warned' : '',
-                      r.is_fresh_news ? 'screener-row-fresh' : '',
-                      isFreshArrival(r.first_seen_at) ? 'screener-row-new' : '',
-                      alertRowClass.get(r.ticker) ?? '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')
-                  }
-                  onRow={(r) => ({
-                    onClick: () => setSelected(r.ticker),
-                    style: {
-                      cursor: 'pointer',
-                      background: r.ticker === selected ? '#15395b' : undefined,
-                    },
-                  })}
-                />
+              <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                {tvListCopied && tvMissing.length > 0 && (
+                  <div
+                    style={{
+                      flexShrink: 0,
+                      padding: '4px 10px',
+                      background: '#2b2111',
+                      borderBottom: '1px solid #614700',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span style={{ fontSize: 12, color: '#ffd666', fontWeight: 500, whiteSpace: 'nowrap' }}>
+                      ⚠ {tvMissing.length} new, not in your TV list:
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
+                      {tvMissing.map((sym) => {
+                        const bare = bareSym(sym);
+                        const isSel = selected === bare;
+                        return (
+                          <button
+                            key={bare}
+                            type="button"
+                            onClick={() => setSelected(bare)}
+                            title={`Select ${bare} in Quote Details & Quick Order`}
+                            style={{
+                              padding: '0 6px',
+                              height: 20,
+                              lineHeight: '18px',
+                              fontSize: 11,
+                              fontWeight: 600,
+                              borderRadius: 3,
+                              cursor: 'pointer',
+                              background: isSel ? '#15395b' : '#3d2f14',
+                              border: `1px solid ${isSel ? '#1890ff' : '#7c5b1a'}`,
+                              color: isSel ? '#e6f7ff' : '#ffe58f',
+                            }}
+                          >
+                            {bare}
+                          </button>
+                        );
+                      })}
+                    </span>
+                    <Button
+                      size="small"
+                      icon={<CopyOutlined />}
+                      onClick={handleCopyTvMissing}
+                      style={{ marginLeft: 'auto', flexShrink: 0 }}
+                    >
+                      Copy
+                    </Button>
+                  </div>
+                )}
+                {!tvListCopied && (
+                  <div
+                    style={{
+                      flexShrink: 0,
+                      padding: '3px 10px',
+                      borderBottom: '1px solid #262626',
+                      fontSize: 11,
+                      color: '#8c8c8c',
+                    }}
+                  >
+                    Setups ⋯ → Copy list / Download .txt once, and new Momentum stocks missing from your TV list will flag here immediately.
+                  </div>
+                )}
+                <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+                  <Table<EnrichedRow>
+                    rowKey="ticker"
+                    size="small"
+                    columns={columns}
+                    dataSource={rows}
+                    onChange={handleTableChange}
+                    pagination={false}
+                    sticky
+                    locale={
+                      searchQ !== ''
+                        ? {
+                          emptyText: (
+                            <div style={{ padding: '14px 0', color: '#8c8c8c', fontSize: 12 }}>
+                              <div>No live Momentum row matching <b style={{ color: '#e6e6e6' }}>{searchQ}</b>.</div>
+                              {validSearchTicker && (
+                                <Button
+                                  type="primary"
+                                  size="small"
+                                  onClick={selectSearchMatch}
+                                  style={{ marginTop: 8 }}
+                                >
+                                  Select {searchQ} for Quick Order &amp; Quote (Enter)
+                                </Button>
+                              )}
+                            </div>
+                          ),
+                        }
+                        : undefined
+                    }
+                    rowClassName={(r) =>
+                      [
+                        isWarned(r.ticker) ? 'screener-row-warned' : '',
+                        r.is_fresh_news ? 'screener-row-fresh' : '',
+                        isFreshArrival(r.first_seen_at) ? 'screener-row-new' : '',
+                        alertRowClass.get(r.ticker) ?? '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')
+                    }
+                    onRow={(r) => ({
+                      onClick: () => setSelected(r.ticker),
+                      style: {
+                        cursor: 'pointer',
+                        background: r.ticker === selected ? '#15395b' : undefined,
+                      },
+                    })}
+                  />
+                </div>
               </div>
             ),
           },

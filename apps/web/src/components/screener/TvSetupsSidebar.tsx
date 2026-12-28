@@ -1,14 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { App, Button, Checkbox, Dropdown, Modal, Typography } from 'antd';
-import { useQuery } from '@tanstack/react-query';
 import { CaretDownOutlined, CaretRightOutlined, EllipsisOutlined } from '@ant-design/icons';
 import { stageSwitch, type CyclePayload, type OpportunityAlert, type TvSetupInfo, type TvStage } from '../../api/types';
 import { tvApi, type TvWatchlist } from '../../api/tv';
-import { tvSymbolSync } from '../../api/tvSymbols';
 import { useAlertLog } from '../../hooks/useAlertLog';
 import { useTvAlertStages } from '../../hooks/useTvAlertStages';
 import { useHiddenTickers } from '../../hooks/useHiddenTickers';
 import { setTvMomoOnly, useTvMomoOnly } from '../../hooks/useTvMomoOnly';
+import { saveCopiedTvList } from '../../hooks/useTvWatchlistSync';
 import { useSelection } from '../../context/SelectionContext';
 import { TickerLink } from '../common/TickerLink';
 import { TickerLinks } from '../common/TickerLinks';
@@ -599,7 +598,7 @@ function hhmm(ms: number): string {
 const HOW_TO = (
   <div style={{ fontSize: 13, lineHeight: 1.6 }}>
     <div><b>1.</b> <b>Copy Pine script</b> → TradingView Pine Editor → paste → Add to chart. Its yellow line is the month VWAP, the purple one the session VWAP. With “VWAP lines from: chart bars” they sit exactly on TradingView's own “VWAP Month” and “VWAP Session”; with the default, 30s bars, they can differ a little on a 5m chart (see <b>VWAP lines</b> below). Its blue line is this year's VWAP built from hourly bars (v14). On liquid names it can differ from TradingView's own “VWAP Year” on an intraday chart, which only reaches back as far as the chart has loaded. Trust the blue one.</div>
-    <div><b>2.</b> <b>Download .txt</b> → watchlist menu → Import list (or paste <b>Copy list</b>). Refresh it each morning. During the day the sidebar flags new names missing from it — <b>Copy</b> and add them to the watchlist (the alerts pick up added symbols by themselves).</div>
+    <div><b>2.</b> <b>Download .txt</b> → watchlist menu → Import list (or paste <b>Copy list</b>). Refresh it each morning. During the day the banner on top of the Momentum table flags new names missing from it — <b>Copy</b> and add them to the watchlist (the alerts pick up added symbols by themselves).</div>
     <div><b>3.</b> Create <b>two</b> alerts → Symbols: that watchlist → Condition: <i>mVWAP-BB</i> → “Any alert() function call” · session Extended · once per bar close — one on <b>1 minute</b>, one on <b>30 seconds</b>.</div>
     <div><b>↻</b> After a script update: paste the new version, Save, then delete and recreate both alerts. For <b>v28</b>: after pasting it, open the indicator's Settings → Defaults → <b>Reset settings</b> once more. The defaults are your settings (gainer filter 10%, VB candle 5m, band 45s, tolerance 0), and the reset also restores the chart markers (BROKEN / HELD hidden, RETEST shown). Then recreate both alerts, and tick <b>RETEST</b> in ⚙ → 📐 Stages that alert if it isn't. For <b>v35</b> nothing shifts (the “EMA cross over VWAP” settings come last): paste, Save, recreate both alerts, and tick <b>EMA</b> in ⚙ → 📐 Stages that alert. For <b>v36</b> nothing shifts (the four “EMA filter” settings come last): paste, Save, recreate both alerts. For <b>v37</b> the same (the five “EMA bounce” settings come last); BOUNCE alerts follow the <b>EMA + BOUNCE</b> switch in ⚙. For <b>v39</b> a reset is needed: the VB lanes were removed with their settings, so the saved ones moved. After pasting, open Settings → Defaults → <b>Reset settings</b>, then check your own values. Recreate both alerts. For <b>v40</b> nothing shifts (its one setting, “EMA cross: the line that crosses the VWAP”, comes last and starts on <b>Both</b>): paste, Save, recreate both alerts. For <b>v41</b> the same (one setting, last: the band cross's middle-line test, on). For <b>v44</b> a reset is needed again: the RSI cross (with its DIP and MACD) and the BASIS cross were removed with their settings, so the saved ones moved. After pasting, open Settings → Defaults → <b>Reset settings</b>, check your own values, then recreate both alerts. The defaults are now what your alerts were running: VB candle 2m, band 30s, EMA candle 2m, and the BB upper band as the line that crosses. For <b>v45</b> nothing shifts (three settings, last, shown at the end of the Pullback group): paste and Save. It only draws a line, so the alerts can stay as they are. For <b>v46</b> the same (three settings, last, shown at the end of the “EMA cross over VWAP” group). For <b>v47</b> nothing shifts (TURN's thirteen settings come last, in their own group): paste, Save, and recreate both alerts — this one sends alerts. <b>TURN</b> is on in ⚙ unless you untick it. For <b>v48</b> nothing shifts either (the twelve POP and BACK settings come last, in their own group), so no Reset settings: paste, Save, and recreate both alerts — this one sends alerts too. <b>POP</b> and <b>BACK</b> are on in ⚙ unless you untick them. For <b>v49</b> nothing shifts (its two settings, the POP's volume test, come last, at the end of the POP and BACK group), so no Reset settings: paste, Save, and recreate both alerts. From then on a POP is weak when the biggest of its candle and the two candles before it traded under 10 times the average of the 20 candles before them: gray on the chart, stored, and it doesn't ping. For <b>v50</b> nothing shifts (it adds no setting), so no Reset settings: paste, Save, and recreate both alerts. From then on every POP and BACK carries the stock's RVol 1m and 5m (see <b>POP and BACK</b> below).</div>
     <div><b>Pullback basis line</b> (v45): a white line on the chart — the basis (middle line) of a Bollinger Band of its own timeframe, which is the average of that timeframe's last closes (default: the last 20 closes of 15-second bars). It is there to time an entry after a PULLBACK: a close back above it. A line only — no alert and no row here. Its switch, timeframe and length are the last three settings of the Inputs' Pullback group.</div>
@@ -644,30 +643,6 @@ const HOW_TO = (
   </div>
 );
 
-// The TradingView watchlist the alerts run on is pasted in by hand (TradingView
-// has no watchlist API), and the alerts only see names that are on it. The
-// sidebar remembers what the last Copy list / Download held (this browser) and
-// flags today's screen names that weren't in it — a name that wasn't a runner
-// yet goes unwatched all day otherwise (MI 2026-10-05: +634%, no alerts).
-// Watchlist alerts pick up added symbols by themselves; no alert recreation.
-const LIST_KEY = 'tvList.lastCopied';
-interface CopiedList { at: number; symbols: string[] }   // bare tickers
-const bareSym = (s: string) => s.replace(/^[A-Z_]+:/i, '').toUpperCase();
-function loadCopied(): CopiedList | null {
-  try {
-    const raw = localStorage.getItem(LIST_KEY);
-    return raw ? (JSON.parse(raw) as CopiedList) : null;
-  } catch {
-    return null;
-  }
-}
-// Replace the remembered list (a full Copy / Download) or add to it (Copy new).
-function saveCopied(symbols: string[], addTo: CopiedList | null): CopiedList {
-  const v = { at: Date.now(), symbols: [...new Set([...(addTo?.symbols ?? []), ...symbols.map(bareSym)])] };
-  try { localStorage.setItem(LIST_KEY, JSON.stringify(v)); } catch { /* private mode */ }
-  return v;
-}
-
 // 📐 setups in the left rail (operator, 2026-10-05: "organize this list … move
 // it to the sidebar"). One row per ticker with its CURRENT state — the stage,
 // its line (S session / M month / Y year), touch #, age and the distance to
@@ -694,7 +669,6 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   const momoOnly = useTvMomoOnly();
   const [howTo, setHowTo] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState<CopiedList | null>(() => loadCopied());
   const [emaDraft, setEmaDraft] = useState<EmaDraft>(() => toEmaDraft(loadEmaParams()));
   const [customPrice, setCustomPrice] = useState('');
   const [lastQuickMode, setLastQuickMode] = useState<'buy' | 'ema'>('buy');
@@ -783,42 +757,6 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
     buyTops.current = tops;
     for (const id of [...buyHold.current.keys()]) if (!tops.has(id)) buyHold.current.delete(id);
   });
-  // Today's screen names come first in the server's list (`today` of them).
-  const { data: tvList } = useQuery({
-    queryKey: ['tv', 'watchlist'],
-    queryFn: () => tvApi.watchlist(),
-    refetchInterval: 5 * 60_000,
-    staleTime: 60_000,
-  });
-  // Newly appeared Momentum stocks not yet in the operator's TradingView watchlist:
-  // combine live SSE `payload.rows` (20s latency — instant!) with earlier-today `tvList`
-  // names so hot new movers show up immediately instead of waiting 5–15 min.
-  // Order live >= $1 movers (highest change_pct first) at the front so the best setups
-  // are always visible even when the banner truncates.
-  const missing = useMemo(() => {
-    if (!copied) return [];
-    const have = new Set(copied.symbols);
-    const seen = new Set<string>();
-    const out: string[] = [];
-    const push = (sym: string) => {
-      const bare = bareSym(sym);
-      if (!bare || have.has(bare) || hidden.has(bare) || seen.has(bare)) return;
-      seen.add(bare);
-      out.push(sym.includes(':') ? sym : tvSymbolSync(bare));
-    };
-    const liveRows = [...(payload?.rows ?? [])].sort((a, b) => {
-      const aOk = (a.price ?? 0) >= 1 ? 1 : 0;
-      const bOk = (b.price ?? 0) >= 1 ? 1 : 0;
-      if (aOk !== bOk) return bOk - aOk;
-      return (b.change_pct ?? -Infinity) - (a.change_pct ?? -Infinity);
-    });
-    for (const r of liveRows) push(r.ticker);
-    if (tvList) {
-      for (const sym of tvList.symbols.slice(0, tvList.today)) push(sym);
-    }
-    return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- hiddenKey stands in for the Set
-  }, [payload?.rows, tvList, copied, hiddenKey]);
 
   useEffect(() => {
     // 5 s (was 30 s): the 20-s "just rang" highlight below has to clear on time.
@@ -925,7 +863,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
       if (key === 'copy') {
         void withList(async (list) => {
           await navigator.clipboard.writeText(list.symbols.join(','));
-          setCopied(saveCopied(list.symbols, null));
+          saveCopiedTvList(list.symbols, null);
           message.success(`Copied ${list.symbols.length} symbols — ${list.today} on today's screen + ${list.runners} runners (≥+${list.min_chg}% in ${list.days}d, ≥+${list.recent_min_chg}% in the last 3 sessions)`);
         });
       } else if (key === 'download') {
@@ -939,7 +877,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
-          setCopied(saveCopied(list.symbols, null));
+          saveCopiedTvList(list.symbols, null);
           message.success(`Downloaded ${list.symbols.length} symbols (${list.today} today + ${list.runners} runners) — import it from the TradingView watchlist menu`);
         });
       } else if (key === 'script') {
@@ -966,16 +904,6 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
         setHowTo(true);
       }
     },
-  };
-
-  const copyNew = () => {
-    const syms = missing.map((s) => (s.includes(':') ? s : tvSymbolSync(bareSym(s))));
-    navigator.clipboard.writeText(syms.join(','))
-      .then(() => {
-        setCopied(saveCopied(syms, copied));
-        message.success(`Copied ${syms.length} new symbol${syms.length === 1 ? '' : 's'} — add them to the TradingView watchlist; the alerts pick them up by themselves`);
-      })
-      .catch(() => message.error('Clipboard blocked by the browser'));
   };
 
   // One click on Chase = one /chase call: the bridge moves that buy up to the live ask + offset,
@@ -2341,21 +2269,6 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
         </div>
       )}
       <TwsBridgeLine bridge={tws} />
-      {/* Newly appeared Momentum stocks not yet in the operator's TradingView list — shown across
-          both Setups and Orders tabs so fresh movers are never missed while managing an open trade. */}
-      {copied && missing.length > 0 && (
-        <div style={{ padding: '4px 8px', background: '#2b2111', borderBottom: '1px solid #614700', display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span style={{ fontSize: 11, color: '#ffd666', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            ⚠ {missing.length} new, not in your TV list: {missing.map(bareSym).join(', ')}
-          </span>
-          <Button size="small" onClick={copyNew} style={{ marginLeft: 'auto', flexShrink: 0 }}>Copy</Button>
-        </div>
-      )}
-      {!copied && (
-        <div style={{ padding: '4px 8px', borderBottom: '1px solid #262626', fontSize: 11, color: '#8c8c8c' }}>
-          ⋯ → Copy list / Download .txt once, and new Momentum stocks missing from your TV list will flag here immediately.
-        </div>
-      )}
       {view === 'orders' && (
         <div ref={listRef} style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto' }}>
           <div style={{ padding: '4px 8px', fontSize: 10, color: '#8c8c8c', letterSpacing: 0.5, background: '#141414', marginTop: 2 }}>
