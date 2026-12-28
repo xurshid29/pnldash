@@ -1701,7 +1701,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 <select
                   value={emaDraft.emaTf}
                   onChange={(e) => updateEmaDraft({ emaTf: e.target.value as BridgeEmaTimeframe })}
-                  style={{ ...EMA_INPUT, fontWeight: 700, color: emaDraft.emaTf === '15m' ? '#73d13d' : '#5cdbd3' }}
+                  style={{ ...EMA_INPUT, fontWeight: 700, color: emaDraft.emaTf === '15m' || emaDraft.emaTf === '10m' ? '#73d13d' : '#5cdbd3' }}
                 >
                   {BRIDGE_EMA_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
                 </select>
@@ -1720,7 +1720,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               </label>
               <label
                 style={EMA_FIELD}
-                title="Order GTD expiry for EMA & custom @ $ orders (Auto: 1m→10m, 2m→15m, 3m→20m, 5m→30m, 15m→60m; custom @ $ → 10m)"
+                title="Order GTD expiry for EMA & custom @ $ orders (Auto: 1m→10m, 2m→15m, 3m→20m, 5m→30m, 10m→45m, 15m→60m; custom @ $ → 10m)"
               >
                 <span style={EMA_LABEL}>GTD</span>
                 <select

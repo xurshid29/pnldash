@@ -66,7 +66,7 @@ export interface BridgeOrderSettings {
 //   limit — a resting GTD limit buy at a named chart level (`limit_price`, e.g. PULL's 20 EMA) +
 //           entryLimitOffsetPct; IB cancels it after entryLimitValidSec.
 export type BridgeEntry = 'now' | 'stop' | 'limit';
-export const BRIDGE_EMA_TIMEFRAMES = ['1m', '2m', '3m', '5m', '15m'] as const;
+export const BRIDGE_EMA_TIMEFRAMES = ['1m', '2m', '3m', '5m', '10m', '15m'] as const;
 export type BridgeEmaTimeframe = (typeof BRIDGE_EMA_TIMEFRAMES)[number];
 
 export const BRIDGE_EMA_GTD_OPTIONS = [10, 15, 30, 45, 60, 120] as const;
@@ -76,6 +76,7 @@ const BRIDGE_EMA_TF_DEFAULT_MIN: Record<BridgeEmaTimeframe, number> = {
   '2m': 15,
   '3m': 20,
   '5m': 30,
+  '10m': 45,
   '15m': 60,
 };
 

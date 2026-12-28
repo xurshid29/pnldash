@@ -361,7 +361,7 @@ interface OrderRequest {
   quick: boolean;
   /** Optional EMA length (2..200) for a quick resting limit order computed from live TWS candles. */
   emaLen: number | null;
-  /** Candle timeframe for `emaLen` ("1m", "2m", "3m", "5m", "15m"; defaults to "1m"). */
+  /** Candle timeframe for `emaLen` ("1m", "2m", "3m", "5m", "10m", "15m"; defaults to "1m"). */
   emaTf: EmaTimeframe;
   /** Optional % above the computed EMA for the buy limit (0..10; overrides `order.entryLimitOffsetPct`). */
   emaOffsetPct: number | null;
@@ -473,6 +473,7 @@ const EMA_TF_BAR_SIZE: Record<EmaTimeframe, BarSizeSetting> = {
   "2m": BarSizeSetting.MINUTES_TWO,
   "3m": BarSizeSetting.MINUTES_THREE,
   "5m": BarSizeSetting.MINUTES_FIVE,
+  "10m": BarSizeSetting.MINUTES_TEN,
   "15m": BarSizeSetting.MINUTES_FIFTEEN,
 };
 
@@ -481,18 +482,20 @@ const EMA_TF_SECONDS: Record<EmaTimeframe, number> = {
   "2m": 120,
   "3m": 180,
   "5m": 300,
+  "10m": 600,
   "15m": 900,
 };
 
 /**
  * Default minimum GTD wait window (seconds) for quick EMA limits by timeframe so higher-TF
- * orders don't expire before a 15m candle even finishes (~4+ candles on 15m, 6 on 5m, 10 on 1m).
+ * orders don't expire before a candle even finishes (~4+ candles on 15m/10m, 6 on 5m, 10 on 1m).
  */
 const EMA_TF_DEFAULT_VALID_SEC: Record<EmaTimeframe, number> = {
   "1m": 600,
   "2m": 900,
   "3m": 1200,
   "5m": 1800,
+  "10m": 2700,
   "15m": 3600,
 };
 
@@ -506,6 +509,8 @@ function emaHistoryDuration(tf: EmaTimeframe, len: number): string {
       return len > 100 ? "5 D" : "3 D";
     case "5m":
       return len > 100 ? "10 D" : "5 D";
+    case "10m":
+      return len > 80 ? "15 D" : "7 D";
     case "15m":
       return len > 80 ? "20 D" : "10 D";
   }
@@ -1812,7 +1817,9 @@ export class Bridge {
             ? "3m"
             : opts.candleMinutes === 5
               ? "5m"
-              : "15m";
+              : opts.candleMinutes === 10
+                ? "10m"
+                : "15m";
     const barSize =
       opts.candleMinutes === 30
         ? BarSizeSetting.MINUTES_THIRTY

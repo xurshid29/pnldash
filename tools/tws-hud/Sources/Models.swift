@@ -543,6 +543,7 @@ enum EmaTimeframe: String, CaseIterable, Identifiable {
     case m2 = "2m"
     case m3 = "3m"
     case m5 = "5m"
+    case m10 = "10m"
     case m15 = "15m"
 
     var id: String { rawValue }
@@ -553,6 +554,7 @@ enum EmaTimeframe: String, CaseIterable, Identifiable {
         case .m2: return 15
         case .m3: return 20
         case .m5: return 30
+        case .m10: return 45
         case .m15: return 60
         }
     }
