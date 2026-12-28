@@ -120,9 +120,13 @@ router.get('/alerts', authMiddleware, async (req, res) => {
     .where('event', '!=', 'tv_breakout')   // v17–v26 BB breakouts (removed in v27; thousands a day)
     .where(sql<boolean>`NOT (event = 'tv_setup' AND meta->>'stage' IN ('forming', 'ready', 'go', 'level', 'break', 'lift', 'rsi', 'dip', 'macd', 'basis'))`)
     .where(dayExpr)
-    .orderBy('ticker').orderBy('at')
-    .limit(3000)
+    // Order newest-first before applying the safety cap so busy days (>3k tv_setup rows)
+    // never truncate tickers late in the alphabet (T-Z, e.g. UP / TCRX / TZOO).
+    .orderBy('at', 'desc')
+    .limit(15000)
     .execute();
+  // Sort by (ticker, at) in memory so legacy pre-meta.id rows still fold within 3s.
+  rows.sort((a, b) => a.ticker.localeCompare(b.ticker) || new Date(a.at).getTime() - new Date(b.at).getTime());
   type Alert = {
     id: string; ticker: string; kinds: string[]; at: string;
     price: number | null; change_pct: number | null; grade: string | null; prev_grade: string | null;
