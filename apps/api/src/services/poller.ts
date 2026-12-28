@@ -898,6 +898,11 @@ class PollerService {
   // the cache freshness is more than enough.
   private continuationCounter = 0;
   private lastContinuation: ContinuationCandidate[] = [];
+  private cycleListeners: Array<(rows: EnrichedRow[], wasFirstPoll: boolean) => void> = [];
+
+  onCycle(listener: (rows: EnrichedRow[], wasFirstPoll: boolean) => void): void {
+    this.cycleListeners.push(listener);
+  }
   private lastContinuationComputedAt = 0;
   // Runtime mute for Telegram alerts — toggled by the bot's /alerts command.
   // Resets to false on restart by design (no persistence — the dashboard +
@@ -3379,6 +3384,15 @@ class PollerService {
     // Completes in the background; the next cycle's payload picks up the
     // refined scores via the in-memory cache.
     void this.refineWithLLM();
+
+    // Notify post-cycle listeners (e.g. server-side 5m SQZ scanner for Momentum names).
+    for (const listener of this.cycleListeners) {
+      try {
+        listener(enriched, wasFirstPoll);
+      } catch (err) {
+        console.error('[poller] cycle listener error:', err instanceof Error ? err.message : err);
+      }
+    }
   }
 
   // Run the LLM classifier on every article still flagged needsLLM (i.e.

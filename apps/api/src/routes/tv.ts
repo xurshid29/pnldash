@@ -10,8 +10,9 @@ import { authService } from '../services/auth.js';
 import { addFeedClient, FEED, feedClientCount } from '../services/tv-feed.js';
 import {
   DEFAULT_ANNOUNCED, isWeak, momentumRuleText, parseStageList, parseTvMessage, pastCap, readStoredRules, readStoredStages, storedStages, TV_STAGE_ORDER,
-  TvSetupGate, type TvAlertRules,
+  TvSetupGate, type TvAlertRules, type TvSetupSignal,
 } from '../services/tv-setups.js';
+import { sqzScanner } from '../services/sqz-scanner.js';
 
 // TradingView ↔ dashboard bridge for the 📐 VWAP setup (services/tv-setups.ts).
 const router = Router();
@@ -61,6 +62,63 @@ function keyMatches(given: string, secret: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+export type IngestTvSetupResult =
+  | { status: 'flood' }
+  | { status: 'duplicate' }
+  | { status: 'delivered'; id: string; notified: boolean };
+
+/**
+ * Shared ingestion path for TradingView webhooks (`source = 'tv'`) and server-side
+ * scanners such as `SqzScanner` (`source = 'scan'`). Routes both through the same
+ * `TvSetupGate`, `app_settings` stage switches, and `poller.deliverTvSetup`, with
+ * two-way bar-level deduplication for `sqz`.
+ */
+export async function ingestTvSetup(
+  sig: TvSetupSignal,
+  source: 'tv' | 'scan' = 'tv',
+): Promise<IngestTvSetupResult> {
+  await loadSettings();
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  if (source === 'tv' && sig.stage === 'sqz') {
+    if (sqzScanner.wasEmittedForBar(sig.ticker, nowSec)) {
+      return { status: 'duplicate' };
+    }
+    sqzScanner.noteExternalSqz(sig.ticker, nowSec);
+  }
+
+  // v16: a PULLBACK past the cap still pings for a B+-or-better Momentum ticker
+  // (a v21 CROSS past its cap doesn't).
+  const capped = pastCap(sig);
+  const capExempt = capped && sig.stage === 'pullback' && poller.tvCapExempt(sig.ticker);
+  // A CROSS / RETEST pings only for a ticker on our Momentum list (or a fresh runner); an EMA
+  // cross, a band cross, a BOUNCE, (v47) a TURN or (v48) a POP / BACK only for one on the list (the
+  // ⚙ rule, 2026-11-15). 2026-11-27: a POP / BACK that is not weak and reads a volume of
+  // TV_SETUP.pp_free_vol or more pings off the list too, whatever the rule says (the gate decides).
+  const onMomentum = poller.tvOnMomentum(sig.ticker);
+  const verdict = gate.admit(sig, Math.floor(Date.now() / 1000), capExempt, onMomentum);
+  if (verdict === 'flood') {
+    console.warn(`[tv-setup] flood guard — dropped ${sig.stage} ${sig.ticker}`);
+    return { status: 'flood' };
+  }
+  if (verdict === 'drop') return { status: 'duplicate' };
+  // A quiet CROSS / RETEST that isn't muted or capped is off our Momentum list (under vb_fresh_gain).
+  // v36: an EMA cross the script's filter calls weak is quiet for that (v37: and its BOUNCE).
+  // v47: a quiet TURN is muted, capped (`turn N` past tn_cap) or off the list, in that order.
+  // v48: a quiet POP or BACK the same (`pop N` / `back N` past pp_cap).
+  // v49: a POP the script's volume test calls weak is quiet for that, and the BACK after it
+  // (isWeak: the EMA family's stages and these two; a TURN has no weak notion).
+  // 2026-11-27: a POP / BACK with enough volume is announced off the list, so it is never quiet
+  // for the list. A quiet one that reaches "offlist" here is off the list with no reading or a
+  // reading under the floor (and, with the rule unticked, a day high under +30%): still "offlist".
+  const why = verdict !== 'quiet' ? undefined
+    : !gate.announces(sig.stage) ? 'muted'
+      : isWeak(sig) ? 'weak'
+        : capped && !capExempt ? 'capped' : 'offlist';
+  const alert = poller.deliverTvSetup(sig, verdict, why, capExempt);
+  return { status: 'delivered', id: alert.id, notified: verdict === 'notify' };
+}
+
 // POST /api/tv/webhook?key=<TV_WEBHOOK_SECRET>[&dry=1] — the TradingView alert
 // webhook. TradingView can't send auth headers, so the shared secret rides in
 // the URL saved in the alert. The body is the alert message: text/plain for
@@ -82,39 +140,12 @@ router.post('/webhook', express.text({ type: () => true, limit: '16kb' }), async
   }
   if (req.query.dry === '1') return res.json({ data: { dry_run: true, signal: sig } });
 
-  await loadSettings();
   // Express 4 doesn't catch errors thrown after an await — answer them here.
   try {
-    // v16: a PULLBACK past the cap still pings for a B+-or-better Momentum ticker
-    // (a v21 CROSS past its cap doesn't).
-    const capped = pastCap(sig);
-    const capExempt = capped && sig.stage === 'pullback' && poller.tvCapExempt(sig.ticker);
-    // A CROSS / RETEST pings only for a ticker on our Momentum list (or a fresh runner); an EMA
-    // cross, a band cross, a BOUNCE, (v47) a TURN or (v48) a POP / BACK only for one on the list (the
-    // ⚙ rule, 2026-11-15). 2026-11-27: a POP / BACK that is not weak and reads a volume of
-    // TV_SETUP.pp_free_vol or more pings off the list too, whatever the rule says (the gate decides).
-    const onMomentum = poller.tvOnMomentum(sig.ticker);
-    const verdict = gate.admit(sig, Math.floor(Date.now() / 1000), capExempt, onMomentum);
-    if (verdict === 'flood') {
-      console.warn(`[tv-setup] flood guard — dropped ${sig.stage} ${sig.ticker}`);
-      return res.status(429).json({ error: 'Too many alerts' });
-    }
-    if (verdict === 'drop') return res.json({ data: { duplicate: true } });
-    // A quiet CROSS / RETEST that isn't muted or capped is off our Momentum list (under vb_fresh_gain).
-    // v36: an EMA cross the script's filter calls weak is quiet for that (v37: and its BOUNCE).
-    // v47: a quiet TURN is muted, capped (`turn N` past tn_cap) or off the list, in that order.
-    // v48: a quiet POP or BACK the same (`pop N` / `back N` past pp_cap).
-    // v49: a POP the script's volume test calls weak is quiet for that, and the BACK after it
-    // (isWeak: the EMA family's stages and these two; a TURN has no weak notion).
-    // 2026-11-27: a POP / BACK with enough volume is announced off the list, so it is never quiet
-    // for the list. A quiet one that reaches "offlist" here is off the list with no reading or a
-    // reading under the floor (and, with the rule unticked, a day high under +30%): still "offlist".
-    const why = verdict !== 'quiet' ? undefined
-      : !gate.announces(sig.stage) ? 'muted'
-        : isWeak(sig) ? 'weak'
-          : capped && !capExempt ? 'capped' : 'offlist';
-    const alert = poller.deliverTvSetup(sig, verdict, why, capExempt);
-    res.json({ data: { id: alert.id, notified: verdict === 'notify' } });
+    const result = await ingestTvSetup(sig, 'tv');
+    if (result.status === 'flood') return res.status(429).json({ error: 'Too many alerts' });
+    if (result.status === 'duplicate') return res.json({ data: { duplicate: true } });
+    res.json({ data: { id: result.id, notified: result.notified } });
   } catch (err) {
     console.error(`[tv-setup] delivery failed for ${sig.stage} ${sig.ticker}:`, err instanceof Error ? err.message : err);
     res.status(500).json({ error: 'Delivery failed' });

@@ -14,8 +14,9 @@ import newsRouter from './routes/news.js';
 import prefsRouter from './routes/prefs.js';
 import tradesRouter from './routes/trades.js';
 import edgeRouter from './routes/edge.js';
-import tvRouter from './routes/tv.js';
+import tvRouter, { ingestTvSetup } from './routes/tv.js';
 import { poller } from './services/poller.js';
+import { sqzScanner } from './services/sqz-scanner.js';
 import { universe } from './services/universe.js';
 import { shelf } from './services/shelf.js';
 import { dailyBars } from './services/daily-bars.js';
@@ -59,6 +60,7 @@ app.get('/health', async (_req, res) => {
     tickfeed: tickfeed.status(),
     edge: edge.status(),
     outcomes: outcomes.status(),
+    sqz_scanner: sqzScanner.status(),
     telegram_bot: telegramBot.status(),
     timestamp: new Date().toISOString(),
   });
@@ -84,6 +86,8 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 app.listen(port, () => {
   console.log(`API server running at http://localhost:${port}`);
   console.log(`Health check: http://localhost:${port}/health`);
+  sqzScanner.setDeliver(async (sig) => (await ingestTvSetup(sig, 'scan')).status === 'delivered');
+  poller.onCycle((rows, wasFirstPoll) => { void sqzScanner.onCycle(rows, wasFirstPoll); });
   void poller.start();
   universe.start();
   shelf.start();

@@ -1,0 +1,681 @@
+// Server-side 5m BB-EMA Distance `SQZ` scanner (2026-12-28).
+//
+// Closes the TradingView watchlist "cold-start gap": when a brand-new stock spikes
+// onto our Momentum screener (e.g. an 08:00 ET news move) before the operator has
+// copied it into their TradingView watchlist, TradingView never sees its 5m SQZ
+// bar close. This service runs the exact same math as `bb-ema-distance.pine` v2.5
+// on Yahoo 5m extended-hours bars for live Momentum tickers:
+//   1. Cold-start catch-up: the instant a brand-new ticker lands on Momentum (after
+//      server boot cycle #1), checks its last 1-2 closed 5m bars (<= 12m old) and
+//      emits SQZ if it just expanded AND isn't already blown out (dist <= 16%,
+//      still above EMA 20 and <= EMA 20 + 15%).
+//   2. 5-minute bar-close sweep: 20s after each 5m close during 04:00-16:00 ET,
+//      scans active Momentum tickers that TradingView didn't already alert on that
+//      bar — so even names not yet copied to TV get live 5m SQZ alerts.
+//   3. Two-way dedup with TradingView webhooks: TV fires at :00:01-:00:05 and
+//      registers via `noteExternalSqz`, so the :00:20 sweep skips that ticker with
+//      zero Yahoo call; and if the scanner fires first, `wasEmittedForBar` lets
+//      `POST /api/tv/webhook` drop any late duplicate for the same 5m bar.
+
+import type { TvSetupSignal } from './tv-setups.js';
+
+export interface SqzBar {
+  /** Bar open timestamp in UTC seconds (matches Pine `time`). */
+  openTs: number;
+  /** Bar close timestamp in UTC seconds (`openTs + 300`). */
+  closeTs: number;
+  close: number;
+}
+
+export interface SqzConfig {
+  bbLen: number;
+  bbMult: number;
+  emaLen: number;
+  sigLen: number;
+  maxCoilPct: number;
+  minDistPct: number;
+  noAfterHours: boolean;
+  /** Max age (s) for a live latest-bar SQZ to emit. */
+  liveMaxAgeSec: number;
+  /** Max age (s) for a cold-start catch-up SQZ (new Momentum arrival). */
+  catchupMaxAgeSec: number;
+  /** Max closed bars back for cold-start catch-up (e.g. 2 = last 2 closed bars). */
+  catchupMaxBarsBack: number;
+  /** Max latest closed-bar distPct allowed for a catch-up SQZ (skip blow-offs). */
+  catchupMaxCurrentDistPct: number;
+  /** Max live price % above latest EMA 20 allowed for a catch-up SQZ. */
+  catchupMaxLiveOverEmaPct: number;
+  /** Seconds past each 5m boundary before running the sweep (lets TV fire first + Yahoo settle). */
+  sweepDelaySec: number;
+}
+
+export const DEFAULT_SQZ_CONFIG: SqzConfig = {
+  bbLen: 10,
+  bbMult: 2.0,
+  emaLen: 20,
+  sigLen: 7,
+  maxCoilPct: 8.0,
+  minDistPct: 3.0, // matches operator's live TV alert setting (`Webhook: min distance = 3.0%`)
+  noAfterHours: true, // 04:00-16:00 ET only (AH is PF 0.47 over 44d backtest)
+  liveMaxAgeSec: 180,
+  catchupMaxAgeSec: 12 * 60,
+  catchupMaxBarsBack: 2,
+  catchupMaxCurrentDistPct: 16.0,
+  catchupMaxLiveOverEmaPct: 15.0,
+  sweepDelaySec: 20,
+};
+
+export interface SqzDetection {
+  barIndex: number;
+  openTs: number;
+  closeTs: number;
+  close: number;
+  ema20: number;
+  emaPct: number;
+  distPct: number;
+  sigPct: number;
+  lowPct: number;
+  sqzN: number;
+  etDate: string;
+}
+
+export interface SqzSeriesSnapshot {
+  lastBar: {
+    barIndex: number;
+    openTs: number;
+    closeTs: number;
+    close: number;
+    ema20: number | null;
+    distPct: number | null;
+    sigPct: number | null;
+  } | null;
+  signals: SqzDetection[];
+}
+
+export interface MomentumRowRef {
+  ticker: string;
+  price: number | null;
+}
+
+export type SqzDeliverFn = (sig: TvSetupSignal) => Promise<boolean>;
+export type SqzFetchBarsFn = (ticker: string, nowSec: number) => Promise<SqzBar[] | null>;
+
+const ET_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const ET_PARTS_FMT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  weekday: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+export function etDateFromSec(sec: number): string {
+  return ET_DATE_FMT.format(new Date(sec * 1000));
+}
+
+export function etHourMinFromSec(sec: number): { weekday: string; hour: number; minute: number } {
+  const parts = ET_PARTS_FMT.formatToParts(new Date(sec * 1000));
+  const weekday = parts.find((p) => p.type === 'weekday')?.value ?? '';
+  const hourRaw = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  // Intl can format midnight as "24" in some ICU builds
+  return { weekday, hour: hourRaw === 24 ? 0 : hourRaw, minute };
+}
+
+export function isEtWeekendSec(sec: number): boolean {
+  const { weekday } = etHourMinFromSec(sec);
+  return weekday === 'Sat' || weekday === 'Sun';
+}
+
+export function inSqzAlertSession(sec: number, noAfterHours = true): boolean {
+  const { weekday, hour } = etHourMinFromSec(sec);
+  if (weekday === 'Sat' || weekday === 'Sun') return false;
+  if (!noAfterHours) return true;
+  return hour >= 4 && hour < 16;
+}
+
+function emaSeries(vals: Array<number | null>, len: number): Array<number | null> {
+  const out: Array<number | null> = new Array(vals.length).fill(null);
+  const alpha = 2 / (len + 1);
+  let sum = 0;
+  let count = 0;
+  let ema: number | null = null;
+  for (let i = 0; i < vals.length; i++) {
+    const v = vals[i];
+    if (v == null || !Number.isFinite(v)) continue;
+    if (ema === null) {
+      sum += v;
+      count += 1;
+      if (count === len) {
+        ema = sum / len;
+        out[i] = ema;
+      }
+    } else {
+      ema = alpha * v + (1 - alpha) * ema;
+      out[i] = ema;
+    }
+  }
+  return out;
+}
+
+// Population standard deviation (divide by N), matching TradingView `ta.stdev(src, length)`.
+function stdevSeries(vals: number[], len: number): Array<number | null> {
+  const out: Array<number | null> = new Array(vals.length).fill(null);
+  for (let i = len - 1; i < vals.length; i++) {
+    let mean = 0;
+    for (let j = i - len + 1; j <= i; j++) mean += vals[j];
+    mean /= len;
+    let sq = 0;
+    for (let j = i - len + 1; j <= i; j++) {
+      const d = vals[j] - mean;
+      sq += d * d;
+    }
+    out[i] = Math.sqrt(sq / len);
+  }
+  return out;
+}
+
+/**
+ * Pure detector matching `apps/web/src/tv/bb-ema-distance.pine` v2.5 (`SQZ` alert).
+ * Returns the latest closed bar state plus all `SQZ` alerts across the supplied bars.
+ */
+export function detectSqzBars(
+  bars: SqzBar[],
+  cfg: SqzConfig = DEFAULT_SQZ_CONFIG,
+): SqzSeriesSnapshot {
+  const n = bars.length;
+  if (n === 0) return { lastBar: null, signals: [] };
+
+  const closes = bars.map((b) => b.close);
+  const bbBasis = emaSeries(closes, cfg.bbLen);
+  const bbStd = stdevSeries(closes, cfg.bbLen);
+  const refMa = emaSeries(closes, cfg.emaLen);
+
+  const distPct: Array<number | null> = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    const b = bbBasis[i];
+    const s = bbStd[i];
+    const r = refMa[i];
+    if (b != null && s != null && r != null && r > 0) {
+      const upper = b + cfg.bbMult * s;
+      distPct[i] = ((upper - r) / r) * 100;
+    }
+  }
+
+  const sigPct = emaSeries(distPct, cfg.sigLen);
+  const signals: SqzDetection[] = [];
+
+  let curDay = '';
+  let sqzDayN = 0;
+
+  for (let i = 0; i < n; i++) {
+    const bar = bars[i];
+    const day = etDateFromSec(bar.openTs);
+    if (day !== curDay) {
+      curDay = day;
+      sqzDayN = 0;
+    }
+    if (i < 5) continue;
+
+    const d0 = distPct[i];
+    const d1 = distPct[i - 1];
+    const s0 = sigPct[i];
+    const s1 = sigPct[i - 1];
+    const r0 = refMa[i];
+    const r1 = refMa[i - 1];
+    if (d0 == null || d1 == null || s0 == null || s1 == null || r0 == null || r1 == null) continue;
+
+    const xUp = d1 <= s1 && d0 > s0;
+    const bullish = bar.close >= r0;
+    const emaRising = r0 >= r1;
+    if (!xUp || !bullish || !emaRising) continue;
+
+    // ta.lowest(distPct, 5)[1] — requires all 5 prior bars to have valid distPct
+    let low5 = Infinity;
+    let ok5 = true;
+    for (let j = i - 5; j < i; j++) {
+      const dj = distPct[j];
+      if (dj == null) {
+        ok5 = false;
+        break;
+      }
+      if (dj < low5) low5 = dj;
+    }
+    if (!ok5) continue;
+
+    const fromTightSqz = cfg.maxCoilPct <= 0 || low5 <= cfg.maxCoilPct;
+    const distOk = cfg.minDistPct <= 0 || d0 >= cfg.minDistPct;
+    const sessOk = inSqzAlertSession(bar.openTs, cfg.noAfterHours);
+    if (!fromTightSqz || !distOk || !sessOk) continue;
+
+    sqzDayN += 1;
+    signals.push({
+      barIndex: i,
+      openTs: bar.openTs,
+      closeTs: bar.closeTs,
+      close: bar.close,
+      ema20: r0,
+      emaPct: ((bar.close / r0) - 1) * 100,
+      distPct: d0,
+      sigPct: s0,
+      lowPct: low5,
+      sqzN: sqzDayN,
+      etDate: day,
+    });
+  }
+
+  const lastIdx = n - 1;
+  return {
+    lastBar: {
+      barIndex: lastIdx,
+      openTs: bars[lastIdx].openTs,
+      closeTs: bars[lastIdx].closeTs,
+      close: bars[lastIdx].close,
+      ema20: refMa[lastIdx],
+      distPct: distPct[lastIdx],
+      sigPct: sigPct[lastIdx],
+    },
+    signals,
+  };
+}
+
+/**
+ * Picks at most one actionable `SQZ` detection for `ticker` on today's ET date:
+ *   - Live bar-close: the latest closed bar fired SQZ and closed <= liveMaxAgeSec ago.
+ *   - Cold-start catch-up (`isNewArrival = true`): a SQZ fired 1..catchupMaxBarsBack bars
+ *     ago (<= catchupMaxAgeSec old) AND the move isn't already blown out or broken below EMA 20.
+ */
+export function selectActionableSqz(
+  snap: SqzSeriesSnapshot,
+  nowSec: number,
+  isNewArrival: boolean,
+  livePrice: number | null,
+  cfg: SqzConfig = DEFAULT_SQZ_CONFIG,
+): { det: SqzDetection; catchup: boolean } | null {
+  const { lastBar, signals } = snap;
+  if (!lastBar || signals.length === 0) return null;
+
+  const today = etDateFromSec(nowSec);
+  let latestToday: SqzDetection | null = null;
+  for (let i = signals.length - 1; i >= 0; i--) {
+    if (signals[i].etDate === today) {
+      latestToday = signals[i];
+      break;
+    }
+  }
+  if (!latestToday) return null;
+
+  const ageSec = nowSec - latestToday.closeTs;
+  if (ageSec < -30) return null; // safety guard against clock skew
+
+  // 1. Live bar-close SQZ on the very latest closed 5m candle (identical to TV on bar close).
+  if (latestToday.barIndex === lastBar.barIndex && ageSec <= cfg.liveMaxAgeSec) {
+    return { det: latestToday, catchup: false };
+  }
+
+  // 2. Cold-start catch-up (only on brand-new Momentum arrivals whose SQZ fired right before Finviz picked them up).
+  if (!isNewArrival) return null;
+  const barsBack = lastBar.barIndex - latestToday.barIndex;
+  if (barsBack < 0 || barsBack > cfg.catchupMaxBarsBack) return null;
+  if (ageSec > cfg.catchupMaxAgeSec) return null;
+
+  // Guard against already-blown-out or already-broken moves (e.g. +58% BLOW-OFF).
+  if (lastBar.distPct == null || lastBar.ema20 == null || !(lastBar.ema20 > 0)) return null;
+  if (lastBar.distPct > cfg.catchupMaxCurrentDistPct) return null;
+
+  const px = livePrice != null && Number.isFinite(livePrice) && livePrice > 0 ? livePrice : lastBar.close;
+  if (px < lastBar.ema20) return null;
+  const overEmaPct = ((px / lastBar.ema20) - 1) * 100;
+  if (overEmaPct > cfg.catchupMaxLiveOverEmaPct) return null;
+
+  return { det: latestToday, catchup: true };
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+export function toSqzTvSignal(ticker: string, det: SqzDetection): TvSetupSignal {
+  return {
+    stage: 'sqz',
+    ticker: ticker.toUpperCase(),
+    price: det.close,
+    mvwap: null,
+    px_pct: null,
+    day_gain: null,
+    ah_gain: null,
+    tf: '5',
+    vol_x: null,
+    run_pct: null,
+    line: null,
+    candle_tf: '5',
+    ema_len: 20,
+    ema: det.ema20,
+    ema_pct: round1(det.emaPct),
+    dist_pct: round1(det.distPct),
+    sig_pct: round1(det.sigPct),
+    sqz_low_pct: round1(det.lowPct),
+    sqz_n: det.sqzN,
+  };
+}
+
+// Parse Yahoo v8 chart JSON into deduplicated ascending CLOSED 5m bars.
+export function parseYahoo5mChart(json: unknown, nowSec: number): SqzBar[] | null {
+  const root = json as {
+    chart?: {
+      result?: Array<{
+        timestamp?: number[];
+        indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+      }>;
+    };
+  };
+  const r0 = root?.chart?.result?.[0];
+  const ts = r0?.timestamp ?? [];
+  const closes = r0?.indicators?.quote?.[0]?.close ?? [];
+  if (ts.length === 0 || closes.length === 0) return null;
+
+  const byOpen = new Map<number, SqzBar>();
+  for (let i = 0; i < ts.length; i++) {
+    const t = ts[i];
+    const c = closes[i];
+    if (typeof t !== 'number' || c == null || !Number.isFinite(c) || !(c > 0)) continue;
+    if (isEtWeekendSec(t)) continue;
+    const openTs = Math.floor(t / 300) * 300;
+    const closeTs = openTs + 300;
+    // Drop the still-open candle (plus 15s grace so Yahoo finishes finalizing the bar).
+    if (closeTs > nowSec - 15) continue;
+    byOpen.set(openTs, { openTs, closeTs, close: c });
+  }
+  const out = [...byOpen.values()].sort((a, b) => a.openTs - b.openTs);
+  return out.length > 0 ? out : null;
+}
+
+const YAHOO_TIMEOUT_MS = 6000;
+const MIN_WARMUP_BARS = 35;
+
+async function fetchYahoo5mRange(ticker: string, range: string, nowSec: number): Promise<SqzBar[] | null> {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=5m&range=${range}&includePrePost=true`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), YAHOO_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: ctrl.signal });
+    if (!res.ok) return null;
+    return parseYahoo5mChart(await res.json(), nowSec);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchYahoo5mBars(ticker: string, nowSec = Math.floor(Date.now() / 1000)): Promise<SqzBar[] | null> {
+  let bars = await fetchYahoo5mRange(ticker, '5d', nowSec);
+  if ((bars?.length ?? 0) < MIN_WARMUP_BARS) {
+    await new Promise((r) => setTimeout(r, 250));
+    const deeper = await fetchYahoo5mRange(ticker, '1mo', nowSec);
+    if (deeper && deeper.length > (bars?.length ?? 0)) bars = deeper;
+  }
+  return bars;
+}
+
+const MAX_CONCURRENCY = 4;
+const BATCH_PAUSE_MS = 100;
+
+export class SqzScanner {
+  private readonly cfg: SqzConfig;
+  private readonly fetchBars: SqzFetchBarsFn;
+  private readonly nowSecFn: () => number;
+  private deliver: SqzDeliverFn | null = null;
+
+  private day = '';
+  /** Momentum tickers already seen today (cold-start arrival check). */
+  private seenToday = new Set<string>();
+  /** Latest 5m bar close timestamp already swept across all active Momentum tickers. */
+  private lastSweepBarTs = 0;
+  /** Latest 5m bar close timestamp fetched per ticker (avoids duplicate Yahoo calls in the same 5m bar). */
+  private lastFetchedBar = new Map<string, number>();
+  /** Bar close timestamps already emitted by this scanner (`TICKER|closeTs`). */
+  private emittedBarKeys = new Set<string>();
+  /** Most recent bar close timestamp emitted by this scanner per ticker. */
+  private emittedLatestBar = new Map<string, number>();
+  /** Most recent bar close timestamp already delivered by TradingView per ticker. */
+  private externalLatestBar = new Map<string, number>();
+  /** Most recent wall-clock second a TradingView SQZ arrived per ticker. */
+  private externalLatestSec = new Map<string, number>();
+
+  private inFlight = false;
+  private pendingArrivals = new Map<string, MomentumRowRef>();
+  private lastSweepAt: string | null = null;
+  private scannedToday = 0;
+  private emittedToday = 0;
+  private catchupEmittedToday = 0;
+  private tvDedupedToday = 0;
+  private errorsToday = 0;
+
+  constructor(opts?: {
+    config?: Partial<SqzConfig>;
+    fetchBars?: SqzFetchBarsFn;
+    nowSec?: () => number;
+  }) {
+    this.cfg = { ...DEFAULT_SQZ_CONFIG, ...(opts?.config ?? {}) };
+    this.fetchBars = opts?.fetchBars ?? fetchYahoo5mBars;
+    this.nowSecFn = opts?.nowSec ?? (() => Math.floor(Date.now() / 1000));
+  }
+
+  setDeliver(fn: SqzDeliverFn): void {
+    this.deliver = fn;
+  }
+
+  private resetIfNewDay(nowSec: number): void {
+    const today = etDateFromSec(nowSec);
+    if (this.day === today) return;
+    this.day = today;
+    this.seenToday.clear();
+    this.lastSweepBarTs = 0;
+    this.lastFetchedBar.clear();
+    this.emittedBarKeys.clear();
+    this.emittedLatestBar.clear();
+    this.externalLatestBar.clear();
+    this.externalLatestSec.clear();
+    this.pendingArrivals.clear();
+    this.scannedToday = 0;
+    this.emittedToday = 0;
+    this.catchupEmittedToday = 0;
+    this.tvDedupedToday = 0;
+    this.errorsToday = 0;
+  }
+
+  /** Called by `POST /api/tv/webhook` when TradingView delivers a `sqz` alert. */
+  noteExternalSqz(ticker: string, nowSec = this.nowSecFn()): void {
+    this.resetIfNewDay(nowSec);
+    const t = ticker.toUpperCase();
+    // Round to nearest 5m boundary so a webhook at :04:59 or :05:02 maps cleanly to :05:00.
+    const barTs = Math.round(nowSec / 300) * 300;
+    this.externalLatestBar.set(t, Math.max(this.externalLatestBar.get(t) ?? 0, barTs));
+    this.externalLatestSec.set(t, nowSec);
+  }
+
+  /**
+   * Returns true if this scanner already emitted a `SQZ` for `ticker` on the same 5m bar
+   * (used by `POST /api/tv/webhook` to drop a late TradingView duplicate for the same candle).
+   */
+  wasEmittedForBar(ticker: string, nowSec = this.nowSecFn()): boolean {
+    this.resetIfNewDay(nowSec);
+    const t = ticker.toUpperCase();
+    const lastBar = this.emittedLatestBar.get(t);
+    if (lastBar == null) return false;
+    const barTs = Math.round(nowSec / 300) * 300;
+    if (lastBar === barTs) {
+      this.tvDedupedToday += 1;
+      return true;
+    }
+    return false;
+  }
+
+  private coveredByExternal(ticker: string, barCloseTs: number, nowSec: number): boolean {
+    const extBar = this.externalLatestBar.get(ticker);
+    if (extBar != null && extBar === barCloseTs) return true;
+    const extSec = this.externalLatestSec.get(ticker);
+    if (extSec != null && Math.abs(nowSec - extSec) <= 180) return true;
+    return false;
+  }
+
+  /**
+   * Called at the end of every Momentum poller cycle (fire-and-forget).
+   * Safe across restarts: `wasFirstPoll = true` seeds existing tickers without firing old catch-ups.
+   */
+  onCycle(rows: MomentumRowRef[], wasFirstPoll: boolean): Promise<void> {
+    if (!this.deliver) return Promise.resolve();
+    const nowSec = this.nowSecFn();
+    this.resetIfNewDay(nowSec);
+
+    const closedBarTs = Math.floor(nowSec / 300) * 300;
+
+    // On process startup, seed today's existing Momentum names + current 5m bucket so a
+    // mid-session deploy never blasts catch-up alerts for bars that already happened.
+    if (wasFirstPoll) {
+      for (const r of rows) this.seenToday.add(r.ticker.toUpperCase());
+      this.lastSweepBarTs = closedBarTs;
+      return Promise.resolve();
+    }
+
+    if (!inSqzAlertSession(nowSec, this.cfg.noAfterHours) || rows.length === 0) {
+      return Promise.resolve();
+    }
+
+    const newArrivals: MomentumRowRef[] = [];
+    for (const r of rows) {
+      const t = r.ticker.toUpperCase();
+      if (!this.seenToday.has(t)) {
+        this.seenToday.add(t);
+        newArrivals.push({ ticker: t, price: r.price });
+      }
+    }
+
+    const secIntoBar = nowSec - closedBarTs;
+    const sweepDue = closedBarTs > this.lastSweepBarTs && secIntoBar >= this.cfg.sweepDelaySec;
+
+    if (this.inFlight) {
+      // Queue any newly arrived tickers so they are scanned immediately when the current pass finishes.
+      for (const a of newArrivals) this.pendingArrivals.set(a.ticker, a);
+      return Promise.resolve();
+    }
+
+    if (!sweepDue && newArrivals.length === 0 && this.pendingArrivals.size === 0) {
+      return Promise.resolve();
+    }
+
+    if (sweepDue) this.lastSweepBarTs = closedBarTs;
+
+    // Merge queued arrivals + current arrivals + (if sweepDue) all live Momentum rows.
+    const targets = new Map<string, { row: MomentumRowRef; isNewArrival: boolean }>();
+    for (const [t, r] of this.pendingArrivals) targets.set(t, { row: r, isNewArrival: true });
+    this.pendingArrivals.clear();
+    for (const a of newArrivals) targets.set(a.ticker, { row: a, isNewArrival: true });
+    if (sweepDue) {
+      for (const r of rows) {
+        const t = r.ticker.toUpperCase();
+        if (!targets.has(t)) targets.set(t, { row: { ticker: t, price: r.price }, isNewArrival: false });
+      }
+    }
+
+    return this.runBatch([...targets.values()], closedBarTs, sweepDue);
+  }
+
+  private async runBatch(
+    items: Array<{ row: MomentumRowRef; isNewArrival: boolean }>,
+    closedBarTs: number,
+    isSweep: boolean,
+  ): Promise<void> {
+    this.inFlight = true;
+    try {
+      const nowSec = this.nowSecFn();
+      if (isSweep) this.lastSweepAt = new Date(nowSec * 1000).toISOString();
+
+      for (let i = 0; i < items.length; i += MAX_CONCURRENCY) {
+        const slice = items.slice(i, i + MAX_CONCURRENCY);
+        await Promise.all(slice.map((item) => this.checkOne(item.row, item.isNewArrival, closedBarTs)));
+        if (i + MAX_CONCURRENCY < items.length) {
+          await new Promise((r) => setTimeout(r, BATCH_PAUSE_MS));
+        }
+      }
+    } finally {
+      this.inFlight = false;
+    }
+  }
+
+  private async checkOne(row: MomentumRowRef, isNewArrival: boolean, closedBarTs: number): Promise<void> {
+    const ticker = row.ticker.toUpperCase();
+    const nowSec = this.nowSecFn();
+
+    // If TradingView already delivered SQZ for this 5m bar, skip the Yahoo fetch altogether.
+    if (this.coveredByExternal(ticker, closedBarTs, nowSec)) {
+      this.tvDedupedToday += 1;
+      return;
+    }
+    // Don't re-fetch the same ticker twice for the same closed 5m bar unless it's a brand-new arrival.
+    if (!isNewArrival && this.lastFetchedBar.get(ticker) === closedBarTs) return;
+
+    const bars = await this.fetchBars(ticker, nowSec);
+    if (!bars) {
+      this.errorsToday += 1;
+      return;
+    }
+    this.lastFetchedBar.set(ticker, closedBarTs);
+    this.scannedToday += 1;
+
+    const snap = detectSqzBars(bars, this.cfg);
+    const pick = selectActionableSqz(snap, nowSec, isNewArrival, row.price, this.cfg);
+    if (!pick) return;
+
+    const { det, catchup } = pick;
+    const barKey = `${ticker}|${det.closeTs}`;
+    if (this.emittedBarKeys.has(barKey)) return;
+    if (this.coveredByExternal(ticker, det.closeTs, nowSec)) {
+      this.tvDedupedToday += 1;
+      return;
+    }
+
+    this.emittedBarKeys.add(barKey);
+    this.emittedLatestBar.set(ticker, Math.max(this.emittedLatestBar.get(ticker) ?? 0, det.closeTs));
+
+    const sig = toSqzTvSignal(ticker, det);
+    try {
+      const delivered = await this.deliver!(sig);
+      if (delivered) {
+        this.emittedToday += 1;
+        if (catchup) this.catchupEmittedToday += 1;
+        console.log(
+          `[sqz-scan] ${catchup ? 'catch-up' : 'live'} SQZ #${det.sqzN} ${ticker} $${det.close.toFixed(4)} ` +
+          `(dist +${det.distPct.toFixed(1)}% > sig +${det.sigPct.toFixed(1)}%, coil ${det.lowPct.toFixed(1)}%, ` +
+          `ema20 $${det.ema20.toFixed(4)} ${det.emaPct >= 0 ? '+' : ''}${det.emaPct.toFixed(1)}%)`,
+        );
+      }
+    } catch (err) {
+      this.errorsToday += 1;
+      console.error(`[sqz-scan] deliver failed for ${ticker}:`, err instanceof Error ? err.message : err);
+    }
+  }
+
+  status() {
+    return {
+      enabled: this.deliver !== null,
+      day: this.day || null,
+      seen_today: this.seenToday.size,
+      last_sweep_at: this.lastSweepAt,
+      scanned_today: this.scannedToday,
+      emitted_today: this.emittedToday,
+      catchup_emitted_today: this.catchupEmittedToday,
+      tv_deduped_today: this.tvDedupedToday,
+      errors_today: this.errorsToday,
+    };
+  }
+}
+
+export const sqzScanner = new SqzScanner();
