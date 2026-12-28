@@ -3955,6 +3955,11 @@ class PollerService {
     return this.lastPayload?.rows.some((r) => r.ticker === ticker) ?? false;
   }
 
+  // Snapshot of tickers that have already received a TV setup today (seeded from DB at boot).
+  tvWatchedTodaySnapshot(): string[] {
+    return [...this.tvTickersToday];
+  }
+
   // Every Momentum ticker seen live today (current cycle first, then earlier today's seen names).
   // Used by GET /api/tv/watchlist so Download .txt / Copy list never miss newly appeared stocks.
   tvTodayTickers(): string[] {

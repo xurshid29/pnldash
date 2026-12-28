@@ -80,11 +80,17 @@ export async function ingestTvSetup(
   await loadSettings();
   const nowSec = Math.floor(Date.now() / 1000);
 
-  if (source === 'tv' && sig.stage === 'sqz') {
-    if (sqzScanner.wasEmittedForBar(sig.ticker, nowSec)) {
-      return { status: 'duplicate' };
+  if (source === 'tv') {
+    if (sig.stage === 'sqz') {
+      if (sqzScanner.wasEmittedForBar(sig.ticker, nowSec)) {
+        sqzScanner.noteTvWatched(sig.ticker, nowSec);
+        return { status: 'duplicate' };
+      }
+      sqzScanner.noteExternalSqz(sig.ticker, nowSec);
+    } else {
+      // Any TradingView webhook on a ticker proves TV is watching it — let TV own SQZ too.
+      sqzScanner.noteTvWatched(sig.ticker, nowSec);
     }
-    sqzScanner.noteExternalSqz(sig.ticker, nowSec);
   }
 
   // v16: a PULLBACK past the cap still pings for a B+-or-better Momentum ticker

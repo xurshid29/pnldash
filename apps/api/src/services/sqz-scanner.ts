@@ -17,7 +17,7 @@
 //      zero Yahoo call; and if the scanner fires first, `wasEmittedForBar` lets
 //      `POST /api/tv/webhook` drop any late duplicate for the same 5m bar.
 
-import type { TvSetupSignal } from './tv-setups.js';
+import { TV_SETUP, type TvSetupSignal } from './tv-setups.js';
 
 export interface SqzBar {
   /** Bar open timestamp in UTC seconds (matches Pine `time`). */
@@ -34,6 +34,12 @@ export interface SqzConfig {
   sigLen: number;
   maxCoilPct: number;
   minDistPct: number;
+  /** Min expansion margin (`distPct - sigPct`, %) to filter thin-feed Yahoo chop grazes. */
+  minHistPct: number;
+  /** Min live 5m dollar turnover (or session dollar vol on cycle #1) required for Yahoo-scanned SQZ. */
+  minUsd5m: number;
+  /** Max day SQZ count emitted by the Yahoo scanner (never spam `#4 past cap` dimmed rows). */
+  maxDaySqzN: number;
   noAfterHours: boolean;
   /** Max age (s) for a live latest-bar SQZ to emit. */
   liveMaxAgeSec: number;
@@ -56,6 +62,9 @@ export const DEFAULT_SQZ_CONFIG: SqzConfig = {
   sigLen: 7,
   maxCoilPct: 8.0,
   minDistPct: 3.0, // matches operator's live TV alert setting (`Webhook: min distance = 3.0%`)
+  minHistPct: 0.5, // skips 0.1-0.2% Yahoo missing-bar chop flickers (e.g. MI 4.24% vs 3.98%)
+  minUsd5m: 15_000, // skips ultra-thin 4K-share penny chop where Yahoo pre-market bars miss ticks
+  maxDaySqzN: TV_SETUP.sqz_cap,
   noAfterHours: true, // 04:00-16:00 ET only (AH is PF 0.47 over 44d backtest)
   liveMaxAgeSec: 180,
   catchupMaxAgeSec: 12 * 60,
@@ -95,6 +104,25 @@ export interface SqzSeriesSnapshot {
 export interface MomentumRowRef {
   ticker: string;
   price: number | null;
+  vol_5min?: number | null;
+  volume?: number | null;
+}
+
+/**
+ * Estimates active dollar turnover for liquidity gating on Yahoo-scanned tickers.
+ * Uses trailing 5-minute dollar volume when available, falling back to cumulative
+ * session dollar volume on a brand-new arrival's first poll cycle.
+ */
+export function rowTurnoverUsd(row: MomentumRowRef): number | null {
+  const px = row.price;
+  if (px == null || !Number.isFinite(px) || px <= 0) return null;
+  if (row.vol_5min != null && Number.isFinite(row.vol_5min) && row.vol_5min >= 0) {
+    return row.vol_5min * px;
+  }
+  if (row.volume != null && Number.isFinite(row.volume) && row.volume >= 0) {
+    return row.volume * px;
+  }
+  return null;
 }
 
 export type SqzDeliverFn = (sig: TvSetupSignal) => Promise<boolean>;
@@ -310,6 +338,8 @@ export function selectActionableSqz(
     }
   }
   if (!latestToday) return null;
+  if (cfg.maxDaySqzN > 0 && latestToday.sqzN > cfg.maxDaySqzN) return null;
+  if (cfg.minHistPct > 0 && (latestToday.distPct - latestToday.sigPct) < cfg.minHistPct) return null;
 
   const ageSec = nowSec - latestToday.closeTs;
   if (ageSec < -30) return null; // safety guard against clock skew
@@ -436,6 +466,12 @@ export class SqzScanner {
   private day = '';
   /** Momentum tickers already seen today (cold-start arrival check). */
   private seenToday = new Set<string>();
+  /**
+   * Tickers confirmed to be inside the operator's TradingView watchlist today (any real
+   * TV webhook received today, or seeded from today's `tier_events` on boot). TradingView's
+   * consolidated chart feed owns these — Yahoo never second-guesses them.
+   */
+  private tvWatchedToday = new Set<string>();
   /** Latest 5m bar close timestamp already swept across all active Momentum tickers. */
   private lastSweepBarTs = 0;
   /** Latest 5m bar close timestamp fetched per ticker (avoids duplicate Yahoo calls in the same 5m bar). */
@@ -477,6 +513,7 @@ export class SqzScanner {
     if (this.day === today) return;
     this.day = today;
     this.seenToday.clear();
+    this.tvWatchedToday.clear();
     this.lastSweepBarTs = 0;
     this.lastFetchedBar.clear();
     this.emittedBarKeys.clear();
@@ -491,10 +528,29 @@ export class SqzScanner {
     this.errorsToday = 0;
   }
 
+  /**
+   * Marks `ticker` as actively watched by TradingView today (called on ANY real TV webhook,
+   * regardless of stage or whether it was weak/quiet/capped). Once TV proves it watches a
+   * ticker, Yahoo steps aside for the rest of the day to avoid thin-feed discrepancies.
+   */
+  noteTvWatched(ticker: string, nowSec = this.nowSecFn()): void {
+    this.resetIfNewDay(nowSec);
+    this.tvWatchedToday.add(ticker.toUpperCase());
+  }
+
+  /** Seeds `tvWatchedToday` at boot from today's DB `tv_setup` tickers so mid-session deploys don't re-scan them. */
+  seedTvWatched(tickers: Iterable<string>, nowSec = this.nowSecFn()): void {
+    this.resetIfNewDay(nowSec);
+    for (const t of tickers) {
+      if (t) this.tvWatchedToday.add(t.toUpperCase());
+    }
+  }
+
   /** Called by `POST /api/tv/webhook` when TradingView delivers a `sqz` alert. */
   noteExternalSqz(ticker: string, nowSec = this.nowSecFn()): void {
     this.resetIfNewDay(nowSec);
     const t = ticker.toUpperCase();
+    this.tvWatchedToday.add(t);
     // Round to nearest 5m boundary so a webhook at :04:59 or :05:02 maps cleanly to :05:00.
     const barTs = Math.round(nowSec / 300) * 300;
     this.externalLatestBar.set(t, Math.max(this.externalLatestBar.get(t) ?? 0, barTs));
@@ -554,7 +610,7 @@ export class SqzScanner {
       const t = r.ticker.toUpperCase();
       if (!this.seenToday.has(t)) {
         this.seenToday.add(t);
-        newArrivals.push({ ticker: t, price: r.price });
+        newArrivals.push({ ticker: t, price: r.price, vol_5min: r.vol_5min, volume: r.volume });
       }
     }
 
@@ -581,7 +637,12 @@ export class SqzScanner {
     if (sweepDue) {
       for (const r of rows) {
         const t = r.ticker.toUpperCase();
-        if (!targets.has(t)) targets.set(t, { row: { ticker: t, price: r.price }, isNewArrival: false });
+        if (!targets.has(t)) {
+          targets.set(t, {
+            row: { ticker: t, price: r.price, vol_5min: r.vol_5min, volume: r.volume },
+            isNewArrival: false,
+          });
+        }
       }
     }
 
@@ -614,11 +675,24 @@ export class SqzScanner {
     const ticker = row.ticker.toUpperCase();
     const nowSec = this.nowSecFn();
 
+    // TradingView owns every ticker it is already watching today (prevents thin Yahoo bar mismatches).
+    if (this.tvWatchedToday.has(ticker)) {
+      this.tvDedupedToday += 1;
+      return;
+    }
+
     // If TradingView already delivered SQZ for this 5m bar, skip the Yahoo fetch altogether.
     if (this.coveredByExternal(ticker, closedBarTs, nowSec)) {
       this.tvDedupedToday += 1;
       return;
     }
+
+    // Liquidity guard: skip ultra-thin dead-chop tickers where Yahoo pre-market bars drop ticks.
+    if (this.cfg.minUsd5m > 0) {
+      const turnover = rowTurnoverUsd(row);
+      if (turnover !== null && turnover < this.cfg.minUsd5m) return;
+    }
+
     // Don't re-fetch the same ticker twice for the same closed 5m bar unless it's a brand-new arrival.
     if (!isNewArrival && this.lastFetchedBar.get(ticker) === closedBarTs) return;
 
@@ -668,6 +742,7 @@ export class SqzScanner {
       enabled: this.deliver !== null,
       day: this.day || null,
       seen_today: this.seenToday.size,
+      tv_watched_today: this.tvWatchedToday.size,
       last_sweep_at: this.lastSweepAt,
       scanned_today: this.scannedToday,
       emitted_today: this.emittedToday,

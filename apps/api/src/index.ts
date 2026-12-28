@@ -87,7 +87,10 @@ app.listen(port, () => {
   console.log(`API server running at http://localhost:${port}`);
   console.log(`Health check: http://localhost:${port}/health`);
   sqzScanner.setDeliver(async (sig) => (await ingestTvSetup(sig, 'scan')).status === 'delivered');
-  poller.onCycle((rows, wasFirstPoll) => { void sqzScanner.onCycle(rows, wasFirstPoll); });
+  poller.onCycle((rows, wasFirstPoll) => {
+    if (wasFirstPoll) sqzScanner.seedTvWatched(poller.tvWatchedTodaySnapshot());
+    void sqzScanner.onCycle(rows, wasFirstPoll);
+  });
   void poller.start();
   universe.start();
   shelf.start();

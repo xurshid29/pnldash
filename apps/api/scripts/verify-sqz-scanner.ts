@@ -221,22 +221,59 @@ async function testScannerLifecycle() {
   assert.equal(emitted2[0].ticker, 'NEWB');
   assert.equal(scanner2.wasEmittedForBar('NEWB', bar34Close + 35), true, 'late TV webhook for NEWB deduped');
 
-  // Verify TVSENT is NOT blocked on the NEXT 5m bar (bar35Close = bar34Close + 300)
+  // Verify TV-watched tickers (any stage webhook OR boot DB seed) are owned by TV all day (0 Yahoo fetches)
   const bar35Close = bar34Close + 300;
   const barsNext = makeCoilThenPop(DAY1_OPEN_UTC + 900, [2.16]);
   assert.equal(barsNext[barsNext.length - 1].closeTs, bar35Close);
+  const fetched3: string[] = [];
   const scanner3 = new SqzScanner({
     nowSec: () => clock,
-    fetchBars: async () => barsNext,
+    fetchBars: async (t) => {
+      fetched3.push(t);
+      return barsNext;
+    },
   });
   const emitted3: TvSetupSignal[] = [];
   scanner3.setDeliver(async (sig) => { emitted3.push(sig); return true; });
   clock = bar34Close + 5;
-  await scanner3.onCycle([{ ticker: 'TVSENT', price: 2.0 }], true);
-  scanner3.noteExternalSqz('TVSENT', bar34Close + 2);
+  scanner3.seedTvWatched(['MI']);
+  await scanner3.onCycle([
+    { ticker: 'MI', price: 0.27, vol_5min: 200_000 },
+    { ticker: 'SPPL', price: 3.0, vol_5min: 200_000 },
+    { ticker: 'THIN', price: 0.27, vol_5min: 4_000 }, // $1,080 < $15,000 liquidity floor
+    { ticker: 'FRESH', price: 2.16, vol_5min: 50_000 }, // $108,000 >= $15,000 -> scanned!
+  ], true);
+  // SPPL receives a non-SQZ TradingView webhook (e.g. 2T or POP) -> TV owns SPPL now
+  scanner3.noteTvWatched('SPPL', bar34Close + 10);
   clock = bar35Close + 25;
-  await scanner3.onCycle([{ ticker: 'TVSENT', price: 2.16 }], false);
-  assert.equal(emitted3.length, 1, 'prior bar TV dedup must NOT block the next 5m bar');
+  await scanner3.onCycle([
+    { ticker: 'MI', price: 0.27, vol_5min: 200_000 },
+    { ticker: 'SPPL', price: 3.0, vol_5min: 200_000 },
+    { ticker: 'THIN', price: 0.27, vol_5min: 4_000 },
+    { ticker: 'FRESH', price: 2.16, vol_5min: 50_000 },
+  ], false);
+  assert.deepEqual(fetched3, ['FRESH'], 'MI (boot-seeded), SPPL (TV webhook), and THIN (<$15K) must all be skipped');
+  assert.equal(emitted3.length, 1);
+  assert.equal(emitted3[0].ticker, 'FRESH');
+
+  // Verify micro-graze (dist - sig < 0.5%) and past-cap (sqzN > 3) are rejected
+  const syntheticSnap = {
+    lastBar: {
+      barIndex: 40, openTs: bar35Close - 300, closeTs: bar35Close,
+      close: 2.16, ema20: 2.0, distPct: 4.24, sigPct: 3.98,
+    },
+    signals: [{
+      barIndex: 40, openTs: bar35Close - 300, closeTs: bar35Close,
+      close: 2.16, ema20: 2.0, emaPct: 8.0, distPct: 4.24, sigPct: 3.98, lowPct: 2.4,
+      sqzN: 1, etDate: '2026-12-28',
+    }],
+  };
+  assert.equal(selectActionableSqz(syntheticSnap, bar35Close + 25, false, 2.16), null, '0.26% chop graze must be blocked');
+  const syntheticPastCap = {
+    ...syntheticSnap,
+    signals: [{ ...syntheticSnap.signals[0], distPct: 6.5, sigPct: 4.0, sqzN: 4 }],
+  };
+  assert.equal(selectActionableSqz(syntheticPastCap, bar35Close + 25, false, 2.16), null, 'sqz #4 past cap must be blocked');
 }
 
 // 6. Real-data parity check against saved HTCR Yahoo 5m fixture (if present)
