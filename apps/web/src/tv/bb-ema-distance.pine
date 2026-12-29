@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.8, 2026-12-29)
+// pnldash BB-EMA Distance MACD (v2.9, 2026-12-29)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -70,7 +70,7 @@ tblPos       = input.string("Top right", "Badge position", options = ["Top right
 
 grpAlert        = "Webhook Alert"
 sendSqzAl       = input.bool(true, "Send SQZ webhook alert (on bar close)", group = grpAlert,
-                    tooltip = "Fires a pnldash webhook message via alert() when Fresh Squeeze Expansion (green dot) confirms on bar close. Pick Condition: 'Any alert() function call' in TradingView.")
+                    tooltip = "Fires a pnldash webhook message via alert() when Fresh Squeeze Expansion (green dot) confirms on bar close. Pick Condition: 'Any alert() function call' in TradingView. On pnldash, < 1h alerts stay Momentum-only while >= 1h (1h/2h/4h/D) notify on any watchlist ticker.")
 sqzAlertMinDist = input.float(4.0, "Webhook: min distance at cross (%)", minval = 0.0, maxval = 50.0, step = 0.5, group = grpAlert,
                     tooltip = "Skips dead flat-line micro-crosses (< 4%) on the webhook without hiding chart dots. Set 0 to send all green dots.")
 sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET only)", group = grpAlert,
@@ -127,7 +127,8 @@ sqzBreak     = isPct and sqzLvl > 0.0 and xSqzRaw and bullish
 etHour       = hour(time, "America/New_York")
 etMin        = minute(time, "America/New_York")
 etMins       = etHour * 60 + etMin
-inAlertSess  = sqzAlertRthOnly ? (etMins >= 570 and etMins < 960) : (not sqzAlertNoAh or (etHour >= 4 and etHour < 16))
+// Daily/Weekly/Monthly bars have no intraday pre/after-hours split, so always pass the session check.
+inAlertSess  = timeframe.isdwm or (sqzAlertRthOnly ? (etMins >= 570 and etMins < 960) : (not sqzAlertNoAh or (etHour >= 4 and etHour < 16)))
 distAlertOk  = sqzAlertMinDist <= 0.0 or (not na(distPct) and distPct >= sqzAlertMinDist)
 volXAlertOk  = sqzAlertMinVolX <= 0.0 or (not na(volRatio) and volRatio >= sqzAlertMinVolX)
 usdKAlertOk  = sqzAlertMinUsdK <= 0.0 or (not na(barUsdK) and barUsdK >= sqzAlertMinUsdK)

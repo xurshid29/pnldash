@@ -39,7 +39,7 @@ import {
   emaByBand, emaFields, EMA_BAND_LABEL, readStoredRules, emaLineStage, storedSetupFields, storedStage,
   EMA_STAGES, LINE_CROSS_STAGES, TV_STAGE_LABEL, turnFields, vbFields, VB_STAGES, PULLBACK_STAGES,
   popFields, popBandFields, BASIS_STAGES, POP_STAGES, WEAK_STAGES, isWeak, popFreeOfList, momentumRuleText, tapFields, brkFields, BRK_STAGES,
-  jumpFields, pullFields, t2Fields, sqzFields, halfwayPrice, handWhyText,
+  jumpFields, pullFields, t2Fields, sqzFields, sqzFreeOfList, halfwayPrice, handWhyText,
   type TvSetupSignal,
 } from '../src/services/tv-setups.js';
 import * as tvSetups from '../src/services/tv-setups.js';
@@ -1961,7 +1961,7 @@ console.log('POP off the Momentum list: the volume floor (2026-11-27)');
         && (deliver.match(/popFreeOfList\(sig\)/g) ?? []).length === 2
         && (deliver.match(/' · quiet \(off our Momentum list\)'/g) ?? []).length === 6);   // v68: 2T; SQZ also logs offlist
     check('…and on the phone it buzzes like an on-list one: every other off-list setup is still a silent message (TV_SETUP.offscreen_silent), a POP / BACK over the floor is left out of that',
-      TV_SETUP.offscreen_silent === true && deliver.includes("const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull');"));   // v65: nor a PULL
+      TV_SETUP.offscreen_silent === true && deliver.includes("const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull' && !sqzFreeOfList(sig));"));   // v65: nor a PULL; 2026-12-29: nor >= 1h swing SQZ
   }
 
   // Telegram: an off-list one's text keeps the "not on our Momentum list" line, and says nothing untrue
@@ -3678,7 +3678,7 @@ console.log('TAP: a touch of a VWAP line from below, then the turn up off the Bo
   check('v57: the poller puts tapFields on the live alert and on the row, logs a TAP in its own words, and lets an announced one buzz off the list; the phone has a `tv_tap` slug; the alert\'s type carries the fields',
     (pollerSrc.match(/\.\.\.tapFields\(sig\),/g) ?? []).length === 2 && pollerSrc.includes("} else if (sig.stage === 'tap') {\n      console.log(`[tv-setup] TAP ${sig.ticker}")
       && pollerSrc.includes("(why === 'weak' ? ' · quiet (the script calls the stock weak)'")
-      && pollerSrc.includes("const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull');")   // v65: the line ends with PULL's test
+      && pollerSrc.includes("const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull' && !sqzFreeOfList(sig));")   // v65: PULL; 2026-12-29: >= 1h swing SQZ
       && telegramSrc.includes("\n  | 'tv_tap' ") && !alertDisabled('tv_tap')
       && ['drop_pct', 'gain_pct', 'usd_k', 'tap_n', 'bb_mid', 'bb_mid_pct'].every((k) => new RegExp(`\\n  ${k}\\?: number \\| null;`).test(oppSrc)));
 
@@ -3886,7 +3886,7 @@ console.log('BRK: through the Bollinger upper band, back to its basis, then over
   check('v59: the poller puts brkFields on the live alert and on the row, logs a BRK in its own words, and lets an announced one buzz off the list; the phone has a `tv_brk` slug; the alert\'s type carries the fields',
     (pollerSrc.match(/\.\.\.brkFields\(sig\),/g) ?? []).length === 2 && pollerSrc.includes("} else if (sig.stage === 'brk') {\n      console.log(`[tv-setup] BRK ${sig.ticker}")
       && pollerSrc.includes("(why === 'weak' ? ' · quiet (the script calls it weak)'")
-      && pollerSrc.includes("&& sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull');")   // v65: and PULL's test after it
+      && pollerSrc.includes("&& sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull' && !sqzFreeOfList(sig));")   // v65: PULL; 2026-12-29: >= 1h swing SQZ
       && telegramSrc.includes("\n  | 'tv_brk' ") && !alertDisabled('tv_brk')
       && ['brk_top', 'push_pct', 'push_vol_x', 'pull_pct', 'base_n', 'brk_n'].every((k) => new RegExp(`\\n  ${k}\\?: number \\| null;`).test(oppSrc))
       && oppSrc.includes("\n  pull_to?: 'basis' | 'vwap' | 'part' | null;"));
@@ -4092,7 +4092,7 @@ console.log('LINE: the BRK\'s heads-up, the pullback is in and the push\'s high 
   check('v60: the poller logs a LINE in its own words and lets an announced one buzz off the list like its BRK; the phone has a `tv_line` slug; the alert\'s type carries its number',
     pollerSrc.includes("} else if (sig.stage === 'line') {\n      console.log(`[tv-setup] LINE ${sig.ticker}")
       && pollerSrc.includes("` · quiet (past the cap: lines ${sig.line_n} today)`")
-      && pollerSrc.includes("&& sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull');")   // v65: and PULL's test after it
+      && pollerSrc.includes("&& sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull' && !sqzFreeOfList(sig));")   // v65: PULL; 2026-12-29: >= 1h swing SQZ
       && telegramSrc.includes("\n  | 'tv_line' ") && !alertDisabled('tv_line')
       && /\n  line_n\?: number \| null;/.test(oppSrc));
 
@@ -4287,7 +4287,7 @@ console.log('JUMP: a low at the Bollinger lower band, then the first close back 
   check('v64: the poller puts jumpFields on the live alert and on the row, logs a JUMP in its own words with its quiet reasons, and lets an announced one buzz off the list; the phone has a `tv_jump` slug; the alert\'s type carries the fields',
     (pollerSrc.match(/\.\.\.jumpFields\(sig\),/g) ?? []).length === 2 && pollerSrc.includes("} else if (sig.stage === 'jump') {\n      console.log(`[tv-setup] JUMP ${sig.ticker}")
       && pollerSrc.includes("(why === 'weak' ? ' · quiet (the script calls the band too wide)'") && pollerSrc.includes("` · quiet (past the cap: jump ${sig.jump_n} today)`")
-      && pollerSrc.includes("&& !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull');")
+      && pollerSrc.includes("&& !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull' && !sqzFreeOfList(sig));")
       && telegramSrc.includes("\n  | 'tv_jump' ") && !alertDisabled('tv_jump')
       && ['jump_floor', 'jump_roof', 'band_wide_pct', 'wait_n', 'jump_n'].every((k) => new RegExp(`\\n  ${k}\\?: number \\| null;`).test(oppSrc)));
 
@@ -4454,7 +4454,7 @@ console.log('PULL: Option A front-side pullback approaching a rising 20 EMA abov
   check('v65: poller, telegram slug `tv_pull` and OpportunityAlert types wired for PULL',
     (pollerSrc.match(/\.\.\.pullFields\(sig\),/g) ?? []).length === 2
       && pollerSrc.includes("} else if (sig.stage === 'pull') {\n      console.log(`[tv-setup] PULL ${sig.ticker}")
-      && pollerSrc.includes("&& sig.stage !== 'jump' && sig.stage !== 'pull');")
+      && pollerSrc.includes("&& sig.stage !== 'jump' && sig.stage !== 'pull' && !sqzFreeOfList(sig));")
       && telegramSrc.includes("\n  | 'tv_pull' ") && !alertDisabled('tv_pull')
       && ['ema_pct', 'slope_pct', 'usd5_k', 'pull_n'].every((k) => new RegExp(`\\n  ${k}\\?: number \\| null;`).test(oppSrc)));
 
@@ -4758,12 +4758,25 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
       && [t2Fields, pullFields, jumpFields, brkFields, tapFields, popFields, popBandFields, turnFields, emaFields, vbFields].every((g) => JSON.stringify(g(s)) === '{}')
       && JSON.stringify(sqzFields(parseTvMessage('PULL NWGL 5.05 | ema 20 4.95 (+2.0%) | pulls 1 | tf 1')!)) === '{}', JSON.stringify(f));
   const T = 1_800_000_000;
-  check('sqz: gate is Momentum-only, capped at 3/day (sqz_cap === 3), drops 20s dups, and answers to its own ⚙ switch',
+  const s15 = parseTvMessage('SQZ HTCR 2.30 | ema 20 2.21 (+4.1%) | dist 6.2% | sig 5.4% | low 3.8% | candle 15 | sqz 1 | tf 15')!;
+  const s30 = parseTvMessage('SQZ HTCR 2.30 | ema 20 2.21 (+4.1%) | dist 6.2% | sig 5.4% | low 3.8% | candle 30 | sqz 1 | tf 30')!;
+  const s1h = parseTvMessage('SQZ CYPH 8.50 | ema 20 8.10 (+4.9%) | dist 6.5% | sig 5.1% | low 3.4% | candle 60 | sqz 1 | tf 60')!;
+  const s2h = parseTvMessage('SQZ CYPH 8.50 | ema 20 8.10 (+4.9%) | dist 6.5% | sig 5.1% | low 3.4% | candle 120 | sqz 1 | tf 120')!;
+  const s4h = parseTvMessage('SQZ CYPH 8.50 | ema 20 8.10 (+4.9%) | dist 6.5% | sig 5.1% | low 3.4% | candle 240 | sqz 1 | tf 240')!;
+  const s1d = parseTvMessage('SQZ CYPH 8.50 | ema 20 8.10 (+4.9%) | dist 6.5% | sig 5.1% | low 3.4% | candle D | sqz 1 | tf D')!;
+  check('sqz: gate is Momentum-only below 1h (5m/15m/30m), free of list at >= 1h (1h/2h/4h/D), capped at 3/day, drops 20s dups, and answers to its own ⚙ switch',
     TV_SETUP.sqz_cap === 3 && stageSwitch('sqz') === 'sqz' && DEFAULT_ANNOUNCED.includes('sqz') && TV_STAGE_LABEL.sqz === 'SQZ'
+      && !sqzFreeOfList(s) && !sqzFreeOfList(s15) && !sqzFreeOfList(s30)
+      && sqzFreeOfList(s1h) && sqzFreeOfList(s2h) && sqzFreeOfList(s4h) && sqzFreeOfList(s1d)
       && new TvSetupGate().admit(s, T, false, true) === 'notify' && new TvSetupGate().admit(s, T, false, false) === 'quiet'
+      && new TvSetupGate().admit(s15, T, false, false) === 'quiet' && new TvSetupGate().admit(s30, T, false, false) === 'quiet'
+      && new TvSetupGate().admit(s1h, T, false, false) === 'notify' && new TvSetupGate().admit(s2h, T, false, false) === 'notify'
+      && new TvSetupGate().admit(s4h, T, false, false) === 'notify' && new TvSetupGate().admit(s1d, T, false, false) === 'notify'
       && !pastCap({ ...s, sqz_n: 3 }) && pastCap({ ...s, sqz_n: 4 }) && new TvSetupGate().admit({ ...s, sqz_n: 4 }, T, false, true) === 'quiet'
+      && new TvSetupGate().admit({ ...s2h, sqz_n: 4 }, T, false, false) === 'quiet'
       && (() => { const g = new TvSetupGate(); return g.admit(s, T, false, true) === 'notify' && g.admit(s, T + 5, false, true) === 'drop'; })()
-      && (() => { const g = new TvSetupGate(); g.setAnnounced(TV_STAGE_ORDER.filter((x) => x !== 'sqz')); return g.admit(s, T, false, true) === 'quiet'; })());
+      && (() => { const g = new TvSetupGate(); return g.admit(s15, T, false, true) === 'notify' && g.admit(s2h, T + 5, false, false) === 'notify'; })()
+      && (() => { const g = new TvSetupGate(); g.setAnnounced(TV_STAGE_ORDER.filter((x) => x !== 'sqz')); return g.admit(s, T, false, true) === 'quiet' && g.admit(s2h, T, false, false) === 'quiet'; })());
   const html = formatTvSetupAlert(s, 'NASDAQ:HTCR', { change_pct: 96.7, grade: 'A', float_m: 3.1 });
   check('sqz: Telegram HTML formats SQZ with dist, sig, coil, EMA, Momentum line, and links',
     html.startsWith('⭐ 📐 🟢 <b>SQZ</b>  <b>HTCR</b>  $2.30\n<i>5m fresh squeeze expansion — BB↑ − EMA 20 crossed above Signal out of a tight coil</i>\ndist <b>+6.2%</b> · sig +5.4% · coil 3.8%\n1 today (first) · EMA 20 $2.21 (+4.1%)')
@@ -4771,7 +4784,7 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
   const here = dirname(fileURLToPath(import.meta.url));
   const src = (f2: string) => readFileSync(resolve(here, f2), 'utf8');
   const pine = src('../../web/src/tv/bb-ema-distance.pine');
-  check('sqz: bb-ema-distance.pine v2.8 emits structured SQZ alert() on bar close with quality filters, 4-bar ignition latch & green/gray dots',
+  check('sqz: bb-ema-distance.pine v2.9 emits structured SQZ alert() on bar close with quality filters, 4-bar ignition latch, DWM session pass & green/gray dots',
     pine.includes('sendSqzAl       = input.bool(true, "Send SQZ webhook alert (on bar close)"')
       && pine.includes('sqzAlertMinDist = input.float(4.0, "Webhook: min distance at cross (%)"')
       && pine.includes('sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET only)"')
@@ -4780,6 +4793,7 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
       && pine.includes('sqzAlertMaxOffHi = input.float(15.0, "Webhook: max % below 40-bar high (0 = off)"')
       && pine.includes('sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)"')
       && pine.includes('sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)"')
+      && pine.includes('inAlertSess  = timeframe.isdwm or')
       && pine.includes('sqzDotCol = sqzGreenRaw ? color.new(#52c41a, 0) : color.new(#b2b5be, 20)')
       && pine.includes('msg += " | vol " + str.tostring(volRatio, "0.0") + "x"')
       && parseTvMessage('SQZ HTCR 2.30 | ema 20 2.21 (+4.1%) | dist 6.2% | sig 5.4% | low 3.8% | vol 2.8x | candle 15 | sqz 1 | tf 15')!.vol_x === 2.8

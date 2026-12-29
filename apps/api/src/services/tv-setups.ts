@@ -552,6 +552,16 @@ export function popFreeOfList(sig: TvSetupSignal): boolean {
     && sig.vol_x != null && Number.isFinite(sig.vol_x) && sig.vol_x >= TV_SETUP.pp_free_vol;
 }
 
+// 2026-12-29: higher-timeframe SQZ alerts (>= 1h: 1h / 2h / 4h / D) track multi-day swing
+// structures on watchlists whose tickers are rarely on the intraday +10% Momentum screen yet,
+// so they notify off-list (still subject to the ⚙ sqz switch, sqz_cap and dup window). Intraday
+// < 1h SQZ (5m / 10m / 15m / 30m) remains strictly Momentum-only.
+export function sqzFreeOfList(sig: Pick<TvSetupSignal, 'stage' | 'candle_tf' | 'tf'>): boolean {
+  if (sig.stage !== 'sqz') return false;
+  const mins = tfMinutes(sig.candle_tf ?? sig.tf);
+  return mins != null && mins >= 60;
+}
+
 // The ⚙ rule "Momentum list only" in words, as the API's log lines state it (routes/tv.ts): what it
 // says for the EMA cross, the band cross, the BOUNCE, the TURN, the POP and the BACK with the rule
 // ticked or not, and the exception a POP and its BACK have had since 2026-11-27.
@@ -1487,9 +1497,9 @@ export class TvSetupGate {
       const quiet = !this.announced.has(sig.stage) || weakT2 || pastCap(sig) || (TV_SETUP.vb_momentum_only && !onMomentum);
       return quiet ? 'quiet' : 'notify';
     }
-    // bb-ema-distance v2.3 SQZ: Fresh Squeeze Expansion (Momentum-only, sqz_cap 3/day, own ⚙ switch).
+    // bb-ema-distance v2.3 SQZ: Fresh Squeeze Expansion (intraday < 1h Momentum-only; >= 1h swing TFs free of list; sqz_cap 3/day, own ⚙ switch).
     if (isSqz) {
-      const quiet = !this.announced.has('sqz') || pastCap(sig) || (TV_SETUP.vb_momentum_only && !onMomentum);
+      const quiet = !this.announced.has('sqz') || pastCap(sig) || (TV_SETUP.vb_momentum_only && !onMomentum && !sqzFreeOfList(sig));
       return quiet ? 'quiet' : 'notify';
     }
     // v35 EMA cross: one per candle and line from the 30s alert alone, limited like a CROSS —

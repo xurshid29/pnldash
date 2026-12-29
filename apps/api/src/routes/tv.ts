@@ -12,7 +12,7 @@ import {
   DEFAULT_ANNOUNCED, isWeak, momentumRuleText, parseStageList, parseTvMessage, pastCap, readStoredRules, readStoredStages, storedStages, TV_STAGE_ORDER,
   TvSetupGate, type TvAlertRules, type TvSetupSignal,
 } from '../services/tv-setups.js';
-import { sqzScanner } from '../services/sqz-scanner.js';
+import { SQZ_TF_STR, sqzScanner } from '../services/sqz-scanner.js';
 
 // TradingView ↔ dashboard bridge for the 📐 VWAP setup (services/tv-setups.ts).
 const router = Router();
@@ -82,11 +82,15 @@ export async function ingestTvSetup(
 
   if (source === 'tv') {
     if (sig.stage === 'sqz') {
-      if (sqzScanner.wasEmittedForBar(sig.ticker, nowSec)) {
-        sqzScanner.noteTvWatched(sig.ticker, nowSec);
-        return { status: 'duplicate' };
+      // Bar-level two-way dedup with `sqzScanner` applies only to its own 15m timeframe;
+      // higher-TF TV alerts (1h / 2h / 4h / D) must never be dropped by a 15m scan or vice versa.
+      if ((sig.candle_tf ?? sig.tf) === SQZ_TF_STR) {
+        if (sqzScanner.wasEmittedForBar(sig.ticker, nowSec)) {
+          sqzScanner.noteTvWatched(sig.ticker, nowSec);
+          return { status: 'duplicate' };
+        }
+        sqzScanner.noteExternalSqz(sig.ticker, nowSec);
       }
-      sqzScanner.noteExternalSqz(sig.ticker, nowSec);
     } else {
       // Any TradingView webhook on a ticker proves TV is watching it — let TV own SQZ too.
       sqzScanner.noteTvWatched(sig.ticker, nowSec);

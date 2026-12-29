@@ -48,8 +48,19 @@ export const POP_FREE_VOL = 10;
 // was announced is its `notified`: the ⚙ stage switch and the day's cap can still keep it quiet.
 // v57: a TAP that is not weak passes too. The server announces it on any name: the script's
 // strength tests (up on the day, dollars a minute) are its filter, not the Momentum list.
+// Higher-timeframe SQZ (>= 1h: 1h / 2h / 4h / D) notifies off-Momentum (mirrors server sqzFreeOfList).
+function isHigherTfSqz(s: TvSetupInfo): boolean {
+  if (s.stage !== 'sqz') return false;
+  const raw = (s.candle_tf ?? s.tf ?? '').trim().toUpperCase();
+  if (!raw) return false;
+  if (/^[0-9]*[DWM]$/.test(raw)) return true;
+  if (/^\d+$/.test(raw)) return Number(raw) >= 60;
+  return false;
+}
+
 export function isFreePop(s: TvSetupInfo): boolean {
   if (s.stage === 'tap' || s.stage === 'brk' || s.stage === 'line' || s.stage === 'jump' || s.stage === 'pull') return s.weak !== true;   // v59: BRK; v60: LINE; v64: JUMP; v65: PULL
+  if (isHigherTfSqz(s)) return true;
   return isPopBack(s.stage) && s.weak !== true && s.vol_x != null && s.vol_x >= POP_FREE_VOL;
 }
 
