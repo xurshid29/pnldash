@@ -75,16 +75,16 @@ sqzAlertMinDist = input.float(4.0, "Webhook: min distance at cross (%)", minval 
                     tooltip = "Skips dead flat-line micro-crosses (< 4%) on the webhook without hiding chart dots. Set 0 to send all green dots.")
 sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET only)", group = grpAlert,
                     tooltip = "Backtested over 44 days: After-Hours SQZ is PF 0.47 (25% WR). Keeps chart dots visible while muting AH webhook pings.")
-sqzAlertMinVolX = input.float(0.0, "Webhook: min volume vs 20-bar avg (×)", minval = 0.0, maxval = 20.0, step = 0.5, group = grpAlert,
-                    tooltip = "Optional volume-surge gate (0 = off). Backtested over 45d on 15m: >= 2.0x jumped PF from 1.00 to 1.78 (both halves). Chart dots stay visible.")
-sqzAlertMinUsdK = input.float(0.0, "Webhook: min bar $ volume ($K)", minval = 0.0, maxval = 10000.0, step = 50.0, group = grpAlert,
-                    tooltip = "Optional bar dollar-volume floor in $K (0 = off; e.g. 500 = $500K). Cuts dead low-liquidity chop. Chart dots stay visible.")
-sqzAlertMaxOffHi = input.float(0.0, "Webhook: max % below 40-bar high (0 = off)", minval = 0.0, maxval = 90.0, step = 1.0, group = grpAlert,
-                    tooltip = "Optional front-side gate (0 = off; e.g. 15 skips deep backside bounces >15% under the recent 40-bar high). Chart dots stay visible.")
-sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)", minval = 0.0, maxval = 500.0, step = 0.5, group = grpAlert,
-                    tooltip = "Optional price floor on the webhook (0 = off; set 1.0 to skip sub-$1 stocks). Chart dots stay visible.")
+sqzAlertMinVolX = input.float(2.0, "Webhook: min volume vs 20-bar avg (×)", minval = 0.0, maxval = 20.0, step = 0.5, group = grpAlert,
+                    tooltip = "Volume-surge gate (0 = off; default 2.0x — 45d backtest on 15m jumped PF from 1.00 to 1.78 in both halves). Filtered dots turn gray on chart.")
+sqzAlertMinUsdK = input.float(100.0, "Webhook: min bar $ volume ($K)", minval = 0.0, maxval = 10000.0, step = 50.0, group = grpAlert,
+                    tooltip = "Bar dollar-volume floor in $K (0 = off; default 100 = $100K/bar to cut dead barcode chop like CLRB/WNW). Filtered dots turn gray on chart.")
+sqzAlertMaxOffHi = input.float(15.0, "Webhook: max % below 40-bar high (0 = off)", minval = 0.0, maxval = 90.0, step = 1.0, group = grpAlert,
+                    tooltip = "Front-side gate (0 = off; default 15% skips deep backside dead-cat bounces like WNW/CLRB). Filtered dots turn gray on chart.")
+sqzAlertMinPrice = input.float(1.0, "Webhook: min price ($)", minval = 0.0, maxval = 500.0, step = 0.5, group = grpAlert,
+                    tooltip = "Price floor (0 = off; default $1.00 skips sub-$1 penny stocks). Filtered dots turn gray on chart.")
 sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)", group = grpAlert,
-                    tooltip = "Optional: mute Pre-Market on the webhook too (04:00–09:30 ET averaged -1.67%/trade over 45d on 15m). Chart dots stay visible.")
+                    tooltip = "Optional: mute Pre-Market too (04:00–09:30 ET averaged -1.67%/trade over 45d on 15m). Filtered dots turn gray on chart.")
 
 // ── Core calculations ────────────────────────────────────────────────────────
 bbBasis = bbType == "EMA" ? ta.ema(src, bbLen) : ta.sma(src, bbLen)
@@ -122,6 +122,18 @@ fromTightSqz = maxEntryPct <= 0.0 or (not na(recentLowPct) and recentLowPct <= m
 bullExpand   = xUpRaw and bullish and emaRising and fromTightSqz
 pinchCross   = xDownRaw and bullish and (not isPct or roomLvl <= 0.0 or distPct[1] >= roomLvl * 0.7)
 sqzBreak     = isPct and sqzLvl > 0.0 and xSqzRaw and bullish
+
+// Quality / webhook filter gates (evaluated every bar so strong dots are green and filtered dots are dim gray)
+etHour       = hour(time, "America/New_York")
+etMin        = minute(time, "America/New_York")
+etMins       = etHour * 60 + etMin
+inAlertSess  = sqzAlertRthOnly ? (etMins >= 570 and etMins < 960) : (not sqzAlertNoAh or (etHour >= 4 and etHour < 16))
+distAlertOk  = sqzAlertMinDist <= 0.0 or (not na(distPct) and distPct >= sqzAlertMinDist)
+volXAlertOk  = sqzAlertMinVolX <= 0.0 or (not na(volRatio) and volRatio >= sqzAlertMinVolX)
+usdKAlertOk  = sqzAlertMinUsdK <= 0.0 or (not na(barUsdK) and barUsdK >= sqzAlertMinUsdK)
+offHiAlertOk = sqzAlertMaxOffHi <= 0.0 or (not na(offHi40Pct) and offHi40Pct <= sqzAlertMaxOffHi)
+priceAlertOk = sqzAlertMinPrice <= 0.0 or close >= sqzAlertMinPrice
+sqzPassAll   = distAlertOk and inAlertSess and volXAlertOk and usdKAlertOk and offHiAlertOk and priceAlertOk
 
 // Separate Chart BB (default 20 SMA) for Climax / Full-Body Blow-Off detection
 cBbBasis     = climaxBbType == "EMA" ? ta.ema(src, climaxBbLen) : ta.sma(src, climaxBbLen)
@@ -177,8 +189,10 @@ plot(histPlotVal, "Histogram", color = histPlotCol, style = plot.style_columns)
 plot(dist, "BB↑ − MA Distance", color = distColor, linewidth = 2)
 plot(sig,  "Signal",            color = sigColor,  linewidth = 1)
 
-// Entry & pinch dots on the crossover point (pane-only so no stale axis tags)
-plot(showX and bullExpand ? sig : na, "Fresh squeeze expansion", color = color.new(#52c41a, 0), style = plot.style_circles, linewidth = 3, display = display.pane)
+// Entry & pinch dots on the crossover point (pane-only so no stale axis tags).
+// Strong SQZ (passes all active webhook filters) = bright green; filtered/weak SQZ = dim gray.
+sqzDotCol = sqzPassAll ? color.new(#52c41a, 0) : color.new(#787b86, 35)
+plot(showX and bullExpand ? sig : na, "Fresh squeeze expansion", color = sqzDotCol, style = plot.style_circles, linewidth = 3, display = display.pane)
 plot(showX and pinchCross ? sig : na, "Momentum pinch",          color = color.new(#faad14, 0), style = plot.style_circles, linewidth = 3, display = display.pane)
 
 // Extended Upper-BB climax (trim) & full-body blow-off (exit) markers along the top edge of the pane.
@@ -244,16 +258,7 @@ var int sqzDayN = 0
 if newDay
     sqzDayN := 0
 
-etHour       = hour(time, "America/New_York")
-etMin        = minute(time, "America/New_York")
-etMins       = etHour * 60 + etMin
-inAlertSess  = sqzAlertRthOnly ? (etMins >= 570 and etMins < 960) : (not sqzAlertNoAh or (etHour >= 4 and etHour < 16))
-distAlertOk  = sqzAlertMinDist <= 0.0 or (not na(distPct) and distPct >= sqzAlertMinDist)
-volXAlertOk  = sqzAlertMinVolX <= 0.0 or (not na(volRatio) and volRatio >= sqzAlertMinVolX)
-usdKAlertOk  = sqzAlertMinUsdK <= 0.0 or (not na(barUsdK) and barUsdK >= sqzAlertMinUsdK)
-offHiAlertOk = sqzAlertMaxOffHi <= 0.0 or (not na(offHi40Pct) and offHi40Pct <= sqzAlertMaxOffHi)
-priceAlertOk = sqzAlertMinPrice <= 0.0 or close >= sqzAlertMinPrice
-sqzAlertFire = barstate.isconfirmed and bullExpand and distAlertOk and inAlertSess and volXAlertOk and usdKAlertOk and offHiAlertOk and priceAlertOk
+sqzAlertFire = barstate.isconfirmed and bullExpand and sqzPassAll
 if sqzAlertFire
     sqzDayN += 1
 

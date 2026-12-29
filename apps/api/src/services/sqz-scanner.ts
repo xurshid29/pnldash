@@ -27,7 +27,9 @@ export interface SqzBar {
   openTs: number;
   /** Bar close timestamp in UTC seconds (`openTs + SQZ_BAR_SEC`). */
   closeTs: number;
+  high?: number;
   close: number;
+  volume?: number;
 }
 
 export interface SqzConfig {
@@ -39,6 +41,12 @@ export interface SqzConfig {
   minDistPct: number;
   /** Min expansion margin (`distPct - sigPct`, %) to filter thin-feed Yahoo chop grazes. */
   minHistPct: number;
+  /** Min stock price ($) — matches BB-EMA Dist v2.6 default (`1.0`). */
+  minPrice: number;
+  /** Max % below recent 40-bar high (0 = off; default `15.0` skips deep backside bounces). */
+  maxOffHi40Pct: number;
+  /** Min RTH bar volume ratio vs prior 20-bar avg (applied when Yahoo bar volume > 0; 0 = off). */
+  minVolX: number;
   /** Min live 5m dollar turnover (or session dollar vol on cycle #1) required for Yahoo-scanned SQZ. */
   minUsd5m: number;
   /** Max day SQZ count emitted by the Yahoo scanner (never spam `#4 past cap` dimmed rows). */
@@ -54,7 +62,7 @@ export interface SqzConfig {
   catchupMaxCurrentDistPct: number;
   /** Max live price % above latest EMA 20 allowed for a catch-up SQZ. */
   catchupMaxLiveOverEmaPct: number;
-  /** Seconds past each 5m boundary before running the sweep (lets TV fire first + Yahoo settle). */
+  /** Seconds past each 5m/15m boundary before running the sweep (lets TV fire first + Yahoo settle). */
   sweepDelaySec: number;
 }
 
@@ -66,7 +74,10 @@ export const DEFAULT_SQZ_CONFIG: SqzConfig = {
   maxCoilPct: 8.0,
   minDistPct: 4.0, // matches operator's live TV alert setting (`Webhook: min distance = 4.0%`)
   minHistPct: 0.5, // skips 0.1-0.2% Yahoo missing-bar chop flickers
-  minUsd5m: 15_000, // skips ultra-thin penny chop where Yahoo pre-market bars drop ticks
+  minPrice: 1.0, // matches BB-EMA Dist v2.6 default ($1+)
+  maxOffHi40Pct: 15.0, // matches BB-EMA Dist v2.6 default (front-side only)
+  minVolX: 2.0, // applied when Yahoo reports positive bar volume (RTH); PM stays gated by minUsd5m
+  minUsd5m: 30_000, // skips dead low-liquidity chop
   maxDaySqzN: TV_SETUP.sqz_cap,
   noAfterHours: true, // 04:00-16:00 ET only (AH is PF 0.47 over 44d backtest)
   liveMaxAgeSec: 300,
@@ -87,6 +98,8 @@ export interface SqzDetection {
   distPct: number;
   sigPct: number;
   lowPct: number;
+  volX: number | null;
+  offHi40Pct: number | null;
   sqzN: number;
   etDate: string;
 }
@@ -283,7 +296,33 @@ export function detectSqzBars(
     const fromTightSqz = cfg.maxCoilPct <= 0 || low5 <= cfg.maxCoilPct;
     const distOk = cfg.minDistPct <= 0 || d0 >= cfg.minDistPct;
     const sessOk = inSqzAlertSession(bar.openTs, cfg.noAfterHours);
-    if (!fromTightSqz || !distOk || !sessOk) continue;
+    const priceOk = cfg.minPrice <= 0 || bar.close >= cfg.minPrice;
+    if (!fromTightSqz || !distOk || !sessOk || !priceOk) continue;
+
+    // Front-side check: % below highest high over last 40 bars (matches Pine `ta.highest(high, 40)`).
+    let hi40 = 0;
+    for (let j = Math.max(0, i - 39); j <= i; j++) {
+      const hj = bars[j].high ?? bars[j].close;
+      if (hj > hi40) hi40 = hj;
+    }
+    const offHi40Pct = hi40 > 0 ? ((hi40 - bar.close) / hi40) * 100 : null;
+    if (cfg.maxOffHi40Pct > 0 && offHi40Pct != null && offHi40Pct > cfg.maxOffHi40Pct) continue;
+
+    // Volume surge check (matches Pine `volume / ta.sma(volume, 20)[1]`):
+    // Yahoo returns volume=0 on pre-market bars, so only apply when bar.volume > 0 and prior bars have volume.
+    let volX: number | null = null;
+    if (bar.volume != null && bar.volume > 0 && i >= 20) {
+      let sumV = 0;
+      let cntV = 0;
+      for (let j = i - 20; j < i; j++) {
+        const vj = bars[j].volume ?? 0;
+        if (vj > 0) { sumV += vj; cntV += 1; }
+      }
+      if (cntV >= 5 && sumV > 0) {
+        volX = bar.volume / (sumV / cntV);
+      }
+    }
+    if (cfg.minVolX > 0 && volX != null && volX < cfg.minVolX) continue;
 
     sqzDayN += 1;
     signals.push({
@@ -296,6 +335,8 @@ export function detectSqzBars(
       distPct: d0,
       sigPct: s0,
       lowPct: low5,
+      volX,
+      offHi40Pct,
       sqzN: sqzDayN,
       etDate: day,
     });
@@ -384,7 +425,7 @@ export function toSqzTvSignal(ticker: string, det: SqzDetection): TvSetupSignal 
     day_gain: null,
     ah_gain: null,
     tf: SQZ_TF_STR,
-    vol_x: null,
+    vol_x: det.volX != null ? round1(det.volX) : null,
     run_pct: null,
     line: null,
     candle_tf: SQZ_TF_STR,
@@ -404,13 +445,22 @@ export function parseYahoo15mChart(json: unknown, nowSec: number): SqzBar[] | nu
     chart?: {
       result?: Array<{
         timestamp?: number[];
-        indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+        indicators?: {
+          quote?: Array<{
+            high?: Array<number | null>;
+            close?: Array<number | null>;
+            volume?: Array<number | null>;
+          }>;
+        };
       }>;
     };
   };
   const r0 = root?.chart?.result?.[0];
   const ts = r0?.timestamp ?? [];
-  const closes = r0?.indicators?.quote?.[0]?.close ?? [];
+  const q = r0?.indicators?.quote?.[0];
+  const closes = q?.close ?? [];
+  const highs = q?.high ?? [];
+  const vols = q?.volume ?? [];
   if (ts.length === 0 || closes.length === 0) return null;
 
   const byOpen = new Map<number, SqzBar>();
@@ -423,7 +473,18 @@ export function parseYahoo15mChart(json: unknown, nowSec: number): SqzBar[] | nu
     const closeTs = openTs + SQZ_BAR_SEC;
     // Drop the still-open candle (plus 15s grace so Yahoo finishes finalizing the bar).
     if (closeTs > nowSec - 15) continue;
-    byOpen.set(openTs, { openTs, closeTs, close: c });
+    const rawH = highs[i];
+    const h = typeof rawH === 'number' && Number.isFinite(rawH) && rawH > 0 ? rawH : c;
+    const rawV = vols[i];
+    const v = typeof rawV === 'number' && Number.isFinite(rawV) && rawV >= 0 ? rawV : 0;
+    const prev = byOpen.get(openTs);
+    byOpen.set(openTs, {
+      openTs,
+      closeTs,
+      high: prev?.high != null ? Math.max(prev.high, h) : h,
+      close: c,
+      volume: Math.max(prev?.volume ?? 0, v),
+    });
   }
   const out = [...byOpen.values()].sort((a, b) => a.openTs - b.openTs);
   return out.length > 0 ? out : null;

@@ -257,7 +257,7 @@ async function testScannerLifecycle() {
     signals: [{
       barIndex: 40, openTs: bar35Close - SQZ_BAR_SEC, closeTs: bar35Close,
       close: 2.16, ema20: 2.0, emaPct: 8.0, distPct: 4.24, sigPct: 3.98, lowPct: 2.4,
-      sqzN: 1, etDate: '2026-12-28',
+      volX: 3.0, offHi40Pct: 2.0, sqzN: 1, etDate: '2026-12-28',
     }],
   };
   assert.equal(selectActionableSqz(syntheticSnap, bar35Close + 25, false, 2.16), null, '0.26% chop graze must be blocked');
@@ -266,6 +266,25 @@ async function testScannerLifecycle() {
     signals: [{ ...syntheticSnap.signals[0], distPct: 6.5, sigPct: 4.0, sqzN: 4 }],
   };
   assert.equal(selectActionableSqz(syntheticPastCap, bar35Close + 25, false, 2.16), null, 'sqz #4 past cap must be blocked');
+
+  // Verify default v2.6 gates: sub-$1 blocked, deep backside (>15% below 40-bar high) blocked, weak RTH vol (<2x) blocked
+  const subDollar = makeCoilThenPop(DAY1_OPEN_UTC, [0.54], 0.50);
+  assert.equal(detectSqzBars(subDollar).signals.length, 0, 'sub-$1 blocked by minPrice=1.0');
+  const backside = makeCoilThenPop(DAY1_OPEN_UTC, [2.16], 2.0);
+  backside[10].high = 3.20; // 2.16 is 32.5% below prior 40-bar high of 3.20 -> WNW/CLRB backside!
+  assert.equal(detectSqzBars(backside).signals.length, 0, 'deep backside (>15% off 40-bar high) blocked');
+  const weakVol = makeCoilThenPop(DAY1_OPEN_UTC, [2.16], 2.0).map((b, idx, arr) => ({
+    ...b,
+    volume: idx === arr.length - 1 ? 10_000 : 20_000, // 0.5x avg vol -> dead chop!
+  }));
+  assert.equal(detectSqzBars(weakVol).signals.length, 0, 'dead 0.5x vol blocked by minVolX=2.0');
+  const surgeVol = makeCoilThenPop(DAY1_OPEN_UTC, [2.16], 2.0).map((b, idx, arr) => ({
+    ...b,
+    volume: idx === arr.length - 1 ? 50_000 : 20_000, // 2.5x avg vol -> passes!
+  }));
+  const surgeSnap = detectSqzBars(surgeVol);
+  assert.equal(surgeSnap.signals.length, 1, '2.5x volume surge passes');
+  assert.equal(toSqzTvSignal('HTCR', surgeSnap.signals[0]).vol_x, 2.5);
 }
 
 // 6. Real-data check: aggregate saved HTCR Yahoo 5m fixture into 15m bars and verify detections
@@ -278,7 +297,14 @@ function testHtcr15mFixture() {
   for (const b of raw) {
     if (typeof b[0] !== 'number' || typeof b[4] !== 'number' || !(b[4] > 0)) continue;
     const openTs = Math.floor(b[0] / SQZ_BAR_SEC) * SQZ_BAR_SEC;
-    byBucket.set(openTs, { openTs, closeTs: openTs + SQZ_BAR_SEC, close: b[4] });
+    const prev = byBucket.get(openTs);
+    byBucket.set(openTs, {
+      openTs,
+      closeTs: openTs + SQZ_BAR_SEC,
+      high: Math.max(prev?.high ?? 0, b[2] || b[4]),
+      close: b[4],
+      volume: (prev?.volume ?? 0) + (b[5] || 0),
+    });
   }
   const bars15 = [...byBucket.values()].sort((a, b) => a.openTs - b.openTs);
   const snap = detectSqzBars(bars15);
