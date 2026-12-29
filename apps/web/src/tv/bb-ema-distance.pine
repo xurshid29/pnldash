@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.5, 2026-12-27)
+// pnldash BB-EMA Distance MACD (v2.6, 2026-12-29)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -75,6 +75,16 @@ sqzAlertMinDist = input.float(4.0, "Webhook: min distance at cross (%)", minval 
                     tooltip = "Skips dead flat-line micro-crosses (< 4%) on the webhook without hiding chart dots. Set 0 to send all green dots.")
 sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET only)", group = grpAlert,
                     tooltip = "Backtested over 44 days: After-Hours SQZ is PF 0.47 (25% WR). Keeps chart dots visible while muting AH webhook pings.")
+sqzAlertMinVolX = input.float(0.0, "Webhook: min volume vs 20-bar avg (×)", minval = 0.0, maxval = 20.0, step = 0.5, group = grpAlert,
+                    tooltip = "Optional volume-surge gate (0 = off). Backtested over 45d on 15m: >= 2.0x jumped PF from 1.00 to 1.78 (both halves). Chart dots stay visible.")
+sqzAlertMinUsdK = input.float(0.0, "Webhook: min bar $ volume ($K)", minval = 0.0, maxval = 10000.0, step = 50.0, group = grpAlert,
+                    tooltip = "Optional bar dollar-volume floor in $K (0 = off; e.g. 500 = $500K). Cuts dead low-liquidity chop. Chart dots stay visible.")
+sqzAlertMaxOffHi = input.float(0.0, "Webhook: max % below 40-bar high (0 = off)", minval = 0.0, maxval = 90.0, step = 1.0, group = grpAlert,
+                    tooltip = "Optional front-side gate (0 = off; e.g. 15 skips deep backside bounces >15% under the recent 40-bar high). Chart dots stay visible.")
+sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)", minval = 0.0, maxval = 500.0, step = 0.5, group = grpAlert,
+                    tooltip = "Optional price floor on the webhook (0 = off; set 1.0 to skip sub-$1 stocks). Chart dots stay visible.")
+sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)", group = grpAlert,
+                    tooltip = "Optional: mute Pre-Market on the webhook too (04:00–09:30 ET averaged -1.67%/trade over 45d on 15m). Chart dots stay visible.")
 
 // ── Core calculations ────────────────────────────────────────────────────────
 bbBasis = bbType == "EMA" ? ta.ema(src, bbLen) : ta.sma(src, bbLen)
@@ -102,6 +112,11 @@ xUpRaw       = ta.crossover(dist, sig)
 xDownRaw     = ta.crossunder(dist, sig)
 xSqzRaw      = ta.crossover(distPct, sqzLvl)
 recentLowPct = ta.lowest(distPct, 5)[1]
+volAvg20     = ta.sma(volume, 20)[1]
+volRatio     = (not na(volAvg20) and volAvg20 > 0.0) ? (volume / volAvg20) : na
+barUsdK      = (not na(volume) and not na(close)) ? (volume * close) / 1000.0 : na
+hi40         = ta.highest(high, 40)
+offHi40Pct   = (not na(hi40) and hi40 > 0.0) ? ((hi40 - close) / hi40) * 100.0 : na
 
 fromTightSqz = maxEntryPct <= 0.0 or (not na(recentLowPct) and recentLowPct <= maxEntryPct)
 bullExpand   = xUpRaw and bullish and emaRising and fromTightSqz
@@ -178,6 +193,7 @@ plotshape(showBlowOff and blowOffBar and barstate.isconfirmed, "Full-body blow-o
 // ── Corner Readout Badge ─────────────────────────────────────────────────────
 f_fmtPct(float v) => na(v) ? "—" : (v >= 0.0 ? "+" : "") + str.tostring(v, "#.##") + "%"
 f_fmtUsd(float v) => na(v) ? "—" : (math.abs(v) >= 1.0 ? str.tostring(v, "#.##") : str.tostring(v, "#.####"))
+f_fmtUsdK(float k) => na(k) ? "—" : (k >= 1000.0 ? "$" + str.tostring(k / 1000.0, "#.##") + "M" : "$" + str.tostring(math.round(k), "#") + "K")
 
 stateTxt = bearFlare ? "BEAR FLARE" :
      (blowOffBar ? (barstate.isconfirmed ? "BLOW-OFF · EXIT" : "BLOW-OFF (live)") :
@@ -202,7 +218,7 @@ pos = tblPos == "Top left" ? position.top_left :
 var table tbl = na
 if showTbl and barstate.islast
     if na(tbl)
-        tbl := table.new(pos, 2, 4, bgcolor = color.new(#121418, 12), border_width = 1, border_color = color.new(#2d3340, 20))
+        tbl := table.new(pos, 2, 5, bgcolor = color.new(#121418, 12), border_width = 1, border_color = color.new(#2d3340, 20))
     maLabel = maType + str.tostring(emaLen)
     table.cell(tbl, 0, 0, "BB↑ − " + maLabel, text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
     table.cell(tbl, 1, 0, f_fmtPct(distPct) + " (" + f_fmtUsd(distUsd) + ")", text_color = distColor, text_size = size.tiny, text_halign = text.align_right)
@@ -214,8 +230,13 @@ if showTbl and barstate.islast
     table.cell(tbl, 1, 2, (isPct ? f_fmtPct(hist) : f_fmtUsd(hist)) + (emaRising ? " · MA↑" : " · MA↓"),
                text_color = hist >= 0.0 ? color.new(#52c41a, 0) : color.new(#ff6b6b, 0), text_size = size.tiny, text_halign = text.align_right)
 
-    table.cell(tbl, 0, 3, "State", text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
-    table.cell(tbl, 1, 3, stateTxt, text_color = stateCol, text_size = size.tiny, text_halign = text.align_right)
+    table.cell(tbl, 0, 3, "Vol (20)", text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
+    volTxt = (na(volRatio) ? "—" : str.tostring(volRatio, "0.0") + "×") + " · " + f_fmtUsdK(barUsdK)
+    volCol = (not na(volRatio) and volRatio >= 2.0) ? color.new(#52c41a, 0) : color.new(#a0a4b0, 0)
+    table.cell(tbl, 1, 3, volTxt, text_color = volCol, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(tbl, 0, 4, "State", text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(tbl, 1, 4, stateTxt, text_color = stateCol, text_size = size.tiny, text_halign = text.align_right)
 
 // ── Webhook Alert (pnldash POST /api/tv/webhook) ─────────────────────────────
 newDay = timeframe.change("D")
@@ -224,9 +245,15 @@ if newDay
     sqzDayN := 0
 
 etHour       = hour(time, "America/New_York")
-inAlertSess  = not sqzAlertNoAh or (etHour >= 4 and etHour < 16)
+etMin        = minute(time, "America/New_York")
+etMins       = etHour * 60 + etMin
+inAlertSess  = sqzAlertRthOnly ? (etMins >= 570 and etMins < 960) : (not sqzAlertNoAh or (etHour >= 4 and etHour < 16))
 distAlertOk  = sqzAlertMinDist <= 0.0 or (not na(distPct) and distPct >= sqzAlertMinDist)
-sqzAlertFire = barstate.isconfirmed and bullExpand and distAlertOk and inAlertSess
+volXAlertOk  = sqzAlertMinVolX <= 0.0 or (not na(volRatio) and volRatio >= sqzAlertMinVolX)
+usdKAlertOk  = sqzAlertMinUsdK <= 0.0 or (not na(barUsdK) and barUsdK >= sqzAlertMinUsdK)
+offHiAlertOk = sqzAlertMaxOffHi <= 0.0 or (not na(offHi40Pct) and offHi40Pct <= sqzAlertMaxOffHi)
+priceAlertOk = sqzAlertMinPrice <= 0.0 or close >= sqzAlertMinPrice
+sqzAlertFire = barstate.isconfirmed and bullExpand and distAlertOk and inAlertSess and volXAlertOk and usdKAlertOk and offHiAlertOk and priceAlertOk
 if sqzAlertFire
     sqzDayN += 1
 
@@ -241,6 +268,8 @@ if sendSqzAl and sqzAlertFire
         msg += " | sig " + str.tostring(sigPct, "0.0") + "%"
     if not na(recentLowPct)
         msg += " | low " + str.tostring(recentLowPct, "0.0") + "%"
+    if not na(volRatio)
+        msg += " | vol " + str.tostring(volRatio, "0.0") + "x"
     msg += " | candle " + timeframe.period + " | sqz " + str.tostring(sqzDayN) + " | tf " + timeframe.period
     alert(msg, alert.freq_once_per_bar_close)
 

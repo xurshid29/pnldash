@@ -388,13 +388,14 @@ export function sqzEventKey(s: TvSetupInfo): string {
 function px(p: number): string {
   return `$${p < 1 ? p.toFixed(4) : p.toFixed(2)}`;
 }
-// SQZ row's lead: "dist +6.2% > sig +5.4% · coil 3.8% · EMA 20 $2.21 (+4.1%)"
+// SQZ row's lead: "dist +6.2% > sig +5.4% · coil 3.8% · vol 2.8× · EMA 20 $2.21 (+4.1%)"
 export function sqzLeadText(s: TvSetupInfo): string | null {
   const parts: Array<string | null> = [
     s.dist_pct != null
       ? `dist ${fmtSignedPct(s.dist_pct).replace('-', '−')}${s.sig_pct != null ? ` > sig ${fmtSignedPct(s.sig_pct).replace('-', '−')}` : ''}`
       : null,
     s.sqz_low_pct != null ? `coil ${s.sqz_low_pct.toFixed(1)}%` : null,
+    s.vol_x != null ? `vol ${s.vol_x.toFixed(1)}×` : null,
     s.ema != null ? `EMA ${s.ema_len ?? 20} ${px(s.ema)}${s.ema_pct != null ? ` (${fmtSignedPct(s.ema_pct).replace('-', '−')})` : ''}` : null,
   ];
   const kept = parts.filter((p): p is string => p != null);
@@ -404,6 +405,7 @@ function sqzText(s: TvSetupInfo): string {
   const parts: Array<string | null> = [
     s.dist_pct != null ? `BB↑ − EMA ${fmtSignedPct(s.dist_pct).replace('-', '−')}${s.sig_pct != null ? ` over signal ${fmtSignedPct(s.sig_pct).replace('-', '−')}` : ''}` : null,
     s.sqz_low_pct != null ? `prior coil ${s.sqz_low_pct.toFixed(1)}%` : null,
+    s.vol_x != null ? `vol ${s.vol_x.toFixed(1)}×` : null,
     s.ema != null ? `EMA ${s.ema_len ?? 20} ${px(s.ema)}${s.ema_pct != null ? ` (${fmtSignedPct(s.ema_pct).replace('-', '−')})` : ''}` : null,
     s.candle_tf ? `on ${fmtTf(s.candle_tf)} candles` : null,
   ];

@@ -4771,10 +4771,17 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
   const here = dirname(fileURLToPath(import.meta.url));
   const src = (f2: string) => readFileSync(resolve(here, f2), 'utf8');
   const pine = src('../../web/src/tv/bb-ema-distance.pine');
-  check('sqz: bb-ema-distance.pine v2.4 emits structured SQZ alert() on bar close with webhook filters at end',
+  check('sqz: bb-ema-distance.pine v2.6 emits structured SQZ alert() on bar close with optional webhook filters at end',
     pine.includes('sendSqzAl       = input.bool(true, "Send SQZ webhook alert (on bar close)"')
       && pine.includes('sqzAlertMinDist = input.float(4.0, "Webhook: min distance at cross (%)"')
       && pine.includes('sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET only)"')
+      && pine.includes('sqzAlertMinVolX = input.float(0.0, "Webhook: min volume vs 20-bar avg (×)"')
+      && pine.includes('sqzAlertMinUsdK = input.float(0.0, "Webhook: min bar $ volume ($K)"')
+      && pine.includes('sqzAlertMaxOffHi = input.float(0.0, "Webhook: max % below 40-bar high (0 = off)"')
+      && pine.includes('sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)"')
+      && pine.includes('sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)"')
+      && pine.includes('msg += " | vol " + str.tostring(volRatio, "0.0") + "x"')
+      && parseTvMessage('SQZ HTCR 2.30 | ema 20 2.21 (+4.1%) | dist 6.2% | sig 5.4% | low 3.8% | vol 2.8x | candle 15 | sqz 1 | tf 15')!.vol_x === 2.8
       && pine.includes('alert(msg, alert.freq_once_per_bar_close)')
       && pine.includes('string msg = "SQZ " + syminfo.ticker + " " + str.tostring(close, format.mintick)')
       && src('../src/services/telegram.ts').includes("\n  | 'tv_sqz' ") && !alertDisabled('tv_sqz')
