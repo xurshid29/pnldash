@@ -172,6 +172,9 @@ export interface BridgeArmedBounce {
   ask: number | null;
   last_tick_at?: string | null;
   quote_error?: string | null;
+  ema_len?: number | null;
+  ema_tf?: string | null;
+  project_ema?: boolean | null;
   follow?: {
     ema_len: number;
     ema_tf: string;
@@ -1241,8 +1244,14 @@ export function bridgeArmedText(a: BridgeArmedBounce): string {
     : a.last_tick_at != null && a.ask != null
       ? `ask ${bridgePx(a.ask)}`
       : null;
+  const rawTf = a.ema_tf ?? a.follow?.ema_tf ?? null;
+  const emaLen = a.ema_len ?? a.follow?.ema_len ?? null;
+  const proj = a.project_ema ?? a.follow?.project_ema ?? false;
+  const emaTag = rawTf != null
+    ? (emaLen != null ? ` (${bridgeTfLabel(rawTf)} ${proj ? 'Proj ' : ''}EMA${emaLen})` : ` (${bridgeTfLabel(rawTf)})`)
+    : '';
   if (a.state === 'waiting') {
-    const parts = [`armed @ ${bridgePx(a.target)}`, 'waiting for touch', `abort < ${bridgePx(a.floor)}`];
+    const parts = [`armed @ ${bridgePx(a.target)}${emaTag}`, 'waiting for touch', `abort < ${bridgePx(a.floor)}`];
     if (a.follow != null) parts.push(a.follow.moves > 0 ? `follow ↑ (${a.follow.moves}×)` : 'follow ↑');
     if (liveQuote != null) parts.push(liveQuote);
     if (until != null) parts.push(`until ${until}`);
@@ -1250,7 +1259,7 @@ export function bridgeArmedText(a: BridgeArmedBounce): string {
   }
   if (a.state === 'touched') {
     const parts = [
-      `touched low ${bridgePx(a.dip_low ?? a.target)}`,
+      `touched low ${bridgePx(a.dip_low ?? a.target)}${emaTag}`,
       a.trigger_price != null ? `buys ≥ ${bridgePx(a.trigger_price)} (+${a.bounce_pct}%)` : `waiting +${a.bounce_pct}%`,
       `abort < ${bridgePx(a.floor)}`,
     ];
@@ -1260,7 +1269,7 @@ export function bridgeArmedText(a: BridgeArmedBounce): string {
   }
   if (a.state === 'triggering') return a.reason ?? `bounce confirmed @ ${bridgePx(a.target)} · sending order…`;
   if (a.state === 'triggered') return a.reason ?? `bounce confirmed → order #${a.order_id ?? '?'}`;
-  return a.reason ?? `${a.state} @ ${bridgePx(a.target)}`;
+  return a.reason ?? `${a.state} @ ${bridgePx(a.target)}${emaTag}`;
 }
 
 export function bridgeStopNumbers(order: BridgeOrderSettings, alertPrice: number): string | null {

@@ -76,7 +76,45 @@ expect(HudGeometry.shouldAdoptChromeTicker(detected: "SGLY", currentTicker: "JUN
 expect(HudGeometry.shouldAdoptChromeTicker(detected: "SGLY", currentTicker: "JUNS", lastSynced: "SGLY", force: true) == true, "explicit sync (⌘R / reopen) adopts Chrome SGLY")
 expect(HudGeometry.shouldAdoptChromeTicker(detected: "SGLY", currentTicker: "", lastSynced: "SGLY", force: false) == true, "empty ticker adopts Chrome SGLY")
 
-print("OK: all TWS HUD unit checks passed (33/33)")
+// Armed bounce TF & EMA tag formatting (static EMA arms without follow)
+let armedJson = """
+{
+  "arm_id": "arm-1",
+  "ticker": "SERV",
+  "armed_at": "2026-12-29T15:00:00Z",
+  "good_until": "2026-12-30T00:00:00Z",
+  "target": 2.27,
+  "floor": 2.20,
+  "max_chase": 2.41,
+  "bounce_pct": 2,
+  "max_dip_pct": 3,
+  "reclaim_target": true,
+  "take_profit_pct": 20,
+  "stop_pct": 8,
+  "amount_usd": 500,
+  "state": "waiting",
+  "dip_low": null,
+  "trigger_price": null,
+  "last": 2.38,
+  "bid": 2.37,
+  "ask": 2.38,
+  "last_tick_at": "2026-12-29T15:02:00Z",
+  "quote_error": null,
+  "ema_len": 7,
+  "ema_tf": "4h",
+  "project_ema": true,
+  "follow": null,
+  "note": null,
+  "reason": null,
+  "order_id": null,
+  "ended_at": null
+}
+""".data(using: .utf8)!
+let armed4h = try JSONDecoder().decode(BridgeArmedBounce.self, from: armedJson)
+expect(armed4h.tfLabel == "4h" && armed4h.emaTag == "4h Proj EMA7", "4h static arm exposes tfLabel and emaTag")
+expect(BridgeFormat.armedSummary(armed4h).contains("armed @ 2.27 (4h Proj EMA7)"), "armedSummary displays TF & EMA")
+
+print("OK: all TWS HUD unit checks passed (35/35)")
 EOF
 
 swiftc \

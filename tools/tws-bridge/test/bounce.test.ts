@@ -251,6 +251,9 @@ test("bounce: disarm, halt, duplicate guards, and Quick EMA arming work cleanly"
   assert.equal(armed.state, "waiting");
   assert.equal(armed.take_profit_pct, 25);
   assert.equal(armed.stop_pct, 8);
+  assert.equal(armed.ema_tf, "15m");
+  assert.equal(armed.ema_len, 7);
+  assert.equal(armed.project_ema, true);
   assert.equal(r.bridge.status().bounce_entry, true);
 
   // Second arm on same ticker refused

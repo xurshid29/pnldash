@@ -1475,6 +1475,9 @@ export class Bridge {
         amountUsd,
         initialAsk: ask,
         note: priceNote,
+        emaLen: request.emaLen,
+        emaTf: request.emaLen !== null ? request.emaTf : null,
+        projectEma: request.emaLen !== null ? request.projectEma : null,
         follow:
           request.followEma && request.emaLen !== null && request.limitPrice !== null
             ? {

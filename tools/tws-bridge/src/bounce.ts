@@ -95,6 +95,10 @@ export interface ArmedBounceRecord {
   last_tick_at: string | null;
   /** Non-null when TWS refused or dropped the quote stream (e.g. code 10197) or no ticks arrived yet. */
   quote_error: string | null;
+  /** Optional EMA source metadata when armed from a live TWS EMA (present even with Follow OFF). */
+  ema_len: number | null;
+  ema_tf: EmaTimeframe | null;
+  project_ema: boolean | null;
   /** Upward EMA follow state while still waiting for touch (`follow_ema: true`); null when static. */
   follow: ArmedBounceFollow | null;
   note: string | null;
@@ -123,6 +127,9 @@ export interface ArmBounceSpec {
   amountUsd: number | null;
   initialAsk: number | null;
   note: string | null;
+  emaLen?: number | null;
+  emaTf?: EmaTimeframe | null;
+  projectEma?: boolean | null;
   follow?: {
     emaLen: number;
     emaTf: EmaTimeframe;
@@ -313,6 +320,9 @@ export class BounceWatch {
       ask: spec.initialAsk,
       last_tick_at: null,
       quote_error: null,
+      ema_len: spec.emaLen ?? spec.follow?.emaLen ?? null,
+      ema_tf: spec.emaTf ?? spec.follow?.emaTf ?? null,
+      project_ema: spec.projectEma ?? spec.follow?.projectEma ?? null,
       follow: spec.follow
         ? {
             ema_len: spec.follow.emaLen,
@@ -355,7 +365,11 @@ export class BounceWatch {
     this.say(
       `armed bounce ${armId} ${ticker}: touch <= ${formatPrice(record.target)} -> +${record.bounce_pct}% bounce ` +
         `(abort < ${formatPrice(record.floor)}, max ${formatPrice(record.max_chase)}, until ${nyTime(spec.goodUntilMs)} New York)` +
-        (record.follow ? ` [follow ${record.follow.ema_tf} ${record.follow.project_ema ? "Proj " : ""}EMA ${record.follow.ema_len} upward]` : "") +
+        (record.follow
+          ? ` [follow ${record.follow.ema_tf} ${record.follow.project_ema ? "Proj " : ""}EMA ${record.follow.ema_len} upward]`
+          : record.ema_tf !== null && record.ema_len !== null
+            ? ` [${record.ema_tf} ${record.project_ema ? "Proj " : ""}EMA ${record.ema_len}]`
+            : "") +
         (alreadyTouched && dipLow !== null && triggerPrice !== null
           ? ` [already touched ${formatPrice(dipLow)}, trigger >= ${formatPrice(triggerPrice)}]`
           : ""),

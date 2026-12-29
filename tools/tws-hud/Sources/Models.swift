@@ -234,6 +234,9 @@ struct BridgeArmedBounce: Decodable, Equatable, Identifiable {
     let ask: Double?
     let last_tick_at: String?
     let quote_error: String?
+    let ema_len: Int?
+    let ema_tf: String?
+    let project_ema: Bool?
     let follow: BridgeArmedFollow?
     let note: String?
     let reason: String?
@@ -242,6 +245,20 @@ struct BridgeArmedBounce: Decodable, Equatable, Identifiable {
 
     var isActive: Bool {
         state == "waiting" || state == "touched" || state == "triggering"
+    }
+
+    var tfLabel: String? {
+        guard let raw = ema_tf ?? follow?.ema_tf, !raw.isEmpty else { return nil }
+        return raw == "1d" ? "D" : raw
+    }
+
+    var emaTag: String? {
+        guard let tf = tfLabel else { return nil }
+        if let len = ema_len ?? follow?.ema_len {
+            let proj = (project_ema ?? follow?.project_ema) == true ? "Proj " : ""
+            return "\(tf) \(proj)EMA\(len)"
+        }
+        return tf
     }
 }
 
@@ -480,9 +497,10 @@ enum BridgeFormat {
         let until = clock(a.good_until)
         let quote: String? = a.last.map { "now \(px($0))" }
             ?? (a.last_tick_at != nil ? a.ask.map { "ask \(px($0))" } : nil)
+        let emaSuffix = a.emaTag.map { " (\($0))" } ?? ""
         switch a.state {
         case "waiting":
-            var parts = ["armed @ \(px(a.target))", "waiting touch", "abort < \(px(a.floor))"]
+            var parts = ["armed @ \(px(a.target))\(emaSuffix)", "waiting touch", "abort < \(px(a.floor))"]
             if let f = a.follow {
                 parts.append(f.moves > 0 ? "follow ↑(\(f.moves)×)" : "follow ↑")
             }
@@ -491,7 +509,7 @@ enum BridgeFormat {
             return parts.joined(separator: " · ")
         case "touched":
             var parts = [
-                "touched low \(px(a.dip_low ?? a.target))",
+                "touched low \(px(a.dip_low ?? a.target))\(emaSuffix)",
                 a.trigger_price.map { "buys ≥ \(px($0)) (+\(trimNum(a.bounce_pct))%)" } ?? "waiting +\(trimNum(a.bounce_pct))%",
                 "abort < \(px(a.floor))",
             ]
@@ -503,7 +521,7 @@ enum BridgeFormat {
         case "triggered":
             return a.reason ?? "bounce confirmed → #\(a.order_id.map(String.init) ?? "?")"
         default:
-            return a.reason ?? "\(a.state) @ \(px(a.target))"
+            return a.reason ?? "\(a.state) @ \(px(a.target))\(emaSuffix)"
         }
     }
 

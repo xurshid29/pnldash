@@ -395,7 +395,8 @@ final class HudStore: ObservableObject {
     var activeTickersSummary: [(ticker: String, badge: String, kind: String)] {
         var map: [String: (String, String)] = [:]
         for a in activeArmed {
-            map[a.ticker] = ("ARM", "armed")
+            let badge = a.tfLabel.map { "ARM \($0)" } ?? "ARM"
+            map[a.ticker] = (badge, "armed")
         }
         for o in liveOrders {
             if o.held > 0 {
