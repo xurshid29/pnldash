@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.6, 2026-12-29)
+// pnldash BB-EMA Distance MACD (v2.7, 2026-12-29)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -81,8 +81,8 @@ sqzAlertMinUsdK = input.float(100.0, "Webhook: min bar $ volume ($K)", minval = 
                     tooltip = "Bar dollar-volume floor in $K (0 = off; default 100 = $100K/bar to cut dead barcode chop like CLRB/WNW). Filtered dots turn gray on chart.")
 sqzAlertMaxOffHi = input.float(15.0, "Webhook: max % below 40-bar high (0 = off)", minval = 0.0, maxval = 90.0, step = 1.0, group = grpAlert,
                     tooltip = "Front-side gate (0 = off; default 15% skips deep backside dead-cat bounces like WNW/CLRB). Filtered dots turn gray on chart.")
-sqzAlertMinPrice = input.float(1.0, "Webhook: min price ($)", minval = 0.0, maxval = 500.0, step = 0.5, group = grpAlert,
-                    tooltip = "Price floor (0 = off; default $1.00 skips sub-$1 penny stocks). Filtered dots turn gray on chart.")
+sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)", minval = 0.0, maxval = 500.0, step = 0.5, group = grpAlert,
+                    tooltip = "Optional price floor (0 = off; set 1.0 to skip sub-$1 stocks). Filtered dots turn gray on chart.")
 sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)", group = grpAlert,
                     tooltip = "Optional: mute Pre-Market too (04:00–09:30 ET averaged -1.67%/trade over 45d on 15m). Filtered dots turn gray on chart.")
 
@@ -123,7 +123,7 @@ bullExpand   = xUpRaw and bullish and emaRising and fromTightSqz
 pinchCross   = xDownRaw and bullish and (not isPct or roomLvl <= 0.0 or distPct[1] >= roomLvl * 0.7)
 sqzBreak     = isPct and sqzLvl > 0.0 and xSqzRaw and bullish
 
-// Quality / webhook filter gates (evaluated every bar so strong dots are green and filtered dots are dim gray)
+// Quality / webhook filter gates
 etHour       = hour(time, "America/New_York")
 etMin        = minute(time, "America/New_York")
 etMins       = etHour * 60 + etMin
@@ -133,7 +133,33 @@ volXAlertOk  = sqzAlertMinVolX <= 0.0 or (not na(volRatio) and volRatio >= sqzAl
 usdKAlertOk  = sqzAlertMinUsdK <= 0.0 or (not na(barUsdK) and barUsdK >= sqzAlertMinUsdK)
 offHiAlertOk = sqzAlertMaxOffHi <= 0.0 or (not na(offHi40Pct) and offHi40Pct <= sqzAlertMaxOffHi)
 priceAlertOk = sqzAlertMinPrice <= 0.0 or close >= sqzAlertMinPrice
-sqzPassAll   = distAlertOk and inAlertSess and volXAlertOk and usdKAlertOk and offHiAlertOk and priceAlertOk
+// Chart quality pass (independent of session so historical AH rockets still show green on chart;
+// webhook firing still enforces `inAlertSess`).
+sqzQualityOk = distAlertOk and volXAlertOk and usdKAlertOk and offHiAlertOk and priceAlertOk
+
+// Latch a fresh squeeze crossover for up to 4 bars so a quiet 1-3% micro-cross followed 1-4 bars
+// later by the real >=2x volume ignition bar (like WNW Dec 24 / SXTC Dec 28 / CLRB Dec 24) still
+// fires ONE green dot + webhook — while dead-volume chop (CLRB 17:30, WNW 19:30) stays gray.
+var int   sqzArmBars = -1
+var bool  sqzFired   = false
+var float sqzArmLow  = na
+
+if bullExpand
+    sqzArmBars := 0
+    sqzFired   := false
+    sqzArmLow  := recentLowPct
+else if sqzArmBars >= 0
+    if not bullish or not emaRising or dist <= sig or sqzArmBars >= 4
+        sqzArmBars := -1
+        sqzFired   := false
+    else
+        sqzArmBars += 1
+
+prevStillTight = not na(distPct[1]) and distPct[1] <= 12.0
+sqzGreenRaw    = sqzArmBars >= 0 and not sqzFired and sqzQualityOk and (sqzArmBars == 0 or prevStillTight)
+if sqzGreenRaw and barstate.isconfirmed
+    sqzFired   := true
+    sqzArmBars := -1
 
 // Separate Chart BB (default 20 SMA) for Climax / Full-Body Blow-Off detection
 cBbBasis     = climaxBbType == "EMA" ? ta.ema(src, climaxBbLen) : ta.sma(src, climaxBbLen)
@@ -190,9 +216,11 @@ plot(dist, "BB↑ − MA Distance", color = distColor, linewidth = 2)
 plot(sig,  "Signal",            color = sigColor,  linewidth = 1)
 
 // Entry & pinch dots on the crossover point (pane-only so no stale axis tags).
-// Strong SQZ (passes all active webhook filters) = bright green; filtered/weak SQZ = dim gray.
-sqzDotCol = sqzPassAll ? color.new(#52c41a, 0) : color.new(#787b86, 35)
-plot(showX and bullExpand ? sig : na, "Fresh squeeze expansion", color = sqzDotCol, style = plot.style_circles, linewidth = 3, display = display.pane)
+// Strong SQZ (passes quality filters on cross or within 4 bars of ignition) = bright green;
+// filtered/weak micro-cross = visible light gray.
+sqzDotVal = showX and (sqzGreenRaw or bullExpand) ? sig : na
+sqzDotCol = sqzGreenRaw ? color.new(#52c41a, 0) : color.new(#b2b5be, 20)
+plot(sqzDotVal, "Fresh squeeze expansion", color = sqzDotCol, style = plot.style_circles, linewidth = 3, display = display.pane)
 plot(showX and pinchCross ? sig : na, "Momentum pinch",          color = color.new(#faad14, 0), style = plot.style_circles, linewidth = 3, display = display.pane)
 
 // Extended Upper-BB climax (trim) & full-body blow-off (exit) markers along the top edge of the pane.
@@ -258,12 +286,13 @@ var int sqzDayN = 0
 if newDay
     sqzDayN := 0
 
-sqzAlertFire = barstate.isconfirmed and bullExpand and sqzPassAll
+sqzAlertFire = barstate.isconfirmed and sqzGreenRaw and inAlertSess
 if sqzAlertFire
     sqzDayN += 1
 
 if sendSqzAl and sqzAlertFire
     emaPct = (not na(refMa) and refMa > 0.0) ? (close / refMa - 1.0) * 100.0 : na
+    coilLow = not na(sqzArmLow) ? sqzArmLow : recentLowPct
     string msg = "SQZ " + syminfo.ticker + " " + str.tostring(close, format.mintick)
     if not na(refMa)
         msg += " | ema " + str.tostring(emaLen) + " " + str.tostring(refMa, format.mintick) + (not na(emaPct) ? " (" + (emaPct >= 0.0 ? "+" : "") + str.tostring(emaPct, "0.0") + "%)" : "")
@@ -271,8 +300,8 @@ if sendSqzAl and sqzAlertFire
         msg += " | dist " + str.tostring(distPct, "0.0") + "%"
     if not na(sigPct)
         msg += " | sig " + str.tostring(sigPct, "0.0") + "%"
-    if not na(recentLowPct)
-        msg += " | low " + str.tostring(recentLowPct, "0.0") + "%"
+    if not na(coilLow)
+        msg += " | low " + str.tostring(coilLow, "0.0") + "%"
     if not na(volRatio)
         msg += " | vol " + str.tostring(volRatio, "0.0") + "x"
     msg += " | candle " + timeframe.period + " | sqz " + str.tostring(sqzDayN) + " | tf " + timeframe.period
