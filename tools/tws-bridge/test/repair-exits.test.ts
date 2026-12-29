@@ -609,3 +609,33 @@ test("held exits: the automation's take-profit for a part sells and TWS takes th
   assert.equal(lines(r, "exits_repair_failed").length, 0);
   assert.ok(warning !== null);
 });
+
+test("held exits: silent orderStatus whyHeld='locate' (no error 404, even on duplicate PreSubmitted) triggers full exit repair", async (t) => {
+  const r = await rig(t, { world: TAKES });
+  const ib = await filled(r);
+
+  // Non-locate whyHeld values ("child", "trigger") never trigger a repair.
+  ib.emit("orderStatus", 1001, "PreSubmitted", 0, 100, 0, 1, 1000, 0, 77, "child", 0);
+  ib.emit("orderStatus", 1002, "PreSubmitted", 0, 100, 0, 2, 1000, 0, 77, "trigger", 0);
+  await sleep(20);
+  assert.equal(lines(r, "exits_held").length, 0);
+  assert.equal(r.world.allPlaced().length, 3);
+
+  // TWS now sends duplicate PreSubmitted with whyHeld="locate" and NO error 404 (exact SNTI/BDAI bug):
+  // book.applyStatus returns null, yet onOrderStatus detects whyHeld and runs the full repair.
+  ib.emit("orderStatus", 1001, "PreSubmitted", 0, 100, 0, 1, 1000, 0, 77, "locate", 0);
+  ib.emit("orderStatus", 1001, "PreSubmitted", 0, 100, 0, 1, 1000, 0, 77, "locate", 0);
+  assert.equal(lines(r, "order_held").length, 1);
+  assert.equal(lines(r, "exits_held").length, 1);
+
+  await until(() => lines(r, "exits_working").length === 1, "repaired from silent whyHeld=locate");
+  assert.deepEqual(cancels(r), [1001, 1002]);
+  assert.deepEqual(order(r).sent.order_ids, { parent: 1000, take_profit: 1004, stop: 1003 });
+  assert.equal(order(r).error, null);
+
+  // If IBKR holds the newly placed take-profit again via whyHeld="locate", warn immediately and do NOT re-place a third time.
+  ib.emit("orderStatus", 1004, "PreSubmitted", 0, 100, 0, 4, 0, 0, 77, "locate", 0);
+  assert.match(String(order(r).error), /^NO WORKING STOP: IB holds the exits of order 1000 ABCD again, after they were sent anew\. Sell it by hand$/);
+  await sleep(20);
+  assert.equal(r.world.allPlaced().length, 5);
+});

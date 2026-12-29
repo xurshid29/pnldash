@@ -116,6 +116,8 @@ export interface OrderStatusEvent {
   filled: number;
   remaining: number;
   avgFillPrice: number;
+  /** TWS's reason an order is held in `PreSubmitted` (e.g. `"locate"` for short-sale locate, `"child"` for bracket child). */
+  whyHeld?: string;
 }
 
 export interface ExecutionEvent {
@@ -931,8 +933,27 @@ export class TwsLink {
 
     on(
       EventName.orderStatus,
-      (orderId: number, status: string, filled: number, remaining: number, avgFillPrice: number) => {
-        this.handlers.onOrderStatus?.({ orderId, status: String(status), filled, remaining, avgFillPrice });
+      (
+        orderId: number,
+        status: string,
+        filled: number,
+        remaining: number,
+        avgFillPrice: number,
+        _permId?: number,
+        _parentId?: number,
+        _lastFillPrice?: number,
+        _clientId?: number,
+        whyHeld?: string,
+      ) => {
+        const held = typeof whyHeld === "string" && whyHeld.trim() !== "" ? whyHeld.trim() : null;
+        this.handlers.onOrderStatus?.({
+          orderId,
+          status: String(status),
+          filled,
+          remaining,
+          avgFillPrice,
+          ...(held !== null ? { whyHeld: held } : {}),
+        });
       },
     );
 

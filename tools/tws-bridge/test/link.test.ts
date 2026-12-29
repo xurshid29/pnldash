@@ -627,3 +627,22 @@ test("link: daily candles parse TWS YYYYMMDD date strings into 04:00 ET epoch se
   assert.equal(nyDate(bars[1]!.t * 1000), "2026-12-29");
   assert.equal(bars[1]!.c, 5.3);
 });
+
+test("link: orderStatus forwards non-empty whyHeld (e.g. locate) and omits it when blank", async (t) => {
+  const world = new FakeTws();
+  const statuses: unknown[] = [];
+  const link = makeLink(t, world, { onOrderStatus: (event) => statuses.push(event) });
+  link.start();
+  await until(() => link.isReady(), "ready");
+  const ib = world.current;
+
+  ib.emit("orderStatus", 1001, "PreSubmitted", 0, 100, 0, 99, 1000, 0, 77, "locate", 0);
+  ib.emit("orderStatus", 1002, "PreSubmitted", 0, 100, 0, 99, 1000, 0, 77, "", 0);
+  ib.emit("orderStatus", 1003, "Submitted", 0, 100, 0);
+
+  assert.deepEqual(statuses, [
+    { orderId: 1001, status: "PreSubmitted", filled: 0, remaining: 100, avgFillPrice: 0, whyHeld: "locate" },
+    { orderId: 1002, status: "PreSubmitted", filled: 0, remaining: 100, avgFillPrice: 0 },
+    { orderId: 1003, status: "Submitted", filled: 0, remaining: 100, avgFillPrice: 0 },
+  ]);
+});

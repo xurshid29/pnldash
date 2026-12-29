@@ -99,6 +99,11 @@ const ORDER_NOT_FOUND_CODES = new Set([135, 10147]);
  * sold by hand 17% under the buy; XTLB's two exits were cancelled by IB three minutes on).
  */
 const HELD_FOR_LOCATE_CODE = 404;
+
+/** True when TWS's `orderStatus.whyHeld` reports a short-sale locate hold (e.g. `"locate"` or `"locate,trigger"`). */
+function isLocateHeld(whyHeld: string | undefined): boolean {
+  return typeof whyHeld === "string" && /\blocate\b/i.test(whyHeld);
+}
 /**
  * A click's quote read takes the last price heard within this long of TWS's first answer: long
  * enough for the live price to follow an old one TWS had kept, short enough for a click.
@@ -6124,7 +6129,8 @@ export class Bridge {
   }
 
   private onOrderStatus(event: OrderStatusEvent): void {
-    const was = this.book.findLeg(event.orderId)?.state.status;
+    const existing = this.book.findLeg(event.orderId);
+    const was = existing?.state.status;
     const ref = this.book.applyStatus(event);
     if (ref !== null) {
       const { record, leg, state } = ref;
@@ -6136,6 +6142,7 @@ export class Bridge {
         status: state.status,
         filled: state.filled_qty,
         avg_fill_price: state.avg_fill_price,
+        ...(event.whyHeld !== undefined ? { why_held: event.whyHeld } : {}),
         ...(leg === "parent" ? { alert_price: record.asked.alert_price, slip_pct: record.slip_pct } : {}),
       });
       if (leg === "parent") {
@@ -6149,10 +6156,40 @@ export class Bridge {
       this.heldFlat(record);
       this.watchFlat(record);
     }
+    // IBKR sometimes holds a bracket's SELL exit for short-sale locate (`whyHeld = "locate"`)
+    // silently on `orderStatus` without emitting error 404 — often as a second `PreSubmitted`
+    // event (`child` -> `locate`) where `applyStatus` returned null. Check `existing` too so
+    // silent locate holds trigger the same warning and automatic exit repair as error 404.
+    const legRef = ref ?? existing;
+    let locateTriggered = false;
+    if (
+      legRef !== undefined &&
+      !isDone(event.status) &&
+      event.status !== "PendingCancel" &&
+      isLocateHeld(event.whyHeld) &&
+      (legRef.leg === "take_profit" || legRef.leg === "stop")
+    ) {
+      const { record, leg } = legRef;
+      const known = this.heldExits.get(record.order_id);
+      if (known === undefined || (known.own.has(event.orderId) && !known.ownTrouble.has(event.orderId))) {
+        this.journal.write("order_held", {
+          order_id: record.order_id,
+          ticker: record.ticker,
+          leg,
+          leg_order_id: event.orderId,
+          code: HELD_FOR_LOCATE_CODE,
+          message: `orderStatus whyHeld=${event.whyHeld} (status ${event.status})`,
+          why_held: event.whyHeld,
+        });
+      }
+      this.exitsHeld(record, leg, event.orderId);
+      locateTriggered = true;
+    }
     // TWS's word on the order, also when it only repeats itself: whoever waits on this order looks again.
     this.heard(event.orderId);
     this.stateChanged();
-    if (ref !== null) this.changed(ref.record);
+    const changedRecord = ref?.record ?? (locateTriggered ? legRef?.record : undefined);
+    if (changedRecord !== undefined) this.changed(changedRecord);
   }
 
   /**
