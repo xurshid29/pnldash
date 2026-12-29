@@ -4771,12 +4771,12 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
   const here = dirname(fileURLToPath(import.meta.url));
   const src = (f2: string) => readFileSync(resolve(here, f2), 'utf8');
   const pine = src('../../web/src/tv/bb-ema-distance.pine');
-  check('sqz: bb-ema-distance.pine v2.7 emits structured SQZ alert() on bar close with quality filters, 4-bar ignition latch & green/gray dots',
+  check('sqz: bb-ema-distance.pine v2.8 emits structured SQZ alert() on bar close with quality filters, 4-bar ignition latch & green/gray dots',
     pine.includes('sendSqzAl       = input.bool(true, "Send SQZ webhook alert (on bar close)"')
       && pine.includes('sqzAlertMinDist = input.float(4.0, "Webhook: min distance at cross (%)"')
       && pine.includes('sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET only)"')
       && pine.includes('sqzAlertMinVolX = input.float(2.0, "Webhook: min volume vs 20-bar avg (×)"')
-      && pine.includes('sqzAlertMinUsdK = input.float(100.0, "Webhook: min bar $ volume ($K)"')
+      && pine.includes('sqzAlertMinUsdK = input.float(0.0, "Webhook: min bar $ volume ($K)"')
       && pine.includes('sqzAlertMaxOffHi = input.float(15.0, "Webhook: max % below 40-bar high (0 = off)"')
       && pine.includes('sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)"')
       && pine.includes('sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)"')

@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.7, 2026-12-29)
+// pnldash BB-EMA Distance MACD (v2.8, 2026-12-29)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -77,8 +77,8 @@ sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET 
                     tooltip = "Backtested over 44 days: After-Hours SQZ is PF 0.47 (25% WR). Keeps chart dots visible while muting AH webhook pings.")
 sqzAlertMinVolX = input.float(2.0, "Webhook: min volume vs 20-bar avg (×)", minval = 0.0, maxval = 20.0, step = 0.5, group = grpAlert,
                     tooltip = "Volume-surge gate (0 = off; default 2.0x — 45d backtest on 15m jumped PF from 1.00 to 1.78 in both halves). Filtered dots turn gray on chart.")
-sqzAlertMinUsdK = input.float(100.0, "Webhook: min bar $ volume ($K)", minval = 0.0, maxval = 10000.0, step = 50.0, group = grpAlert,
-                    tooltip = "Bar dollar-volume floor in $K (0 = off; default 100 = $100K/bar to cut dead barcode chop like CLRB/WNW). Filtered dots turn gray on chart.")
+sqzAlertMinUsdK = input.float(0.0, "Webhook: min bar $ volume ($K)", minval = 0.0, maxval = 10000.0, step = 50.0, group = grpAlert,
+                    tooltip = "Optional bar dollar-volume floor in $K (0 = off; set e.g. 100 or 500 to require higher bar liquidity — note early $1-$3 launch bars can start at $40K-$80K with >10x vol). Filtered dots turn gray.")
 sqzAlertMaxOffHi = input.float(15.0, "Webhook: max % below 40-bar high (0 = off)", minval = 0.0, maxval = 90.0, step = 1.0, group = grpAlert,
                     tooltip = "Front-side gate (0 = off; default 15% skips deep backside dead-cat bounces like WNW/CLRB). Filtered dots turn gray on chart.")
 sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)", minval = 0.0, maxval = 500.0, step = 0.5, group = grpAlert,
@@ -155,7 +155,7 @@ else if sqzArmBars >= 0
     else
         sqzArmBars += 1
 
-prevStillTight = not na(distPct[1]) and distPct[1] <= 12.0
+prevStillTight = not na(distPct[1]) and distPct[1] <= 20.0
 sqzGreenRaw    = sqzArmBars >= 0 and not sqzFired and sqzQualityOk and (sqzArmBars == 0 or prevStillTight)
 if sqzGreenRaw and barstate.isconfirmed
     sqzFired   := true
