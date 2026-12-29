@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { OrderAction, OrderType, SecType } from "@stoqey/ib";
+import { BarSizeSetting, OrderAction, OrderType, SecType } from "@stoqey/ib";
 import type { Contract, Order } from "@stoqey/ib";
 import { createIbApi } from "../src/ib.js";
-import { NotConnectedError, REQUEST_ID_BASE, TwsLink, TwsRequestError, TwsTimeoutError } from "../src/link.js";
+import { NotConnectedError, parseHistoricalBarTime, REQUEST_ID_BASE, TwsLink, TwsRequestError, TwsTimeoutError } from "../src/link.js";
 import type { LinkHandlers, OrderMessageEvent } from "../src/link.js";
+import { isNyEthSession, nyDate, nyTime } from "../src/time.js";
 import { FakeTws, sleep, until } from "./fake-tws.js";
 
 const STOCK: Contract = { conId: 111, symbol: "ABCD", secType: SecType.STK, exchange: "SMART", currency: "USD" };
@@ -589,4 +590,40 @@ test("link: a change to an order goes out as the order itself again, and never w
   await sleep(20);
   assert.deepEqual(world.current.modified(), []); // nothing was kept for later
   assert.equal(world.allModified().length, 1);
+});
+
+test("link: daily candles parse TWS YYYYMMDD date strings into 04:00 ET epoch seconds", async (t) => {
+  // Both EST (winter) and EDT (summer) anchor cleanly at 04:00:00 New York inside the US session.
+  const winter = parseHistoricalBarTime("20261229");
+  assert.ok(winter !== null);
+  assert.equal(nyDate(winter * 1000), "2026-12-29");
+  assert.equal(nyTime(winter * 1000), "04:00:00");
+  assert.equal(isNyEthSession(winter * 1000), true);
+
+  const summer = parseHistoricalBarTime("20260706");
+  assert.ok(summer !== null);
+  assert.equal(nyDate(summer * 1000), "2026-07-06");
+  assert.equal(nyTime(summer * 1000), "04:00:00");
+  assert.equal(isNyEthSession(summer * 1000), true);
+
+  // Regular intraday epoch seconds pass through unchanged; invalid strings return null.
+  assert.equal(parseHistoricalBarTime("1798534800"), 1798534800);
+  assert.equal(parseHistoricalBarTime("20261301"), null);
+  assert.equal(parseHistoricalBarTime("not-a-time"), null);
+
+  // End-to-end through link.candles with BarSizeSetting.DAYS_ONE
+  const world = new FakeTws();
+  world.history.set("ABCD|1 day", [
+    { t: 20261228, o: 4.8, h: 5.1, l: 4.7, c: 5.0, v: 250000, n: 900 },
+    { t: 20261229, o: 5.05, h: 5.4, l: 5.0, c: 5.3, v: 310000, n: 1200 },
+  ]);
+  const link = makeLink(t, world);
+  link.start();
+  await until(() => link.isReady(), "ready");
+
+  const bars = await link.candles(STOCK, Date.parse("2026-12-29T16:00:00Z"), "1 Y", 500, BarSizeSetting.DAYS_ONE);
+  assert.equal(bars.length, 2);
+  assert.equal(nyDate(bars[0]!.t * 1000), "2026-12-28");
+  assert.equal(nyDate(bars[1]!.t * 1000), "2026-12-29");
+  assert.equal(bars[1]!.c, 5.3);
 });

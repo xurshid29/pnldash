@@ -373,7 +373,7 @@ interface OrderRequest {
   followEma: boolean;
   /** True when quick EMA limit uses Fast Projected EMA (`emaAtOpen + capped closed-bar slope`). */
   projectEma: boolean;
-  /** Optional explicit GTD expiry override in seconds (60..28800) for quick limit orders; null = auto by timeframe. */
+  /** Optional explicit GTD expiry override in seconds (60..604800) for quick limit orders; null = auto by timeframe. */
   validSec: number | null;
   /** Optional dollar sizing override for quick orders (capped by `limits.maxNotionalUsd`). */
   amountUsd: number | null;
@@ -460,7 +460,7 @@ export const CANDLES_SPAN = "2 D";
 /** A few minutes of 1-second candles for the live PULL RVD red-crash-bar filter. */
 const SECOND_CANDLES_TIMEOUT_MS = 10_000;
 /** How long a quick EMA limit click waits for TWS historical candles before giving up. */
-const EMA_CANDLES_TIMEOUT_MS = 5_000;
+const EMA_CANDLES_TIMEOUT_MS = 10_000;
 /** How often an auto-following resting EMA buy checks TWS's live EMA (ms). */
 const EMA_FOLLOW_INTERVAL_MS = 30_000;
 /** Minimum upward move (%) required before auto-follow modifies the resting bracket in TWS (avoids 1-cent chatter on $10+ stocks). */
@@ -475,6 +475,11 @@ const EMA_TF_BAR_SIZE: Record<EmaTimeframe, BarSizeSetting> = {
   "5m": BarSizeSetting.MINUTES_FIVE,
   "10m": BarSizeSetting.MINUTES_TEN,
   "15m": BarSizeSetting.MINUTES_FIFTEEN,
+  "30m": BarSizeSetting.MINUTES_THIRTY,
+  "1h": BarSizeSetting.HOURS_ONE,
+  "2h": BarSizeSetting.HOURS_TWO,
+  "4h": BarSizeSetting.HOURS_FOUR,
+  "1d": BarSizeSetting.DAYS_ONE,
 };
 
 const EMA_TF_SECONDS: Record<EmaTimeframe, number> = {
@@ -484,11 +489,18 @@ const EMA_TF_SECONDS: Record<EmaTimeframe, number> = {
   "5m": 300,
   "10m": 600,
   "15m": 900,
+  "30m": 1800,
+  "1h": 3600,
+  "2h": 7200,
+  "4h": 14400,
+  // Daily bars are anchored at 04:00 ET (parseHistoricalBarTime) and finish at the 16:00 ET RTH
+  // close (12h later): developing during 04:00–15:59 ET, closed from 16:00 ET onward.
+  "1d": 43200,
 };
 
 /**
  * Default minimum GTD wait window (seconds) for quick EMA limits by timeframe so higher-TF
- * orders don't expire before a candle even finishes (~4+ candles on 15m/10m, 6 on 5m, 10 on 1m).
+ * orders don't expire before a candle even finishes (~4 candles on intraday, 1 day on daily).
  */
 const EMA_TF_DEFAULT_VALID_SEC: Record<EmaTimeframe, number> = {
   "1m": 600,
@@ -497,6 +509,11 @@ const EMA_TF_DEFAULT_VALID_SEC: Record<EmaTimeframe, number> = {
   "5m": 1800,
   "10m": 2700,
   "15m": 3600,
+  "30m": 7200,
+  "1h": 14400,
+  "2h": 21600,
+  "4h": 28800,
+  "1d": 86400,
 };
 
 function emaHistoryDuration(tf: EmaTimeframe, len: number): string {
@@ -513,6 +530,17 @@ function emaHistoryDuration(tf: EmaTimeframe, len: number): string {
       return len > 80 ? "15 D" : "7 D";
     case "15m":
       return len > 80 ? "20 D" : "10 D";
+    case "30m":
+      // IBKR step-size cap for "30 mins" is 1 M (~672 ETH / ~273 RTH bars — covers up to EMA 200).
+      return len > 30 ? "1 M" : "15 D";
+    case "1h":
+      return len > 80 ? "3 M" : len > 25 ? "2 M" : "1 M";
+    case "2h":
+      return len > 80 ? "6 M" : len > 25 ? "3 M" : "1 M";
+    case "4h":
+      return len > 80 ? "1 Y" : len > 25 ? "6 M" : "2 M";
+    case "1d":
+      return len > 80 ? "2 Y" : "1 Y";
   }
 }
 
@@ -983,8 +1011,8 @@ function parseOrderRequest(body: unknown): OrderAsk {
   let validSec: number | null = null;
   if (given(f["valid_sec"])) {
     const value = f["valid_sec"];
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 60 || value > 28800) {
-      throw badRequest("valid_sec must be a whole number of seconds from 60 to 28800");
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 60 || value > 604800) {
+      throw badRequest("valid_sec must be a whole number of seconds from 60 to 604800");
     }
     if (!quick || entry !== "limit") throw badRequest('valid_sec is only accepted on a quick limit order (quick: true, entry: "limit")');
     validSec = value;
@@ -1819,18 +1847,14 @@ export class Bridge {
               ? "5m"
               : opts.candleMinutes === 10
                 ? "10m"
-                : "15m";
-    const barSize =
-      opts.candleMinutes === 30
-        ? BarSizeSetting.MINUTES_THIRTY
-        : opts.candleMinutes === 60
-          ? BarSizeSetting.HOURS_ONE
-          : EMA_TF_BAR_SIZE[tf];
+                : opts.candleMinutes === 30
+                  ? "30m"
+                  : opts.candleMinutes === 60
+                    ? "1h"
+                    : "15m";
+    const barSize = EMA_TF_BAR_SIZE[tf];
     const barSec = opts.candleMinutes * 60;
-    const duration =
-      opts.candleMinutes === 30 || opts.candleMinutes === 60
-        ? "20 D"
-        : emaHistoryDuration(tf, Math.max(opts.emaLen, opts.slowEmaLen));
+    const duration = emaHistoryDuration(tf, Math.max(opts.emaLen, opts.slowEmaLen));
     const contract = this.ibContract(await this.resolveContract(symbol));
     let bars: Candle[];
     try {
@@ -2734,23 +2758,24 @@ export class Bridge {
     }
     const inWindow = bars.filter((bar) => bar.t * 1000 <= nowMs);
     const minBars = project ? len + 2 : len;
-    // Match TradingView's ETH chart: keep only Mon–Fri 04:00–20:00 New York bars (excludes IBKR
-    // overnight ATS bars 20:00–04:00 ET that can pull premarket EMAs way off TV) and drop
-    // zero-trade carry-forward filler bars (`v === 0 && n === 0`). Fall back to all ETH bars only
-    // on ultra-thin tickers that lack enough traded bars in the lookback window.
-    const eth = inWindow.filter((bar) => isNyEthSession(bar.t * 1000));
-    const ethTraded = eth.filter((bar) => bar.v > 0 || bar.n > 0);
-    const usable = ethTraded.length >= minBars ? ethTraded : eth;
+    // Match TradingView's ETH chart for intraday timeframes: keep only Mon–Fri 04:00–20:00 New York
+    // bars (excludes IBKR overnight ATS bars 20:00–04:00 ET that can pull premarket EMAs way off TV)
+    // and drop zero-trade carry-forward filler bars (`v === 0 && n === 0`). Daily (`1d`) bars have
+    // no intraday session split so every returned trading day is kept directly.
+    const sessionBars = tf === "1d" ? inWindow : inWindow.filter((bar) => isNyEthSession(bar.t * 1000));
+    const traded = sessionBars.filter((bar) => bar.v > 0 || bar.n > 0);
+    const usable = traded.length >= minBars ? traded : sessionBars;
     const rawEma = computeEma(
       usable.map((bar) => bar.c),
       len,
     );
     const lastClose = usable.length > 0 ? usable[usable.length - 1]!.c : 0;
+    const tfKind = tf === "1d" ? "daily" : `${tf} ETH`;
     if (rawEma === null) {
       throw new BridgeError(
         422,
         "no_ema",
-        `TWS returned ${usable.length} ${tf} ETH candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len} to compute EMA ${len}`,
+        `TWS returned ${usable.length} ${tfKind} candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len} to compute EMA ${len}`,
       );
     }
     if (!project) return { ema: rawEma, rawEma, bars: usable.length, lastClose };
@@ -2759,7 +2784,7 @@ export class Bridge {
       throw new BridgeError(
         422,
         "no_ema",
-        `TWS returned ${usable.length} ${tf} ETH candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len + 2} to compute Projected EMA ${len}`,
+        `TWS returned ${usable.length} ${tfKind} candle${usable.length === 1 ? "" : "s"} for ${ticker}: need at least ${len + 2} to compute Projected EMA ${len}`,
       );
     }
     return { ema: proj.projected, rawEma, bars: usable.length, lastClose };

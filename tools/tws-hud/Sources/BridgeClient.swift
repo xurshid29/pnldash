@@ -76,17 +76,17 @@ final class BridgeClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
     }
 
     func preview(conn: BridgeConnection, body: [String: Any]) async throws -> BridgePreview {
-        let timeout: TimeInterval = body["ema_len"] != nil ? 10.0 : 3.5
+        let timeout: TimeInterval = body["ema_len"] != nil ? 15.0 : 3.5
         return try await send(conn: conn, method: "POST", path: "/preview", body: body, timeout: timeout)
     }
 
     func order(conn: BridgeConnection, body: [String: Any]) async throws -> BridgeOrderResponse {
-        let timeout: TimeInterval = body["ema_len"] != nil ? 10.0 : 6.0
+        let timeout: TimeInterval = body["ema_len"] != nil ? 15.0 : 6.0
         return try await send(conn: conn, method: "POST", path: "/order", body: body, timeout: timeout)
     }
 
     func arm(conn: BridgeConnection, body: [String: Any]) async throws -> BridgeArmedBounce {
-        let timeout: TimeInterval = body["ema_len"] != nil ? 10.0 : 6.0
+        let timeout: TimeInterval = body["ema_len"] != nil ? 15.0 : 6.0
         return try await send(conn: conn, method: "POST", path: "/arm", body: body, timeout: timeout)
     }
 
@@ -118,7 +118,7 @@ final class BridgeClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
 
     func stop(conn: BridgeConnection, body: [String: Any]) async throws {
         struct Ack: Decodable { let order_id: Int }
-        let timeout: TimeInterval = body["ema_len"] != nil ? 10.0 : 8.0
+        let timeout: TimeInterval = body["ema_len"] != nil ? 15.0 : 8.0
         let _: Ack = try await send(conn: conn, method: "POST", path: "/stop", body: body, timeout: timeout)
     }
 

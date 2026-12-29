@@ -449,6 +449,9 @@ enum BridgeFormat {
     }
 
     static func gtdMin(_ min: Int) -> String {
+        if min >= 1440 && min % 1440 == 0 {
+            return "\(min / 1440)d GTD"
+        }
         if min >= 60 && min % 60 == 0 {
             return "\(min / 60)h GTD"
         }
@@ -467,7 +470,9 @@ enum BridgeFormat {
         guard let d = date else { return nil }
         let df = DateFormatter()
         df.timeZone = tashkentTZ
-        df.dateFormat = "HH:mm:ss"
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tashkentTZ
+        df.dateFormat = cal.isDate(d, inSameDayAs: Date()) ? "HH:mm:ss" : "MMM d HH:mm"
         return df.string(from: d)
     }
 
@@ -545,8 +550,24 @@ enum EmaTimeframe: String, CaseIterable, Identifiable {
     case m5 = "5m"
     case m10 = "10m"
     case m15 = "15m"
+    case m30 = "30m"
+    case h1 = "1h"
+    case h2 = "2h"
+    case h4 = "4h"
+    case d1 = "1d"
 
     var id: String { rawValue }
+
+    var label: String {
+        self == .d1 ? "D" : rawValue
+    }
+
+    var isSwing: Bool {
+        switch self {
+        case .m30, .h1, .h2, .h4, .d1: return true
+        default: return false
+        }
+    }
 
     var defaultGtdMin: Int {
         switch self {
@@ -556,6 +577,11 @@ enum EmaTimeframe: String, CaseIterable, Identifiable {
         case .m5: return 30
         case .m10: return 45
         case .m15: return 60
+        case .m30: return 120
+        case .h1: return 240
+        case .h2: return 360
+        case .h4: return 480
+        case .d1: return 1440
         }
     }
 }
@@ -568,6 +594,10 @@ enum GtdOption: String, CaseIterable, Identifiable {
     case m45 = "45"
     case m60 = "60"
     case m120 = "120"
+    case m240 = "240"
+    case m480 = "480"
+    case d1 = "1440"
+    case d3 = "4320"
 
     var id: String { rawValue }
 
@@ -580,6 +610,10 @@ enum GtdOption: String, CaseIterable, Identifiable {
         case .m45: return "45m"
         case .m60: return "1h"
         case .m120: return "2h"
+        case .m240: return "4h"
+        case .m480: return "8h"
+        case .d1: return "1d"
+        case .d3: return "3d"
         }
     }
 

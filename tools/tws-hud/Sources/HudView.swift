@@ -470,9 +470,13 @@ struct HudView: View {
             // Row 3: EMA / TF / +% / GTD
             HStack(spacing: 5) {
                 numField("EMA", text: $store.emaLen, placeholder: "7", invalid: store.emaLenVal == nil)
-                darkMenuField("TF", label: store.emaTf.rawValue) {
+                darkMenuField(
+                    "TF",
+                    label: store.emaTf.label,
+                    labelColor: store.emaTf.isSwing ? amber : (store.emaTf == .m15 || store.emaTf == .m10 ? green : .white)
+                ) {
                     ForEach(EmaTimeframe.allCases) { tf in
-                        Button(tf.rawValue) { store.emaTf = tf }
+                        Button(tf.label) { store.emaTf = tf }
                     }
                 }
                 numField("+%", text: $store.emaOffsetPct, placeholder: "1", invalid: store.emaOffVal == nil)
@@ -647,7 +651,8 @@ struct HudView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if let f = o.follow, f.active {
-                Text("following \(f.ema_tf) \(f.project_ema == true ? "Proj " : "")EMA\(f.ema_len) (\(BridgeFormat.px(f.ema))\(f.moves > 0 ? ", moved \(f.moves)×" : ""))")
+                let tfLabel = f.ema_tf == "1d" ? "D" : f.ema_tf
+                Text("following \(tfLabel) \(f.project_ema == true ? "Proj " : "")EMA\(f.ema_len) (\(BridgeFormat.px(f.ema))\(f.moves > 0 ? ", moved \(f.moves)×" : ""))")
                     .font(.system(size: 10))
                     .foregroundColor(teal)
                     .fixedSize(horizontal: false, vertical: true)
@@ -743,7 +748,7 @@ struct HudView: View {
             if isHeld && !o.isExitWorking && store.status?.position_manage == true {
                 HStack(spacing: 5) {
                     miniOutlineBtn("SL→BE", tint: green, disabled: busy || !canMoveSl) { store.moveStopBE(o) }
-                    miniOutlineBtn("SL→\(store.slEmaTf.rawValue) EMA\(store.slEmaLen)", tint: teal, disabled: busy || !canMoveSl) {
+                    miniOutlineBtn("SL→\(store.slEmaTf.label) EMA\(store.slEmaLen)", tint: teal, disabled: busy || !canMoveSl) {
                         store.moveStopEma(o)
                     }
                     if supportsSellPx {
@@ -787,11 +792,11 @@ struct HudView: View {
                             .cornerRadius(4)
                         Menu {
                             ForEach(EmaTimeframe.allCases) { tf in
-                                Button(tf.rawValue) { store.slEmaTf = tf }
+                                Button(tf.label) { store.slEmaTf = tf }
                             }
                         } label: {
                             HStack(spacing: 2) {
-                                Text(store.slEmaTf.rawValue)
+                                Text(store.slEmaTf.label)
                                     .font(.system(size: 10.5, design: .monospaced))
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.system(size: 7.5))
@@ -953,6 +958,7 @@ struct HudView: View {
     private func darkMenuField<MenuContent: View>(
         _ title: String,
         label: String,
+        labelColor: Color = .white,
         @ViewBuilder content: () -> MenuContent
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -965,8 +971,8 @@ struct HudView: View {
             } label: {
                 HStack(spacing: 2) {
                     Text(label)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.white)
+                        .font(.system(size: 11, weight: labelColor == .white ? .regular : .bold, design: .monospaced))
+                        .foregroundColor(labelColor)
                         .lineLimit(1)
                     Spacer(minLength: 2)
                     Image(systemName: "chevron.up.chevron.down")

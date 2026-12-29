@@ -32,6 +32,16 @@ expect(BridgeFormat.usd(500) == "$500", "whole usd")
 expect(BridgeFormat.usd(412.5) == "$412.50", "fractional usd")
 expect(BridgeFormat.gtdMin(60) == "1h GTD", "1h GTD")
 expect(BridgeFormat.gtdMin(15) == "15m GTD", "15m GTD")
+expect(BridgeFormat.gtdMin(1440) == "1d GTD", "1d GTD")
+expect(BridgeFormat.gtdMin(4320) == "3d GTD", "3d GTD")
+
+// Higher timeframes & auto-scaled GTD defaults
+expect(EmaTimeframe.m30.defaultGtdMin == 120 && EmaTimeframe.m30.isSwing, "30m default 2h")
+expect(EmaTimeframe.h1.defaultGtdMin == 240 && EmaTimeframe.h1.isSwing, "1h default 4h")
+expect(EmaTimeframe.h2.defaultGtdMin == 360 && EmaTimeframe.h2.isSwing, "2h default 6h")
+expect(EmaTimeframe.h4.defaultGtdMin == 480 && EmaTimeframe.h4.isSwing, "4h default 8h")
+expect(EmaTimeframe.d1.rawValue == "1d" && EmaTimeframe.d1.label == "D" && EmaTimeframe.d1.defaultGtdMin == 1440 && EmaTimeframe.d1.isSwing, "D maps to 1d / 1d GTD")
+expect(!EmaTimeframe.m15.isSwing && EmaTimeframe.m15.label == "15m", "15m stays short-term")
 
 // BridgeSupervisor helper tests
 let nodePath = BridgeSupervisor.resolveNodePath()
@@ -66,7 +76,7 @@ expect(HudGeometry.shouldAdoptChromeTicker(detected: "SGLY", currentTicker: "JUN
 expect(HudGeometry.shouldAdoptChromeTicker(detected: "SGLY", currentTicker: "JUNS", lastSynced: "SGLY", force: true) == true, "explicit sync (⌘R / reopen) adopts Chrome SGLY")
 expect(HudGeometry.shouldAdoptChromeTicker(detected: "SGLY", currentTicker: "", lastSynced: "SGLY", force: false) == true, "empty ticker adopts Chrome SGLY")
 
-print("OK: all TWS HUD unit checks passed (25/25)")
+print("OK: all TWS HUD unit checks passed (33/33)")
 EOF
 
 swiftc \

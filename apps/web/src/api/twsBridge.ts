@@ -66,10 +66,14 @@ export interface BridgeOrderSettings {
 //   limit — a resting GTD limit buy at a named chart level (`limit_price`, e.g. PULL's 20 EMA) +
 //           entryLimitOffsetPct; IB cancels it after entryLimitValidSec.
 export type BridgeEntry = 'now' | 'stop' | 'limit';
-export const BRIDGE_EMA_TIMEFRAMES = ['1m', '2m', '3m', '5m', '10m', '15m'] as const;
+export const BRIDGE_EMA_TIMEFRAMES = ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', '1d'] as const;
 export type BridgeEmaTimeframe = (typeof BRIDGE_EMA_TIMEFRAMES)[number];
 
-export const BRIDGE_EMA_GTD_OPTIONS = [10, 15, 30, 45, 60, 120] as const;
+export function bridgeTfLabel(tf: string): string {
+  return tf === '1d' ? 'D' : tf;
+}
+
+export const BRIDGE_EMA_GTD_OPTIONS = [10, 15, 30, 45, 60, 120, 240, 480, 1440, 4320] as const;
 
 const BRIDGE_EMA_TF_DEFAULT_MIN: Record<BridgeEmaTimeframe, number> = {
   '1m': 10,
@@ -78,6 +82,11 @@ const BRIDGE_EMA_TF_DEFAULT_MIN: Record<BridgeEmaTimeframe, number> = {
   '5m': 30,
   '10m': 45,
   '15m': 60,
+  '30m': 120,
+  '1h': 240,
+  '2h': 360,
+  '4h': 480,
+  '1d': 1440,
 };
 
 export interface BridgeEmaParams {
@@ -98,7 +107,7 @@ export interface BridgeEmaParams {
   maxDipPct?: number;
   /** Require confirmed bounce to reclaim back >= target level (default true). */
   reclaimTarget?: boolean;
-  /** Explicit GTD expiry in minutes (e.g. 10..480), or null/undefined for auto-scaled by timeframe. */
+  /** Explicit GTD expiry in minutes (e.g. 10..10080), or null/undefined for auto-scaled by timeframe. */
   validMin?: number | null;
 }
 
@@ -115,7 +124,7 @@ export interface BridgeQuickBuyParams {
   maxSpreadPct: number;
   /** Optional custom resting limit price ($). When set, places a resting limit (or arms bounce) at this exact price instead of instant buy at ask. */
   customPrice?: number | null;
-  /** Explicit GTD expiry in minutes (1..480) for custom price limit/arm; null/undefined = bridge default. */
+  /** Explicit GTD expiry in minutes (1..10080) for custom price limit/arm; null/undefined = bridge default. */
   validMin?: number | null;
   /** When true with customPrice, arms bounce confirmation locally instead of resting limit in TWS. */
   confirmBounce?: boolean;
@@ -718,7 +727,7 @@ export function tokenLooksRight(token: string): boolean {
 
 const SHORT_MS = 2500;   // status, preview, orders, cancel, halt
 const ORDER_MS = 6000;   // /order: the bridge answers within about a second, more when TWS is slow
-const EMA_ORDER_MS = 10000;   // /order with ema_len: includes a TWS historical candle read before placing
+const EMA_ORDER_MS = 15000;   // /order with ema_len: includes a TWS historical candle read (up to 2 Y daily) before placing
 // /chase reads the ask (0.8 s at most) and waits up to a second for TWS's word on the change.
 const CHASE_MS = 6000;
 // /sell reads the bid and the account's position, may wait for a cancel to be confirmed first
@@ -1159,6 +1168,7 @@ export function bridgeQuickEmaValidMin(order: BridgeOrderSettings, params: Bridg
 }
 
 function fmtGtdMin(min: number): string {
+  if (min >= 1440 && min % 1440 === 0) return `${min / 1440}d GTD`;
   return min >= 60 && min % 60 === 0 ? `${min / 60}h GTD` : `${min}m GTD`;
 }
 
@@ -1175,7 +1185,7 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const bounce = params.confirmBounce ? `touch → +${bp}%${recl} · abort −${ap}% · ` : '';
   const kind = params.projectEma ? `Proj EMA${params.emaLen}` : `EMA${params.emaLen}`;
   return {
-    main: `${effectiveQuickSize(order, params.amountUsd)} @ ${params.emaTf} ${kind}${offset}`,
+    main: `${effectiveQuickSize(order, params.amountUsd)} @ ${bridgeTfLabel(params.emaTf)} ${kind}${offset}`,
     detail: `${bounce}${tp} · ${sl}${validMin}${follow}`,
     short: `@ ${kind}${offset}`,
   };
@@ -1225,7 +1235,7 @@ export function bridgeQuickArmRequest(ticker: string, params: BridgeEmaParams, i
 }
 
 export function bridgeArmedText(a: BridgeArmedBounce): string {
-  const until = clockOf(a.good_until);
+  const until = untilClockOf(a.good_until);
   const liveQuote = a.last != null
     ? `now ${bridgePx(a.last)}`
     : a.last_tick_at != null && a.ask != null
@@ -1266,6 +1276,18 @@ const OPERATOR_TZ = 'Asia/Tashkent';
 function operatorClock(ms: number): string {
   return new Date(ms).toLocaleTimeString('en-GB', {
     timeZone: OPERATOR_TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  });
+}
+function operatorDayKey(ms: number): string {
+  return new Date(ms).toLocaleDateString('en-CA', { timeZone: OPERATOR_TZ });
+}
+// "until 15:06:30" for same-day GTD, or "until 30 Dec 15:06" for multi-day (1d / 3d) GTD.
+function untilClockOf(iso: string | null | undefined): string | null {
+  const ms = iso != null ? Date.parse(iso) : Number.NaN;
+  if (!Number.isFinite(ms)) return null;
+  if (operatorDayKey(ms) === operatorDayKey(Date.now())) return operatorClock(ms);
+  return new Date(ms).toLocaleString('en-GB', {
+    timeZone: OPERATOR_TZ, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
   });
 }
 // "until 15:06:30" and the like, from an ISO time; null when there is none to read.
@@ -1426,7 +1448,7 @@ function waitingText(o: {
   qty: number; limit: number; trigger: number; good_until?: string | null; take_profit: number | null; stop: number | null;
 }): string {
   const parts = [`waiting: buy ${o.qty} if the price reaches ${bridgePx(o.trigger)} (limit ${bridgePx(o.limit)})`];
-  const until = clockOf(o.good_until);
+  const until = untilClockOf(o.good_until);
   if (until != null) parts.push(`until ${until}`);
   if (o.take_profit != null) parts.push(`take-profit ${bridgePx(o.take_profit)}`);
   if (o.stop != null) parts.push(`stop ${bridgePx(o.stop)}`);
@@ -1437,7 +1459,7 @@ function waitingLimitText(o: {
   qty: number; limit: number; good_until?: string | null; take_profit: number | null; stop: number | null;
 }): string {
   const parts = [`waiting: limit buy ${o.qty} @ ${bridgePx(o.limit)}`];
-  const until = clockOf(o.good_until);
+  const until = untilClockOf(o.good_until);
   if (until != null) parts.push(`until ${until}`);
   if (o.take_profit != null) parts.push(`take-profit ${bridgePx(o.take_profit)}`);
   if (o.stop != null) parts.push(`stop ${bridgePx(o.stop)}`);
@@ -1656,7 +1678,7 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
     watch,
     follow: o.follow == null ? null
       : o.follow.active
-        ? `following ${o.follow.ema_tf} ${o.follow.project_ema ? 'Proj ' : ''}EMA${o.follow.ema_len} (${bridgePx(o.follow.ema)}${o.follow.moves > 0 ? `, moved ${o.follow.moves}×` : ''})`
+        ? `following ${bridgeTfLabel(o.follow.ema_tf)} ${o.follow.project_ema ? 'Proj ' : ''}EMA${o.follow.ema_len} (${bridgePx(o.follow.ema)}${o.follow.moves > 0 ? `, moved ${o.follow.moves}×` : ''})`
         : !done && o.follow.stopped_reason != null
           ? `follow stopped: ${o.follow.stopped_reason}`
           : null,

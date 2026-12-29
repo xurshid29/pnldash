@@ -239,7 +239,7 @@ export class BounceWatch {
     const today = nyDate(this.clock());
     const out: ArmedBounceRecord[] = [];
     for (const entry of this.entries.values()) {
-      if (entry.date === today) out.push(cloneRecord(entry.record));
+      if (entry.date === today || isArmedActive(entry.record.state)) out.push(cloneRecord(entry.record));
     }
     return out.reverse();
   }

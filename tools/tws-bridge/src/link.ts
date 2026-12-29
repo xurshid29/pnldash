@@ -1,6 +1,29 @@
 import { BarSizeSetting, EventName, isNonFatalError, WhatToShow } from "@stoqey/ib";
 import type { Contract, ContractDetails, Execution, Order } from "@stoqey/ib";
 import type { IbApi, IbApiFactory } from "./ib.js";
+import { nyInstant } from "./time.js";
+
+/**
+ * Parses the `time` field TWS sends on `historicalData` events into Unix epoch seconds.
+ * With `formatDate = 2`, intraday bars arrive as epoch-second digits (`"1798534800"`), while
+ * daily (`1 day`) bars always arrive as 8-digit exchange calendar dates (`"YYYYMMDD"`).
+ * Daily bars are anchored at 04:00 New York (`nyInstant(date, 240)`) so they sit inside the US
+ * session in both EST and EDT, stay `<= nowMs` throughout pre-market and regular hours, and
+ * close cleanly 12 hours later at the 16:00 ET RTH close.
+ */
+export function parseHistoricalBarTime(raw: string): number | null {
+  const trimmed = String(raw).trim();
+  if (/^\d{8}$/.test(trimmed)) {
+    const year = Number(trimmed.slice(0, 4));
+    const month = Number(trimmed.slice(4, 6));
+    const day = Number(trimmed.slice(6, 8));
+    if (year < 1970 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const ms = nyInstant(`${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}`, 4 * 60);
+    return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : null;
+  }
+  const t = Number(trimmed);
+  return Number.isFinite(t) && t > 0 ? t : null;
+}
 
 /**
  * TWS reports an error against "an id", and request ids share that number space with order ids.
@@ -893,8 +916,8 @@ export class TwsLink {
           pending.resolve(pending.items);
           return;
         }
-        const t = Number(time);
-        if (![t, open, high, low, close].every((x) => Number.isFinite(x)) || t <= 0 || close <= 0) return;
+        const t = parseHistoricalBarTime(time);
+        if (t === null || ![open, high, low, close].every((x) => Number.isFinite(x)) || close <= 0) return;
         pending.items.push({ t, o: open, h: high, l: low, c: close, v: Number.isFinite(volume) && volume > 0 ? volume : 0, n: Number.isFinite(count) && count > 0 ? count : 0 });
       },
     );

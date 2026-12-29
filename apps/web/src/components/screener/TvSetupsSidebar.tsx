@@ -15,7 +15,7 @@ import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceTex
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, quickKey, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
-import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickBuyText, bridgeQuickEmaText, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeQuickBuyParams, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
+import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickBuyText, bridgeQuickEmaText, bridgeTfLabel, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeQuickBuyParams, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
@@ -196,7 +196,7 @@ function loadEmaParams(): QuickStoredSettings {
     const reclaimTarget = typeof v.reclaimTarget === 'boolean' ? v.reclaimTarget : true;
     const followEma = typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma;
     const projectEma = typeof v.projectEma === 'boolean' ? v.projectEma : EMA_DEFAULTS.projectEma;
-    const validMin = typeof v.validMin === 'number' && Number.isInteger(v.validMin) && v.validMin >= 1 && v.validMin <= 480 ? v.validMin : null;
+    const validMin = typeof v.validMin === 'number' && Number.isInteger(v.validMin) && v.validMin >= 1 && v.validMin <= 10080 ? v.validMin : null;
     return { amountUsd, askOffsetPct, maxSpreadPct, emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, confirmBounce, bouncePct, maxDipPct, reclaimTarget, validMin };
   } catch {
     return EMA_DEFAULTS;
@@ -263,7 +263,7 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
   let validMin: number | null = null;
   if (d.validMin !== '') {
     const parsed = Number(d.validMin);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 480) return null;
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 10080) return null;
     validMin = parsed;
   }
   return {
@@ -293,7 +293,7 @@ function parseQuickBuyDraft(d: EmaDraft, customPriceRaw: string): BridgeQuickBuy
   let validMin: number | null = null;
   if (d.validMin !== '') {
     const parsed = Number(d.validMin);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 480) return null;
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 10080) return null;
     validMin = parsed;
   }
   if (custom.value != null) {
@@ -356,13 +356,17 @@ function mergeStoredFromDraft(d: EmaDraft): QuickStoredSettings {
     bouncePct: d.bouncePct.trim() !== '' && Number.isFinite(bouncePct) && bouncePct >= 0.5 && bouncePct <= 5 ? bouncePct : prev.bouncePct,
     maxDipPct: d.maxDipPct.trim() !== '' && Number.isFinite(maxDipPct) && maxDipPct >= 1 && maxDipPct <= 15 ? maxDipPct : prev.maxDipPct,
     reclaimTarget: d.reclaimTarget,
-    validMin: parsedValid === null ? null : (Number.isInteger(parsedValid) && parsedValid >= 1 && parsedValid <= 480 ? parsedValid : prev.validMin),
+    validMin: parsedValid === null ? null : (Number.isInteger(parsedValid) && parsedValid >= 1 && parsedValid <= 10080 ? parsedValid : prev.validMin),
   };
 }
 
 function t2EmaTimeframe(candleTf: string | null | undefined): BridgeEmaTimeframe {
   const raw = (candleTf ?? '15').trim().toLowerCase();
-  const withM = raw.endsWith('m') ? raw : `${raw}m`;
+  if (raw === 'd' || raw === '1d') return '1d';
+  if (raw === '60') return '1h';
+  if (raw === '120') return '2h';
+  if (raw === '240') return '4h';
+  const withM = raw.endsWith('m') || raw.endsWith('h') ? raw : `${raw}m`;
   return (BRIDGE_EMA_TIMEFRAMES as readonly string[]).includes(withM) ? (withM as BridgeEmaTimeframe) : '15m';
 }
 
@@ -1079,7 +1083,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                     !canMoveSl
                       ? 'Remove TP first to place a new stop'
                       : slEmaParams != null
-                        ? `Move stop to live ${slEmaParams.emaTf} EMA${slEmaParams.emaLen} − ${slEmaParams.offsetPct}%`
+                        ? `Move stop to live ${bridgeTfLabel(slEmaParams.emaTf)} EMA${slEmaParams.emaLen} − ${slEmaParams.offsetPct}%`
                         : 'Enter valid EMA length / offset'
                   }
                   onClick={() => {
@@ -1106,7 +1110,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                   title="EMA timeframe"
                   style={{ ...MINI_INPUT, width: 46, padding: '0 2px', flexShrink: 0 }}
                 >
-                  {BRIDGE_EMA_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
+                  {BRIDGE_EMA_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{bridgeTfLabel(tf)}</option>)}
                 </select>
                 <input
                   type="number"
@@ -1701,9 +1705,18 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 <select
                   value={emaDraft.emaTf}
                   onChange={(e) => updateEmaDraft({ emaTf: e.target.value as BridgeEmaTimeframe })}
-                  style={{ ...EMA_INPUT, fontWeight: 700, color: emaDraft.emaTf === '15m' || emaDraft.emaTf === '10m' ? '#73d13d' : '#5cdbd3' }}
+                  style={{
+                    ...EMA_INPUT,
+                    fontWeight: 700,
+                    color:
+                      emaDraft.emaTf === '30m' || emaDraft.emaTf === '1h' || emaDraft.emaTf === '2h' || emaDraft.emaTf === '4h' || emaDraft.emaTf === '1d'
+                        ? '#ffd666'
+                        : emaDraft.emaTf === '15m' || emaDraft.emaTf === '10m'
+                          ? '#73d13d'
+                          : '#5cdbd3',
+                  }}
                 >
-                  {BRIDGE_EMA_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
+                  {BRIDGE_EMA_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{bridgeTfLabel(tf)}</option>)}
                 </select>
               </label>
               <label style={EMA_FIELD}>
@@ -1720,7 +1733,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
               </label>
               <label
                 style={EMA_FIELD}
-                title="Order GTD expiry for EMA & custom @ $ orders (Auto: 1m→10m, 2m→15m, 3m→20m, 5m→30m, 10m→45m, 15m→60m; custom @ $ → 10m)"
+                title="Order GTD expiry for EMA & custom @ $ orders (Auto: 1m→10m, 2m→15m, 3m→20m, 5m→30m, 10m→45m, 15m→1h, 30m→2h, 1h→4h, 2h→6h, 4h→8h, D→1d; custom @ $ → 10m)"
               >
                 <span style={EMA_LABEL}>GTD</span>
                 <select
@@ -1731,7 +1744,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                   <option value="">Auto</option>
                   {BRIDGE_EMA_GTD_OPTIONS.map((m) => (
                     <option key={m} value={String(m)}>
-                      {m >= 60 && m % 60 === 0 ? `${m / 60}h` : `${m}m`}
+                      {m >= 1440 && m % 1440 === 0 ? `${m / 1440}d` : m >= 60 && m % 60 === 0 ? `${m / 60}h` : `${m}m`}
                     </option>
                   ))}
                 </select>

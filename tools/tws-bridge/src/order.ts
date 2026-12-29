@@ -39,7 +39,7 @@ export function roundUp(price: number): number {
 export type Entry = "now" | "stop" | "limit";
 
 /** Supported candle timeframes for live TWS EMA resting-limit quick orders. */
-export const EMA_TIMEFRAMES = ["1m", "2m", "3m", "5m", "10m", "15m"] as const;
+export const EMA_TIMEFRAMES = ["1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h", "2h", "4h", "1d"] as const;
 export type EmaTimeframe = (typeof EMA_TIMEFRAMES)[number];
 
 /**

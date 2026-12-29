@@ -765,5 +765,89 @@ test("quick EMA limit: auto-scales GTD expiry by timeframe (1m=10m, 5m=30m, 15m=
   // Validation
   await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, valid_sec: 1800 }), 400, "bad_request", /valid_sec is only accepted on a quick limit order/);
   await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, valid_sec: 30 }), 400, "bad_request", /valid_sec/);
-  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, valid_sec: 30000 }), 400, "bad_request", /valid_sec/);
+  await refuses(r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, valid_sec: 604801 }), 400, "bad_request", /valid_sec/);
+});
+
+test("quick EMA limit: higher timeframes (30m, 1h, 2h, 4h, 1d) scale GTD, durations, and Daily YYYYMMDD Proj EMA", async (t) => {
+  // Tuesday 2026-12-29 10:30:00 ET (15:30:00 UTC) — middle of RTH, so today's daily candle is still developing.
+  const rthMs = Date.parse("2026-12-29T15:30:00Z");
+  const r = await rig(t, {
+    now: rthMs,
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitValidSec = 600;
+      c.order.entryLimitMaxBelowPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 10.5);
+    },
+  });
+
+  // Build valid ETH bars for 30m, 1h, 2h, 4h (stepping back across weekdays inside 04:00-19:59 ET).
+  const ethBars = (count: number, stepSec: number, close = 10.0) => {
+    const out: Array<{ t: number; o: number; h: number; l: number; c: number; v: number; n: number }> = [];
+    let cursor = Math.floor(rthMs / 1000) - stepSec;
+    while (out.length < count) {
+      if (isNyEthSession(cursor * 1000)) {
+        out.push({ t: cursor, o: close, h: close + 0.1, l: close - 0.1, c: close, v: 5000, n: 25 });
+      }
+      cursor -= stepSec;
+    }
+    return out.reverse();
+  };
+
+  r.world.history.set("ABCD|30 mins", ethBars(25, 1800, 10.0));
+  r.world.history.set("ABCD|1 hour", ethBars(25, 3600, 10.0));
+  r.world.history.set("ABCD|2 hours", ethBars(25, 7200, 10.0));
+  r.world.history.set("ABCD|4 hours", ethBars(25, 14400, 10.0));
+
+  // Daily bars arriving as IBKR YYYYMMDD strings: 14 rising prior days + today's developing bar (20261229)
+  // that opened at 10.00 and spiked to 12.00 live.
+  const dailyDates = [
+    20261209, 20261210, 20261211, 20261214, 20261215, 20261216, 20261217,
+    20261218, 20261221, 20261222, 20261223, 20261224, 20261228,
+  ];
+  const dailyBars = [
+    ...dailyDates.map((d, i) => {
+      const c = 8.0 + i * 0.15;
+      return { t: d, o: c - 0.05, h: c + 0.1, l: c - 0.1, c, v: 200000, n: 800 };
+    }),
+    { t: 20261229, o: 10.0, h: 12.2, l: 9.95, c: 12.0, v: 400000, n: 1500 },
+  ];
+  r.world.history.set("ABCD|1 day", dailyBars);
+
+  const p30 = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "30m", ema_offset_pct: 0 });
+  const p1h = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "1h", ema_offset_pct: 0 });
+  const p2h = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "2h", ema_offset_pct: 0 });
+  const p4h = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "4h", ema_offset_pct: 0 });
+  const p1dRaw = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "1d", ema_offset_pct: 0 });
+  const p1dProjRth = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "1d", ema_offset_pct: 0, project_ema: true });
+  const p1dCustom3d = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "1d", valid_sec: 259200 });
+
+  assert.equal(Date.parse(p30.good_until!) - rthMs, 7_200_000);       // 2h
+  assert.equal(Date.parse(p1h.good_until!) - rthMs, 14_400_000);      // 4h
+  assert.equal(Date.parse(p2h.good_until!) - rthMs, 21_600_000);      // 6h
+  assert.equal(Date.parse(p4h.good_until!) - rthMs, 28_800_000);      // 8h
+  assert.equal(Date.parse(p1dRaw.good_until!) - rthMs, 86_400_000);   // 1d
+  assert.equal(Date.parse(p1dCustom3d.good_until!) - rthMs, 259_200_000); // 3d
+
+  // During RTH (10:30 ET), today's daily bar (20261229) is developing: Proj EMA locks at open (10.00),
+  // ignoring the live 12.00 spike, so it sits well below raw live EMA (which includes c = 12.00).
+  assert.ok(p1dProjRth.limit < p1dRaw.limit, `expected RTH Proj EMA (${p1dProjRth.limit}) < raw EMA (${p1dRaw.limit})`);
+
+  // After 16:00 ET close (17:30 ET = 22:30 UTC), today's daily bar is closed: Proj EMA now advances onto
+  // tomorrow using today's closed 12.00 candle as EMA[1], so it rises above the RTH open-locked value.
+  r.clock.now = Date.parse("2026-12-29T22:30:00Z");
+  const p1dProjAh = await r.bridge.preview({ ticker: "ABCD", quick: true, entry: "limit", ema_len: 7, ema_tf: "1d", ema_offset_pct: 0, project_ema: true });
+  assert.ok(p1dProjAh.limit > p1dProjRth.limit, `expected post-close Proj EMA (${p1dProjAh.limit}) > RTH Proj EMA (${p1dProjRth.limit})`);
+
+  // Verify IBKR-valid duration strings were sent for each timeframe.
+  const reqs = r.world.current.callsOf("reqHistoricalData").map((c) => [c.args[3], c.args[4]]);
+  assert.deepEqual(reqs.slice(0, 5), [
+    ["15 D", "30 mins"],
+    ["1 M", "1 hour"],
+    ["1 M", "2 hours"],
+    ["2 M", "4 hours"],
+    ["1 Y", "1 day"],
+  ]);
 });

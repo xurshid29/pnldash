@@ -606,9 +606,9 @@ final class HudStore: ObservableObject {
         let kind = projectEma ? "Proj EMA\(len)" : "EMA\(len)"
         let off = (emaOffVal ?? 0) > 0 ? " +\(BridgeFormat.trimNum(emaOffVal ?? 0))%" : ""
         if confirmBounce {
-            return "\(live ? "Arm LIVE" : "Arm bounce") \(effectiveSizeLabel) @ \(emaTf.rawValue) \(kind)\(off)"
+            return "\(live ? "Arm LIVE" : "Arm bounce") \(effectiveSizeLabel) @ \(emaTf.label) \(kind)\(off)"
         }
-        return "\(live ? "Limit LIVE" : "Limit") \(effectiveSizeLabel) @ \(emaTf.rawValue) \(kind)\(off)"
+        return "\(live ? "Limit LIVE" : "Limit") \(effectiveSizeLabel) @ \(emaTf.label) \(kind)\(off)"
     }
 
     var emaCollapsedSummary: String {
@@ -616,7 +616,7 @@ final class HudStore: ObservableObject {
         let kind = projectEma ? "Proj EMA\(len)" : "EMA\(len)"
         let off = (emaOffVal ?? 0) > 0 ? " +\(BridgeFormat.trimNum(emaOffVal ?? 0))%" : ""
         let mode = confirmBounce ? " · bounce" : ""
-        return "\(emaTf.rawValue) \(kind)\(off)\(mode)"
+        return "\(emaTf.label) \(kind)\(off)\(mode)"
     }
 
     var emaSubline: String {
