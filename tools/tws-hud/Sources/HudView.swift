@@ -476,7 +476,7 @@ struct HudView: View {
                     labelColor: store.emaTf.isSwing ? amber : (store.emaTf == .m15 || store.emaTf == .m10 ? green : .white)
                 ) {
                     ForEach(EmaTimeframe.allCases) { tf in
-                        Button(tf.label) { store.emaTf = tf }
+                        Button(tf.label) { store.selectEmaTimeframe(tf) }
                     }
                 }
                 numField("+%", text: $store.emaOffsetPct, placeholder: "1", invalid: store.emaOffVal == nil)
@@ -561,6 +561,7 @@ struct HudView: View {
                     .font(.system(size: 9.5))
                     .foregroundColor(muted)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
 

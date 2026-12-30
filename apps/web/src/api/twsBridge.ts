@@ -89,6 +89,28 @@ const BRIDGE_EMA_TF_DEFAULT_MIN: Record<BridgeEmaTimeframe, number> = {
   '1d': 1440,
 };
 
+export interface BridgeBouncePreset {
+  bouncePct: number;
+  maxDipPct: number;
+  maxPullbackPct: number;
+  confirmSec: number;
+}
+
+/** Timeframe-scaled bounce guard defaults applied when switching the EMA timeframe selector. */
+export const BRIDGE_TF_BOUNCE_PRESETS: Record<BridgeEmaTimeframe, BridgeBouncePreset> = {
+  '1m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10 },
+  '2m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10 },
+  '3m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10 },
+  '5m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10 },
+  '10m': { bouncePct: 1.5, maxDipPct: 4, maxPullbackPct: 18, confirmSec: 15 },
+  '15m': { bouncePct: 1.5, maxDipPct: 4, maxPullbackPct: 18, confirmSec: 15 },
+  '30m': { bouncePct: 2,   maxDipPct: 5, maxPullbackPct: 20, confirmSec: 30 },
+  '1h':  { bouncePct: 2,   maxDipPct: 5, maxPullbackPct: 20, confirmSec: 30 },
+  '2h':  { bouncePct: 2.5, maxDipPct: 5, maxPullbackPct: 20, confirmSec: 45 },
+  '4h':  { bouncePct: 2.5, maxDipPct: 5, maxPullbackPct: 20, confirmSec: 45 },
+  '1d':  { bouncePct: 3,   maxDipPct: 6, maxPullbackPct: 22, confirmSec: 60 },
+};
+
 export interface BridgeEmaParams {
   /** Optional dollar size override (null/undefined = bridge default order.amountUsd). */
   amountUsd?: number | null;

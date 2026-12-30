@@ -161,7 +161,14 @@ let confirmingJson = """
 let confirming2h = try JSONDecoder().decode(BridgeArmedBounce.self, from: confirmingJson)
 expect(BridgeFormat.armedSummary(confirming2h).contains("confirming (15s)"), "armedSummary displays confirming countdown")
 
-print("OK: all TWS HUD unit checks passed (37/37)")
+// Timeframe-scaled bounce presets
+expect(EmaTimeframe.m5.defaultBouncePreset == BouncePreset(bouncePct: "1.5", maxDipPct: "3", maxPullbackPct: "15", confirmSec: "10"), "5m bounce preset")
+expect(EmaTimeframe.m15.defaultBouncePreset == BouncePreset(bouncePct: "1.5", maxDipPct: "4", maxPullbackPct: "18", confirmSec: "15"), "15m bounce preset")
+expect(EmaTimeframe.h1.defaultBouncePreset == BouncePreset(bouncePct: "2", maxDipPct: "5", maxPullbackPct: "20", confirmSec: "30"), "1h bounce preset")
+expect(EmaTimeframe.h2.defaultBouncePreset == BouncePreset(bouncePct: "2.5", maxDipPct: "5", maxPullbackPct: "20", confirmSec: "45"), "2h bounce preset")
+expect(EmaTimeframe.d1.defaultBouncePreset == BouncePreset(bouncePct: "3", maxDipPct: "6", maxPullbackPct: "22", confirmSec: "60"), "D bounce preset")
+
+print("OK: all TWS HUD unit checks passed (42/42)")
 EOF
 
 swiftc \

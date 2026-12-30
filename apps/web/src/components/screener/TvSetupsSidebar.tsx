@@ -15,7 +15,7 @@ import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceTex
 import { GradeCell } from '../common/GradeCell';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, quickKey, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
-import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickBuyText, bridgeQuickEmaText, bridgeTfLabel, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeQuickBuyParams, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
+import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, BRIDGE_TF_BOUNCE_PRESETS, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickBuyText, bridgeQuickEmaText, bridgeTfLabel, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeQuickBuyParams, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
@@ -1732,7 +1732,17 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                 <span style={EMA_LABEL}>TF</span>
                 <select
                   value={emaDraft.emaTf}
-                  onChange={(e) => updateEmaDraft({ emaTf: e.target.value as BridgeEmaTimeframe })}
+                  onChange={(e) => {
+                    const tf = e.target.value as BridgeEmaTimeframe;
+                    const preset = BRIDGE_TF_BOUNCE_PRESETS[tf];
+                    updateEmaDraft({
+                      emaTf: tf,
+                      bouncePct: String(preset.bouncePct),
+                      maxDipPct: String(preset.maxDipPct),
+                      maxPullbackPct: String(preset.maxPullbackPct),
+                      confirmSec: String(preset.confirmSec),
+                    });
+                  }}
                   style={{
                     ...EMA_INPUT,
                     fontWeight: 700,

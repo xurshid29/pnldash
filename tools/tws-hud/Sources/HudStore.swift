@@ -156,6 +156,17 @@ final class HudStore: ObservableObject {
         emaPreviewError = nil
     }
 
+    /// Switches EMA timeframe and loads its recommended bounce guard defaults (user can still edit freely afterwards).
+    func selectEmaTimeframe(_ tf: EmaTimeframe) {
+        guard tf != emaTf else { return }
+        emaTf = tf
+        let preset = tf.defaultBouncePreset
+        bouncePct = preset.bouncePct
+        maxDipPct = preset.maxDipPct
+        maxPullbackPct = preset.maxPullbackPct
+        confirmSec = preset.confirmSec
+    }
+
     func reloadConfig() {
         switch BridgeConfigLoader.load() {
         case .ok(let conn):

@@ -614,6 +614,29 @@ enum EmaTimeframe: String, CaseIterable, Identifiable {
         case .d1: return 1440
         }
     }
+
+    /// Timeframe-scaled defaults applied when the operator switches the TF picker.
+    var defaultBouncePreset: BouncePreset {
+        switch self {
+        case .m1, .m2, .m3, .m5:
+            return BouncePreset(bouncePct: "1.5", maxDipPct: "3", maxPullbackPct: "15", confirmSec: "10")
+        case .m10, .m15:
+            return BouncePreset(bouncePct: "1.5", maxDipPct: "4", maxPullbackPct: "18", confirmSec: "15")
+        case .m30, .h1:
+            return BouncePreset(bouncePct: "2", maxDipPct: "5", maxPullbackPct: "20", confirmSec: "30")
+        case .h2, .h4:
+            return BouncePreset(bouncePct: "2.5", maxDipPct: "5", maxPullbackPct: "20", confirmSec: "45")
+        case .d1:
+            return BouncePreset(bouncePct: "3", maxDipPct: "6", maxPullbackPct: "22", confirmSec: "60")
+        }
+    }
+}
+
+struct BouncePreset: Equatable {
+    let bouncePct: String
+    let maxDipPct: String
+    let maxPullbackPct: String
+    let confirmSec: String
 }
 
 enum GtdOption: String, CaseIterable, Identifiable {
