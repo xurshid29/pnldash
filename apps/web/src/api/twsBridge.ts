@@ -105,6 +105,10 @@ export interface BridgeEmaParams {
   bouncePct?: number;
   /** Max drop (%) below target before aborting as a falling knife (default 5%). */
   maxDipPct?: number;
+  /** Max pullback (%) from arm/peak high to target before blocking/aborting as a crash (default 20%, 0 = off). */
+  maxPullbackPct?: number;
+  /** Seconds price must hold >= trigger before firing buy (default 15s, 0 = instant). */
+  confirmSec?: number;
   /** Require confirmed bounce to reclaim back >= target level (default true). */
   reclaimTarget?: boolean;
   /** Explicit GTD expiry in minutes (e.g. 10..10080), or null/undefined for auto-scaled by timeframe. */
@@ -130,6 +134,8 @@ export interface BridgeQuickBuyParams {
   confirmBounce?: boolean;
   bouncePct?: number;
   maxDipPct?: number;
+  maxPullbackPct?: number;
+  confirmSec?: number;
   reclaimTarget?: boolean;
 }
 
@@ -160,6 +166,10 @@ export interface BridgeArmedBounce {
   bounce_pct: number;
   max_dip_pct: number;
   reclaim_target?: boolean;
+  max_pullback_pct?: number;
+  confirm_sec?: number;
+  peak_price?: number | null;
+  confirming_since?: string | null;
   take_profit_pct: number;
   stop_pct: number;
   qty: number | null;
@@ -253,6 +263,8 @@ export interface BridgeStatus {
 export interface BridgeArmRequest extends BridgeOrderRequest {
   bounce_pct?: number;
   max_dip_pct?: number;
+  max_pullback_pct?: number;
+  confirm_sec?: number;
   reclaim_target?: boolean;
 }
 
@@ -1184,8 +1196,12 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const follow = params.followEma ? ' · follow ↑' : '';
   const bp = params.bouncePct ?? 2;
   const ap = params.maxDipPct ?? 5;
+  const mp = params.maxPullbackPct ?? 20;
+  const cs = params.confirmSec ?? 15;
   const recl = params.reclaimTarget !== false ? ' & ≥lvl' : '';
-  const bounce = params.confirmBounce ? `touch → +${bp}%${recl} · abort −${ap}% · ` : '';
+  const hold = cs > 0 ? ` · ${cs}s` : '';
+  const maxDrop = mp > 0 ? ` · max −${mp}%` : '';
+  const bounce = params.confirmBounce ? `touch → +${bp}%${recl}${hold} · abort −${ap}%${maxDrop} · ` : '';
   const kind = params.projectEma ? `Proj EMA${params.emaLen}` : `EMA${params.emaLen}`;
   return {
     main: `${effectiveQuickSize(order, params.amountUsd)} @ ${bridgeTfLabel(params.emaTf)} ${kind}${offset}`,
@@ -1207,10 +1223,14 @@ export function bridgeQuickBuyText(order: BridgeOrderSettings, params: BridgeQui
     if (params.confirmBounce) {
       const bp = params.bouncePct ?? 2;
       const ap = params.maxDipPct ?? 5;
+      const mp = params.maxPullbackPct ?? 20;
+      const cs = params.confirmSec ?? 15;
       const recl = params.reclaimTarget !== false ? ' & ≥lvl' : '';
+      const hold = cs > 0 ? ` · ${cs}s` : '';
+      const maxDrop = mp > 0 ? ` · max −${mp}%` : '';
       return {
         main: `${size} @ ${px}`,
-        detail: `touch ≤ ${px} → +${bp}%${recl} · abort −${ap}% · ${tp} · ${sl} · ${gtd}`,
+        detail: `touch ≤ ${px} → +${bp}%${recl}${hold} · abort −${ap}%${maxDrop} · ${tp} · ${sl} · ${gtd}`,
         short: `@ ${px}`,
       };
     }
@@ -1233,6 +1253,8 @@ export function bridgeQuickArmRequest(ticker: string, params: BridgeEmaParams, i
     ...bridgeQuickEmaRequest(ticker, params, includeAmountUsd),
     bounce_pct: params.bouncePct ?? 2,
     max_dip_pct: params.maxDipPct ?? 5,
+    max_pullback_pct: params.maxPullbackPct ?? 20,
+    confirm_sec: params.confirmSec ?? 15,
     reclaim_target: params.reclaimTarget !== false,
   };
 }
@@ -1252,15 +1274,20 @@ export function bridgeArmedText(a: BridgeArmedBounce): string {
     : '';
   if (a.state === 'waiting') {
     const parts = [`armed @ ${bridgePx(a.target)}${emaTag}`, 'waiting for touch', `abort < ${bridgePx(a.floor)}`];
+    if (a.max_pullback_pct != null && a.max_pullback_pct > 0) parts.push(`max drop −${a.max_pullback_pct}%`);
+    if (a.confirm_sec != null && a.confirm_sec > 0) parts.push(`hold ${a.confirm_sec}s`);
     if (a.follow != null) parts.push(a.follow.moves > 0 ? `follow ↑ (${a.follow.moves}×)` : 'follow ↑');
     if (liveQuote != null) parts.push(liveQuote);
     if (until != null) parts.push(`until ${until}`);
     return parts.join(' · ');
   }
   if (a.state === 'touched') {
+    const holdTxt = a.confirm_sec != null && a.confirm_sec > 0
+      ? (a.confirming_since != null ? ` · confirming (${a.confirm_sec}s)` : ` · hold ${a.confirm_sec}s`)
+      : '';
     const parts = [
       `touched low ${bridgePx(a.dip_low ?? a.target)}${emaTag}`,
-      a.trigger_price != null ? `buys ≥ ${bridgePx(a.trigger_price)} (+${a.bounce_pct}%)` : `waiting +${a.bounce_pct}%`,
+      (a.trigger_price != null ? `buys ≥ ${bridgePx(a.trigger_price)} (+${a.bounce_pct}%)` : `waiting +${a.bounce_pct}%`) + holdTxt,
       `abort < ${bridgePx(a.floor)}`,
     ];
     if (liveQuote != null) parts.push(liveQuote);
@@ -1414,6 +1441,8 @@ export function bridgeQuickBuyArmRequest(ticker: string, params: BridgeQuickBuyP
     ...bridgeQuickBuyRequest(ticker, params),
     bounce_pct: params.bouncePct ?? 2,
     max_dip_pct: params.maxDipPct ?? 5,
+    max_pullback_pct: params.maxPullbackPct ?? 20,
+    confirm_sec: params.confirmSec ?? 15,
     reclaim_target: params.reclaimTarget !== false,
   };
 }

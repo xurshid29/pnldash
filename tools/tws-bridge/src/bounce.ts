@@ -42,7 +42,11 @@ export const BOUNCE_DEFAULT_PCT = 2.0;
 export const BOUNCE_DEFAULT_MAX_DIP_PCT = 5.0;
 /** Default: require price to reclaim back >= target level (prevents weak dead-cat bounces below a broken EMA). */
 export const BOUNCE_DEFAULT_RECLAIM = true;
-/** Hard ceiling (%) above the target level: never chase a runaway bounce beyond this. */
+/** Default max pullback (%) from arm/peak high to target before blocking/aborting as a waterfall crash (0 = off). */
+export const BOUNCE_DEFAULT_MAX_PULLBACK_PCT = 20.0;
+/** Default seconds price must hold >= trigger without slipping back before firing the buy (0 = instant). */
+export const BOUNCE_DEFAULT_CONFIRM_SEC = 15;
+/** Minimum chase ceiling (%) above the target level (expands to bounce_pct + 3% when bounce_pct > 3%). */
 export const BOUNCE_MAX_CHASE_PCT = 6.0;
 /** Small marketable buffer (%) above trigger/ask on confirmed bounce so the buy limit fills cleanly. */
 export const BOUNCE_BUY_SLIP_PCT = 0.5;
@@ -79,6 +83,14 @@ export interface ArmedBounceRecord {
   max_dip_pct: number;
   /** When true, bounce trigger is at least `target` (must reclaim back above EMA / level, not bounce below it). */
   reclaim_target: boolean;
+  /** Max % drop from arm/peak high to target before blocking/aborting as a crash (0 = off). */
+  max_pullback_pct: number;
+  /** Seconds price must hold >= trigger before firing the buy (0 = instant). */
+  confirm_sec: number;
+  /** Highest price observed from arm time while waiting for touch (feeds max_pullback_pct guard). */
+  peak_price: number | null;
+  /** ISO timestamp when price first held >= trigger during confirm_sec countdown; null otherwise. */
+  confirming_since: string | null;
   take_profit_pct: number;
   stop_pct: number;
   qty: number | null;
@@ -121,6 +133,8 @@ export interface ArmBounceSpec {
   bouncePct: number;
   maxDipPct: number;
   reclaimTarget?: boolean;
+  maxPullbackPct?: number;
+  confirmSec?: number;
   takeProfitPct: number;
   stopPct: number;
   qty: number | null;
@@ -157,6 +171,8 @@ export interface BounceWatchOptions {
   streamSilentMs?: number;
   /** How often an armed bounce with `follow_ema: true` checks live EMA while waiting (default 30 s; 0 = off). */
   followIntervalMs?: number;
+  /** Milliseconds per `confirm_sec` second (default 1000; tests shorten this). */
+  confirmUnitMs?: number;
 }
 
 interface Entry {
@@ -172,6 +188,9 @@ interface Entry {
   silentTimer: NodeJS.Timeout | null;
   followTimer: NodeJS.Timeout | null;
   followInFlight: boolean;
+  confirmTimer: NodeJS.Timeout | null;
+  confirmSinceMs: number | null;
+  confirmRefPrice: number | null;
 }
 
 export function isArmedActive(state: ArmedBounceState): boolean {
@@ -201,6 +220,7 @@ export class BounceWatch {
   private readonly streamRetryMs: number;
   private readonly streamSilentMs: number;
   private readonly followIntervalMs: number;
+  private readonly confirmUnitMs: number;
   private readonly entries = new Map<string, Entry>();
   private seq = 0;
   private closed = false;
@@ -214,6 +234,7 @@ export class BounceWatch {
     this.streamRetryMs = options.streamRetryMs ?? STREAM_RETRY_MS;
     this.streamSilentMs = options.streamSilentMs ?? STREAM_SILENT_MS;
     this.followIntervalMs = options.followIntervalMs ?? FOLLOW_INTERVAL_MS;
+    this.confirmUnitMs = options.confirmUnitMs ?? 1000;
   }
 
   close(): void {
@@ -274,8 +295,11 @@ export class BounceWatch {
     }
 
     const now = this.clock();
+    const maxPullbackPct = spec.maxPullbackPct ?? BOUNCE_DEFAULT_MAX_PULLBACK_PCT;
+    const confirmSec = spec.confirmSec ?? BOUNCE_DEFAULT_CONFIRM_SEC;
+    const chaseCapPct = Math.max(BOUNCE_MAX_CHASE_PCT, spec.bouncePct + 3);
     const floor = roundDown(spec.target * (1 - spec.maxDipPct / 100));
-    const maxChase = roundNearest(spec.target * (1 + BOUNCE_MAX_CHASE_PCT / 100));
+    const maxChase = roundNearest(spec.target * (1 + chaseCapPct / 100));
     if (spec.initialAsk !== null && spec.initialAsk < floor - PRICE_EPS) {
       const dropPct = Math.abs(((spec.initialAsk - spec.target) / spec.target) * 100).toFixed(1);
       throw new BridgeError(
@@ -284,11 +308,22 @@ export class BounceWatch {
         `live ask ${formatPrice(spec.initialAsk)} is already ${dropPct}% below target ${formatPrice(spec.target)} (abort floor ${formatPrice(floor)})`,
       );
     }
+    if (maxPullbackPct > 0 && spec.initialAsk !== null && spec.initialAsk > spec.target + PRICE_EPS) {
+      const pullbackPct = ((spec.initialAsk - spec.target) / spec.initialAsk) * 100;
+      if (pullbackPct > maxPullbackPct + PRICE_EPS) {
+        throw new BridgeError(
+          422,
+          "too_extended",
+          `live ask ${formatPrice(spec.initialAsk)} is ${pullbackPct.toFixed(1)}% above target ${formatPrice(spec.target)} (max drop ${maxPullbackPct}%): waiting for a -${pullbackPct.toFixed(1)}% drop is a crash, not a pullback`,
+        );
+      }
+    }
 
     const reclaimTarget = spec.reclaimTarget ?? BOUNCE_DEFAULT_RECLAIM;
     const alreadyTouched = spec.initialAsk !== null && spec.initialAsk <= spec.target + PRICE_EPS;
     const dipLow = alreadyTouched && spec.initialAsk !== null ? spec.initialAsk : null;
     const triggerPrice = dipLow !== null ? computeBounceTrigger(dipLow, spec.bouncePct, reclaimTarget ? spec.target : null) : null;
+    const peakPrice = spec.initialAsk !== null ? Math.max(spec.initialAsk, spec.target) : null;
     this.seq += 1;
     const armId = `arm-${this.seq}`;
     const record: ArmedBounceRecord = {
@@ -308,6 +343,10 @@ export class BounceWatch {
       bounce_pct: spec.bouncePct,
       max_dip_pct: spec.maxDipPct,
       reclaim_target: reclaimTarget,
+      max_pullback_pct: maxPullbackPct,
+      confirm_sec: confirmSec,
+      peak_price: peakPrice,
+      confirming_since: null,
       take_profit_pct: spec.takeProfitPct,
       stop_pct: spec.stopPct,
       qty: spec.qty,
@@ -353,6 +392,9 @@ export class BounceWatch {
       silentTimer: null,
       followTimer: null,
       followInFlight: false,
+      confirmTimer: null,
+      confirmSinceMs: null,
+      confirmRefPrice: null,
     };
     this.entries.set(armId, entry);
 
@@ -363,8 +405,11 @@ export class BounceWatch {
 
     this.journal.write("bounce_armed", { ...record });
     this.say(
-      `armed bounce ${armId} ${ticker}: touch <= ${formatPrice(record.target)} -> +${record.bounce_pct}% bounce ` +
-        `(abort < ${formatPrice(record.floor)}, max ${formatPrice(record.max_chase)}, until ${nyTime(spec.goodUntilMs)} New York)` +
+      `armed bounce ${armId} ${ticker}: touch <= ${formatPrice(record.target)} -> +${record.bounce_pct}% bounce` +
+        (confirmSec > 0 ? ` (hold ${confirmSec}s)` : "") +
+        ` (abort < ${formatPrice(record.floor)},` +
+        (maxPullbackPct > 0 ? ` max drop -${maxPullbackPct}%,` : "") +
+        ` max ${formatPrice(record.max_chase)}, until ${nyTime(spec.goodUntilMs)} New York)` +
         (record.follow
           ? ` [follow ${record.follow.ema_tf} ${record.follow.project_ema ? "Proj " : ""}EMA ${record.follow.ema_len} upward]`
           : record.ema_tf !== null && record.ema_len !== null
@@ -411,6 +456,7 @@ export class BounceWatch {
     for (const entry of this.entries.values()) {
       entry.streamId = null;
       this.clearStreamTimers(entry);
+      this.clearConfirm(entry);
       if (entry.record.state === "waiting" || entry.record.state === "touched") {
         entry.record.quote_error = "TWS disconnected — waiting to reconnect";
       }
@@ -550,9 +596,10 @@ export class BounceWatch {
       if (livePx !== null && livePx < newFloor - PRICE_EPS) return;
 
       const prevTarget = rec.target;
+      const chaseCapPct = Math.max(BOUNCE_MAX_CHASE_PCT, rec.bounce_pct + 3);
       rec.target = reading.target;
       rec.floor = newFloor;
-      rec.max_chase = roundNearest(reading.target * (1 + BOUNCE_MAX_CHASE_PCT / 100));
+      rec.max_chase = roundNearest(reading.target * (1 + chaseCapPct / 100));
       rec.follow.ema = reading.ema;
       rec.follow.moves += 1;
       this.journal.write("bounce_follow_move", {
@@ -571,6 +618,7 @@ export class BounceWatch {
 
       // If live price is already at/below the stepped-up target (and above floor), enter touched state now and lock target.
       if (livePx !== null && livePx <= rec.target + PRICE_EPS) {
+        if (this.checkPullbackCrash(entry, livePx)) return;
         this.clearFollowTimer(entry);
         rec.state = "touched";
         rec.dip_low = livePx;
@@ -590,9 +638,46 @@ export class BounceWatch {
     }
   }
 
+  private clearConfirm(entry: Entry): void {
+    if (entry.confirmTimer !== null) {
+      clearTimeout(entry.confirmTimer);
+      entry.confirmTimer = null;
+    }
+    entry.confirmSinceMs = null;
+    entry.confirmRefPrice = null;
+    entry.record.confirming_since = null;
+  }
+
+  /**
+   * Anti-waterfall guard: if price ran up after arming (or started high) and crashed more than
+   * `max_pullback_pct` from `peak_price` down to `touchPrice`, abort instead of catching the knife.
+   */
+  private checkPullbackCrash(entry: Entry, touchPrice: number): boolean {
+    const rec = entry.record;
+    if (!(rec.max_pullback_pct > 0) || rec.peak_price === null || !(rec.peak_price > touchPrice + PRICE_EPS)) {
+      return false;
+    }
+    const dropPct = ((rec.peak_price - touchPrice) / rec.peak_price) * 100;
+    if (!(dropPct > rec.max_pullback_pct + PRICE_EPS)) return false;
+    const reason = `aborted: dropped -${dropPct.toFixed(1)}% from peak ${formatPrice(rec.peak_price)} to ${formatPrice(touchPrice)} (max drop ${rec.max_pullback_pct}%)`;
+    this.finish(entry, "aborted", reason);
+    this.journal.write("bounce_aborted", {
+      arm_id: rec.arm_id,
+      ticker: rec.ticker,
+      target: rec.target,
+      peak_price: rec.peak_price,
+      max_pullback_pct: rec.max_pullback_pct,
+      price: touchPrice,
+      reason,
+    });
+    this.say(`armed bounce ${rec.arm_id} ${rec.ticker}: ${reason} — no order sent`);
+    return true;
+  }
+
   private release(entry: Entry): void {
     this.clearStreamTimers(entry);
     this.clearFollowTimer(entry);
+    this.clearConfirm(entry);
     if (entry.expiryTimer !== null) {
       clearTimeout(entry.expiryTimer);
       entry.expiryTimer = null;
@@ -680,9 +765,13 @@ export class BounceWatch {
       return;
     }
 
-    // 2. Waiting -> Touched phase: last trade or ask dips to/below target level.
+    // 2. Waiting -> Touched phase: track peak while waiting; touch <= target locks or aborts if waterfall.
     if (rec.state === "waiting") {
+      if ((field === "last" || field === "ask") && (rec.peak_price === null || price > rec.peak_price + PRICE_EPS)) {
+        rec.peak_price = price;
+      }
       if ((field === "last" || field === "ask") && price <= rec.target + PRICE_EPS) {
+        if (this.checkPullbackCrash(entry, price)) return;
         this.clearFollowTimer(entry); // Target & floor lock permanently once touched.
         rec.state = "touched";
         rec.dip_low = price;
@@ -695,14 +784,16 @@ export class BounceWatch {
           trigger_price: rec.trigger_price,
         });
         this.say(
-          `armed bounce ${armId} ${rec.ticker}: touched ${formatPrice(price)} — waiting for +${rec.bounce_pct}% bounce >= ${formatPrice(rec.trigger_price)}`,
+          `armed bounce ${armId} ${rec.ticker}: touched ${formatPrice(price)} — waiting for +${rec.bounce_pct}% bounce >= ${formatPrice(rec.trigger_price)}` +
+            (rec.confirm_sec > 0 ? ` (hold ${rec.confirm_sec}s)` : ""),
         );
       }
       return;
     }
 
-    // 3. Touched phase: track lower lows, or trigger on confirmed rebound (with bid-lift spread guard).
+    // 3. Touched phase: track lower lows, or confirm & trigger on sustained rebound (with bid-lift spread guard).
     if (rec.dip_low !== null && (field === "last" || field === "ask") && price < rec.dip_low - PRICE_EPS) {
+      this.clearConfirm(entry);
       rec.dip_low = price;
       rec.trigger_price = computeBounceTrigger(price, rec.bounce_pct, rec.reclaim_target ? rec.target : null);
       return;
@@ -710,6 +801,26 @@ export class BounceWatch {
 
     const trig = rec.trigger_price;
     if (trig === null) return;
+
+    // While holding for `confirm_sec`, any drop back under trigger (or bid collapsing back to dip_low) resets confirmation.
+    if (entry.confirmSinceMs !== null) {
+      const slipped =
+        (field === "last" && price < trig - PRICE_EPS) ||
+        (field === "ask" && price < trig - PRICE_EPS) ||
+        (field === "bid" && rec.dip_low !== null && price <= rec.dip_low + PRICE_EPS);
+      if (slipped) {
+        this.clearConfirm(entry);
+        this.journal.write("bounce_confirm_reset", {
+          arm_id: armId,
+          ticker: rec.ticker,
+          field,
+          price,
+          trigger_price: trig,
+        });
+        return;
+      }
+    }
+
     // Spread-noise guard: when TWS has reported a live bid, require buyers to actually lift the
     // bid above `dip_low` so bid->ask ping-pong prints inside a wide pre-market spread never fire.
     const bidLifted = rec.bid === null || rec.dip_low === null || rec.bid > rec.dip_low + PRICE_EPS;
@@ -718,10 +829,81 @@ export class BounceWatch {
       (field === "bid" && rec.ask !== null && rec.bid !== null && rec.bid >= trig - PRICE_EPS);
     if (!bounced) return;
 
+    if (rec.confirm_sec <= 0) {
+      this.triggerBounce(entry, price, now);
+      return;
+    }
+
+    const holdMs = rec.confirm_sec * this.confirmUnitMs;
+    if (entry.confirmSinceMs === null) {
+      entry.confirmSinceMs = now;
+      entry.confirmRefPrice = price;
+      rec.confirming_since = new Date(now).toISOString();
+      const timer = setTimeout(() => this.onConfirmElapsed(armId), holdMs);
+      timer.unref();
+      entry.confirmTimer = timer;
+      this.journal.write("bounce_confirming", {
+        arm_id: armId,
+        ticker: rec.ticker,
+        price,
+        trigger_price: trig,
+        confirm_sec: rec.confirm_sec,
+      });
+      this.say(
+        `armed bounce ${armId} ${rec.ticker}: reached ${formatPrice(price)} (>= ${formatPrice(trig)}) — holding ${rec.confirm_sec}s to confirm`,
+      );
+      return;
+    }
+
+    entry.confirmRefPrice = price;
+    if (now - entry.confirmSinceMs >= holdMs) {
+      this.triggerBounce(entry, price, now);
+    }
+  }
+
+  private onConfirmElapsed(armId: string): void {
+    const entry = this.entries.get(armId);
+    if (entry === undefined || this.closed) return;
+    entry.confirmTimer = null;
+    const rec = entry.record;
+    if (rec.state !== "touched" || entry.confirmSinceMs === null) return;
+    const now = this.clock();
+    if (now >= entry.goodUntilMs) {
+      this.onExpire(armId);
+      return;
+    }
+    if (!this.link.isReady()) {
+      this.clearConfirm(entry);
+      return;
+    }
+    const trig = rec.trigger_price;
+    if (trig === null) {
+      this.clearConfirm(entry);
+      return;
+    }
+    const bidLifted = rec.bid === null || rec.dip_low === null || rec.bid > rec.dip_low + PRICE_EPS;
+    const heldByLast = rec.last !== null && rec.last >= trig - PRICE_EPS && bidLifted;
+    const heldByBid = rec.bid !== null && rec.ask !== null && rec.bid >= trig - PRICE_EPS;
+    const askOk = rec.ask === null || rec.ask >= trig - PRICE_EPS;
+    if ((!heldByLast && !heldByBid) || !askOk) {
+      this.clearConfirm(entry);
+      return;
+    }
+    const refPx = rec.last ?? entry.confirmRefPrice ?? trig;
+    this.triggerBounce(entry, refPx, now);
+  }
+
+  private triggerBounce(entry: Entry, price: number, now: number): void {
+    const rec = entry.record;
+    const armId = rec.arm_id;
+    const trig = rec.trigger_price;
+    if (trig === null) return;
+
     const freshAsk = rec.ask !== null && now - entry.askAtMs <= ASK_FRESH_MS ? rec.ask : null;
     const refPx = freshAsk !== null ? Math.max(freshAsk, price) : price;
     if (refPx > rec.max_chase + PRICE_EPS) {
-      const reason = `aborted: bounced to ${formatPrice(refPx)}, above +${BOUNCE_MAX_CHASE_PCT}% chase cap (${formatPrice(rec.max_chase)})`;
+      const chaseCapPct = Math.max(BOUNCE_MAX_CHASE_PCT, rec.bounce_pct + 3);
+      const reason = `aborted: bounced to ${formatPrice(refPx)}, above +${chaseCapPct}% chase cap (${formatPrice(rec.max_chase)})`;
       this.finish(entry, "aborted", reason);
       this.journal.write("bounce_aborted", {
         arm_id: armId,

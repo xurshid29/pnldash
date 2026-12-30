@@ -497,11 +497,22 @@ struct HudView: View {
 
             // Row 4b: Bounce tuning strip
             if store.confirmBounce {
-                HStack(spacing: 8) {
-                    inlineTinyField("BOUNCE +%", text: $store.bouncePct, tint: amber)
-                    inlineTinyField("ABORT −%", text: $store.maxDipPct, tint: Color(red: 1.0, green: 0.56, blue: 0.56))
-                    Spacer(minLength: 0)
-                    toggleChip("Reclaim ≥ lvl", isOn: $store.reclaimTarget, tint: amber)
+                VStack(spacing: 4) {
+                    HStack(spacing: 8) {
+                        inlineTinyField("BOUNCE +%", text: $store.bouncePct, tint: amber, invalid: store.bounceVal == nil)
+                            .help("Rebound % above dip low required to confirm bounce (0.5–10%)")
+                        inlineTinyField("ABORT −%", text: $store.maxDipPct, tint: Color(red: 1.0, green: 0.56, blue: 0.56), invalid: store.maxDipVal == nil)
+                            .help("Max % drop below target before aborting as a falling knife (1–15%)")
+                        Spacer(minLength: 0)
+                        toggleChip("Reclaim ≥ lvl", isOn: $store.reclaimTarget, tint: amber)
+                    }
+                    HStack(spacing: 8) {
+                        inlineTinyField("MAX DROP %", text: $store.maxPullbackPct, tint: Color(red: 1.0, green: 0.56, blue: 0.56), invalid: store.maxPullbackVal == nil)
+                            .help("Max % pullback from arm/peak high to target (default 20%, 0 = off; blocks waterfall crashes like AKAN)")
+                        inlineTinyField("HOLD s", text: $store.confirmSec, tint: teal, invalid: store.confirmSecVal == nil)
+                            .help("Seconds price must hold ≥ trigger before firing buy (default 15s, 0 = instant)")
+                        Spacer(minLength: 0)
+                    }
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 5)
@@ -993,7 +1004,7 @@ struct HudView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func inlineTinyField(_ label: String, text: Binding<String>, tint: Color) -> some View {
+    private func inlineTinyField(_ label: String, text: Binding<String>, tint: Color, invalid: Bool = false) -> some View {
         HStack(spacing: 4) {
             Text(label)
                 .font(.system(size: 8.5, weight: .bold))
@@ -1004,7 +1015,7 @@ struct HudView: View {
                 .multilineTextAlignment(.center)
                 .frame(width: 34, height: 21)
                 .background(fieldBg)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(border, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(invalid ? red : border, lineWidth: 1))
                 .cornerRadius(4)
         }
     }

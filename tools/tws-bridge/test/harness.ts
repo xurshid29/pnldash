@@ -55,6 +55,7 @@ export interface RigOptions {
   emaFollowIntervalMs?: number;
   bounceStreamRetryMs?: number;
   bounceStreamSilentMs?: number;
+  bounceConfirmUnitMs?: number;
   now?: number;
   saveHalted?: (halted: boolean) => void;
 }
@@ -129,6 +130,7 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     groupLookupTimeoutMs: options.groupLookupTimeoutMs ?? 1000,
     ...(options.bounceStreamRetryMs === undefined ? {} : { bounceStreamRetryMs: options.bounceStreamRetryMs }),
     ...(options.bounceStreamSilentMs === undefined ? {} : { bounceStreamSilentMs: options.bounceStreamSilentMs }),
+    ...(options.bounceConfirmUnitMs === undefined ? {} : { bounceConfirmUnitMs: options.bounceConfirmUnitMs }),
   });
   t.after(() => {
     bridge.close();

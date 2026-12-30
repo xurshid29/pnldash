@@ -2,7 +2,14 @@ import { BarSizeSetting, SecType } from "@stoqey/ib";
 import type { Contract, ContractDetails, Order } from "@stoqey/ib";
 import { isDone, isLiveOrder, OrderBook } from "./book.js";
 import type { BookLeg, ExitState, LegState, OrderRecord, OrderSource, PriceChange } from "./book.js";
-import { BOUNCE_DEFAULT_MAX_DIP_PCT, BOUNCE_DEFAULT_PCT, BOUNCE_DEFAULT_RECLAIM, BounceWatch } from "./bounce.js";
+import {
+  BOUNCE_DEFAULT_CONFIRM_SEC,
+  BOUNCE_DEFAULT_MAX_DIP_PCT,
+  BOUNCE_DEFAULT_MAX_PULLBACK_PCT,
+  BOUNCE_DEFAULT_PCT,
+  BOUNCE_DEFAULT_RECLAIM,
+  BounceWatch,
+} from "./bounce.js";
 import type { ArmedBounceRecord } from "./bounce.js";
 import type { AutoConfig, AutoT2Config, Config, LimitsConfig, OrderConfig } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
@@ -667,6 +674,8 @@ export interface BridgeOptions {
   /** Armed bounce quote stream retry & silent-stream warning timers (ms; tests shorten these). */
   bounceStreamRetryMs?: number;
   bounceStreamSilentMs?: number;
+  /** Milliseconds per `confirm_sec` second on armed bounces (default 1000; tests shorten this). */
+  bounceConfirmUnitMs?: number;
 }
 
 /**
@@ -884,19 +893,32 @@ const ORDER_FIELDS = [
   "max_spread_pct",
 ] as const;
 
-const ARM_FIELDS = [...ORDER_FIELDS, "bounce_pct", "max_dip_pct", "reclaim_target"] as const;
+const ARM_FIELDS = [...ORDER_FIELDS, "bounce_pct", "max_dip_pct", "reclaim_target", "max_pullback_pct", "confirm_sec"] as const;
 
 interface ArmAsk {
   order: OrderAsk;
   bouncePct: number;
   maxDipPct: number;
   reclaimTarget: boolean;
+  maxPullbackPct: number;
+  confirmSec: number;
 }
 
 function parseArmRequest(body: unknown): ArmAsk {
   const f = fields(body, ARM_FIELDS);
-  const bouncePct = given(f["bounce_pct"]) ? parsePctBound(f["bounce_pct"], "bounce_pct", 0.5, 5) : BOUNCE_DEFAULT_PCT;
+  const bouncePct = given(f["bounce_pct"]) ? parsePctBound(f["bounce_pct"], "bounce_pct", 0.5, 10) : BOUNCE_DEFAULT_PCT;
   const maxDipPct = given(f["max_dip_pct"]) ? parsePctBound(f["max_dip_pct"], "max_dip_pct", 1, 15) : BOUNCE_DEFAULT_MAX_DIP_PCT;
+  const maxPullbackPct = given(f["max_pullback_pct"])
+    ? parsePctBound(f["max_pullback_pct"], "max_pullback_pct", 0, 60)
+    : BOUNCE_DEFAULT_MAX_PULLBACK_PCT;
+  let confirmSec = BOUNCE_DEFAULT_CONFIRM_SEC;
+  if (given(f["confirm_sec"])) {
+    const raw = f["confirm_sec"];
+    if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > 300) {
+      throw badRequest("confirm_sec must be a whole number of seconds from 0 to 300");
+    }
+    confirmSec = raw;
+  }
   let reclaimTarget = BOUNCE_DEFAULT_RECLAIM;
   if (given(f["reclaim_target"])) {
     if (typeof f["reclaim_target"] !== "boolean") throw badRequest("reclaim_target must be true or false");
@@ -910,7 +932,7 @@ function parseArmRequest(body: unknown): ArmAsk {
   if (order.entry !== "limit") {
     throw badRequest('armed bounce entry requires entry: "limit" (with ema_len or limit_price)');
   }
-  return { order, bouncePct, maxDipPct, reclaimTarget };
+  return { order, bouncePct, maxDipPct, reclaimTarget, maxPullbackPct, confirmSec };
 }
 
 function parsePctBound(value: unknown, name: string, min: number, max: number): number {
@@ -1294,6 +1316,7 @@ export class Bridge {
       followIntervalMs: this.emaFollowIntervalMs,
       ...(options.bounceStreamRetryMs === undefined ? {} : { streamRetryMs: options.bounceStreamRetryMs }),
       ...(options.bounceStreamSilentMs === undefined ? {} : { streamSilentMs: options.bounceStreamSilentMs }),
+      ...(options.bounceConfirmUnitMs === undefined ? {} : { confirmUnitMs: options.bounceConfirmUnitMs }),
     });
 
     this.link.handlers = {
@@ -1447,7 +1470,7 @@ export class Bridge {
    * a marketable buy bracket only on a `+bounce_pct` rebound off the post-touch dip low.
    */
   async arm(body: unknown): Promise<ArmedBounceRecord> {
-    const { order: asked, bouncePct, maxDipPct, reclaimTarget } = parseArmRequest(body);
+    const { order: asked, bouncePct, maxDipPct, reclaimTarget, maxPullbackPct, confirmSec } = parseArmRequest(body);
     return this.serial(async () => {
       const { request, plan, contract, priceNote, goodUntilMs, ask } = await this.prepare(asked);
       if (goodUntilMs === null) {
@@ -1479,6 +1502,8 @@ export class Bridge {
         bouncePct,
         maxDipPct,
         reclaimTarget,
+        maxPullbackPct,
+        confirmSec,
         takeProfitPct,
         stopPct,
         qty: request.qty,

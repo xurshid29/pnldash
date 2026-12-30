@@ -71,6 +71,7 @@ test("bounce: touches target, tracks lower dip low, requires reclaim >= target (
     alert_price: 2.08,
     entry: "limit",
     limit_price: 2.0,
+    confirm_sec: 0,
     stage: "t2h",
     alert_id: "t2h-2",
   });
@@ -165,6 +166,7 @@ test("bounce: LGHL-style spread ping-pong and weak below-EMA dead-cat bounce nev
     bounce_pct: 2.0,
     max_dip_pct: 5.0,
     reclaim_target: false,
+    confirm_sec: 0,
     alert_id: "lghl-spread-guard",
   });
   tick(r, a2.conid, "bid", 0.73);
@@ -196,6 +198,7 @@ test("bounce: aborts if rebound gaps above +6% chase cap", async (t) => {
     alert_price: 2.05,
     entry: "limit",
     limit_price: 2.0,
+    confirm_sec: 0,
     alert_id: "t2h-chase",
   });
   assert.equal(armed.max_chase, 2.12);
@@ -301,6 +304,7 @@ test("bounce: starts touched when ask is already at/below target, and resumes qu
     alert_price: 2.04,
     entry: "limit",
     limit_price: 2.0,
+    confirm_sec: 0,
     alert_id: "t2h-reconn",
   });
   assert.equal(armed.state, "touched");
@@ -413,6 +417,7 @@ test("bounce + follow_ema: steps target & floor upward while waiting (zero TWS c
     ema_offset_pct: 1.0,
     project_ema: true,
     follow_ema: true,
+    confirm_sec: 0,
     take_profit_pct: 20,
     stop_pct: 10,
   });
@@ -444,4 +449,163 @@ test("bounce + follow_ema: steps target & floor upward while waiting (zero TWS c
   tick(r, armed.conid, "last", touched.trigger_price);
   await until(() => r.bridge.status().armed[0]?.state === "triggered", "followed bounce triggers real order");
   assert.equal(r.bridge.orders().length, 1);
+});
+
+test("bounce (AKAN anti-waterfall): blocks arming when live ask is > max_pullback_pct above target, and auto-aborts post-arm blow-off crashes", async (t) => {
+  const r = await rig(t, {
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 1.64);
+    },
+  });
+
+  // AKAN exact numbers: ask $1.64 vs target $1.11 (-32.3% drop > 20% default max_pullback_pct) -> refused at arm time!
+  await refuses(
+    r.bridge.arm({
+      ticker: "ABCD",
+      quick: true,
+      entry: "limit",
+      limit_price: 1.11,
+      valid_sec: 28800,
+    }),
+    422,
+    "too_extended",
+    /32\.3% above target 1\.11 \(max drop 20%\)/,
+  );
+  assert.equal(r.world.allPlaced().length, 0);
+
+  // Explicit override (max_pullback_pct: 0 = off) still allows arming if operator chooses
+  const override = await r.bridge.arm({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    limit_price: 1.11,
+    valid_sec: 28800,
+    max_pullback_pct: 0,
+  });
+  assert.equal(override.max_pullback_pct, 0);
+  r.bridge.disarm({ arm_id: override.arm_id });
+
+  // Live post-arm blow-off crash: armed cleanly at $1.25 (-11.2% <= 20%), rips to $1.65, then dumps -32.7% back to $1.11 -> auto-aborts on touch!
+  r.world.asks.set("ABCD", 1.25);
+  const live = await r.bridge.arm({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    limit_price: 1.11,
+    valid_sec: 28800,
+    max_pullback_pct: 20,
+    confirm_sec: 0,
+  });
+  assert.equal(live.max_pullback_pct, 20);
+  assert.equal(live.peak_price, 1.25);
+
+  tick(r, live.conid, "last", 1.65); // rips up -> peak tracked, NOT aborted while rising
+  assert.equal(r.bridge.status().armed[0]?.state, "waiting");
+  assert.equal(r.bridge.status().armed[0]?.peak_price, 1.65);
+
+  tick(r, live.conid, "last", 1.11); // -32.7% crash from peak 1.65 -> aborts instead of touching/buying!
+  const ended = r.bridge.status().armed[0]!;
+  assert.equal(ended.state, "aborted");
+  assert.match(ended.reason ?? "", /dropped -32\.7% from peak 1\.65 to 1\.11 \(max drop 20%\)/);
+  assert.equal(r.world.allPlaced().length, 0);
+});
+
+test("bounce (confirm_sec): rejects brief head-fake flickers, aborts if flushed mid-hold, and triggers only after sustained hold", async (t) => {
+  const r = await rig(t, {
+    bounceConfirmUnitMs: 5, // 15s default -> 75ms in tests
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 1.2);
+    },
+  });
+
+  // Default confirm_sec is 15s and default max_pullback_pct is 20%
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    limit_price: 1.11,
+    valid_sec: 3600,
+    bounce_pct: 2,
+    max_dip_pct: 5,
+  });
+  assert.equal(armed.confirm_sec, 15);
+  assert.equal(armed.max_pullback_pct, 20);
+  assert.equal(armed.confirming_since, null);
+
+  // Touch 1.11, dip to 1.10 -> trigger = 1.13
+  tick(r, armed.conid, "last", 1.11);
+  tick(r, armed.conid, "last", 1.1);
+  assert.equal(r.bridge.status().armed[0]?.trigger_price, 1.13);
+
+  // Brief head-fake uptick to 1.13 starts confirmation, does NOT fire immediately!
+  tick(r, armed.conid, "bid", 1.12);
+  tick(r, armed.conid, "ask", 1.13);
+  tick(r, armed.conid, "last", 1.13);
+  assert.equal(r.bridge.status().armed[0]?.state, "touched");
+  assert.ok(r.bridge.status().armed[0]?.confirming_since !== null);
+  assert.equal(r.world.allPlaced().length, 0);
+
+  // Slips back below trigger (1.11) after 25ms -> confirmation resets and NOTHING fires even after 100ms!
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  tick(r, armed.conid, "last", 1.11);
+  assert.equal(r.bridge.status().armed[0]?.confirming_since, null);
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.equal(r.bridge.status().armed[0]?.state, "touched");
+  assert.equal(r.world.allPlaced().length, 0);
+
+  // Now real buyers step in and HOLD >= 1.13 for the full 15s (75ms) -> fires once cleanly!
+  tick(r, armed.conid, "bid", 1.12);
+  tick(r, armed.conid, "ask", 1.13);
+  tick(r, armed.conid, "last", 1.13);
+  assert.ok(r.bridge.status().armed[0]?.confirming_since !== null);
+  assert.equal(r.world.allPlaced().length, 0);
+
+  await until(() => r.bridge.status().armed[0]?.state === "triggered", "sustained bounce triggers after confirm_sec");
+  assert.equal(r.bridge.orders().length, 1);
+  assert.equal(r.bridge.status().armed[0]?.confirming_since, null);
+});
+
+test("bounce (confirm_sec): flushing below abort floor or disconnecting mid-hold cancels confirmation cleanly", async (t) => {
+  const r = await rig(t, {
+    bounceConfirmUnitMs: 10, // 15s -> 150ms
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.08);
+    },
+  });
+
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    limit_price: 2.0,
+    valid_sec: 3600,
+    bounce_pct: 6, // wider bounce_pct (0.5..10%) -> expands max_chase to +9% (2.18)
+    max_dip_pct: 5,
+    confirm_sec: 15,
+  });
+  assert.equal(armed.max_chase, 2.18);
+
+  tick(r, armed.conid, "last", 2.0);
+  tick(r, armed.conid, "bid", 2.11);
+  tick(r, armed.conid, "ask", 2.12);
+  tick(r, armed.conid, "last", 2.12);
+  assert.ok(r.bridge.status().armed[0]?.confirming_since !== null);
+
+  // Flush straight below 1.90 floor mid-hold -> aborts immediately and timer never fires
+  tick(r, armed.conid, "last", 1.88);
+  assert.equal(r.bridge.status().armed[0]?.state, "aborted");
+  await new Promise((resolve) => setTimeout(resolve, 180));
+  assert.equal(r.world.allPlaced().length, 0);
 });

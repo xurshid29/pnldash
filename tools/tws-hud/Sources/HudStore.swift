@@ -58,6 +58,8 @@ final class HudStore: ObservableObject {
     @Published var confirmBounce: Bool = true { didSet { persist("confirmBounce", confirmBounce) } }
     @Published var bouncePct: String = "2" { didSet { persist("bouncePct", bouncePct) } }
     @Published var maxDipPct: String = "5" { didSet { persist("maxDipPct", maxDipPct) } }
+    @Published var maxPullbackPct: String = "20" { didSet { persist("maxPullbackPct", maxPullbackPct) } }
+    @Published var confirmSec: String = "15" { didSet { persist("confirmSec", confirmSec) } }
     @Published var reclaimTarget: Bool = true { didSet { persist("reclaimTarget", reclaimTarget) } }
 
     // MARK: - Position Management Drafts
@@ -135,6 +137,8 @@ final class HudStore: ObservableObject {
         if defaults.object(forKey: prefix + "confirmBounce") != nil { confirmBounce = defaults.bool(forKey: prefix + "confirmBounce") }
         if let s = defaults.string(forKey: prefix + "bouncePct") { bouncePct = s }
         if let s = defaults.string(forKey: prefix + "maxDipPct") { maxDipPct = s }
+        if let s = defaults.string(forKey: prefix + "maxPullbackPct") { maxPullbackPct = s }
+        if let s = defaults.string(forKey: prefix + "confirmSec") { confirmSec = s }
         if defaults.object(forKey: prefix + "reclaimTarget") != nil { reclaimTarget = defaults.bool(forKey: prefix + "reclaimTarget") }
         if let s = defaults.string(forKey: prefix + "slEmaLen") { slEmaLen = s }
         if let s = defaults.string(forKey: prefix + "slEmaTf"), let tf = EmaTimeframe(rawValue: s) { slEmaTf = tf }
@@ -528,12 +532,26 @@ final class HudStore: ObservableObject {
     }
 
     var bounceVal: Double? {
-        guard let v = Double(bouncePct.trimmingCharacters(in: .whitespaces)), v >= 0.5, v <= 5 else { return nil }
+        guard let v = Double(bouncePct.trimmingCharacters(in: .whitespaces)), v >= 0.5, v <= 10 else { return nil }
         return v
     }
 
     var maxDipVal: Double? {
         guard let v = Double(maxDipPct.trimmingCharacters(in: .whitespaces)), v >= 1, v <= 15 else { return nil }
+        return v
+    }
+
+    var maxPullbackVal: Double? {
+        let s = maxPullbackPct.trimmingCharacters(in: .whitespaces)
+        if s.isEmpty { return 0 }
+        guard let v = Double(s), v >= 0, v <= 60 else { return nil }
+        return v
+    }
+
+    var confirmSecVal: Int? {
+        let s = confirmSec.trimmingCharacters(in: .whitespaces)
+        if s.isEmpty { return 0 }
+        guard let v = Int(s), v >= 0, v <= 300 else { return nil }
         return v
     }
 
@@ -543,7 +561,7 @@ final class HudStore: ObservableObject {
         if usingCustomPrice {
             guard customPriceValid, st.quick_controls == true else { return false }
             if confirmBounce {
-                guard st.bounce_entry == true, bounceVal != nil, maxDipVal != nil else { return false }
+                guard st.bounce_entry == true, bounceVal != nil, maxDipVal != nil, maxPullbackVal != nil, confirmSecVal != nil else { return false }
             }
             return true
         }
@@ -555,7 +573,7 @@ final class HudStore: ObservableObject {
         if usdInvalid || overMaxNotional || emaLenVal == nil || emaOffVal == nil || tpVal == nil || slVal == nil { return false }
         if projectEma && st.ema_project != true { return false }
         if gtd != .auto && st.ema_valid_sec != true { return false }
-        if confirmBounce && (st.bounce_entry != true || bounceVal == nil || maxDipVal == nil) { return false }
+        if confirmBounce && (st.bounce_entry != true || bounceVal == nil || maxDipVal == nil || maxPullbackVal == nil || confirmSecVal == nil) { return false }
         return true
     }
 
@@ -589,7 +607,9 @@ final class HudStore: ObservableObject {
                 let bp = BridgeFormat.trimNum(bounceVal ?? 2)
                 let ap = BridgeFormat.trimNum(maxDipVal ?? 5)
                 let recl = reclaimTarget ? " & ≥lvl" : ""
-                return "touch ≤ \(BridgeFormat.px(px)) → +\(bp)%\(recl) · abort −\(ap)% · \(tpTxt) · \(slTxt) · \(gtdTxt)"
+                let md = (maxPullbackVal ?? 20) > 0 ? " · max −\(BridgeFormat.trimNum(maxPullbackVal ?? 20))%" : ""
+                let hs = (confirmSecVal ?? 15) > 0 ? " · \(confirmSecVal ?? 15)s" : ""
+                return "touch ≤ \(BridgeFormat.px(px)) → +\(bp)%\(recl)\(hs) · abort −\(ap)%\(md) · \(tpTxt) · \(slTxt) · \(gtdTxt)"
             }
             return "resting limit · \(tpTxt) · \(slTxt) · \(gtdTxt)"
         }
@@ -630,7 +650,9 @@ final class HudStore: ObservableObject {
             let bp = BridgeFormat.trimNum(bounceVal ?? 2)
             let ap = BridgeFormat.trimNum(maxDipVal ?? 5)
             let recl = reclaimTarget ? " & ≥lvl" : ""
-            return "touch → +\(bp)%\(recl) · abort −\(ap)% · \(tpTxt) · \(slTxt) · \(gtdTxt)\(fol)"
+            let md = (maxPullbackVal ?? 20) > 0 ? " · max −\(BridgeFormat.trimNum(maxPullbackVal ?? 20))%" : ""
+            let hs = (confirmSecVal ?? 15) > 0 ? " · \(confirmSecVal ?? 15)s" : ""
+            return "touch → +\(bp)%\(recl)\(hs) · abort −\(ap)%\(md) · \(tpTxt) · \(slTxt) · \(gtdTxt)\(fol)"
         }
         return "\(tpTxt) · \(slTxt) · \(gtdTxt)\(fol)"
     }
@@ -708,6 +730,8 @@ final class HudStore: ObservableObject {
         if isCustomArm {
             body["bounce_pct"] = bounceVal ?? 2
             body["max_dip_pct"] = maxDipVal ?? 5
+            body["max_pullback_pct"] = maxPullbackVal ?? 20
+            body["confirm_sec"] = confirmSecVal ?? 15
             body["reclaim_target"] = reclaimTarget
         }
         if isCustom { customPrice = "" }
@@ -738,6 +762,8 @@ final class HudStore: ObservableObject {
         if armMode {
             body["bounce_pct"] = bounceVal ?? 2
             body["max_dip_pct"] = maxDipVal ?? 5
+            body["max_pullback_pct"] = maxPullbackVal ?? 20
+            body["confirm_sec"] = confirmSecVal ?? 15
             body["reclaim_target"] = reclaimTarget
         }
         clearPreview()

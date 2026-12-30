@@ -89,6 +89,10 @@ let armedJson = """
   "bounce_pct": 2,
   "max_dip_pct": 3,
   "reclaim_target": true,
+  "max_pullback_pct": 20,
+  "confirm_sec": 15,
+  "peak_price": 2.45,
+  "confirming_since": null,
   "take_profit_pct": 20,
   "stop_pct": 8,
   "amount_usd": 500,
@@ -112,9 +116,52 @@ let armedJson = """
 """.data(using: .utf8)!
 let armed4h = try JSONDecoder().decode(BridgeArmedBounce.self, from: armedJson)
 expect(armed4h.tfLabel == "4h" && armed4h.emaTag == "4h Proj EMA7", "4h static arm exposes tfLabel and emaTag")
-expect(BridgeFormat.armedSummary(armed4h).contains("armed @ 2.27 (4h Proj EMA7)"), "armedSummary displays TF & EMA")
+let summary4h = BridgeFormat.armedSummary(armed4h)
+expect(summary4h.contains("armed @ 2.27 (4h Proj EMA7)"), "armedSummary displays TF & EMA")
+expect(summary4h.contains("max drop −20%") && summary4h.contains("hold 15s"), "armedSummary shows max drop and hold guards")
 
-print("OK: all TWS HUD unit checks passed (35/35)")
+// Confirming state formatting when holding above trigger
+let confirmingJson = """
+{
+  "arm_id": "arm-2",
+  "ticker": "SERV",
+  "armed_at": "2026-12-29T15:00:00Z",
+  "good_until": "2026-12-30T00:00:00Z",
+  "target": 2.27,
+  "floor": 2.20,
+  "max_chase": 2.41,
+  "bounce_pct": 2,
+  "max_dip_pct": 3,
+  "reclaim_target": true,
+  "max_pullback_pct": 20,
+  "confirm_sec": 15,
+  "peak_price": 2.45,
+  "confirming_since": "2026-12-29T15:05:00Z",
+  "take_profit_pct": 20,
+  "stop_pct": 8,
+  "amount_usd": 500,
+  "state": "touched",
+  "dip_low": 2.25,
+  "trigger_price": 2.30,
+  "last": 2.31,
+  "bid": 2.30,
+  "ask": 2.31,
+  "last_tick_at": "2026-12-29T15:05:02Z",
+  "quote_error": null,
+  "ema_len": 7,
+  "ema_tf": "2h",
+  "project_ema": false,
+  "follow": null,
+  "note": null,
+  "reason": null,
+  "order_id": null,
+  "ended_at": null
+}
+""".data(using: .utf8)!
+let confirming2h = try JSONDecoder().decode(BridgeArmedBounce.self, from: confirmingJson)
+expect(BridgeFormat.armedSummary(confirming2h).contains("confirming (15s)"), "armedSummary displays confirming countdown")
+
+print("OK: all TWS HUD unit checks passed (37/37)")
 EOF
 
 swiftc \

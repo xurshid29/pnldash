@@ -223,6 +223,10 @@ struct BridgeArmedBounce: Decodable, Equatable, Identifiable {
     let bounce_pct: Double
     let max_dip_pct: Double
     let reclaim_target: Bool?
+    let max_pullback_pct: Double?
+    let confirm_sec: Int?
+    let peak_price: Double?
+    let confirming_since: String?
     let take_profit_pct: Double
     let stop_pct: Double
     let amount_usd: Double?
@@ -501,6 +505,8 @@ enum BridgeFormat {
         switch a.state {
         case "waiting":
             var parts = ["armed @ \(px(a.target))\(emaSuffix)", "waiting touch", "abort < \(px(a.floor))"]
+            if let mp = a.max_pullback_pct, mp > 0 { parts.append("max drop −\(trimNum(mp))%") }
+            if let cs = a.confirm_sec, cs > 0 { parts.append("hold \(cs)s") }
             if let f = a.follow {
                 parts.append(f.moves > 0 ? "follow ↑(\(f.moves)×)" : "follow ↑")
             }
@@ -508,9 +514,15 @@ enum BridgeFormat {
             if let u = until { parts.append("until \(u)") }
             return parts.joined(separator: " · ")
         case "touched":
+            let holdTxt: String
+            if let cs = a.confirm_sec, cs > 0 {
+                holdTxt = a.confirming_since != nil ? " · confirming (\(cs)s)" : " · hold \(cs)s"
+            } else {
+                holdTxt = ""
+            }
             var parts = [
                 "touched low \(px(a.dip_low ?? a.target))\(emaSuffix)",
-                a.trigger_price.map { "buys ≥ \(px($0)) (+\(trimNum(a.bounce_pct))%)" } ?? "waiting +\(trimNum(a.bounce_pct))%",
+                (a.trigger_price.map { "buys ≥ \(px($0)) (+\(trimNum(a.bounce_pct))%)" } ?? "waiting +\(trimNum(a.bounce_pct))%") + holdTxt,
                 "abort < \(px(a.floor))",
             ]
             if let q = quote { parts.append(q) }
