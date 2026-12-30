@@ -314,6 +314,7 @@ export class TwsBridgeController {
       // dropped, so a bridge that comes back (perhaps a newer one) is asked afresh.
       if (epoch === this.epoch) {
         this.autoRetryAt = 0;
+        this.ordersSig = '';
         this.set({ status: null, failure: toBridgeFailure(err), auto: null, autoMissing: false, autoFailure: null });
       }
     } finally {

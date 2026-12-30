@@ -2304,7 +2304,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           {waitingOrders.length === 0 && <div style={{ padding: '8px', fontSize: 11, color: '#595959' }}>No buy is waiting right now.</div>}
           {waitingOrders.map(orderRow)}
           <div style={{ padding: '8px', fontSize: 10, color: '#595959' }}>
-            The helper's orders of today, the automation's (tagged auto) and the ones you clicked. Shares sold by hand in TWS are not known here.
+            Today&apos;s orders plus any open positions carried from earlier days (automation tagged auto). Shares sold by hand in TWS are not known here.
           </div>
         </div>
       )}

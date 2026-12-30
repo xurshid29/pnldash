@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { loadOrCreateConfig, persistHalted } from "../src/config.js";
 import { FileJournal } from "../src/journal.js";
-import { until } from "./fake-tws.js";
+import { listing, until } from "./fake-tws.js";
 import type { FakeIb } from "./fake-tws.js";
 import { buy, refuses, refusesNow, rig, T0, TOKEN } from "./harness.js";
 
@@ -505,4 +505,122 @@ test("reconcile: does not close an order if an exit leg is still open OR TWS sti
   await until(() => r2.world.current.callsOf("reqPositions").length === 1, "positions checked");
   await new Promise((res) => setTimeout(res, 20));
   assert.equal(r2.bridge.orders()[0]?.held_qty, 100);
+});
+
+// ------------------------------------------ multi-day carried-over positions
+
+test("multi-day: open positions survive NY midnight and restarts, stay manageable, and hide closed prior-day orders", async (t) => {
+  const dir = tempDir(t);
+  const day1 = T0;
+  const day2 = T0 + 24 * 60 * 60 * 1000;
+
+  // Day 1: SNTI fills and closes via TP; GEMI fills and holds overnight; IREN waits as a 48h resting limit.
+  let now = day1;
+  const a = await rig(t, {
+    journal: new FileJournal(dir, () => now, [TOKEN]),
+    now: day1,
+    world: (w) => {
+      w.contracts.set("SNTI", [listing("SNTI", 201, "NASDAQ")]);
+      w.contracts.set("GEMI", [listing("GEMI", 202, "NASDAQ")]);
+      w.contracts.set("IREN", [listing("IREN", 203, "NASDAQ")]);
+    },
+  });
+  await a.bridge.order(buy({ ticker: "SNTI", alert_price: 2.0 })); // 1000..1002
+  fill(a.world.current, 1000, "snti-buy", 100, 2.0, 100, 2.0);
+  a.world.current.emit("orderStatus", 1001, "Filled", 100, 0, 2.3);
+  a.world.current.emit("orderStatus", 1002, "Cancelled", 0, 100, 0);
+
+  await a.bridge.order(buy({ ticker: "GEMI", alert_price: 1.54 })); // 1003..1005
+  fill(a.world.current, 1003, "gemi-buy", 100, 1.54, 100, 1.54);
+  a.world.current.emit("orderStatus", 1004, "Submitted", 0, 100, 0);
+  a.world.current.emit("orderStatus", 1005, "PreSubmitted", 0, 100, 0);
+
+  await a.bridge.order({
+    ticker: "IREN",
+    quick: true,
+    entry: "limit",
+    limit_price: 14.0,
+    valid_sec: 48 * 3600,
+    qty: 35,
+  }); // 1006..1008
+  a.world.current.emit("orderStatus", 1006, "Submitted", 0, 100, 0);
+
+  assert.equal(a.bridge.orders().length, 3);
+  assert.equal(a.bridge.visibleOrders().length, 3);
+
+  // Midnight rolls over without restarting: today's daily counters reset, while visibleOrders keeps GEMI + IREN.
+  a.clock.now = day2;
+  now = day2;
+  assert.deepEqual(a.bridge.status().today, { orders: 0, filled: 0 });
+  assert.deepEqual(a.bridge.orders(), []);
+  assert.deepEqual(
+    a.bridge.visibleOrders().map((o) => [o.order_id, o.ticker, o.held_qty]),
+    [
+      [1006, "IREN", 0],
+      [1003, "GEMI", 100],
+    ],
+  );
+  a.link.stop();
+
+  // Restart on Day 2: replays Day 1 log oldest-first, syncs TWS orders even though today.orders === 0, and keeps order IDs above 1008.
+  const b = await rig(t, {
+    journal: new FileJournal(dir, () => day2 + 5000, [TOKEN]),
+    now: day2 + 5000,
+    world: (w) => {
+      w.nextValidId = 1000;
+      w.contracts.set("GEMI", [listing("GEMI", 202, "NASDAQ")]);
+      w.contracts.set("IREN", [listing("IREN", 203, "NASDAQ")]);
+      w.bids.set("GEMI", 1.6);
+      w.asks.set("GEMI", 1.61);
+      w.positions.set(202, 100);
+    },
+  });
+  assert.deepEqual(b.bridge.status().today, { orders: 0, filled: 0 });
+  assert.deepEqual(b.bridge.orders(), []);
+  assert.deepEqual(
+    b.bridge.visibleOrders().map((o) => [o.order_id, o.ticker, o.held_qty]),
+    [
+      [1006, "IREN", 0],
+      [1003, "GEMI", 100],
+    ],
+  );
+  assert.equal(b.world.current.callsOf("reqOpenOrders").length, 1);
+  assert.equal(b.world.current.callsOf("reqExecutions").length, 1);
+
+  // Closed Day 1 SNTI is still refused, while carried-over GEMI supports /stop, /target, and /sell on Day 2.
+  await refuses(b.bridge.sell({ order_id: 1000 }), 404, "unknown_order");
+  const movedStop = await b.bridge.moveStop({ order_id: 1003, breakeven: true });
+  assert.equal(movedStop.stop, 1.54);
+  const movedTarget = await b.bridge.moveTarget({ order_id: 1003, price: 1.85 });
+  assert.equal(movedTarget.take_profit, 1.85);
+  b.clock.now += 500;
+  const sold = await b.bridge.sell({ order_id: 1003 });
+  assert.equal(sold.order_id, 1003);
+  assert.equal(sold.qty, 100);
+  const exitOrderId = b.bridge.visibleOrders().find((o) => o.order_id === 1003)?.exit?.order_id;
+  assert.ok(typeof exitOrderId === "number");
+  fill(b.world.current, exitOrderId, "gemi-sell", 100, 1.59, 100, 1.59);
+  b.world.current.emit("orderStatus", exitOrderId, "Filled", 100, 0, 1.59);
+  b.world.current.emit("orderStatus", 1005, "Cancelled", 0, 100, 0);
+
+  // GEMI is now flat and drops out of visibleOrders; only working IREN remains.
+  assert.deepEqual(
+    b.bridge.visibleOrders().map((o) => o.ticker),
+    ["IREN"],
+  );
+  b.link.stop();
+
+  // Second Day 2 restart: replays Day 1 + Day 2 logs in order so GEMI stays closed and IREN remains visible.
+  const c = await rig(t, {
+    journal: new FileJournal(dir, () => day2 + 10_000, [TOKEN]),
+    now: day2 + 10_000,
+    world: (w) => (w.nextValidId = 1000),
+  });
+  assert.deepEqual(
+    c.bridge.visibleOrders().map((o) => [o.order_id, o.ticker, o.held_qty]),
+    [[1006, "IREN", 0]],
+  );
+  // New order placed on Day 2 uses an ID above all prior-day legs (> 1008).
+  const next = await c.bridge.order(buy({ ticker: "WXYZ" }));
+  assert.ok(next.order_id >= 1009, `expected order_id >= 1009, got ${next.order_id}`);
 });

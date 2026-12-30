@@ -153,7 +153,7 @@ export function createBridgeServer(options: ServerOptions): http.Server {
 
   const routes: Record<string, Route> = {
     "/status": { GET: () => bridge.status() },
-    "/orders": { GET: () => bridge.orders() },
+    "/orders": { GET: () => bridge.visibleOrders() },
     "/focus": { POST: (body) => bridge.focus(body) },
     "/preview": { POST: (body) => bridge.preview(body) },
     "/order": { POST: (body) => bridge.order(body) },

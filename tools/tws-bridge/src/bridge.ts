@@ -1,6 +1,6 @@
 import { BarSizeSetting, SecType } from "@stoqey/ib";
 import type { Contract, ContractDetails, Order } from "@stoqey/ib";
-import { isDone, OrderBook } from "./book.js";
+import { isDone, isLiveOrder, OrderBook } from "./book.js";
 import type { BookLeg, ExitState, LegState, OrderRecord, OrderSource, PriceChange } from "./book.js";
 import { BOUNCE_DEFAULT_MAX_DIP_PCT, BOUNCE_DEFAULT_PCT, BOUNCE_DEFAULT_RECLAIM, BounceWatch } from "./bounce.js";
 import type { ArmedBounceRecord } from "./bounce.js";
@@ -51,6 +51,8 @@ import type { Clock } from "./time.js";
 
 const TICKER_FORMAT = /^[A-Z][A-Z0-9.]{0,6}$/;
 const MAX_PRICE = 100000;
+/** How many prior New York days' logs to replay at startup so multi-day swing positions survive restarts. */
+const RESTORE_LOOKBACK_DAYS = 14;
 /** An alert older than this is not acted on. */
 export const ALERT_MAX_AGE_MS = 10 * 60 * 1000;
 /** The dashboard's server and this Mac do not share a clock: allow this much "from the future". */
@@ -1272,9 +1274,12 @@ export class Bridge {
     this.groupReportMs = options.groupReportMs ?? 3000;
     this.groupLookupTimeoutMs = options.groupLookupTimeoutMs ?? 2000;
 
-    // Today's orders from the log: the daily count and the duplicate window survive a restart,
-    // and their order ids are not handed out again even if TWS restarts its numbering.
-    this.book.restore(this.journal.readDay(nyDate(this.clock())));
+    // Today's and recent days' orders from the log (oldest-first): multi-day swing positions,
+    // the daily count, and the duplicate window survive a restart, and their order ids are not
+    // handed out again even if TWS restarts its numbering.
+    for (const date of recentNyDates(this.clock(), RESTORE_LOOKBACK_DAYS)) {
+      this.book.restore(this.journal.readDay(date));
+    }
     this.rebuildHeld();
     this.link.raiseOrderIdFloor(this.book.highestOrderId() + 1);
     this.bounce = new BounceWatch({
@@ -1618,10 +1623,16 @@ export class Bridge {
     return record;
   }
 
-  /** Today's (New York date) orders, newest first. */
+  /** Today's (New York date) orders, newest first. Used for daily counts and automation limits. */
   orders(): OrderRecord[] {
     this.sweepMissedExpiries();
     return this.book.ordersOn(nyDate(this.clock()));
+  }
+
+  /** Today's orders plus any still-live order carried from an earlier day, newest first (`GET /orders`). */
+  visibleOrders(): OrderRecord[] {
+    this.sweepMissedExpiries();
+    return this.book.ordersForDisplay(nyDate(this.clock()));
   }
 
   /**
@@ -3351,6 +3362,20 @@ export class Bridge {
     return record;
   }
 
+  /** Any buy placed today, or any still-live position/order carried from an earlier day. */
+  private manageableOrder(orderId: number): OrderRecord {
+    const today = nyDate(this.clock());
+    const record = this.book.getOn(today, orderId);
+    if (record !== undefined) return record;
+    const carried = this.book.get(orderId);
+    if (carried !== undefined && isLiveOrder(carried)) return carried;
+    throw new BridgeError(
+      404,
+      "unknown_order",
+      `order ${orderId} is not a buy order this bridge placed today or an open position from an earlier day`,
+    );
+  }
+
   /** The contract of an order on the book, as it was sent with the order. */
   private contractOf(record: OrderRecord): Contract {
     // TWS writes a class share with a space where the tape uses a dot.
@@ -3790,10 +3815,11 @@ export class Bridge {
     manualLimit: number | null = null,
   ): Promise<{ record: OrderRecord; exit: ExitState; change: SentChange; filledBefore: number }> {
     const scope: SellScope = auto?.scope ?? "all";
-    // A click sells an order of today. The exit watch follows an order for as long as it holds
-    // shares, so its sell goes by the book alone; it sells automation orders, and — when
-    // `order.watchStop` is enabled — stop rescues (`scope === "all"`) on clicked orders.
-    const record = auto === null ? this.todaysOrder(orderId) : this.book.get(orderId);
+    // A click sells an order of today or an open position carried from an earlier day. The exit
+    // watch follows an order for as long as it holds shares, so its sell goes by the book alone;
+    // it sells automation orders, and — when `order.watchStop` is enabled — stop rescues
+    // (`scope === "all"`) on clicked orders.
+    const record = auto === null ? this.manageableOrder(orderId) : this.book.get(orderId);
     if (record === undefined) {
       throw new BridgeError(404, "unknown_order", `order ${orderId} is not a buy order on this bridge's book`);
     }
@@ -4285,7 +4311,7 @@ export class Bridge {
     pct: number,
     manualLimit: number | null = null,
   ): Promise<{ record: OrderRecord; exit: ExitState; change: SentChange; filledBefore: number }> {
-    const record = this.todaysOrder(orderId);
+    const record = this.manageableOrder(orderId);
     this.assertSellable(record);
     if (record.exit !== null && !isDone(record.exit.status)) {
       throw new BridgeError(
@@ -4549,7 +4575,7 @@ export class Bridge {
     req: StopMoveRequest,
   ): Promise<{ record: OrderRecord; legOrderId: number; change: SentChange; emaValue: number | null }> {
     const id = req.orderId;
-    const record = this.todaysOrder(id);
+    const record = this.manageableOrder(id);
     this.assertOnline();
     this.assertAccount();
     if (record.held_qty <= 0) {
@@ -4763,7 +4789,7 @@ export class Bridge {
   }
 
   private async cancelTargetNow(orderId: number): Promise<TargetData> {
-    const record = this.todaysOrder(orderId);
+    const record = this.manageableOrder(orderId);
     this.assertOnline();
     this.assertAccount();
     if (record.held_qty <= 0) {
@@ -4820,7 +4846,7 @@ export class Bridge {
     req: Extract<TargetMoveRequest, { mode: "price" | "pct" }>,
   ): Promise<{ record: OrderRecord; legOrderId: number; change: SentChange }> {
     const id = req.orderId;
-    const record = this.todaysOrder(id);
+    const record = this.manageableOrder(id);
     this.assertOnline();
     this.assertAccount();
     if (record.held_qty <= 0) {
@@ -5785,7 +5811,7 @@ export class Bridge {
   }
 
   private syncOrdersIfAny(): void {
-    if (this.book.countOn(nyDate(this.clock())) > 0) {
+    if (this.book.ordersForDisplay(nyDate(this.clock())).length > 0) {
       this.syncStartedMs = this.clock();
       this.pendingReconcileOpenIds = null;
       try {
@@ -6482,4 +6508,15 @@ export class Bridge {
     });
     this.say(`order ${id} ${record.ticker}: ${text}`);
   }
+}
+
+/** NY calendar dates (`YYYY-MM-DD`) from `lookbackDays` ago through today, oldest first (DST-safe). */
+function recentNyDates(nowMs: number, lookbackDays: number): string[] {
+  const [y, m, d] = nyDate(nowMs).split("-").map(Number);
+  const todayUtc = Date.UTC(y!, m! - 1, d!);
+  const dates: string[] = [];
+  for (let offset = lookbackDays; offset >= 0; offset -= 1) {
+    dates.push(new Date(todayUtc - offset * 86_400_000).toISOString().slice(0, 10));
+  }
+  return dates;
 }

@@ -801,7 +801,7 @@ test("sell: a live account under paperOnly, TWS offline or gone refuse it; the d
   assert.deepEqual(counted.bridge.status().today, { orders: 1, filled: 1 }); // a sell is not a new order of the day
 });
 
-test("sell: the request is { order_id } of a buy placed today, and nothing else", async (t) => {
+test("sell: the request is { order_id } of a buy placed today or an open carried position", async (t) => {
   const r = await rig(t, { world: BID });
   const ib = await filled(r);
   for (const body of [{}, { order_id: "1000" }, { order_id: 1000.5 }, { order_id: -1 }, { order_id: null }, null]) {
@@ -811,7 +811,15 @@ test("sell: the request is { order_id } of a buy placed today, and nothing else"
     await refuses(r.bridge.sell({ order_id: 1000, [extra]: 1 }), 400, "bad_request", new RegExp(`unknown field "${extra}"`));
   }
   await refuses(r.bridge.sell({ order_id: 1001 }), 404, "unknown_order"); // an exit's id is not a handle
-  await refuses(r.bridge.sell({ order_id: 7 }), 404, "unknown_order", /^order 7 is not a buy order this bridge placed today$/);
+  await refuses(
+    r.bridge.sell({ order_id: 7 }),
+    404,
+    "unknown_order",
+    /^order 7 is not a buy order this bridge placed today or an open position from an earlier day$/,
+  );
+  // A closed order from an earlier day is no longer sellable.
+  ib.emit("orderStatus", 1001, "Filled", 100, 0, 2.78);
+  ib.emit("orderStatus", 1002, "Cancelled", 0, 100, 0);
   r.clock.now += 24 * 60 * 60 * 1000;
   await refuses(r.bridge.sell({ order_id: 1000 }), 404, "unknown_order");
   assert.deepEqual(ib.modified(), []);

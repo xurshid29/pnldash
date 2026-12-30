@@ -217,6 +217,19 @@ export function isDone(status: string): boolean {
 }
 
 /**
+ * True while an order still needs attention across days: its buy is working, it holds shares,
+ * a manual/watch sell is working, or a loose exit is being cleaned up.
+ */
+export function isLiveOrder(record: OrderRecord): boolean {
+  return (
+    !isDone(record.status) ||
+    record.held_qty > 0 ||
+    (record.exit !== null && !isDone(record.exit.status)) ||
+    record.loose_exit
+  );
+}
+
+/**
  * Does this order use up its alert? Only while it is still working, or once anything of it has
  * filled. An order that has ended with nothing filled frees its alert, whoever ended it: the
  * operator cancelled it (from the dashboard or in TWS), TWS refused it, or it never went out.
@@ -405,6 +418,17 @@ export class OrderBook {
   ordersOn(date: string): OrderRecord[] {
     return [...this.byParent.values()]
       .filter((tracked) => tracked.date === date)
+      .sort((a, b) => b.placedMs - a.placedMs || b.record.order_id - a.record.order_id)
+      .map((tracked) => tracked.record);
+  }
+
+  /**
+   * Orders placed on `date`, plus any order from an earlier day that is still live (holding
+   * shares, working buy/exit, or cleaning up a loose exit). Newest first.
+   */
+  ordersForDisplay(date: string): OrderRecord[] {
+    return [...this.byParent.values()]
+      .filter((tracked) => tracked.date === date || isLiveOrder(tracked.record))
       .sort((a, b) => b.placedMs - a.placedMs || b.record.order_id - a.record.order_id)
       .map((tracked) => tracked.record);
   }
