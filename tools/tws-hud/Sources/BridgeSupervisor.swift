@@ -21,6 +21,13 @@ enum BridgeProcessState: Equatable {
         if case .runningManaged = self { return true }
         return false
     }
+
+    var isRunning: Bool {
+        switch self {
+        case .runningManaged, .runningExternal: return true
+        default: return false
+        }
+    }
 }
 
 /// Manages `tools/tws-bridge` as a single-process child (`node --import tsx src/main.ts`) when
@@ -83,8 +90,81 @@ final class BridgeSupervisor {
         URL(fileURLWithPath: configPath).deletingLastPathComponent()
     }
 
+    /// Runs a small local helper binary synchronously and returns trimmed UTF-8 stdout (or nil on failure).
+    private nonisolated static func runCapture(_ executable: String, _ args: [String]) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: executable)
+        p.arguments = args
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do {
+            try p.run()
+        } catch {
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Locates listening PID(s) on `127.0.0.1:<port>` whose working directory strictly matches `bridgeDir`.
+    /// Never matches an unrelated server that happens to use the same port.
+    nonisolated static func findExternalBridgePids(port: Int, bridgeDir: URL) -> [pid_t] {
+        guard port > 0 && port <= 65535 else { return [] }
+        guard let rawPids = runCapture("/usr/sbin/lsof", ["-nP", "-t", "-iTCP:\(port)", "-sTCP:LISTEN"]),
+              !rawPids.isEmpty else {
+            return []
+        }
+        let targetDir = bridgeDir.resolvingSymlinksInPath().standardizedFileURL.path
+        let selfPid = getpid()
+        var matched: [pid_t] = []
+        for line in rawPids.components(separatedBy: .newlines) {
+            guard let pid = pid_t(line.trimmingCharacters(in: .whitespaces)),
+                  pid > 1, pid != selfPid else { continue }
+            guard let cwdOut = runCapture("/usr/sbin/lsof", ["-a", "-p", "\(pid)", "-d", "cwd", "-Fn"]) else {
+                continue
+            }
+            for entry in cwdOut.components(separatedBy: .newlines) where entry.hasPrefix("n") {
+                let cwd = String(entry.dropFirst())
+                let norm = URL(fileURLWithPath: cwd).resolvingSymlinksInPath().standardizedFileURL.path
+                if norm == targetDir {
+                    matched.append(pid)
+                    break
+                }
+            }
+        }
+        return matched
+    }
+
+    /// Gracefully terminates an external `tws-bridge` listener (`SIGTERM`, then `SIGKILL` fallback after 3s).
+    nonisolated static func terminateExternalBridge(port: Int, bridgeDir: URL) -> (stopped: Int, error: String?) {
+        let pids = findExternalBridgePids(port: port, bridgeDir: bridgeDir)
+        guard !pids.isEmpty else {
+            return (0, "Could not locate tws-bridge process on port \(port)")
+        }
+        for pid in pids {
+            kill(pid, SIGTERM)
+        }
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline {
+            let alive = pids.filter { pid in kill(pid, 0) == 0 || errno == EPERM }
+            if alive.isEmpty { return (pids.count, nil) }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        let stillAlive = pids.filter { pid in kill(pid, 0) == 0 || errno == EPERM }
+        for pid in stillAlive {
+            kill(pid, SIGKILL)
+        }
+        if !stillAlive.isEmpty {
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        return (pids.count, nil)
+    }
+
     func markExternalRunning() {
-        guard process == nil else { return }
+        guard process == nil, state != .starting else { return }
         if state != .runningExternal {
             state = .runningExternal
         }
@@ -225,6 +305,39 @@ final class BridgeSupervisor {
     func restart(configPath: String, autoRestartOnCrash: Bool) {
         stop()
         start(configPath: configPath, autoRestartOnCrash: autoRestartOnCrash)
+    }
+
+    /// Stops a verified external `tws-bridge` listening on `port` off the main thread.
+    func stopExternal(configPath: String, port: Int) async -> (stopped: Int, error: String?) {
+        restartTask?.cancel()
+        restartTask = nil
+        intentionalStop = true
+        let dir = Self.bridgeDirectory(fromConfigPath: configPath)
+        currentBridgeDir = dir
+        let res = await Task.detached(priority: .userInitiated) {
+            Self.terminateExternalBridge(port: port, bridgeDir: dir)
+        }.value
+        if res.error == nil {
+            state = .stopped
+        }
+        return res
+    }
+
+    /// Restarts either a managed child or a verified external `tws-bridge` (taking ownership as a managed child).
+    func restartOrTakeOver(configPath: String, port: Int, autoRestartOnCrash: Bool) async -> String? {
+        if process != nil {
+            stop()
+            start(configPath: configPath, autoRestartOnCrash: autoRestartOnCrash)
+            return nil
+        }
+        state = .starting
+        let res = await stopExternal(configPath: configPath, port: port)
+        if let err = res.error {
+            state = .runningExternal
+            return err
+        }
+        start(configPath: configPath, autoRestartOnCrash: autoRestartOnCrash)
+        return nil
     }
 
     private func handleTermination(exitCode: Int32, configPath: String, autoRestartOnCrash: Bool) {

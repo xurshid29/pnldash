@@ -47,6 +47,9 @@ expect(!EmaTimeframe.m15.isSwing && EmaTimeframe.m15.label == "15m", "15m stays 
 let nodePath = BridgeSupervisor.resolveNodePath()
 expect(nodePath != nil && FileManager.default.isExecutableFile(atPath: nodePath!), "resolves executable node binary")
 expect(BridgeSupervisor.bridgeDirectory(fromConfigPath: "/tmp/repo/tools/tws-bridge/config.json").path == "/tmp/repo/tools/tws-bridge", "bridge directory from config.json")
+expect(BridgeProcessState.runningManaged(pid: 123).isRunning && BridgeProcessState.runningExternal.isRunning, "isRunning covers managed and external")
+expect(!BridgeProcessState.stopped.isRunning && !BridgeProcessState.starting.isRunning && !BridgeProcessState.failed("err").isRunning, "isRunning false for non-running states")
+expect(BridgeSupervisor.findExternalBridgePids(port: 59997, bridgeDir: URL(fileURLWithPath: "/tmp/nonexistent-tws-bridge")).isEmpty, "unused port returns no external PIDs")
 
 // HudGeometry top-anchored resize & screen clamping tests
 let screenVF = CGRect(x: 0, y: 0, width: 1728, height: 1050)
@@ -168,7 +171,7 @@ expect(EmaTimeframe.h1.defaultBouncePreset == BouncePreset(bouncePct: "2", maxDi
 expect(EmaTimeframe.h2.defaultBouncePreset == BouncePreset(bouncePct: "2.5", maxDipPct: "5", maxPullbackPct: "20", confirmSec: "45", eodExit: .off), "2h bounce preset defaults EOD off")
 expect(EmaTimeframe.d1.defaultBouncePreset == BouncePreset(bouncePct: "3", maxDipPct: "6", maxPullbackPct: "22", confirmSec: "60", eodExit: .off), "D bounce preset defaults EOD off")
 
-print("OK: all TWS HUD unit checks passed (42/42)")
+print("OK: all TWS HUD unit checks passed (45/45)")
 EOF
 
 swiftc \

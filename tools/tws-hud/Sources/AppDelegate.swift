@@ -173,12 +173,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         bridgeInfo.isEnabled = false
         menu.addItem(bridgeInfo)
 
-        if store.status == nil && !store.bridgeProcessState.isManaged {
+        if store.status == nil && !store.bridgeProcessState.isRunning {
             let startItem = NSMenuItem(title: "Start Bridge", action: #selector(menuStartBridge), keyEquivalent: "")
             startItem.target = self
             menu.addItem(startItem)
         }
-        if store.bridgeProcessState.isManaged {
+        if store.bridgeProcessState.isRunning {
             let restartItem = NSMenuItem(title: "Restart Bridge", action: #selector(menuRestartBridge), keyEquivalent: "")
             restartItem.target = self
             menu.addItem(restartItem)

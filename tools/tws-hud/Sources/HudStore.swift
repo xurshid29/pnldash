@@ -226,15 +226,20 @@ final class HudStore: ObservableObject {
 
     func restartBridge() {
         guard let conn = connection else { return }
-        if !supervisor.state.isManaged && status != nil {
-            showBanner("Bridge is running externally (restart it in your terminal)", isError: true)
-            return
-        }
-        supervisor.restart(configPath: conn.configPath, autoRestartOnCrash: autoStartBridge)
-        lastFastPollUntil = Date().addingTimeInterval(15)
-        showBanner("Restarting tws-bridge…", isError: false)
+        let port = conn.baseURL.port ?? 8765
+        let wasExternal = !supervisor.state.isManaged && status != nil
+        showBanner(wasExternal ? "Taking over & restarting tws-bridge…" : "Restarting tws-bridge…", isError: false)
         Task {
-            for _ in 0..<10 {
+            if let err = await supervisor.restartOrTakeOver(
+                configPath: conn.configPath,
+                port: port,
+                autoRestartOnCrash: autoStartBridge
+            ) {
+                showBanner(err, isError: true)
+                return
+            }
+            lastFastPollUntil = Date().addingTimeInterval(15)
+            for _ in 0..<12 {
                 try? await Task.sleep(nanoseconds: 350_000_000)
                 await refreshNow()
                 if status != nil {
@@ -246,16 +251,30 @@ final class HudStore: ObservableObject {
     }
 
     func stopBridge() {
-        if !supervisor.state.isManaged && status != nil {
-            showBanner("Bridge is running externally (stop it in your terminal)", isError: true)
+        if supervisor.state.isManaged {
+            supervisor.stop()
+            status = nil
+            orders = []
+            connectionError = "tws-bridge stopped"
+            showBanner("tws-bridge stopped", isError: false)
+            onStatusBarNeedsUpdate?()
             return
         }
-        supervisor.stop()
-        status = nil
-        orders = []
-        connectionError = "tws-bridge stopped"
-        showBanner("tws-bridge stopped", isError: false)
-        onStatusBarNeedsUpdate?()
+        guard let conn = connection else { return }
+        let port = conn.baseURL.port ?? 8765
+        showBanner("Stopping tws-bridge…", isError: false)
+        Task {
+            let res = await supervisor.stopExternal(configPath: conn.configPath, port: port)
+            if let err = res.error {
+                showBanner(err, isError: true)
+                return
+            }
+            status = nil
+            orders = []
+            connectionError = "tws-bridge stopped"
+            showBanner("tws-bridge stopped", isError: false)
+            onStatusBarNeedsUpdate?()
+        }
     }
 
     func openBridgeLog() {
