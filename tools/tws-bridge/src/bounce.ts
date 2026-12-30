@@ -111,6 +111,10 @@ export interface ArmedBounceRecord {
   ema_len: number | null;
   ema_tf: EmaTimeframe | null;
   project_ema: boolean | null;
+  /** Optional end-of-day auto-flatten time in NY HH:MM (e.g. "15:55" or "19:50"); null when off. */
+  eod_exit: string | null;
+  /** Exact UTC ISO timestamp when `eod_exit` fires once filled; null when off. */
+  eod_exit_at: string | null;
   /** Upward EMA follow state while still waiting for touch (`follow_ema: true`); null when static. */
   follow: ArmedBounceFollow | null;
   note: string | null;
@@ -144,6 +148,8 @@ export interface ArmBounceSpec {
   emaLen?: number | null;
   emaTf?: EmaTimeframe | null;
   projectEma?: boolean | null;
+  eodExit?: string | null;
+  eodExitAt?: string | null;
   follow?: {
     emaLen: number;
     emaTf: EmaTimeframe;
@@ -362,6 +368,8 @@ export class BounceWatch {
       ema_len: spec.emaLen ?? spec.follow?.emaLen ?? null,
       ema_tf: spec.emaTf ?? spec.follow?.emaTf ?? null,
       project_ema: spec.projectEma ?? spec.follow?.projectEma ?? null,
+      eod_exit: spec.eodExit ?? null,
+      eod_exit_at: spec.eodExitAt ?? null,
       follow: spec.follow
         ? {
             ema_len: spec.follow.emaLen,
@@ -407,6 +415,7 @@ export class BounceWatch {
     this.say(
       `armed bounce ${armId} ${ticker}: touch <= ${formatPrice(record.target)} -> +${record.bounce_pct}% bounce` +
         (confirmSec > 0 ? ` (hold ${confirmSec}s)` : "") +
+        (record.eod_exit !== null ? ` [EOD ${record.eod_exit} ET]` : "") +
         ` (abort < ${formatPrice(record.floor)},` +
         (maxPullbackPct > 0 ? ` max drop -${maxPullbackPct}%,` : "") +
         ` max ${formatPrice(record.max_chase)}, until ${nyTime(spec.goodUntilMs)} New York)` +

@@ -118,7 +118,7 @@ function logFields(body: unknown): JournalFields {
   const out: JournalFields = {};
   if (typeof body !== "object" || body === null || Array.isArray(body)) return out;
   const source = body as Record<string, unknown>;
-  for (const key of ["ticker", "stage", "alert_id", "alert_at", "entry", "ema_tf", "arm_id"]) {
+  for (const key of ["ticker", "stage", "alert_id", "alert_at", "entry", "ema_tf", "arm_id", "eod_exit"]) {
     const value = source[key];
     if (typeof value === "string") out[key] = value.slice(0, 80);
     else if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
@@ -164,6 +164,7 @@ export function createBridgeServer(options: ServerOptions): http.Server {
     "/sell": { POST: (body) => bridge.sell(body) },
     "/stop": { POST: (body) => bridge.moveStop(body) },
     "/target": { POST: (body) => bridge.moveTarget(body) },
+    "/eod": { POST: (body) => bridge.setEodExit(body) },
     "/halt": { POST: (body) => bridge.halt(body) },
   };
   if (auto !== undefined) {

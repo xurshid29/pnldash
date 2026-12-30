@@ -487,12 +487,36 @@ struct HudView: View {
                 }
             }
 
-            // Row 4: Follow ↑ / Proj +1 / Confirm bounce
-            HStack(spacing: 10) {
+            // Row 4: Follow ↑ / Proj +1 / Confirm bounce / EOD exit
+            HStack(spacing: 8) {
                 toggleChip("Follow ↑", isOn: $store.followEma, tint: .white)
                 toggleChip("Proj +1", isOn: $store.projectEma, tint: teal)
                 toggleChip("Confirm bounce", isOn: $store.confirmBounce, tint: amber)
-                Spacer(minLength: 0)
+                Spacer(minLength: 2)
+                Menu {
+                    ForEach(EodExitOption.allCases) { opt in
+                        Button(opt == .off ? "EOD: Off (allow overnight)" : "EOD: Flatten at \(opt.label)") {
+                            store.eodExit = opt
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(store.eodExit.shortLabel)
+                            .font(.system(size: 9.5, weight: store.eodExit == .off ? .regular : .bold, design: .monospaced))
+                            .foregroundColor(store.eodExit == .off ? muted : amber)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 7))
+                            .foregroundColor(muted)
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(height: 19)
+                    .background(store.eodExit == .off ? fieldBg : amber.opacity(0.14))
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(store.eodExit == .off ? border : amber.opacity(0.5), lineWidth: 1))
+                    .cornerRadius(4)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .help("Auto-flatten 100% before regular close (15:55 ET) or before overnight (19:50 ET). Auto-sets to 15:55 ET on ≤15m and Off on ≥30m swings; cancellable on any open order.")
             }
 
             // Row 4b: Bounce tuning strip
@@ -657,10 +681,42 @@ struct HudView: View {
         let dataDown = store.status?.hasMarketDataIssue == true
 
         return VStack(alignment: .leading, spacing: 7) {
-            Text(BridgeFormat.orderSummary(o))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(isHeld ? Color(red: 0.66, green: 0.91, blue: 0.46) : .white)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 6) {
+                Text(BridgeFormat.orderSummary(o))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(isHeld ? Color(red: 0.66, green: 0.91, blue: 0.46) : .white)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 2)
+                if !o.isExitWorking {
+                    let activeEod = o.eod_exit.flatMap { $0.isEmpty ? nil : $0 }
+                    Menu {
+                        if activeEod != nil {
+                            Button("Cancel EOD exit (allow overnight)") { store.setOrderEod(o, to: .off) }
+                            Divider()
+                        }
+                        Button("Flatten at 15:55 ET") { store.setOrderEod(o, to: .rthClose) }
+                        Button("Flatten at 19:50 ET") { store.setOrderEod(o, to: .ahClose) }
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text(activeEod.map { "EOD \($0)" } ?? "EOD off")
+                                .font(.system(size: 9.5, weight: activeEod != nil ? .bold : .regular, design: .monospaced))
+                                .foregroundColor(activeEod != nil ? amber : muted)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 7))
+                                .foregroundColor(muted)
+                        }
+                        .padding(.horizontal, 5)
+                        .frame(height: 19)
+                        .background(activeEod != nil ? amber.opacity(0.14) : Color.white.opacity(0.04))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(activeEod != nil ? amber.opacity(0.55) : subtleBorder, lineWidth: 1))
+                        .cornerRadius(4)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .disabled(busy)
+                    .help(activeEod != nil ? "Auto-flatten 100% at \(activeEod!) ET — click to cancel or change" : "Set an EOD auto-flatten time (15:55 ET or 19:50 ET)")
+                }
+            }
 
             if let f = o.follow, f.active {
                 let tfLabel = f.ema_tf == "1d" ? "D" : f.ema_tf

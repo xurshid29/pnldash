@@ -241,6 +241,8 @@ struct BridgeArmedBounce: Decodable, Equatable, Identifiable {
     let ema_len: Int?
     let ema_tf: String?
     let project_ema: Bool?
+    let eod_exit: String?
+    let eod_exit_at: String?
     let follow: BridgeArmedFollow?
     let note: String?
     let reason: String?
@@ -401,6 +403,8 @@ struct BridgeOrderRecord: Decodable, Equatable, Identifiable {
     let source: String?
     let watch: BridgeExitWatch?
     let follow: BridgeEmaFollow?
+    let eod_exit: String?
+    let eod_exit_at: String?
 
     var held: Int { held_qty ?? 0 }
     var isDone: Bool { BridgeFormat.isDone(status) }
@@ -507,6 +511,7 @@ enum BridgeFormat {
             var parts = ["armed @ \(px(a.target))\(emaSuffix)", "waiting touch", "abort < \(px(a.floor))"]
             if let mp = a.max_pullback_pct, mp > 0 { parts.append("max drop −\(trimNum(mp))%") }
             if let cs = a.confirm_sec, cs > 0 { parts.append("hold \(cs)s") }
+            if let eod = a.eod_exit, !eod.isEmpty { parts.append("EOD \(eod) ET") }
             if let f = a.follow {
                 parts.append(f.moves > 0 ? "follow ↑(\(f.moves)×)" : "follow ↑")
             }
@@ -619,17 +624,43 @@ enum EmaTimeframe: String, CaseIterable, Identifiable {
     var defaultBouncePreset: BouncePreset {
         switch self {
         case .m1, .m2, .m3, .m5:
-            return BouncePreset(bouncePct: "1.5", maxDipPct: "3", maxPullbackPct: "15", confirmSec: "10")
+            return BouncePreset(bouncePct: "1.5", maxDipPct: "3", maxPullbackPct: "15", confirmSec: "10", eodExit: .rthClose)
         case .m10, .m15:
-            return BouncePreset(bouncePct: "1.5", maxDipPct: "4", maxPullbackPct: "18", confirmSec: "15")
+            return BouncePreset(bouncePct: "1.5", maxDipPct: "4", maxPullbackPct: "18", confirmSec: "15", eodExit: .rthClose)
         case .m30, .h1:
-            return BouncePreset(bouncePct: "2", maxDipPct: "5", maxPullbackPct: "20", confirmSec: "30")
+            return BouncePreset(bouncePct: "2", maxDipPct: "5", maxPullbackPct: "20", confirmSec: "30", eodExit: .off)
         case .h2, .h4:
-            return BouncePreset(bouncePct: "2.5", maxDipPct: "5", maxPullbackPct: "20", confirmSec: "45")
+            return BouncePreset(bouncePct: "2.5", maxDipPct: "5", maxPullbackPct: "20", confirmSec: "45", eodExit: .off)
         case .d1:
-            return BouncePreset(bouncePct: "3", maxDipPct: "6", maxPullbackPct: "22", confirmSec: "60")
+            return BouncePreset(bouncePct: "3", maxDipPct: "6", maxPullbackPct: "22", confirmSec: "60", eodExit: .off)
         }
     }
+}
+
+enum EodExitOption: String, CaseIterable, Identifiable {
+    case off = ""
+    case rthClose = "15:55"
+    case ahClose = "19:50"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .rthClose: return "15:55 ET"
+        case .ahClose: return "19:50 ET"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .off: return "EOD off"
+        case .rthClose: return "EOD 15:55"
+        case .ahClose: return "EOD 19:50"
+        }
+    }
+
+    var apiValue: String? { self == .off ? nil : rawValue }
 }
 
 struct BouncePreset: Equatable {
@@ -637,6 +668,7 @@ struct BouncePreset: Equatable {
     let maxDipPct: String
     let maxPullbackPct: String
     let confirmSec: String
+    let eodExit: EodExitOption
 }
 
 enum GtdOption: String, CaseIterable, Identifiable {

@@ -7,7 +7,7 @@ import { BridgeError, errorMessage } from "./errors.js";
 import type { Journal } from "./journal.js";
 import type { QuoteField, QuoteListener } from "./link.js";
 import { formatPrice } from "./order.js";
-import { systemClock } from "./time.js";
+import { isNyEthSession, systemClock } from "./time.js";
 import type { Clock } from "./time.js";
 
 // The exit watch: rescues bracket exits that IBKR fails to fill in fast or extended-hours markets.
@@ -93,7 +93,7 @@ interface Watched {
   bidAtMs: number;
   ask: number | null;
   last: number | null;
-  due: { state: "tp_crossed" | "stop_due"; sinceMs: number } | null;
+  due: { state: "tp_crossed" | "stop_due" | "eod_exit"; sinceMs: number } | null;
   timer: NodeJS.Timeout | null;
   selling: boolean;
   lastSellMs: number | null;
@@ -162,17 +162,31 @@ export class ExitWatch {
     return record.sent.stop !== null && leg !== null && (!isDone(leg.status) || leg.filled_qty > 0);
   }
 
+  private hasEodExit(record: OrderRecord): boolean {
+    return typeof record.eod_exit_at === "string" && Number.isFinite(Date.parse(record.eod_exit_at));
+  }
+
+  private eodDueMs(record: OrderRecord): number | null {
+    if (typeof record.eod_exit_at !== "string") return null;
+    const ms = Date.parse(record.eod_exit_at);
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  private wantsClickWatch(record: OrderRecord): boolean {
+    return (this.watchClickStops && this.hasWorkingStop(record)) || this.hasEodExit(record);
+  }
+
   private consider(record: OrderRecord): void {
     const isAuto = record.source === "auto";
-    if (this.closed || (!isAuto && !(this.watchClickStops && record.source === "click"))) return;
+    if (this.closed || (!isAuto && record.source !== "click")) return;
     const id = record.order_id;
     const known = this.watched.get(id);
     if (record.held_qty <= 0) {
       if (known !== undefined) this.finish(known);
       return;
     }
+    if (!isAuto && known === undefined && !this.wantsClickWatch(record)) return;
     if (this.givenUp.has(id)) return;
-    if (known === undefined && !isAuto && !this.hasWorkingStop(record)) return;
     this.look(known ?? this.begin(record));
   }
 
@@ -317,6 +331,7 @@ export class ExitWatch {
 
   private stopDue(watch: Watched): boolean {
     const { record, last, bid, ask } = watch;
+    if (record.source !== "auto" && !this.watchClickStops) return false;
     const stop = record.sent.stop;
     const leg = record.legs.stop;
     if (stop === null || leg === null) return false;
@@ -326,6 +341,11 @@ export class ExitWatch {
     if (bid !== null && ask !== null && bid <= stop + PRICE_EPS && ask <= stop + PRICE_EPS) return true;
     if (last === null || last > stop + PRICE_EPS) return false;
     return !watch.stopLetGo || (bid !== null && bid <= stop + PRICE_EPS);
+  }
+
+  private eodDue(watch: Watched, now: number): boolean {
+    const dueMs = this.eodDueMs(watch.record);
+    return dueMs !== null && now >= dueMs && isNyEthSession(now);
   }
 
   private takeProfitPassed(watch: Watched): boolean {
@@ -359,6 +379,11 @@ export class ExitWatch {
       if (watch.last !== null) return watch.last <= stop + PRICE_EPS ? "sell" : "clear";
       return "wait";
     }
+    if (due.state === "eod_exit") {
+      if (watch.sells > 0) return isNyEthSession(this.clock()) ? "sell" : "wait";
+      if (!this.hasEodExit(record)) return "clear";
+      return isNyEthSession(this.clock()) ? "sell" : "wait";
+    }
     const cost = record.avg_fill_price;
     if (watch.sells === 0) {
       const leg = record.legs.take_profit;
@@ -381,15 +406,21 @@ export class ExitWatch {
       record.source !== "auto" &&
       watch.due === null &&
       !watch.selling &&
-      !this.hasWorkingStop(record) &&
+      !this.wantsClickWatch(record) &&
       !this.bridge.stopOutForASell(record)
     ) {
       this.finish(watch);
       return;
     }
     const now = this.clock();
-    this.openStream(watch, now);
+    const needsLiveQuotes =
+      record.source === "auto" ||
+      (this.watchClickStops && this.hasWorkingStop(record)) ||
+      watch.due !== null ||
+      (this.eodDueMs(record) !== null && this.eodDueMs(record)! - now <= 60_000);
+    if (needsLiveQuotes) this.openStream(watch, now);
     if (
+      needsLiveQuotes &&
       !watch.silenceNoted &&
       !watch.heard &&
       watch.streamId !== null &&
@@ -410,6 +441,15 @@ export class ExitWatch {
       );
     }
 
+    if (watch.due?.state === "eod_exit" && !this.hasEodExit(record) && watch.sells === 0) {
+      watch.due = null;
+      record.watch = null;
+      if (record.source !== "auto" && !this.wantsClickWatch(record) && !this.bridge.stopOutForASell(record)) {
+        this.finish(watch);
+        return;
+      }
+    }
+
     if (watch.due?.state === "tp_crossed") {
       const leg = record.legs.take_profit;
       if (leg === null || isDone(leg.status)) {
@@ -422,13 +462,15 @@ export class ExitWatch {
       }
     }
 
-    // Stop due outranks a take-profit chase: stop sells at any price until flat.
-    const state: "tp_crossed" | "stop_due" | null =
+    // Priority: stop due > EOD auto-flatten > take-profit chase (stop & EOD sell 100% at any price until flat).
+    const state: "tp_crossed" | "stop_due" | "eod_exit" | null =
       watch.due?.state !== "stop_due" && this.stopDue(watch)
         ? "stop_due"
-        : watch.due === null && this.takeProfitPassed(watch)
-          ? "tp_crossed"
-          : null;
+        : watch.due?.state !== "stop_due" && watch.due?.state !== "eod_exit" && this.eodDue(watch, now)
+          ? "eod_exit"
+          : watch.due === null && this.takeProfitPassed(watch)
+            ? "tp_crossed"
+            : null;
     if (state !== null) {
       if (watch.due !== null) {
         watch.sells = 0;
@@ -436,12 +478,13 @@ export class ExitWatch {
       }
       watch.due = { state, sinceMs: now };
       record.watch = { state, since: new Date(now).toISOString(), sells: watch.sells, last_error: null };
-      const level = state === "tp_crossed" ? record.sent.take_profit : record.sent.stop;
+      const level = state === "tp_crossed" ? record.sent.take_profit : state === "stop_due" ? record.sent.stop : null;
       this.journal.write("auto_watch", {
         order_id: record.order_id,
         ticker: record.ticker,
         what: state,
         level,
+        ...(state === "eod_exit" ? { eod_exit: record.eod_exit } : {}),
         last: watch.last,
         bid: watch.bid,
         held: record.held_qty,
@@ -458,20 +501,26 @@ export class ExitWatch {
       this.say(
         state === "tp_crossed"
           ? `${this.orderLabel(record)}: the take-profit ${level === null ? "" : formatPrice(level)} traded${seen} and has not filled`
-          : `${this.orderLabel(record)}: the stop ${level === null ? "" : formatPrice(level)} is due${seen} and has not sold everything`,
+          : state === "eod_exit"
+            ? `${this.orderLabel(record)}: EOD exit ${record.eod_exit ?? ""} ET reached — flattening ${record.held_qty} sh${seen}`
+            : `${this.orderLabel(record)}: the stop ${level === null ? "" : formatPrice(level)} is due${seen} and has not sold everything`,
       );
     }
 
     if (watch.due === null) {
-      this.lookAgainIn(watch, this.idleLookMs);
+      const eodMs = this.eodDueMs(record);
+      const waitMs = eodMs !== null && eodMs > now ? Math.min(this.idleLookMs, eodMs - now) : this.idleLookMs;
+      this.lookAgainIn(watch, waitMs);
       return;
     }
     const grace =
-      watch.due.state === "tp_crossed"
-        ? this.auto.tpGraceMs
-        : record.source === "auto"
-          ? this.auto.stopGraceMs
-          : this.clickStopGraceMs;
+      watch.due.state === "eod_exit"
+        ? 0
+        : watch.due.state === "tp_crossed"
+          ? this.auto.tpGraceMs
+          : record.source === "auto"
+            ? this.auto.stopGraceMs
+            : this.clickStopGraceMs;
     const sellAt = Math.max(watch.due.sinceMs + grace, watch.lastSellMs === null ? 0 : watch.lastSellMs + this.auto.resellMs);
     if (now < sellAt) {
       this.lookAgainIn(watch, sellAt - now);
@@ -495,15 +544,17 @@ export class ExitWatch {
       this.say(
         watch.due.state === "tp_crossed"
           ? `${this.orderLabel(record)}: nothing sold: the take-profit is no longer there to chase, or the bid is back under what the shares cost`
-          : !this.hasWorkingStop(record)
-            ? `${this.orderLabel(record)}: nothing sold: the stop is no longer working`
-            : `${this.orderLabel(record)}: nothing sold: the bid is back above the stop`,
+          : watch.due.state === "eod_exit"
+            ? `${this.orderLabel(record)}: EOD exit cancelled before selling`
+            : !this.hasWorkingStop(record)
+              ? `${this.orderLabel(record)}: nothing sold: the stop is no longer working`
+              : `${this.orderLabel(record)}: nothing sold: the bid is back above the stop`,
       );
       if (watch.due.state === "stop_due") watch.stopLetGo = true;
-      else watch.takeProfitLetGo = true;
+      else if (watch.due.state === "tp_crossed") watch.takeProfitLetGo = true;
       watch.due = null;
       record.watch = null;
-      if (record.source !== "auto" && !this.hasWorkingStop(record) && !this.bridge.stopOutForASell(record)) {
+      if (record.source !== "auto" && !this.wantsClickWatch(record) && !this.bridge.stopOutForASell(record)) {
         this.finish(watch);
         return;
       }

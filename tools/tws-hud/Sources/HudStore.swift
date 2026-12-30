@@ -61,6 +61,7 @@ final class HudStore: ObservableObject {
     @Published var maxPullbackPct: String = "20" { didSet { persist("maxPullbackPct", maxPullbackPct) } }
     @Published var confirmSec: String = "15" { didSet { persist("confirmSec", confirmSec) } }
     @Published var reclaimTarget: Bool = true { didSet { persist("reclaimTarget", reclaimTarget) } }
+    @Published var eodExit: EodExitOption = .rthClose { didSet { persist("eodExit", eodExit.rawValue); clearPreview() } }
 
     // MARK: - Position Management Drafts
     @Published var partialSellPct: String = "33"
@@ -140,6 +141,7 @@ final class HudStore: ObservableObject {
         if let s = defaults.string(forKey: prefix + "maxPullbackPct") { maxPullbackPct = s }
         if let s = defaults.string(forKey: prefix + "confirmSec") { confirmSec = s }
         if defaults.object(forKey: prefix + "reclaimTarget") != nil { reclaimTarget = defaults.bool(forKey: prefix + "reclaimTarget") }
+        if let s = defaults.string(forKey: prefix + "eodExit"), let opt = EodExitOption(rawValue: s) { eodExit = opt } else { eodExit = emaTf.defaultBouncePreset.eodExit }
         if let s = defaults.string(forKey: prefix + "slEmaLen") { slEmaLen = s }
         if let s = defaults.string(forKey: prefix + "slEmaTf"), let tf = EmaTimeframe(rawValue: s) { slEmaTf = tf }
         if let s = defaults.string(forKey: prefix + "slEmaOffsetPct") { slEmaOffsetPct = s }
@@ -165,6 +167,7 @@ final class HudStore: ObservableObject {
         maxDipPct = preset.maxDipPct
         maxPullbackPct = preset.maxPullbackPct
         confirmSec = preset.confirmSec
+        eodExit = preset.eodExit
     }
 
     func reloadConfig() {
@@ -657,15 +660,16 @@ final class HudStore: ObservableObject {
         let minGtd = gtd.minutes ?? emaTf.defaultGtdMin
         let gtdTxt = BridgeFormat.gtdMin(minGtd)
         let fol = followEma ? " · follow ↑" : ""
+        let eodTxt = eodExit != .off ? " · EOD \(eodExit.rawValue)" : ""
         if confirmBounce {
             let bp = BridgeFormat.trimNum(bounceVal ?? 2)
             let ap = BridgeFormat.trimNum(maxDipVal ?? 5)
             let recl = reclaimTarget ? " & ≥lvl" : ""
             let md = (maxPullbackVal ?? 20) > 0 ? " · max −\(BridgeFormat.trimNum(maxPullbackVal ?? 20))%" : ""
             let hs = (confirmSecVal ?? 15) > 0 ? " · \(confirmSecVal ?? 15)s" : ""
-            return "touch → +\(bp)%\(recl)\(hs) · abort −\(ap)%\(md) · \(tpTxt) · \(slTxt) · \(gtdTxt)\(fol)"
+            return "touch → +\(bp)%\(recl)\(hs) · abort −\(ap)%\(md) · \(tpTxt) · \(slTxt) · \(gtdTxt)\(eodTxt)\(fol)"
         }
-        return "\(tpTxt) · \(slTxt) · \(gtdTxt)\(fol)"
+        return "\(tpTxt) · \(slTxt) · \(gtdTxt)\(eodTxt)\(fol)"
     }
 
     // MARK: - Actions
@@ -689,6 +693,7 @@ final class HudStore: ObservableObject {
         if followEma { body["follow_ema"] = true }
         if projectEma { body["project_ema"] = true }
         if let m = gtd.minutes { body["valid_sec"] = m * 60 }
+        if let eod = eodExit.apiValue { body["eod_exit"] = eod }
         return body
     }
 
@@ -706,6 +711,7 @@ final class HudStore: ObservableObject {
             ]
             if let usd = parsedUsd, !usd.isNaN { body["amount_usd"] = usd }
             if let m = gtd.minutes { body["valid_sec"] = m * 60 }
+            if let eod = eodExit.apiValue { body["eod_exit"] = eod }
             return body
         }
         guard let off = askOffVal, let spr = maxSprVal else { return nil }
@@ -923,6 +929,13 @@ final class HudStore: ObservableObject {
     func cancelTarget(_ o: BridgeOrderRecord) {
         runOrderAction(o, success: "Removed TP (stop kept)") { conn in
             try await self.client.target(conn: conn, body: ["order_id": o.order_id, "cancel": true])
+        }
+    }
+
+    func setOrderEod(_ o: BridgeOrderRecord, to option: EodExitOption) {
+        let msg = option == .off ? "EOD exit cancelled (\(o.ticker))" : "EOD exit → \(option.label) (\(o.ticker))"
+        runOrderAction(o, success: msg) { conn in
+            try await self.client.setEod(conn: conn, orderId: o.order_id, eodExit: option.apiValue)
         }
     }
 

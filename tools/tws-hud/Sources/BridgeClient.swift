@@ -127,6 +127,12 @@ final class BridgeClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
         let _: Ack = try await send(conn: conn, method: "POST", path: "/target", body: body, timeout: 8.0)
     }
 
+    func setEod(conn: BridgeConnection, orderId: Int, eodExit: String?) async throws {
+        struct Ack: Decodable { let order_id: Int }
+        let body: [String: Any] = ["order_id": orderId, "eod_exit": eodExit ?? NSNull()]
+        let _: Ack = try await send(conn: conn, method: "POST", path: "/eod", body: body, timeout: 3.5)
+    }
+
     func halt(conn: BridgeConnection, halted: Bool) async throws -> Bool {
         let res: BridgeHaltResponse = try await send(conn: conn, method: "POST", path: "/halt", body: ["halted": halted], timeout: 3.0)
         return res.halted

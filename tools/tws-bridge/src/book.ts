@@ -51,7 +51,7 @@ export type OrderSource = "click" | "auto";
  * bid until the order holds nothing.
  */
 export interface ExitWatchState {
-  state: "tp_crossed" | "stop_due" | "band_exit" | "cut";
+  state: "tp_crossed" | "stop_due" | "eod_exit" | "band_exit" | "cut";
   /** When it was first seen (ISO). */
   since: string;
   /** How many sells (the first and every move lower) the watch has sent. */
@@ -191,6 +191,10 @@ export interface OrderRecord {
   run: RunState | null;
   /** Live EMA trailing state on a resting quick EMA buy with `follow_ema: true`; omitted on other orders. */
   follow?: EmaFollowState | null;
+  /** Optional end-of-day auto-flatten time in New York HH:MM (e.g. "15:55" or "19:50"); omitted when off. */
+  eod_exit?: string | null;
+  /** Exact UTC ISO timestamp when `eod_exit` triggers (`nyInstant(date, minutes)`); omitted when off. */
+  eod_exit_at?: string | null;
   /** The last message from TWS that stopped the order or a leg, or refused a change to one. */
   error: string | null;
   /** The last warning or notice from TWS about the order. */
@@ -592,6 +596,19 @@ export class OrderBook {
     if (tracked !== undefined) tracked.record.sent.exit_oca = group;
   }
 
+  /** Sets or cancels the end-of-day auto-flatten schedule on a bracket. */
+  setEodExit(parentId: number, eodExit: string | null, eodExitAt: string | null): void {
+    const tracked = this.byParent.get(parentId);
+    if (tracked === undefined) return;
+    if (eodExit === null || eodExitAt === null) {
+      delete tracked.record.eod_exit;
+      delete tracked.record.eod_exit_at;
+    } else {
+      tracked.record.eod_exit = eodExit;
+      tracked.record.eod_exit_at = eodExitAt;
+    }
+  }
+
   /** Applies a status report. Returns the leg when something changed, else null. */
   applyStatus(event: OrderStatusEvent): LegRef | null {
     const ref = this.findLeg(event.orderId);
@@ -791,6 +808,11 @@ export class OrderBook {
           const parent = event["order_id"];
           const note = str(event["note"]) ?? "closed in TWS (no open exits, position 0)";
           if (typeof parent === "number") this.reconcileClosed(parent, note);
+          break;
+        }
+        case "eod_exit_set": {
+          const parent = event["order_id"];
+          if (typeof parent === "number") this.setEodExit(parent, str(event["eod_exit"]), str(event["eod_exit_at"]));
           break;
         }
         default:
@@ -1017,6 +1039,9 @@ export function recordFromJournal(event: JournalFields): OrderRecord | null {
     // Not read back either: the watch looks at the order afresh once TWS is connected.
     watch: null,
     run: null,
+    ...(str(event["eod_exit"]) !== null && str(event["eod_exit_at"]) !== null
+      ? { eod_exit: str(event["eod_exit"])!, eod_exit_at: str(event["eod_exit_at"])! }
+      : {}),
     error: str(event["error"]),
     note: str(event["note"]),
   };

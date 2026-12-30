@@ -17,7 +17,7 @@ import { GradeCell } from '../common/GradeCell';
 import { useIsWarned } from '../common/WarningBadge';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, quickKey, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
-import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, BRIDGE_TF_BOUNCE_PRESETS, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickBuyText, bridgeQuickEmaText, bridgeTfLabel, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeQuickBuyParams, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
+import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, BRIDGE_TF_BOUNCE_PRESETS, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickBuyText, bridgeQuickEmaText, bridgeTfLabel, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgeEodExit, type BridgePreview, type BridgeQuickBuyParams, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
 import { fmtPct, fmtPrice } from '../../utils/format';
 import pineScript from '../../tv/mvwap-bb-setup.pine?raw';
 import rvolScript from '../../tv/rvol.pine?raw';
@@ -88,6 +88,7 @@ const EMA_DEFAULTS: QuickStoredSettings = {
   maxPullbackPct: 20,
   confirmSec: 15,
   reclaimTarget: true,
+  eodExit: '15:55',
   validMin: null,
 };
 const SL_EMA_STORAGE_KEY = 'twsBridge.slEma';
@@ -180,6 +181,7 @@ interface EmaDraft {
   maxPullbackPct: string;
   confirmSec: string;
   reclaimTarget: boolean;
+  eodExit: BridgeEodExit;
   validMin: string; // '' = Auto (by TF), else minutes (e.g. '30', '60', '120')
 }
 
@@ -202,10 +204,11 @@ function loadEmaParams(): QuickStoredSettings {
     const maxPullbackPct = typeof v.maxPullbackPct === 'number' && Number.isFinite(v.maxPullbackPct) && v.maxPullbackPct >= 0 && v.maxPullbackPct <= 60 ? v.maxPullbackPct : 20;
     const confirmSec = typeof v.confirmSec === 'number' && Number.isInteger(v.confirmSec) && v.confirmSec >= 0 && v.confirmSec <= 300 ? v.confirmSec : 15;
     const reclaimTarget = typeof v.reclaimTarget === 'boolean' ? v.reclaimTarget : true;
+    const eodExit: BridgeEodExit = v.eodExit === '' || v.eodExit === '15:55' || v.eodExit === '19:50' ? v.eodExit : BRIDGE_TF_BOUNCE_PRESETS[emaTf].eodExit;
     const followEma = typeof v.followEma === 'boolean' ? v.followEma : EMA_DEFAULTS.followEma;
     const projectEma = typeof v.projectEma === 'boolean' ? v.projectEma : EMA_DEFAULTS.projectEma;
     const validMin = typeof v.validMin === 'number' && Number.isInteger(v.validMin) && v.validMin >= 1 && v.validMin <= 10080 ? v.validMin : null;
-    return { amountUsd, askOffsetPct, maxSpreadPct, emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, confirmBounce, bouncePct, maxDipPct, maxPullbackPct, confirmSec, reclaimTarget, validMin };
+    return { amountUsd, askOffsetPct, maxSpreadPct, emaLen, emaTf, offsetPct, takeProfitPct, stopPct, followEma, projectEma, confirmBounce, bouncePct, maxDipPct, maxPullbackPct, confirmSec, reclaimTarget, eodExit, validMin };
   } catch {
     return EMA_DEFAULTS;
   }
@@ -233,6 +236,7 @@ function toEmaDraft(p: QuickStoredSettings): EmaDraft {
     maxPullbackPct: String(p.maxPullbackPct ?? 20),
     confirmSec: String(p.confirmSec ?? 15),
     reclaimTarget: p.reclaimTarget !== false,
+    eodExit: p.eodExit ?? BRIDGE_TF_BOUNCE_PRESETS[p.emaTf].eodExit,
     validMin: p.validMin != null ? String(p.validMin) : '',
   };
 }
@@ -291,6 +295,7 @@ function parseEmaDraft(d: EmaDraft): BridgeEmaParams | null {
     maxPullbackPct: Number.isFinite(maxPullbackPct) && maxPullbackPct >= 0 && maxPullbackPct <= 60 ? maxPullbackPct : 20,
     confirmSec: Number.isInteger(confirmSec) && confirmSec >= 0 && confirmSec <= 300 ? confirmSec : 15,
     reclaimTarget: d.reclaimTarget,
+    eodExit: d.eodExit,
     validMin,
   };
 }
@@ -335,6 +340,7 @@ function parseQuickBuyDraft(d: EmaDraft, customPriceRaw: string): BridgeQuickBuy
       maxPullbackPct: Number.isFinite(maxPullbackPct) && maxPullbackPct >= 0 && maxPullbackPct <= 60 ? maxPullbackPct : 20,
       confirmSec: Number.isInteger(confirmSec) && confirmSec >= 0 && confirmSec <= 300 ? confirmSec : 15,
       reclaimTarget: d.reclaimTarget,
+      eodExit: d.eodExit,
     };
   }
   const askOffsetPct = Number(d.askOffsetPct);
@@ -382,6 +388,7 @@ function mergeStoredFromDraft(d: EmaDraft): QuickStoredSettings {
     maxPullbackPct: Number.isFinite(maxPullbackPct) && maxPullbackPct >= 0 && maxPullbackPct <= 60 ? maxPullbackPct : prev.maxPullbackPct,
     confirmSec: Number.isInteger(confirmSec) && confirmSec >= 0 && confirmSec <= 300 ? confirmSec : prev.confirmSec,
     reclaimTarget: d.reclaimTarget,
+    eodExit: d.eodExit,
     validMin: parsedValid === null ? null : (Number.isInteger(parsedValid) && parsedValid >= 1 && parsedValid <= 10080 ? parsedValid : prev.validMin),
   };
 }
@@ -415,6 +422,7 @@ function t2EmaParams(s: TvSetupInfo, current: EmaDraft): BridgeEmaParams {
     maxPullbackPct: parsed?.maxPullbackPct ?? 20,
     confirmSec: parsed?.confirmSec ?? 15,
     reclaimTarget: parsed?.reclaimTarget !== false,
+    eodExit: parsed?.eodExit ?? BRIDGE_TF_BOUNCE_PRESETS[t2EmaTimeframe(s.candle_tf)].eodExit,
     validMin: null,
   };
 }
@@ -1391,15 +1399,46 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   // ones at the end of the block (another order of a card's ticker); 'none' = the card's head row has them.
   const orderBlock = (b: BridgeOrderBlock, ticker: string, lead: string | null, scope = '', buttons: 'row' | 'end' | 'none' = 'row') => {
     const small = buttons === 'end' ? headOrder(b, ticker, scope) : null;
+    const showEodSelect = buttons === 'row' && (b.sell != null || b.cancel != null) && !b.sell?.lower;
     return (
       <div key={b.order_id} style={{ color: ORDER_TONE[b.tone], width: '100%' }}>
-        {lead}{b.auto && <span style={AUTO_TAG}>auto</span>}{b.text}
-        {b.follow && <span style={{ color: '#5cdbd3' }}> · {b.follow}</span>}
-        {b.watch && <span style={{ color: WATCH_TONE }}> · {b.watch.text}</span>}
-        {b.watch?.error && <span style={{ color: '#ff7875' }}> · {b.watch.error}</span>}
-        {b.note && <span style={{ color: '#8c8c8c' }}> · {b.note}</span>}
-        {b.error && <span style={{ color: '#ff7875' }}> · {b.error}</span>}
-        {b.loose && <span style={{ color: '#faad14' }}> · {LOOSE_EXIT}</span>}
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            {lead}{b.auto && <span style={AUTO_TAG}>auto</span>}{b.text}
+            {b.follow && <span style={{ color: '#5cdbd3' }}> · {b.follow}</span>}
+            {b.watch && <span style={{ color: WATCH_TONE }}> · {b.watch.text}</span>}
+            {b.watch?.error && <span style={{ color: '#ff7875' }}> · {b.watch.error}</span>}
+            {b.note && <span style={{ color: '#8c8c8c' }}> · {b.note}</span>}
+            {b.error && <span style={{ color: '#ff7875' }}> · {b.error}</span>}
+            {b.loose && <span style={{ color: '#faad14' }}> · {LOOSE_EXIT}</span>}
+          </div>
+          {showEodSelect && (
+            <select
+              value={b.eodExit ?? ''}
+              disabled={b.busy != null}
+              title={b.eodExit ? `Auto-flatten 100% at ${b.eodExit} ET — switch to Off to cancel` : 'Optional EOD auto-flatten before close/overnight'}
+              onChange={(ev) => {
+                const v = ev.target.value;
+                tws.setEod(b.order_id, ticker, v === '' ? null : v);
+              }}
+              style={{
+                ...MINI_INPUT,
+                height: 20,
+                padding: '0 4px',
+                fontSize: 10,
+                flexShrink: 0,
+                color: b.eodExit ? '#ffd666' : '#8c8c8c',
+                borderColor: b.eodExit ? '#875c00' : '#303030',
+                background: b.eodExit ? '#2b2111' : '#141414',
+                fontWeight: b.eodExit ? 600 : 400,
+              }}
+            >
+              <option value="">EOD off</option>
+              <option value="15:55">EOD 15:55</option>
+              <option value="19:50">EOD 19:50</option>
+            </select>
+          )}
+        </div>
         {buttons === 'row' && orderButtons(b, ticker, scope)}
         {small != null && <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4, marginTop: 2 }}>{small}</div>}
       </div>
@@ -1755,6 +1794,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                       maxDipPct: String(preset.maxDipPct),
                       maxPullbackPct: String(preset.maxPullbackPct),
                       confirmSec: String(preset.confirmSec),
+                      eodExit: preset.eodExit,
                     });
                   }}
                   style={{
@@ -1833,6 +1873,26 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
                   Confirm bounce
                 </span>
               </Checkbox>
+              <select
+                value={emaDraft.eodExit}
+                onChange={(e) => updateEmaDraft({ eodExit: e.target.value as BridgeEodExit })}
+                title="Auto-flatten 100% before regular close (15:55 ET) or before overnight (19:50 ET). Auto-sets to 15:55 ET on ≤15m and Off on ≥30m swings; cancellable on any open order."
+                style={{
+                  ...MINI_INPUT,
+                  marginLeft: 'auto',
+                  height: 20,
+                  padding: '0 4px',
+                  fontSize: 10,
+                  color: emaDraft.eodExit ? '#ffd666' : '#8c8c8c',
+                  borderColor: emaDraft.eodExit ? '#875c00' : '#303030',
+                  background: emaDraft.eodExit ? '#2b2111' : '#141414',
+                  fontWeight: emaDraft.eodExit ? 600 : 400,
+                }}
+              >
+                <option value="">EOD off</option>
+                <option value="15:55">EOD 15:55</option>
+                <option value="19:50">EOD 19:50</option>
+              </select>
             </div>
             {emaDraft.confirmBounce && (
               <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px', padding: '3px 6px', borderRadius: 4, background: '#1e1910', border: '1px solid #4d3800' }}>

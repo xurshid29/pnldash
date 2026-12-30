@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { OrderRecord } from "../src/book.js";
 import type { AutoPullBuy } from "../src/bridge.js";
 import type { Config } from "../src/config.js";
 import { BridgeError } from "../src/errors.js";
-import { MemoryJournal } from "../src/journal.js";
+import { FileJournal, MemoryJournal } from "../src/journal.js";
 import type { QuoteListener } from "../src/link.js";
+import { nyInstant } from "../src/time.js";
 import { ExitWatch } from "../src/watch.js";
 import type { QuoteSource, WatchHost } from "../src/watch.js";
 import { sleep, until } from "./fake-tws.js";
-import { buy, rig, T0 } from "./harness.js";
+import { buy, refuses, rig, T0, TOKEN } from "./harness.js";
 import type { Rig, RigOptions } from "./harness.js";
 import { ABCD, boughtAll, boughtPart, changes, fill, iso, soldAtTarget, taken, W0 } from "./scenes.js";
 
@@ -1125,4 +1129,148 @@ test("watch (click stop guard): no-stop click is unwatched; normal stop fill, bo
   await until(() => watchLines(cancelledInGrace).includes("cleared"), "cancelled stop cleared");
   await settle();
   assert.deepEqual([cancelledInGrace.world.allModified(), cancelledInGrace.watch.watching(), cancelledInGrace.world.streams()], [[], [], []]);
+});
+
+// ------------------------------------------------------ EOD auto-flatten
+
+test("watch (EOD exit): flattens 100% at 15:55 ET (even without watchStop) and does not sell early or when markets are closed", async (t) => {
+  // T0 is 2026-11-25 10:00 ET (EST).
+  const eod1555 = nyInstant("2026-11-25", 15 * 60 + 55);
+  const r = await watched(t, {
+    config: (c) => {
+      c.order.watchStop = false; // EOD exit works even when Click Stop Guard is off
+    },
+    world: (w) => {
+      w.bids.set("ABCD", 2.7);
+    },
+  });
+
+  const placed = await r.bridge.order({ ...buy(), eod_exit: "15:55" });
+  boughtAll(r, placed.order_id, 2.52);
+  assert.equal(r.bridge.orders()[0]?.eod_exit, "15:55");
+  assert.equal(r.bridge.orders()[0]?.eod_exit_at, new Date(eod1555).toISOString());
+  assert.deepEqual(r.watch.watching(), [placed.order_id]);
+
+  // 2 minutes before 15:55 ET: nothing sold yet (and stop breach does NOT trigger click stop guard while watchStop is false).
+  r.clock.now = eod1555 - 120_000;
+  await settle();
+  assert.deepEqual(r.world.allModified(), []);
+
+  // Reaches 15:55:00 ET during ETH -> flattens 100% immediately at bid (2.70 - 2% = 2.64)!
+  r.clock.now = eod1555;
+  await until(() => r.world.allModified().length === 1, "EOD exit sent sell");
+  assert.equal(r.bridge.orders()[0]?.watch?.state, "eod_exit");
+  assert.deepEqual(changes(r.world.current), [[1001, 100, 2.64, undefined]]);
+  fill(r.world.current, 1001, "eod-1", 100, 2.7, 100);
+  r.world.current.emit("orderStatus", 1001, "Filled", 100, 0, 2.7);
+  r.world.current.emit("orderStatus", 1002, "Cancelled", 0, 100, 0);
+  r.world.positions.set(111, 0);
+  await until(() => r.watch.watching().length === 0, "watch done after EOD flat");
+  assert.equal(r.bridge.orders()[0]?.held_qty, 0);
+});
+
+test("watch (EOD exit): cancellable and editable via /eod, persists across restart, and blocks past-due EOD times", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tws-bridge-eod-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const eod1555 = nyInstant("2026-11-25", 15 * 60 + 55);
+  const eod1950 = nyInstant("2026-11-25", 19 * 60 + 50);
+
+  let now = T0;
+  const a = await watched(t, {
+    journal: new FileJournal(dir, () => now, [TOKEN]),
+    now: T0,
+    config: (c) => (c.order.watchStop = false),
+    world: (w) => {
+      w.bids.set("ABCD", 2.65);
+    },
+  });
+  const placed = await a.bridge.order({ ...buy(), eod_exit: "15:55" });
+  boughtAll(a, placed.order_id, 2.52);
+
+  // Move EOD from 15:55 to 19:50 ET -> survives restart and does NOT fire at 15:55 ET.
+  const moved = a.bridge.setEodExit({ order_id: placed.order_id, eod_exit: "19:50" });
+  assert.equal(moved.eod_exit, "19:50");
+  assert.equal(moved.eod_exit_at, new Date(eod1950).toISOString());
+  a.watch.close();
+  a.link.stop();
+
+  // Restart at 15:56 ET (past 15:55, before 19:50): replays eod_exit_set ("19:50") and holds without selling!
+  now = eod1555 + 60_000;
+  const b = await watched(t, {
+    journal: new FileJournal(dir, () => now, [TOKEN]),
+    now,
+    config: (c) => (c.order.watchStop = false),
+    world: (w) => {
+      w.nextValidId = 1000;
+      w.bids.set("ABCD", 2.65);
+      w.positions.set(111, 100);
+    },
+  });
+  assert.equal(b.bridge.orders()[0]?.eod_exit, "19:50");
+  await settle();
+  assert.deepEqual(b.world.allModified(), []);
+
+  // Refuses placing a new order with eod_exit: "15:55" since 15:55 ET already passed (now 15:56 ET)!
+  await refuses(
+    b.bridge.order({ ...buy({ ticker: "WXYZ" }), eod_exit: "15:55" }),
+    422,
+    "eod_passed",
+    /15:55 ET has already passed/,
+  );
+
+  // Cancel EOD completely (null): advancing past 19:50 ET sends ZERO sells and frees watch!
+  const cancelled = b.bridge.setEodExit({ order_id: placed.order_id, eod_exit: null });
+  assert.deepEqual(cancelled, { order_id: placed.order_id, eod_exit: null, eod_exit_at: null });
+  assert.equal(b.bridge.orders()[0]?.eod_exit, undefined);
+  assert.deepEqual(b.watch.watching(), []);
+
+  now = eod1950 + 60_000;
+  b.clock.now = now;
+  await settle();
+  assert.deepEqual(b.world.allModified(), []);
+});
+
+test("watch (EOD exit): armed bounce caps GTD before EOD, carries eod_exit onto filled order, and sleeps when markets are closed (21:00 ET)", async (t) => {
+  const eod1555 = nyInstant("2026-11-25", 15 * 60 + 55);
+  const start = eod1555 - 10 * 60_000; // 15:45 ET
+  const r = await watched(t, {
+    now: start,
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+      c.order.watchStop = false;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.05);
+      w.bids.set("ABCD", 2.02);
+    },
+  });
+
+  // Arm with 1h GTD + EOD 15:55 at 15:45 ET -> good_until capped to 15:54:00 ET (1m before EOD)!
+  const armed = await r.bridge.arm({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    limit_price: 2.0,
+    valid_sec: 3600,
+    confirm_sec: 0,
+    eod_exit: "15:55",
+  });
+  assert.equal(armed.eod_exit, "15:55");
+  assert.equal(Date.parse(armed.good_until), eod1555 - 60_000);
+
+  // Bounce triggers before EOD -> real bracket inherits eod_exit + eod_exit_at
+  r.world.current.tick(armed.conid, "last", 2.0);
+  r.world.current.tick(armed.conid, "ask", 2.04);
+  r.world.current.tick(armed.conid, "last", 2.04);
+  await until(() => r.bridge.status().armed[0]?.state === "triggered", "bounce triggered");
+  const ord = r.bridge.orders()[0]!;
+  assert.equal(ord.eod_exit, "15:55");
+  assert.equal(ord.eod_exit_at, new Date(eod1555).toISOString());
+
+  // Fill order, then jump straight to 21:00 ET (markets closed, !isNyEthSession): must NOT spam sells while closed!
+  boughtAll(r, ord.order_id, 2.04);
+  r.clock.now = nyInstant("2026-11-25", 21 * 60);
+  await settle();
+  assert.deepEqual(r.world.allModified(), []);
 });

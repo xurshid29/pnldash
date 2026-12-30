@@ -11,6 +11,7 @@ import {
   BounceWatch,
 } from "./bounce.js";
 import type { ArmedBounceRecord } from "./bounce.js";
+import { minutesOfDay } from "./config.js";
 import type { AutoConfig, AutoT2Config, Config, LimitsConfig, OrderConfig } from "./config.js";
 import { badRequest, BridgeError, errorMessage } from "./errors.js";
 import { describeDisplayGroups, parseContractInfo } from "./groups.js";
@@ -53,7 +54,7 @@ import {
   takeProfitOrder,
 } from "./order.js";
 import type { EmaTimeframe, Entry, LegName, OrderPlan, Sizing, T2Reading } from "./order.js";
-import { isNyEthSession, nyDate, nyTime, systemClock } from "./time.js";
+import { isNyEthSession, nyDate, nyInstant, nyTime, systemClock } from "./time.js";
 import type { Clock } from "./time.js";
 
 const TICKER_FORMAT = /^[A-Z][A-Z0-9.]{0,6}$/;
@@ -395,6 +396,8 @@ interface OrderRequest {
   limitOffsetPct: number | null;
   /** Optional maximum live bid-ask spread (%) allowed on quick instant buys (`entry: "now"`; 0 = off). */
   maxSpreadPct: number | null;
+  /** Optional end-of-day auto-flatten time in New York HH:MM (e.g. "15:55" or "19:50"); null = off. */
+  eodExit: string | null;
 }
 
 /**
@@ -891,6 +894,7 @@ const ORDER_FIELDS = [
   "amount_usd",
   "limit_offset_pct",
   "max_spread_pct",
+  "eod_exit",
 ] as const;
 
 const ARM_FIELDS = [...ORDER_FIELDS, "bounce_pct", "max_dip_pct", "reclaim_target", "max_pullback_pct", "confirm_sec"] as const;
@@ -940,6 +944,34 @@ function parsePctBound(value: unknown, name: string, min: number, max: number): 
     throw badRequest(`${name} must be a number from ${min} to ${max}`);
   }
   return value;
+}
+
+/** Validates an optional New York HH:MM EOD auto-flatten time within 09:30–19:58 ET (null/"" = off). */
+function parseEodExitValue(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string") throw badRequest('eod_exit must be "HH:MM" (e.g. "15:55" or "19:50") or null');
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const mins = minutesOfDay(trimmed);
+  if (mins === null || mins < 9 * 60 + 30 || mins > 19 * 60 + 58) {
+    throw badRequest('eod_exit must be a New York HH:MM time between 09:30 and 19:58 (e.g. "15:55" or "19:50") or null');
+  }
+  return trimmed;
+}
+
+/** Resolves an NY HH:MM EOD exit string to today's UTC ms deadline, refusing if already passed today. */
+function resolveEodExitAtMs(eodExit: string, nowMs: number): number {
+  const mins = minutesOfDay(eodExit);
+  if (mins === null) throw badRequest(`invalid eod_exit "${eodExit}"`);
+  const dueMs = nyInstant(nyDate(nowMs), mins);
+  if (nowMs >= dueMs) {
+    throw new BridgeError(
+      422,
+      "eod_passed",
+      `EOD exit ${eodExit} ET has already passed today (now ${nyTime(nowMs).slice(0, 5)} ET): switch EOD to 19:50 ET or Off`,
+    );
+  }
+  return dueMs;
 }
 
 function parseOrderRequest(body: unknown): OrderAsk {
@@ -1066,6 +1098,7 @@ function parseOrderRequest(body: unknown): OrderAsk {
     if (!quick || entry !== "now") throw badRequest('max_spread_pct is only accepted on quick instant buys (quick: true, entry: "now")');
     maxSpreadPct = parsePctBound(f["max_spread_pct"], "max_spread_pct", 0, 20);
   }
+  const eodExit = given(f["eod_exit"]) ? parseEodExitValue(f["eod_exit"]) : null;
 
   if (emaLen !== null && (!quick || entry !== "limit")) {
     throw badRequest('ema_len is only accepted on a quick limit order (quick: true, entry: "limit")');
@@ -1107,6 +1140,7 @@ function parseOrderRequest(body: unknown): OrderAsk {
     amountUsd,
     limitOffsetPct,
     maxSpreadPct,
+    eodExit,
   };
 }
 
@@ -1488,6 +1522,7 @@ export class Bridge {
       const stopPct = request.stopPct ?? orderCfg.stopPct;
       const amountUsd = request.amountUsd ?? (request.qty === null && orderCfg.amountUsd > 0 ? orderCfg.amountUsd : null);
       const offsetPct = request.emaOffsetPct ?? orderCfg.entryLimitOffsetPct;
+      const eodExitAt = request.eodExit !== null ? new Date(resolveEodExitAtMs(request.eodExit, this.clock())).toISOString() : null;
       return this.bounce.arm({
         ticker: request.ticker,
         conid: contract.conid,
@@ -1513,6 +1548,8 @@ export class Bridge {
         emaLen: request.emaLen,
         emaTf: request.emaLen !== null ? request.emaTf : null,
         projectEma: request.emaLen !== null ? request.projectEma : null,
+        eodExit: request.eodExit,
+        eodExitAt,
         follow:
           request.followEma && request.emaLen !== null && request.limitPrice !== null
             ? {
@@ -1636,10 +1673,18 @@ export class Bridge {
         amountUsd: armed.amount_usd,
         limitOffsetPct: null,
         maxSpreadPct: null,
+        eodExit: armed.eod_exit,
       };
       const lowTxt = armed.dip_low !== null ? ` (low ${formatPrice(armed.dip_low)} -> +${armed.bounce_pct}% bounce)` : "";
       const note = `bounce confirmed @ ${formatPrice(armed.target)}${lowTxt}`;
-      return this.send(request, plan, { conid: armed.conid, symbol: armed.ticker, primaryExch: null }, note, profile);
+      return this.send(
+        request,
+        plan,
+        { conid: armed.conid, symbol: armed.ticker, primaryExch: null },
+        note,
+        profile,
+        armed.eod_exit_at,
+      );
     });
     await this.waitForAck(record);
     if (record.error !== null) {
@@ -2059,6 +2104,7 @@ export class Bridge {
       amountUsd: null,
       limitOffsetPct: null,
       maxSpreadPct: null,
+      eodExit: null,
     };
   }
 
@@ -2114,6 +2160,7 @@ export class Bridge {
       amountUsd: null,
       limitOffsetPct: null,
       maxSpreadPct: null,
+      eodExit: null,
     };
   }
 
@@ -2297,6 +2344,33 @@ export class Bridge {
     };
   }
 
+  /** Sets, updates, or cancels (`eod_exit: null`) the EOD auto-flatten schedule on a working or held order. */
+  setEodExit(body: unknown): { order_id: number; eod_exit: string | null; eod_exit_at: string | null } {
+    const f = fields(body, ["order_id", "eod_exit"]);
+    const orderId = parseOrderIdValue(f["order_id"]);
+    const eodExit = given(f["eod_exit"]) ? parseEodExitValue(f["eod_exit"]) : null;
+    const record = this.manageableOrder(orderId);
+    if (record.held_qty <= 0 && isDone(record.status)) {
+      throw new BridgeError(409, "already_done", `order ${orderId} is already closed`);
+    }
+    const eodExitAt = eodExit !== null ? new Date(resolveEodExitAtMs(eodExit, this.clock())).toISOString() : null;
+    this.book.setEodExit(orderId, eodExit, eodExitAt);
+    this.journal.write("eod_exit_set", {
+      order_id: orderId,
+      ticker: record.ticker,
+      eod_exit: eodExit,
+      eod_exit_at: eodExitAt,
+    });
+    this.say(
+      eodExit === null
+        ? `order ${orderId} ${record.ticker}: EOD auto-flatten cancelled`
+        : `order ${orderId} ${record.ticker}: EOD auto-flatten set to ${eodExit} ET`,
+    );
+    this.stateChanged();
+    this.changed(record);
+    return { order_id: orderId, eod_exit: eodExit, eod_exit_at: eodExitAt };
+  }
+
   /** One sell, a click's (`auto` null) or the exit watch's. */
   private async runSell(
     orderId: number,
@@ -2443,7 +2517,23 @@ export class Bridge {
     const limitEntry = request.entry === "limit";
     // A stop entry and a resting level-limit entry wait till their time (IB cancels them then).
     const limitWaitSec = limitEntry ? this.limitValidSec(orderCfg, request) : undefined;
-    const goodUntilMs = stopEntry || limitEntry ? this.goodUntil(now, profile, request.entry, limitWaitSec) : null;
+    let goodUntilMs = stopEntry || limitEntry ? this.goodUntil(now, profile, request.entry, limitWaitSec) : null;
+    if (request.eodExit !== null) {
+      const eodDueMs = resolveEodExitAtMs(request.eodExit, now);
+      checks.push({ name: "eod_exit", detail: `auto-flatten 100% at ${request.eodExit} ET` });
+      if (goodUntilMs !== null) {
+        // Never let a timed buy or armed bounce wait past its own EOD exit cutoff.
+        const maxBuyUntil = Math.floor((eodDueMs - 60_000) / 1000) * 1000;
+        if (maxBuyUntil - now < MIN_ENTRY_WAIT_MS) {
+          throw new BridgeError(
+            409,
+            "window_closing",
+            `less than 1 min left before EOD exit ${request.eodExit} ET: switch EOD to 19:50 ET or Off`,
+          );
+        }
+        goodUntilMs = Math.min(goodUntilMs, maxBuyUntil);
+      }
+    }
 
     this.assertTradingOn();
     checks.push({ name: "switches", detail: "orders are enabled and not halted" });
@@ -2894,6 +2984,7 @@ export class Bridge {
     contract: ResolvedContract,
     priceNote: string | null,
     profile: Profile = this.clickProfile(),
+    eodExitAtOverride: string | null = null,
   ): OrderRecord {
     this.assertTradingOn();
     this.requireConnected();
@@ -2903,7 +2994,22 @@ export class Bridge {
     // Worked out now, at the send: the checks before it took a moment (a contract lookup, a turn
     // in the line), and the automation's buy must not outlive its hour by that moment.
     const limitWaitSec = plan.entry === "limit" ? this.limitValidSec(orderCfg, request) : undefined;
-    const goodUntilMs = plan.entry === "stop" || plan.entry === "limit" ? this.goodUntil(now, profile, plan.entry, limitWaitSec) : null;
+    let goodUntilMs = plan.entry === "stop" || plan.entry === "limit" ? this.goodUntil(now, profile, plan.entry, limitWaitSec) : null;
+    const resolvedEodAt =
+      request.eodExit !== null
+        ? (eodExitAtOverride ?? new Date(resolveEodExitAtMs(request.eodExit, now)).toISOString())
+        : null;
+    if (resolvedEodAt !== null && goodUntilMs !== null) {
+      const maxBuyUntil = Math.floor((Date.parse(resolvedEodAt) - 60_000) / 1000) * 1000;
+      if (maxBuyUntil - now < MIN_ENTRY_WAIT_MS) {
+        throw new BridgeError(
+          409,
+          "window_closing",
+          `less than 1 min left before EOD exit ${request.eodExit} ET: switch EOD to 19:50 ET or Off`,
+        );
+      }
+      goodUntilMs = Math.min(goodUntilMs, maxBuyUntil);
+    }
     if (goodUntilMs !== null) this.assertTimeToWait(now, goodUntilMs);
     let firstId: number;
     try {
@@ -2972,6 +3078,9 @@ export class Bridge {
       loose_exit: false,
       watch: null,
       run: null,
+      ...(request.eodExit !== null && resolvedEodAt !== null
+        ? { eod_exit: request.eodExit, eod_exit_at: resolvedEodAt }
+        : {}),
       ...(request.followEma && request.emaLen !== null && request.limitPrice !== null
         ? {
             follow: {
@@ -3848,8 +3957,11 @@ export class Bridge {
     if (record === undefined) {
       throw new BridgeError(404, "unknown_order", `order ${orderId} is not a buy order on this bridge's book`);
     }
-    const clickStopAllowed = this.config.order.watchStop && scope === "all" && record.source === "click";
-    if (auto !== null && record.source !== "auto" && !clickStopAllowed) {
+    const clickWatchAllowed =
+      scope === "all" &&
+      record.source === "click" &&
+      (this.config.order.watchStop || typeof record.eod_exit_at === "string");
+    if (auto !== null && record.source !== "auto" && !clickWatchAllowed) {
       throw new BridgeError(409, "not_auto", `order ${orderId} was not placed by the automation: its exit watch does not sell it`);
     }
     for (let pass = 0; pass < SELL_PASSES; pass += 1) {

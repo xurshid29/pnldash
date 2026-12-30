@@ -89,26 +89,29 @@ const BRIDGE_EMA_TF_DEFAULT_MIN: Record<BridgeEmaTimeframe, number> = {
   '1d': 1440,
 };
 
+export type BridgeEodExit = '' | '15:55' | '19:50';
+
 export interface BridgeBouncePreset {
   bouncePct: number;
   maxDipPct: number;
   maxPullbackPct: number;
   confirmSec: number;
+  eodExit: BridgeEodExit;
 }
 
 /** Timeframe-scaled bounce guard defaults applied when switching the EMA timeframe selector. */
 export const BRIDGE_TF_BOUNCE_PRESETS: Record<BridgeEmaTimeframe, BridgeBouncePreset> = {
-  '1m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10 },
-  '2m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10 },
-  '3m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10 },
-  '5m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10 },
-  '10m': { bouncePct: 1.5, maxDipPct: 4, maxPullbackPct: 18, confirmSec: 15 },
-  '15m': { bouncePct: 1.5, maxDipPct: 4, maxPullbackPct: 18, confirmSec: 15 },
-  '30m': { bouncePct: 2,   maxDipPct: 5, maxPullbackPct: 20, confirmSec: 30 },
-  '1h':  { bouncePct: 2,   maxDipPct: 5, maxPullbackPct: 20, confirmSec: 30 },
-  '2h':  { bouncePct: 2.5, maxDipPct: 5, maxPullbackPct: 20, confirmSec: 45 },
-  '4h':  { bouncePct: 2.5, maxDipPct: 5, maxPullbackPct: 20, confirmSec: 45 },
-  '1d':  { bouncePct: 3,   maxDipPct: 6, maxPullbackPct: 22, confirmSec: 60 },
+  '1m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10, eodExit: '15:55' },
+  '2m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10, eodExit: '15:55' },
+  '3m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10, eodExit: '15:55' },
+  '5m':  { bouncePct: 1.5, maxDipPct: 3, maxPullbackPct: 15, confirmSec: 10, eodExit: '15:55' },
+  '10m': { bouncePct: 1.5, maxDipPct: 4, maxPullbackPct: 18, confirmSec: 15, eodExit: '15:55' },
+  '15m': { bouncePct: 1.5, maxDipPct: 4, maxPullbackPct: 18, confirmSec: 15, eodExit: '15:55' },
+  '30m': { bouncePct: 2,   maxDipPct: 5, maxPullbackPct: 20, confirmSec: 30, eodExit: '' },
+  '1h':  { bouncePct: 2,   maxDipPct: 5, maxPullbackPct: 20, confirmSec: 30, eodExit: '' },
+  '2h':  { bouncePct: 2.5, maxDipPct: 5, maxPullbackPct: 20, confirmSec: 45, eodExit: '' },
+  '4h':  { bouncePct: 2.5, maxDipPct: 5, maxPullbackPct: 20, confirmSec: 45, eodExit: '' },
+  '1d':  { bouncePct: 3,   maxDipPct: 6, maxPullbackPct: 22, confirmSec: 60, eodExit: '' },
 };
 
 export interface BridgeEmaParams {
@@ -133,6 +136,8 @@ export interface BridgeEmaParams {
   confirmSec?: number;
   /** Require confirmed bounce to reclaim back >= target level (default true). */
   reclaimTarget?: boolean;
+  /** Optional end-of-day auto-flatten time in NY HH:MM ('15:55' | '19:50' | ''). */
+  eodExit?: BridgeEodExit;
   /** Explicit GTD expiry in minutes (e.g. 10..10080), or null/undefined for auto-scaled by timeframe. */
   validMin?: number | null;
 }
@@ -159,6 +164,7 @@ export interface BridgeQuickBuyParams {
   maxPullbackPct?: number;
   confirmSec?: number;
   reclaimTarget?: boolean;
+  eodExit?: BridgeEodExit;
 }
 
 export type BridgeArmedState =
@@ -207,6 +213,8 @@ export interface BridgeArmedBounce {
   ema_len?: number | null;
   ema_tf?: string | null;
   project_ema?: boolean | null;
+  eod_exit?: string | null;
+  eod_exit_at?: string | null;
   follow?: {
     ema_len: number;
     ema_tf: string;
@@ -319,6 +327,7 @@ export interface BridgeOrderRequest {
   amount_usd?: number;
   limit_offset_pct?: number;
   max_spread_pct?: number;
+  eod_exit?: string | null;
 }
 
 export interface BridgePreview {
@@ -488,6 +497,9 @@ export interface BridgeOrderRecord {
   run?: BridgeRun | null;
   // Auto-follow EMA state while a resting quick EMA buy trails upward; null/absent on other orders.
   follow?: BridgeEmaFollow | null;
+  // Optional end-of-day auto-flatten schedule (NY HH:MM and UTC ISO deadline); null/absent when off.
+  eod_exit?: string | null;
+  eod_exit_at?: string | null;
 }
 
 // "open": the take-profit order waits at a far price while its first price (`target`) stands over
@@ -502,7 +514,7 @@ export interface BridgeRun {
 export interface BridgeExitWatch {
   // band_exit (2026-12-06): a trade kept past its take-profit closed a 3-minute candle under the band
   // cut (2026-12-08): a trade that was never up closed a 3-minute candle under the cut's level
-  state: 'tp_crossed' | 'stop_due' | 'band_exit' | 'cut';
+  state: 'tp_crossed' | 'stop_due' | 'eod_exit' | 'band_exit' | 'cut';
   since: string;                   // ISO
   sells: number;                   // sells it has sent for it
   last_error: string | null;       // TWS's or the bridge's last word against one of them
@@ -920,7 +932,7 @@ function isFollow(f: unknown): f is BridgeEmaFollow {
   return isObj(f) && typeof f.active === 'boolean' && isNum(f.ema_len) && typeof f.ema_tf === 'string' && isNum(f.ema) && isNum(f.moves);
 }
 function isWatch(w: unknown): w is Obj & { state: BridgeExitWatch['state'] } {
-  return isObj(w) && (w.state === 'tp_crossed' || w.state === 'stop_due' || w.state === 'band_exit' || w.state === 'cut');
+  return isObj(w) && (w.state === 'tp_crossed' || w.state === 'stop_due' || w.state === 'eod_exit' || w.state === 'band_exit' || w.state === 'cut');
 }
 function isRun(x: unknown): x is BridgeRun {
   return isObj(x) && (x.state === 'open' || x.state === 'kept') && isNum(x.target) && isNum(x.stop);
@@ -1063,6 +1075,9 @@ export const twsBridge = {
   // Moves or removes (`cancel: true`) the take-profit leg of a held order.
   target: async (conn: BridgeConn, req: BridgeTargetRequest) =>
     asTarget(await call<unknown>(conn, 'POST', '/target', req, SELL_MS)),
+  // Sets, updates, or cancels (`null`) the EOD auto-flatten schedule on a working or held order.
+  setEod: (conn: BridgeConn, orderId: number, eodExit: string | null) =>
+    call<{ order_id: number; eod_exit: string | null; eod_exit_at: string | null }>(conn, 'POST', '/eod', { order_id: orderId, eod_exit: eodExit }, SHORT_MS),
   halt: (conn: BridgeConn, halted: boolean) => call<{ halted: boolean }>(conn, 'POST', '/halt', { halted }, SHORT_MS),
 };
 
@@ -1216,6 +1231,7 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const min = bridgeQuickEmaValidMin(order, params, bridgeScalesByTf);
   const validMin = min != null ? ` · ${fmtGtdMin(min)}` : '';
   const follow = params.followEma ? ' · follow ↑' : '';
+  const eod = params.eodExit ? ` · EOD ${params.eodExit}` : '';
   const bp = params.bouncePct ?? 2;
   const ap = params.maxDipPct ?? 5;
   const mp = params.maxPullbackPct ?? 20;
@@ -1227,7 +1243,7 @@ export function bridgeQuickEmaText(order: BridgeOrderSettings, params: BridgeEma
   const kind = params.projectEma ? `Proj EMA${params.emaLen}` : `EMA${params.emaLen}`;
   return {
     main: `${effectiveQuickSize(order, params.amountUsd)} @ ${bridgeTfLabel(params.emaTf)} ${kind}${offset}`,
-    detail: `${bounce}${tp} · ${sl}${validMin}${follow}`,
+    detail: `${bounce}${tp} · ${sl}${validMin}${eod}${follow}`,
     short: `@ ${kind}${offset}`,
   };
 }
@@ -1298,6 +1314,7 @@ export function bridgeArmedText(a: BridgeArmedBounce): string {
     const parts = [`armed @ ${bridgePx(a.target)}${emaTag}`, 'waiting for touch', `abort < ${bridgePx(a.floor)}`];
     if (a.max_pullback_pct != null && a.max_pullback_pct > 0) parts.push(`max drop −${a.max_pullback_pct}%`);
     if (a.confirm_sec != null && a.confirm_sec > 0) parts.push(`hold ${a.confirm_sec}s`);
+    if (a.eod_exit) parts.push(`EOD ${a.eod_exit} ET`);
     if (a.follow != null) parts.push(a.follow.moves > 0 ? `follow ↑ (${a.follow.moves}×)` : 'follow ↑');
     if (liveQuote != null) parts.push(liveQuote);
     if (until != null) parts.push(`until ${until}`);
@@ -1427,6 +1444,7 @@ export function bridgeQuickEmaRequest(ticker: string, params: BridgeEmaParams, i
     ...(params.followEma ? { follow_ema: true } : {}),
     ...(params.projectEma ? { project_ema: true } : {}),
     ...(params.validMin != null ? { valid_sec: Math.round(params.validMin * 60) } : {}),
+    ...(params.eodExit ? { eod_exit: params.eodExit } : {}),
   };
 }
 
@@ -1444,6 +1462,7 @@ export function bridgeQuickBuyRequest(ticker: string, params: BridgeQuickBuyPara
       stop_pct: params.stopPct,
       ...(params.amountUsd != null ? { amount_usd: params.amountUsd } : {}),
       ...(params.validMin != null ? { valid_sec: Math.round(params.validMin * 60) } : {}),
+      ...(params.eodExit ? { eod_exit: params.eodExit } : {}),
     };
   }
   return {
@@ -1713,8 +1732,9 @@ export function bridgeOrderView(o: BridgeOrderRecord, settings: Pick<BridgeOrder
   const watch = w != null && (!knowsHeld || held > 0)
     ? {
       text: w.state === 'tp_crossed' ? 'take-profit crossed, selling at the bid'
-        : w.state === 'band_exit' ? 'closed under the band, selling at the bid'
-          : w.state === 'cut' ? 'never worked, selling at the bid' : 'stop due, selling at the bid',
+        : w.state === 'eod_exit' ? 'EOD exit reached, flattening at the bid'
+          : w.state === 'band_exit' ? 'closed under the band, selling at the bid'
+            : w.state === 'cut' ? 'never worked, selling at the bid' : 'stop due, selling at the bid',
       error: w.last_error,
     }
     : run != null && held > 0
