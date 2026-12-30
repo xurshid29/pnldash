@@ -6,6 +6,7 @@ import { useAlertsArmed } from '../../hooks/useAlertsArmed';
 import { useHiddenTickers } from '../../hooks/useHiddenTickers';
 import { getAlertKinds } from '../../hooks/useAlertKinds';
 import { mutedByMomoOnly } from '../../hooks/useTvMomoOnly';
+import { mutedByQuickFilters } from '../../hooks/useMomentumQuickFilters';
 import { opportunityBody, opportunityTitle, tvFullPriority } from '../../hooks/useScreenerAlerts';
 import { isWeakSetup } from '../common/TvStageTag';
 
@@ -52,7 +53,7 @@ export function AlertToasts({ payload }: { payload: CyclePayload | null }) {
       // (11-27: except a POP or a BACK that alerts on any name — mutedByMomoOnly lets it through).
       // v49: a weak setup (a filtered EMA / band cross or its BOUNCE, a POP under the script's
       // volume minimum, the BACK after one) gets no toast, like its sound (useScreenerAlerts).
-      const kinds = a.kinds.filter((k) => kindsOn[k] && !(k === 'tv_setup' && (mutedByMomoOnly(a, payload) || (a.setup != null && isWeakSetup(a.setup)))));
+      const kinds = a.kinds.filter((k) => kindsOn[k] && !(k === 'tv_setup' && (mutedByMomoOnly(a, payload) || mutedByQuickFilters(a, payload) || (a.setup != null && isWeakSetup(a.setup)))));
       if (kinds.length === 0) continue;
       const shown = { ...a, kinds };
       // 📐 priority: a setup on a ticker that was on our Momentum list gets a gold

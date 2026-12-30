@@ -4,6 +4,7 @@ import { useAlertsArmed } from './useAlertsArmed';
 import { useHiddenTickers } from './useHiddenTickers';
 import { getAlertKinds } from './useAlertKinds';
 import { mutedByMomoOnly } from './useTvMomoOnly';
+import { mutedByQuickFilters } from './useMomentumQuickFilters';
 import type { CyclePayload, OpportunityAlert, TvStage } from '../api/types';
 
 // Browser equivalent of the bash script's audio + voice alerts. Events:
@@ -499,7 +500,7 @@ export function useScreenerAlerts(payload: CyclePayload | null) {
       // v49: a weak setup (an EMA / band cross or a BOUNCE the script's filter kept quiet, a POP
       // under its volume minimum, the BACK after one) never sounds. The server doesn't put one
       // in payload.alerts; this holds it here too.
-      .map((a) => ({ ...a, kinds: a.kinds.filter((k) => kindsOn[k] && !(k === 'tv_setup' && (mutedByMomoOnly(a, payload) || (a.setup != null && isWeakSetup(a.setup))))) }))
+      .map((a) => ({ ...a, kinds: a.kinds.filter((k) => kindsOn[k] && !(k === 'tv_setup' && (mutedByMomoOnly(a, payload) || mutedByQuickFilters(a, payload) || (a.setup != null && isWeakSetup(a.setup))))) }))
       .filter((a) => a.kinds.length > 0);
     if (audible.length > 0) {
       // Loudest wins (opportunitySound has the order).

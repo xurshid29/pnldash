@@ -20,18 +20,16 @@ import {
   isDumpingRow,
   isSellingBurst,
   loadMomentumSort,
-  loadQuickFilters,
   move1mPct,
   orderMomentumRows,
   saveMomentumSort,
-  saveQuickFilters,
   usd5m,
   vsVwapPct,
-  type MomentumQuickFilters,
   type MomentumSort,
   type MomentumSortKey,
   type SortDir,
 } from '../../utils/momentumTable';
+import { useMomentumQuickFilters } from '../../hooks/useMomentumQuickFilters';
 import { FiltersDialog } from './FiltersDialog';
 import { CatalystNewsModal } from './CatalystNewsModal';
 import { SwingTable } from './SwingTable';
@@ -174,7 +172,7 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
   const [catalystModal, setCatalystModal] = useState<{ ticker: string; catalyst: CatalystInfo | null } | null>(null);
   const [activeTab, setActiveTab] = useState<ScreenerTab>('momentum');
   const [sort, setSort] = useState<MomentumSort>(() => loadMomentumSort());
-  const [quickFilters, setQuickFilters] = useState<MomentumQuickFilters>(() => loadQuickFilters());
+  const [quickFilters, toggleQuickFilter] = useMomentumQuickFilters();
   const [frozenOrder, setFrozenOrder] = useState<string[] | null>(null);
   const [tickerQuery, setTickerQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -190,13 +188,6 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTab]);
-  const toggleQuickFilter = (key: keyof MomentumQuickFilters) => {
-    setQuickFilters((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      saveQuickFilters(next);
-      return next;
-    });
-  };
   // Same TanStack Query cache as the panel itself — the tab label's count is free.
   const { entries: watchEntries } = useWatchlist();
   const { copied: tvListCopied, missing: tvMissing, copyNew: copyTvMissing } = useTvWatchlistSync(payload);

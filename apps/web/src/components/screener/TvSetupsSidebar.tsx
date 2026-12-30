@@ -7,12 +7,14 @@ import { useAlertLog } from '../../hooks/useAlertLog';
 import { useTvAlertStages } from '../../hooks/useTvAlertStages';
 import { useHiddenTickers } from '../../hooks/useHiddenTickers';
 import { setTvMomoOnly, useTvMomoOnly } from '../../hooks/useTvMomoOnly';
+import { activeQuickFilterLabels, passesSetupQuickFilters, useMomentumQuickFilters } from '../../hooks/useMomentumQuickFilters';
 import { saveCopiedTvList } from '../../hooks/useTvWatchlistSync';
 import { useSelection } from '../../context/SelectionContext';
 import { TickerLink } from '../common/TickerLink';
 import { TickerLinks } from '../common/TickerLinks';
 import { TvStageTag, tvLevelsText, fmtTf, isVbStage, lineTokens, lineDistanceText, crossTfText, retestStopText, popRanText, tapLeadText, brkLeadText, brkLineLeadText, jumpLeadText, pullLeadText, t2LeadText, t2hLeadText, sqzLeadText, isWeakSetup, emaEventKey, popEventKey, tapEventKey, brkEventKey, brkLineEventKey, jumpEventKey, pullEventKey, t2EventKey, t2hEventKey, sqzEventKey, tagNumber, isBandCross, isLineCross, isPopBack, isFreePop, POP_FREE_VOL } from '../common/TvStageTag';
 import { GradeCell } from '../common/GradeCell';
+import { useIsWarned } from '../common/WarningBadge';
 import { TwsBridgeButton, TwsBridgeLine } from './TwsBridgeControl';
 import { bridgeActiveOrders, bridgeCard, bridgeQuick, quickKey, useTwsBridge, type BridgeActiveOrder, type BridgeOrderBlock } from '../../hooks/useTwsBridge';
 import { BRIDGE_ALERT_MAX_AGE_MS, BRIDGE_EMA_GTD_OPTIONS, BRIDGE_EMA_TIMEFRAMES, BRIDGE_TF_BOUNCE_PRESETS, bridgeArmedActive, bridgeArmedText, bridgeOrderLive, bridgeOrderRequest, bridgePx, bridgeQuickBuyText, bridgeQuickEmaText, bridgeTfLabel, type BridgeArmedBounce, type BridgeButtonText, type BridgeEmaParams, type BridgeEmaTimeframe, type BridgeEntry, type BridgePreview, type BridgeQuickBuyParams, type BridgeStopParams, type BridgeTargetParams } from '../../api/twsBridge';
@@ -697,6 +699,8 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   // toasts and sounds follow it (useTvMomoOnly). 11-27: a POP or a BACK that
   // pinged on any name stays, off the list too (momoOnlyCards).
   const momoOnly = useTvMomoOnly();
+  const [quickFilters] = useMomentumQuickFilters();
+  const isWarned = useIsWarned();
   const [howTo, setHowTo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [emaDraft, setEmaDraft] = useState<EmaDraft>(() => toEmaDraft(loadEmaParams()));
@@ -809,8 +813,18 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
   // On Momentum = on the screen right now (the ⭐). Before the first cycle
   // arrives nothing is, so the filter waits for it. `offMomo` counts the cards
   // the checkbox really hides: a POP or a BACK that pinged on any name is shown.
-  const shown = momoOnly && payload ? momoOnlyCards(cards, (t) => rowByTicker.has(t)) : cards;
-  const offMomo = cards.length - shown.length;
+  const momoFiltered = momoOnly && payload ? momoOnlyCards(cards, (t) => rowByTicker.has(t)) : cards;
+  const offMomo = cards.length - momoFiltered.length;
+  // Sync with the Momentum toolbar quick filters (≥ $1, > VWAP, ≤ 20M, ≥ $250K, No dumps).
+  const activeFilterLabels = activeQuickFilterLabels(quickFilters);
+  const shown = activeFilterLabels.length > 0
+    ? momoFiltered.filter((c) => {
+        const row = rowByTicker.get(c.ticker);
+        const alertPx = c.current.price ?? c.current.setup.ema ?? null;
+        return passesSetupQuickFilters(row, alertPx, isWarned(c.ticker), quickFilters);
+      })
+    : momoFiltered;
+  const quickFilteredOut = momoFiltered.length - shown.length;
   const live = shown.filter((c) => c.live).sort((x, y) => y.current.at - x.current.at);
   const earlier = shown.filter((c) => !c.live).sort((x, y) => y.current.at - x.current.at);
 
@@ -2334,12 +2348,17 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
           box, and its buttons on its second row. */}
       {quickStrip()}
       {view === 'setups' && (
-        <div style={{ padding: '2px 8px', borderBottom: '1px solid #262626', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ padding: '2px 8px', borderBottom: '1px solid #262626', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 6px' }}>
           <Checkbox checked={momoOnly} onChange={(e) => setTvMomoOnly(e.target.checked)}>
             <span style={{ fontSize: 11 }}>Show only Momentum tickers ⭐</span>
           </Checkbox>
-          {momoOnly && offMomo > 0 && (
-            <Text type="secondary" style={{ fontSize: 10, marginLeft: 'auto', whiteSpace: 'nowrap' }}>{offMomo} off Momentum not shown</Text>
+          {((momoOnly && offMomo > 0) || quickFilteredOut > 0) && (
+            <Text type="secondary" style={{ fontSize: 10, marginLeft: 'auto', whiteSpace: 'nowrap' }}>
+              {[
+                momoOnly && offMomo > 0 ? `${offMomo} off Momentum` : null,
+                quickFilteredOut > 0 ? `${quickFilteredOut} by ${activeFilterLabels.join(', ')}` : null,
+              ].filter(Boolean).join(' · ')} not shown
+            </Text>
           )}
         </div>
       )}
@@ -2388,7 +2407,7 @@ export function TvSetupsSidebar({ payload }: { payload: CyclePayload | null }) {
         {shown.length === 0 && (
           <div style={{ padding: '8px', fontSize: 11, color: '#595959' }}>
             {cards.length > 0
-              ? 'No setups on Momentum names today. Untick "Show only Momentum tickers" to see the rest.'
+              ? `No setups match the active filters${activeFilterLabels.length > 0 ? ` (${activeFilterLabels.join(', ')})` : ''}${momoOnly ? ' on Momentum' : ''}. Clear filters to see the rest.`
               : 'No setups yet today. Signals appear here when the TradingView alerts fire (⋯ → How to).'}
           </div>
         )}
