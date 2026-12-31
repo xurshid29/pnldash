@@ -4725,7 +4725,7 @@ console.log('2T by hand: a 2T for the operator\'s eyes, never the automation\'s 
       && ['hand_n', 'half_px'].every((k) => new RegExp(`\\n  ${k}\\?: number \\| null;`).test(web('api/types.ts')))
       && !tag.slice(tag.indexOf('export function isFreePop('), tag.indexOf('\n}', tag.indexOf('export function isFreePop('))).includes("'t2h'"));
   check('v72: its card has the halfway limit alone, a click on it rests the buy at `half_px`, and the 2T\'s own `15m` buttons stay the green one\'s',
-    side.includes("      : s.stage === 't2h' ? headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, null, t2hLimitText, t.sending, (entry) => buyRow(c, entry), t2hArmOn)\n")
+    side.includes("      : s.stage === 't2h' ? headBuy({ buy: `buy:${e.id}`, stop: `stop:${e.id}`, limit: `limit:${e.id}` }, null, t.limitText, t.sending, (entry) => buyRow(c, entry))\n")
       && side.includes("tws.buy(e.id, { ...req, entry: 'limit', limit_price: level });") && side.includes("ownOrder != null || s.stage !== 't2' || !c.live")
       && web('api/twsBridge.ts').includes("level === 'half' ? `½ ${bridgePx(limit)}` : `@ ${bridgePx(limit)}`"));
   check('v72: the poller logs it by its reason and number, and the phone slug is `tv_t2h`',

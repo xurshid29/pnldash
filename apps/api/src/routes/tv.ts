@@ -82,8 +82,8 @@ export async function ingestTvSetup(
 
   if (source === 'tv') {
     if (sig.stage === 'sqz') {
-      // Bar-level two-way dedup with `sqzScanner` applies only to its own 15m timeframe;
-      // higher-TF TV alerts (1h / 2h / 4h / D) must never be dropped by a 15m scan or vice versa.
+      // Bar-level two-way dedup with `sqzScanner` applies only to its own 1h (`"60"`) timeframe;
+      // other TV timeframes must never be dropped by a 1h scan or vice versa.
       if ((sig.candle_tf ?? sig.tf) === SQZ_TF_STR) {
         if (sqzScanner.wasEmittedForBar(sig.ticker, nowSec)) {
           sqzScanner.noteTvWatched(sig.ticker, nowSec);
