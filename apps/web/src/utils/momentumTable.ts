@@ -24,8 +24,11 @@ export interface MomentumSort {
   dir: SortDir;
 }
 
+export type QuickMinPrice = 0 | 1 | 2 | 3;
+export const QUICK_MIN_PRICES: readonly (1 | 2 | 3)[] = [1, 2, 3];
+
 export interface MomentumQuickFilters {
-  minPrice1: boolean;
+  minPrice: QuickMinPrice;
   aboveVwap: boolean;
   maxFloat20: boolean;
   minUsd5_250k: boolean;
@@ -37,7 +40,7 @@ const FILTERS_STORAGE_KEY = 'momentumTable.quickFilters';
 
 export const DEFAULT_MOMENTUM_SORT: MomentumSort = { key: 'grade', dir: 'descend' };
 export const DEFAULT_QUICK_FILTERS: MomentumQuickFilters = {
-  minPrice1: false,
+  minPrice: 0,
   aboveVwap: false,
   maxFloat20: false,
   minUsd5_250k: false,
@@ -69,9 +72,18 @@ export function loadQuickFilters(): MomentumQuickFilters {
   try {
     const raw = localStorage.getItem(FILTERS_STORAGE_KEY);
     if (!raw) return DEFAULT_QUICK_FILTERS;
-    const v = JSON.parse(raw) as Partial<Record<keyof MomentumQuickFilters, unknown>>;
+    const v = JSON.parse(raw) as Record<string, unknown>;
+    const rawMin = v.minPrice;
+    const minPrice: QuickMinPrice =
+      rawMin === 1 || rawMin === 2 || rawMin === 3
+        ? rawMin
+        : rawMin === 0
+          ? 0
+          : v.minPrice1 === true
+            ? 1
+            : 0;
     return {
-      minPrice1: v.minPrice1 === true,
+      minPrice,
       aboveVwap: v.aboveVwap === true,
       maxFloat20: v.maxFloat20 === true,
       minUsd5_250k: v.minUsd5_250k === true,

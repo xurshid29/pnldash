@@ -22,6 +22,7 @@ import {
   loadMomentumSort,
   move1mPct,
   orderMomentumRows,
+  QUICK_MIN_PRICES,
   saveMomentumSort,
   usd5m,
   vsVwapPct,
@@ -172,7 +173,7 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
   const [catalystModal, setCatalystModal] = useState<{ ticker: string; catalyst: CatalystInfo | null } | null>(null);
   const [activeTab, setActiveTab] = useState<ScreenerTab>('momentum');
   const [sort, setSort] = useState<MomentumSort>(() => loadMomentumSort());
-  const [quickFilters, toggleQuickFilter] = useMomentumQuickFilters();
+  const [quickFilters, toggleQuickFilter, toggleMinPrice] = useMomentumQuickFilters();
   const [frozenOrder, setFrozenOrder] = useState<string[] | null>(null);
   const [tickerQuery, setTickerQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -597,9 +598,9 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
     }
     return unhiddenRows.filter((r) => {
       if (momentumNewsOnly && !r.has_today_news) return false;
-      if (quickFilters.minPrice1) {
+      if (quickFilters.minPrice > 0) {
         const px = num(r.price);
-        if (px == null || px < 1) return false;
+        if (px == null || px < quickFilters.minPrice) return false;
       }
       if (quickFilters.aboveVwap && r.above_vwap === false) return false;
       if (quickFilters.maxFloat20) {
@@ -641,7 +642,7 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
   };
   const hasQuickFilter = searchQ !== ''
     || momentumNewsOnly
-    || quickFilters.minPrice1
+    || quickFilters.minPrice > 0
     || quickFilters.aboveVwap
     || quickFilters.maxFloat20
     || quickFilters.minUsd5_250k
@@ -757,9 +758,11 @@ export function ScreenerPanel({ payload, connected }: ScreenerPanelProps) {
             <PushpinOutlined style={{ fontSize: 10 }} />
             {frozenOrder != null ? 'Frozen' : 'Freeze'}
           </FilterPill>
-          <FilterPill active={quickFilters.minPrice1} onClick={() => toggleQuickFilter('minPrice1')}>
-            ≥ $1
-          </FilterPill>
+          {QUICK_MIN_PRICES.map((p) => (
+            <FilterPill key={p} active={quickFilters.minPrice === p} onClick={() => toggleMinPrice(p)}>
+              ≥ ${p}
+            </FilterPill>
+          ))}
           <FilterPill active={quickFilters.aboveVwap} tone="green" onClick={() => toggleQuickFilter('aboveVwap')}>
             &gt; VWAP
           </FilterPill>

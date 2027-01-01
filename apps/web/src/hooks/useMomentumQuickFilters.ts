@@ -27,13 +27,19 @@ export function setMomentumQuickFilters(next: MomentumQuickFilters): void {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-export function toggleMomentumQuickFilter(key: keyof MomentumQuickFilters): void {
+export type QuickBoolFilterKey = Exclude<keyof MomentumQuickFilters, 'minPrice'>;
+
+export function toggleMomentumQuickFilter(key: QuickBoolFilterKey): void {
   setMomentumQuickFilters({ ...current, [key]: !current[key] });
+}
+
+export function toggleMomentumMinPrice(price: 1 | 2 | 3): void {
+  setMomentumQuickFilters({ ...current, minPrice: current.minPrice === price ? 0 : price });
 }
 
 export function activeQuickFilterLabels(f: MomentumQuickFilters): string[] {
   const out: string[] = [];
-  if (f.minPrice1) out.push('≥ $1');
+  if (f.minPrice > 0) out.push(`≥ $${f.minPrice}`);
   if (f.aboveVwap) out.push('> VWAP');
   if (f.maxFloat20) out.push('≤ 20M');
   if (f.minUsd5_250k) out.push('≥ $250K');
@@ -43,8 +49,8 @@ export function activeQuickFilterLabels(f: MomentumQuickFilters): string[] {
 
 /**
  * Evaluates the Momentum quick filters for a sidebar setup card or incoming setup alert.
- * - `≥ $1` uses the live Momentum price when on-screen, falling back to the alert's own price
- *   (so off-Momentum 2h/4h/D SQZ cards under $1 are filtered too).
+ * - `≥ $1/$2/$3` uses the live Momentum price when on-screen, falling back to the alert's own price
+ *   (so off-Momentum 1h/2h/4h/D SQZ cards under the price floor are filtered too).
  * - `No dumps` checks Momentum dump state when on-screen, plus burned/avoid warnings everywhere.
  * - `> VWAP`, `≤ 20M`, `≥ $250K` apply whenever the ticker has a live Momentum row.
  */
@@ -54,9 +60,9 @@ export function passesSetupQuickFilters(
   warned: boolean,
   f: MomentumQuickFilters,
 ): boolean {
-  if (f.minPrice1) {
+  if (f.minPrice > 0) {
     const px = num(row?.price) ?? (alertPrice != null && Number.isFinite(alertPrice) && alertPrice > 0 ? alertPrice : null);
-    if (px != null ? px < 1 : row != null) return false;
+    if (px != null ? px < f.minPrice : row != null) return false;
   }
   if (f.noDumps) {
     if (warned) return false;
@@ -79,13 +85,17 @@ export function passesSetupQuickFilters(
 /** True when an incoming 📐 setup alert should stay silent under the active quick filters. */
 export function mutedByQuickFilters(a: OpportunityAlert, payload: CyclePayload): boolean {
   const f = current;
-  if (!f.minPrice1 && !f.aboveVwap && !f.maxFloat20 && !f.minUsd5_250k && !f.noDumps) return false;
+  if (f.minPrice === 0 && !f.aboveVwap && !f.maxFloat20 && !f.minUsd5_250k && !f.noDumps) return false;
   const row = (payload.rows ?? []).find((r) => r.ticker === a.ticker);
   const alertPrice = a.price ?? a.setup?.ema ?? null;
   return !passesSetupQuickFilters(row, alertPrice, false, f);
 }
 
-export function useMomentumQuickFilters(): [MomentumQuickFilters, (key: keyof MomentumQuickFilters) => void] {
+export function useMomentumQuickFilters(): [
+  MomentumQuickFilters,
+  (key: QuickBoolFilterKey) => void,
+  (price: 1 | 2 | 3) => void,
+] {
   const [filters, setFilters] = useState<MomentumQuickFilters>(current);
   useEffect(() => {
     const sync = () => setFilters(current);
@@ -101,5 +111,5 @@ export function useMomentumQuickFilters(): [MomentumQuickFilters, (key: keyof Mo
       window.removeEventListener('storage', fromOtherTab);
     };
   }, []);
-  return [filters, toggleMomentumQuickFilter];
+  return [filters, toggleMomentumQuickFilter, toggleMomentumMinPrice];
 }
