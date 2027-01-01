@@ -1,5 +1,6 @@
 import { BarSizeSetting, SecType } from "@stoqey/ib";
 import type { Contract, ContractDetails, Order } from "@stoqey/ib";
+import type { ArmedStore } from "./armed-store.js";
 import { isDone, isLiveOrder, OrderBook } from "./book.js";
 import type { BookLeg, ExitState, LegState, OrderRecord, OrderSource, PriceChange } from "./book.js";
 import {
@@ -679,6 +680,8 @@ export interface BridgeOptions {
   bounceStreamSilentMs?: number;
   /** Milliseconds per `confirm_sec` second on armed bounces (default 1000; tests shorten this). */
   bounceConfirmUnitMs?: number;
+  /** Optional local store (`armed.json`) for persisting active armed bounces across restarts. */
+  armedStore?: ArmedStore;
 }
 
 /**
@@ -1351,6 +1354,12 @@ export class Bridge {
       ...(options.bounceStreamRetryMs === undefined ? {} : { streamRetryMs: options.bounceStreamRetryMs }),
       ...(options.bounceStreamSilentMs === undefined ? {} : { streamSilentMs: options.bounceStreamSilentMs }),
       ...(options.bounceConfirmUnitMs === undefined ? {} : { confirmUnitMs: options.bounceConfirmUnitMs }),
+      ...(options.armedStore === undefined ? {} : { store: options.armedStore }),
+    });
+    this.bounce.restore({
+      haltedOrDisabled: this.config.halted || !this.config.enabled,
+      hasLiveOrderForTicker: (ticker) => this.book.all().some((o) => o.ticker === ticker && isLiveOrder(o)),
+      isAlertUsed: (alertId, date) => this.book.alertOrderOn(date, alertId) !== undefined,
     });
 
     this.link.handlers = {

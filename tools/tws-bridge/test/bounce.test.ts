@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { fileArmedStore, loadArmedFile } from "../src/armed-store.js";
+import { FileJournal } from "../src/journal.js";
 import { until } from "./fake-tws.js";
 import { refuses, rig, T0 } from "./harness.js";
 
@@ -608,4 +613,234 @@ test("bounce (confirm_sec): flushing below abort floor or disconnecting mid-hold
   assert.equal(r.bridge.status().armed[0]?.state, "aborted");
   await new Promise((resolve) => setTimeout(resolve, 180));
   assert.equal(r.world.allPlaced().length, 0);
+});
+
+test("bounce persistence: active waiting & touched arms survive bridge restart, reset confirm_sec, preserve peak_price, and clear on trigger/disarm", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tws-bridge-armed-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const armedFile = path.join(dir, "armed.json");
+  const store = fileArmedStore(armedFile);
+
+  // Session 1: arm two tickers (ABCD waiting with rising peak, EFGH touched mid-confirm)
+  const r1 = await rig(t, {
+    armedStore: store,
+    bounceConfirmUnitMs: 5, // 15s -> 75ms
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.1);
+      w.asks.set("QQQQ", 3.1);
+    },
+  });
+
+  const a1 = await r1.bridge.arm({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    limit_price: 2.0,
+    valid_sec: 14_400, // 4h GTD
+    bounce_pct: 2,
+    max_dip_pct: 5,
+    max_pullback_pct: 20,
+    confirm_sec: 15,
+    eod_exit: "19:50",
+  });
+  const a2 = await r1.bridge.arm({
+    ticker: "QQQQ",
+    quick: true,
+    entry: "limit",
+    limit_price: 3.0,
+    valid_sec: 14_400,
+    bounce_pct: 2,
+    max_dip_pct: 5,
+    max_pullback_pct: 20,
+    confirm_sec: 15,
+  });
+
+  // ABCD rallies to 2.60 (> 0.5% peak move -> persisted), QQQQ touches 3.00 and starts confirming
+  tick(r1, a1.conid, "last", 2.6);
+  tick(r1, a2.conid, "last", 3.0);
+  tick(r1, a2.conid, "bid", 3.05);
+  tick(r1, a2.conid, "ask", 3.06);
+  tick(r1, a2.conid, "last", 3.06);
+  assert.ok(r1.bridge.status().armed.find((x) => x.ticker === "QQQQ")?.confirming_since !== null);
+
+  // Disk file must exist (0o600), contain both active arms, and NEVER persist confirming_since
+  const onDisk = loadArmedFile(armedFile);
+  assert.equal(onDisk.problem, null);
+  assert.equal(onDisk.snapshot.seq, 2);
+  assert.equal(onDisk.snapshot.arms.length, 2);
+  const diskQqqq = onDisk.snapshot.arms.find((x) => x.record.ticker === "QQQQ");
+  assert.equal(diskQqqq?.record.state, "touched");
+  assert.equal(diskQqqq?.record.confirming_since, null);
+  const diskAbcd = onDisk.snapshot.arms.find((x) => x.record.ticker === "ABCD");
+  assert.equal(diskAbcd?.record.peak_price, 2.6);
+  assert.equal(diskAbcd?.record.eod_exit, "19:50");
+
+  // Shut down Session 1 (simulating HUD quit / bridge restart)
+  r1.bridge.close();
+  r1.link.stop();
+
+  // Session 2: boot fresh bridge 5 minutes later against the same armed.json
+  const r2 = await rig(t, {
+    armedStore: store,
+    now: T0 + 5 * 60_000,
+    bounceConfirmUnitMs: 5, // 15s -> 75ms
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("WXYZ", 4.1);
+    },
+  });
+
+  // Both arms restored cleanly, transient live fields cleared, both live quote streams open
+  const restored = r2.bridge.status().armed;
+  assert.equal(restored.length, 2);
+  assert.equal(r2.world.current.streams().length, 2, "restored arms re-subscribe to TWS quotes on connect");
+  const rQqqq = restored.find((x) => x.ticker === "QQQQ")!;
+  assert.equal(rQqqq.arm_id, a2.arm_id);
+  assert.equal(rQqqq.state, "touched");
+  assert.equal(rQqqq.dip_low, 3.0);
+  assert.equal(rQqqq.trigger_price, 3.06);
+  assert.equal(rQqqq.confirming_since, null, "confirm timer always resets on restore");
+  assert.equal(rQqqq.last, null);
+  const rAbcd = restored.find((x) => x.ticker === "ABCD")!;
+  assert.equal(rAbcd.peak_price, 2.6);
+  assert.equal(rAbcd.eod_exit, "19:50");
+
+  // New arm after restart must advance seq (arm-3, no arm_id collision)
+  const a3 = await r2.bridge.arm({
+    ticker: "WXYZ",
+    quick: true,
+    entry: "limit",
+    limit_price: 4.0,
+    valid_sec: 14_400,
+    confirm_sec: 15,
+  });
+  assert.equal(a3.arm_id, "arm-3");
+
+  // Disarming WXYZ immediately removes it from armed.json
+  r2.bridge.disarm({ arm_id: a3.arm_id });
+  assert.equal(loadArmedFile(armedFile).snapshot.arms.length, 2);
+
+  // Restored ABCD remembers pre-restart peak 2.60 -> crashing down to 2.00 (-23.1% > max 20%) aborts!
+  tick(r2, rAbcd.conid, "last", 2.0);
+  assert.equal(r2.bridge.status().armed.find((x) => x.ticker === "ABCD")?.state, "aborted");
+  assert.equal(loadArmedFile(armedFile).snapshot.arms.length, 1, "aborted arm pruned from disk");
+
+  // Restored QQQQ requires a FULL fresh confirm_sec hold before triggering (does NOT fire immediately on tick 1)
+  tick(r2, rQqqq.conid, "bid", 3.05);
+  tick(r2, rQqqq.conid, "ask", 3.06);
+  tick(r2, rQqqq.conid, "last", 3.06);
+  assert.equal(r2.world.allPlaced().length, 0, "must wait fresh confirm_sec after restart");
+  await until(() => r2.bridge.status().armed.find((x) => x.ticker === "QQQQ")?.state === "triggered", "restored arm triggers after fresh confirm_sec");
+  assert.equal(r2.bridge.orders().length, 1);
+  assert.equal(loadArmedFile(armedFile).snapshot.arms.length, 0, "triggered arm removed from disk before/on send");
+});
+
+test("bounce persistence: skips expired, halted, and already-open-order arms on boot, aborts offline crashes on first tick, and tolerates corrupt file", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tws-bridge-armed-safety-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const armedFile = path.join(dir, "armed.json");
+  const logsDir = path.join(dir, "logs");
+  const store = fileArmedStore(armedFile);
+
+  // 1) Corrupt armed.json never crashes boot
+  fs.writeFileSync(armedFile, "{not valid json", "utf8");
+  const rCorrupt = await rig(t, { armedStore: store });
+  assert.equal(rCorrupt.bridge.status().armed.length, 0);
+  assert.ok(rCorrupt.said.some((s) => /not valid JSON/i.test(s)));
+  rCorrupt.bridge.close();
+  rCorrupt.link.stop();
+
+  // 2) Arm ABCD (short 10m GTD) and QQQQ (4h GTD), plus place a real live order on WXYZ
+  fs.rmSync(armedFile, { force: true });
+  const j1 = new FileJournal(logsDir, () => T0, []);
+  const r1 = await rig(t, {
+    journal: j1,
+    armedStore: store,
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+    },
+    world: (w) => {
+      w.asks.set("ABCD", 2.05);
+      w.asks.set("QQQQ", 3.05);
+      w.asks.set("WXYZ", 5.0);
+    },
+  });
+
+  await r1.bridge.arm({
+    ticker: "ABCD",
+    quick: true,
+    entry: "limit",
+    limit_price: 2.0,
+    valid_sec: 600, // expires at T0 + 10m
+  });
+  const qqqq = await r1.bridge.arm({
+    ticker: "QQQQ",
+    quick: true,
+    entry: "limit",
+    limit_price: 3.0,
+    valid_sec: 14_400, // expires at T0 + 4h
+  });
+  // Arm WXYZ too, then simulate an existing open order on WXYZ in the same journal
+  await r1.bridge.arm({
+    ticker: "WXYZ",
+    quick: true,
+    entry: "limit",
+    limit_price: 4.9,
+    valid_sec: 14_400,
+  });
+  // Place an order on WXYZ via quick buy (simulate crash after a manual buy left WXYZ holding)
+  await r1.bridge.order({ ticker: "WXYZ", quick: true });
+  r1.bridge.close();
+  r1.link.stop();
+
+  // Boot 30 minutes later: ABCD expired while offline, WXYZ already has a live order -> ONLY QQQQ restores!
+  const j2 = new FileJournal(logsDir, () => T0 + 30 * 60_000, []);
+  const r2 = await rig(t, {
+    journal: j2,
+    armedStore: store,
+    now: T0 + 30 * 60_000,
+    config: (c) => {
+      c.order.amountUsd = 500;
+      c.order.entryLimitOffsetPct = 0;
+    },
+  });
+  const restored = r2.bridge.status().armed;
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0]?.ticker, "QQQQ");
+  assert.equal(loadArmedFile(armedFile).snapshot.arms.length, 1, "expired & open-order arms pruned from disk");
+
+  // First live tick on QQQQ arrives already below floor (2.85) -> aborts immediately without buying!
+  tick(r2, qqqq.conid, "last", 2.8);
+  assert.equal(r2.bridge.status().armed[0]?.state, "aborted");
+  assert.equal(r2.world.allPlaced().length, 0);
+  assert.equal(loadArmedFile(armedFile).snapshot.arms.length, 0);
+  r2.bridge.close();
+  r2.link.stop();
+
+  // 3) Booting halted skips restoring active arms and clears disk snapshot
+  const r3 = await rig(t, {
+    armedStore: store,
+    world: (w) => w.asks.set("ABCD", 2.05),
+  });
+  await r3.bridge.arm({ ticker: "ABCD", quick: true, entry: "limit", limit_price: 2.0, valid_sec: 14_400 });
+  assert.equal(loadArmedFile(armedFile).snapshot.arms.length, 1);
+  r3.bridge.close();
+  r3.link.stop();
+
+  const rHalted = await rig(t, {
+    armedStore: store,
+    config: (c) => {
+      c.halted = true;
+    },
+  });
+  assert.equal(rHalted.bridge.status().armed.length, 0);
+  assert.equal(loadArmedFile(armedFile).snapshot.arms.length, 0);
 });

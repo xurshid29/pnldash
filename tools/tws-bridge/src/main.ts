@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { fileArmedStore } from "./armed-store.js";
 import { AutoTrader } from "./auto.js";
 import { Bridge } from "./bridge.js";
 import { CandleSaver } from "./candles.js";
@@ -22,6 +23,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const configFile = path.join(root, "config.json");
 /** What the bridge was told at run time: the automation's switch, and where its alerts come from. Written by the bridge alone. */
 const stateFile = path.join(root, "state.json");
+/** Active armed bounce watches persisted locally so they survive HUD/bridge restarts. */
+const armedFile = path.join(root, "armed.json");
 const logsDir = path.join(root, "logs");
 
 function say(message: string): void {
@@ -82,6 +85,7 @@ async function main(): Promise<void> {
     journal,
     version,
     saveHalted: (halted) => persistHalted(configFile, halted),
+    armedStore: fileArmedStore(armedFile),
     say,
   });
   // Exit watch: TP + Stop rescue for automation orders; Stop rescue only for clicked orders when `order.watchStop` is on.

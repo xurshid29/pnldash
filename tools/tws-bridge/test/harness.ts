@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
+import type { ArmedStore } from "../src/armed-store.js";
 import { Bridge } from "../src/bridge.js";
 import { defaultConfig } from "../src/config.js";
 import type { Config } from "../src/config.js";
@@ -56,6 +57,7 @@ export interface RigOptions {
   bounceStreamRetryMs?: number;
   bounceStreamSilentMs?: number;
   bounceConfirmUnitMs?: number;
+  armedStore?: ArmedStore;
   now?: number;
   saveHalted?: (halted: boolean) => void;
 }
@@ -131,6 +133,7 @@ export async function rig(t: TestContext, options: RigOptions = {}): Promise<Rig
     ...(options.bounceStreamRetryMs === undefined ? {} : { bounceStreamRetryMs: options.bounceStreamRetryMs }),
     ...(options.bounceStreamSilentMs === undefined ? {} : { bounceStreamSilentMs: options.bounceStreamSilentMs }),
     ...(options.bounceConfirmUnitMs === undefined ? {} : { bounceConfirmUnitMs: options.bounceConfirmUnitMs }),
+    ...(options.armedStore === undefined ? {} : { armedStore: options.armedStore }),
   });
   t.after(() => {
     bridge.close();

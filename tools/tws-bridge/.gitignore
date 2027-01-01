@@ -6,6 +6,10 @@ config.json.tmp
 state.json
 state.json.tmp
 
+# Active armed bounce watches persisted locally across restarts.
+armed.json
+armed.json.tmp
+
 # One JSONL file per New York trading day.
 logs/
 

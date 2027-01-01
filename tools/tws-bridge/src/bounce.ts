@@ -1,4 +1,6 @@
 import type { Contract } from "@stoqey/ib";
+import { deserializeContract, serializeContract } from "./armed-store.js";
+import type { ArmedSnapshot, ArmedStore, PersistedArm } from "./armed-store.js";
 import type { OrderRecord } from "./book.js";
 import { BridgeError, errorMessage } from "./errors.js";
 import type { Journal } from "./journal.js";
@@ -179,6 +181,17 @@ export interface BounceWatchOptions {
   followIntervalMs?: number;
   /** Milliseconds per `confirm_sec` second (default 1000; tests shorten this). */
   confirmUnitMs?: number;
+  /** Optional local persistence store (`armed.json`) so active arms survive restarts. */
+  store?: ArmedStore;
+}
+
+export interface BounceRestoreOptions {
+  /** Skip restoring any active arms when the bridge boots halted or disabled. */
+  haltedOrDisabled?: boolean;
+  /** Return true if `ticker` already has a live order in OrderBook (prevents double entry). */
+  hasLiveOrderForTicker?: (ticker: string) => boolean;
+  /** Return true if `alertId` was already used by an order on `date`. */
+  isAlertUsed?: (alertId: string, date: string) => boolean;
 }
 
 interface Entry {
@@ -227,7 +240,9 @@ export class BounceWatch {
   private readonly streamSilentMs: number;
   private readonly followIntervalMs: number;
   private readonly confirmUnitMs: number;
+  private readonly store: ArmedStore | undefined;
   private readonly entries = new Map<string, Entry>();
+  private readonly lastSavedPeak = new Map<string, number>();
   private seq = 0;
   private closed = false;
 
@@ -241,6 +256,168 @@ export class BounceWatch {
     this.streamSilentMs = options.streamSilentMs ?? STREAM_SILENT_MS;
     this.followIntervalMs = options.followIntervalMs ?? FOLLOW_INTERVAL_MS;
     this.confirmUnitMs = options.confirmUnitMs ?? 1000;
+    this.store = options.store;
+  }
+
+  /**
+   * Loads unexpired active arms (`waiting` / `touched`) saved before the last restart.
+   * Always clears transient live quotes & `confirm_sec` timers so restored arms wait for fresh
+   * live TWS quotes before triggering, and skips anything expired, halted, or conflicting with
+   * an already-live order on the same ticker or alert.
+   */
+  restore(options: BounceRestoreOptions = {}): number {
+    if (this.store === undefined || this.closed) return 0;
+    const { snapshot, problem } = this.store.load();
+    if (problem !== null) {
+      this.journal.write("bounce_restore_note", { problem });
+      this.say(`Note: ${problem}`);
+    }
+    if (snapshot.seq > this.seq) this.seq = snapshot.seq;
+    if (snapshot.arms.length === 0) return 0;
+
+    const now = this.clock();
+    const restored: ArmedBounceRecord[] = [];
+    let dirty = false;
+
+    for (const item of snapshot.arms) {
+      const rec = cloneRecord(item.record);
+      const ticker = rec.ticker.toUpperCase();
+      rec.ticker = ticker;
+      const numMatch = /^arm-(\d+)$/.exec(rec.arm_id);
+      if (numMatch !== null) {
+        const n = Number(numMatch[1]);
+        if (Number.isInteger(n) && n > this.seq) this.seq = n;
+      }
+
+      const skip = (reason: string): void => {
+        dirty = true;
+        this.journal.write("bounce_restore_skipped", {
+          arm_id: rec.arm_id,
+          ticker,
+          state: rec.state,
+          target: rec.target,
+          good_until: rec.good_until,
+          reason,
+        });
+      };
+
+      if (options.haltedOrDisabled === true) {
+        skip("bridge_halted_or_disabled");
+        continue;
+      }
+      if (now >= item.goodUntilMs) {
+        skip("expired_while_offline");
+        continue;
+      }
+      if (this.entries.has(rec.arm_id) || this.activeForTicker(ticker) !== undefined) {
+        skip("duplicate_ticker");
+        continue;
+      }
+      if (options.hasLiveOrderForTicker?.(ticker) === true) {
+        skip("ticker_already_open");
+        continue;
+      }
+      if (
+        rec.alert_id !== null &&
+        (this.activeForAlert(rec.alert_id) !== undefined || options.isAlertUsed?.(rec.alert_id, item.date) === true)
+      ) {
+        skip("alert_already_used");
+        continue;
+      }
+
+      // Clear transient live-session fields so restored arms require fresh live TWS quotes + fresh confirm hold.
+      rec.confirming_since = null;
+      rec.last = null;
+      rec.bid = null;
+      rec.ask = null;
+      rec.last_tick_at = null;
+      rec.quote_error = null;
+      rec.reason = null;
+      rec.order_id = null;
+      rec.ended_at = null;
+
+      const entry: Entry = {
+        record: rec,
+        contract: deserializeContract(item.contract),
+        date: item.date,
+        goodUntilMs: item.goodUntilMs,
+        streamId: null,
+        askAtMs: 0,
+        heard: false,
+        expiryTimer: null,
+        retryTimer: null,
+        silentTimer: null,
+        followTimer: null,
+        followInFlight: false,
+        confirmTimer: null,
+        confirmSinceMs: null,
+        confirmRefPrice: null,
+      };
+      this.entries.set(rec.arm_id, entry);
+      if (rec.peak_price !== null) this.lastSavedPeak.set(rec.arm_id, rec.peak_price);
+
+      const waitMs = Math.max(0, item.goodUntilMs - now);
+      const timer = setTimeout(() => this.onExpire(rec.arm_id), waitMs);
+      timer.unref();
+      entry.expiryTimer = timer;
+
+      this.journal.write("bounce_restored", {
+        arm_id: rec.arm_id,
+        ticker,
+        state: rec.state,
+        target: rec.target,
+        floor: rec.floor,
+        dip_low: rec.dip_low,
+        trigger_price: rec.trigger_price,
+        peak_price: rec.peak_price,
+        good_until: rec.good_until,
+      });
+
+      if (this.link.isReady()) this.openStream(entry);
+      if (rec.state === "waiting" && rec.follow !== null) this.startFollow(entry);
+      restored.push(rec);
+    }
+
+    if (dirty) this.persist();
+    if (restored.length > 0) {
+      const summary = restored
+        .map((r) => {
+          const tf = r.ema_tf !== null && r.ema_len !== null ? ` (${r.ema_tf} ${r.project_ema ? "Proj " : ""}EMA ${r.ema_len})` : "";
+          return `${r.ticker} @ ${formatPrice(r.target)}${tf}`;
+        })
+        .join(", ");
+      this.say(`restored ${restored.length} armed bounce${restored.length === 1 ? "" : "s"}: ${summary}`);
+    }
+    return restored.length;
+  }
+
+  private persist(): void {
+    if (this.store === undefined) return;
+    const arms: PersistedArm[] = [];
+    for (const entry of this.entries.values()) {
+      const st = entry.record.state;
+      // Only persist arms still waiting for entry; exclude triggering/terminal arms so a crash can never double-fire.
+      if (st !== "waiting" && st !== "touched") continue;
+      const rec = cloneRecord(entry.record);
+      rec.confirming_since = null;
+      arms.push({
+        record: rec,
+        contract: serializeContract(entry.contract, rec.conid, rec.ticker),
+        date: entry.date,
+        goodUntilMs: entry.goodUntilMs,
+      });
+    }
+    const snapshot: ArmedSnapshot = {
+      version: 1,
+      seq: this.seq,
+      savedAt: new Date(this.clock()).toISOString(),
+      arms,
+    };
+    try {
+      this.store.save(snapshot);
+    } catch (err) {
+      this.journal.write("bounce_persist_error", { message: errorMessage(err) });
+    }
   }
 
   close(): void {
@@ -405,12 +582,14 @@ export class BounceWatch {
       confirmRefPrice: null,
     };
     this.entries.set(armId, entry);
+    if (record.peak_price !== null) this.lastSavedPeak.set(armId, record.peak_price);
 
     const waitMs = Math.max(0, spec.goodUntilMs - now);
     const timer = setTimeout(() => this.onExpire(armId), waitMs);
     timer.unref();
     entry.expiryTimer = timer;
 
+    this.persist();
     this.journal.write("bounce_armed", { ...record });
     this.say(
       `armed bounce ${armId} ${ticker}: touch <= ${formatPrice(record.target)} -> +${record.bounce_pct}% bounce` +
@@ -483,6 +662,9 @@ export class BounceWatch {
       }
       entry.record.quote_error = null;
       if (entry.streamId === null) this.openStream(entry);
+      if (entry.record.state === "waiting" && entry.record.follow !== null && entry.followTimer === null) {
+        this.startFollow(entry);
+      }
     }
   }
 
@@ -640,6 +822,7 @@ export class BounceWatch {
           trigger_price: rec.trigger_price,
         });
       }
+      this.persist();
     } catch (err) {
       this.journal.write("bounce_follow_error", { arm_id: armId, ticker: rec.ticker, message: errorMessage(err) });
     } finally {
@@ -704,6 +887,8 @@ export class BounceWatch {
     entry.record.quote_error = null;
     entry.record.reason = reason;
     entry.record.ended_at = new Date(this.clock()).toISOString();
+    this.lastSavedPeak.delete(entry.record.arm_id);
+    this.persist();
   }
 
   private onExpire(armId: string): void {
@@ -778,6 +963,11 @@ export class BounceWatch {
     if (rec.state === "waiting") {
       if ((field === "last" || field === "ask") && (rec.peak_price === null || price > rec.peak_price + PRICE_EPS)) {
         rec.peak_price = price;
+        const savedPeak = this.lastSavedPeak.get(armId);
+        if (savedPeak === undefined || (price - savedPeak) / savedPeak >= 0.005) {
+          this.lastSavedPeak.set(armId, price);
+          this.persist();
+        }
       }
       if ((field === "last" || field === "ask") && price <= rec.target + PRICE_EPS) {
         if (this.checkPullbackCrash(entry, price)) return;
@@ -785,6 +975,7 @@ export class BounceWatch {
         rec.state = "touched";
         rec.dip_low = price;
         rec.trigger_price = computeBounceTrigger(price, rec.bounce_pct, rec.reclaim_target ? rec.target : null);
+        this.persist();
         this.journal.write("bounce_touched", {
           arm_id: armId,
           ticker: rec.ticker,
@@ -805,6 +996,7 @@ export class BounceWatch {
       this.clearConfirm(entry);
       rec.dip_low = price;
       rec.trigger_price = computeBounceTrigger(price, rec.bounce_pct, rec.reclaim_target ? rec.target : null);
+      this.persist();
       return;
     }
 
@@ -927,9 +1119,12 @@ export class BounceWatch {
     }
 
     const buyLimit = Math.min(rec.max_chase, roundNearest(refPx * (1 + BOUNCE_BUY_SLIP_PCT / 100)));
-    // Lock immediately and stop stream so a fast second tick can NEVER double-fire!
+    // Lock immediately, stop stream, and remove from persistent store BEFORE sending order so a
+    // fast second tick or mid-send crash can NEVER double-fire!
     this.release(entry);
     rec.state = "triggering";
+    this.lastSavedPeak.delete(armId);
+    this.persist();
     rec.reason = `bounce confirmed @ ${formatPrice(price)} (low ${formatPrice(rec.dip_low ?? rec.target)}): placing buy @ ${formatPrice(buyLimit)}`;
 
     void this.host
