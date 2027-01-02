@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.9, 2026-12-29)
+// pnldash BB-EMA Distance MACD (v2.10, 2027-01-02)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -85,6 +85,8 @@ sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)", minval = 0.0, maxv
                     tooltip = "Optional price floor (0 = off; set 1.0 to skip sub-$1 stocks). Filtered dots turn gray on chart.")
 sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)", group = grpAlert,
                     tooltip = "Optional: mute Pre-Market too (04:00–09:30 ET averaged -1.67%/trade over 45d on 15m). Filtered dots turn gray on chart.")
+sqzAlert1hBaseMax = input.float(0.0, "Webhook: 1h flat-base max range % (0 = off)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpAlert,
+                    tooltip = "Optional intraday (< 1h) flat-base launch gate (0 = off; try 15–20 on 5m, auto-off on >= 1h): requires prior 12 completed 1h bars within this % range (and 1h BB-EMA Dist <= 12%), price breaking out above that 1h base high & today's session high, and both chart + live 1h MACD(12,26,9) green histograms expanding (1h signal rising). Filtered dots turn gray on chart.")
 
 // ── Core calculations ────────────────────────────────────────────────────────
 bbBasis = bbType == "EMA" ? ta.ema(src, bbLen) : ta.sma(src, bbLen)
@@ -134,9 +136,58 @@ volXAlertOk  = sqzAlertMinVolX <= 0.0 or (not na(volRatio) and volRatio >= sqzAl
 usdKAlertOk  = sqzAlertMinUsdK <= 0.0 or (not na(barUsdK) and barUsdK >= sqzAlertMinUsdK)
 offHiAlertOk = sqzAlertMaxOffHi <= 0.0 or (not na(offHi40Pct) and offHi40Pct <= sqzAlertMaxOffHi)
 priceAlertOk = sqzAlertMinPrice <= 0.0 or close >= sqzAlertMinPrice
+// Optional 1h flat-base launch gate (for < 1h charts, e.g. 5m; non-repainting completed [1] 1h state
+// stepped forward 1 bar with current close so historical and live bars match 1-to-1).
+newDay = timeframe.change("D")
+var float sessHigh = na
+if newDay or na(sessHigh)
+    sessHigh := high
+else if high > sessHigh
+    sessHigh := high
+atSessHigh = not na(sessHigh) and high >= sessHigh * 0.9999
+
+[chMacdLine, chMacdSig, chMacdHist] = ta.macd(close, 12, 26, 9)
+chMacdHistUp = not na(chMacdHist) and not na(chMacdHist[1]) and chMacdHist > 0.0 and chMacdHist > chMacdHist[1]
+
+htfBaseTf = timeframe.in_seconds() < 3600 ? "60" : timeframe.period
+f_1hBaseState() =>
+    float hHi12    = ta.highest(high, 12)[1]
+    float hLo12    = ta.lowest(low, 12)[1]
+    float hRng12   = (not na(hLo12) and hLo12 > 0.0) ? ((hHi12 - hLo12) / hLo12) * 100.0 : na
+    float hBbBas   = bbType == "EMA" ? ta.ema(close, bbLen) : ta.sma(close, bbLen)
+    float hBbUp    = hBbBas + bbMult * ta.stdev(close, bbLen)
+    float hRefMa   = maType == "SMA" ? ta.sma(close, emaLen) : ta.ema(close, emaLen)
+    float hDist    = (not na(hRefMa) and hRefMa > 0.0) ? ((hBbUp - hRefMa) / hRefMa) * 100.0 : na
+    float hDistL5  = ta.lowest(hDist, 5)[1]
+    float hE20Prev = hRefMa[1]
+    float hE12     = ta.ema(close, 12)
+    float hE26     = ta.ema(close, 26)
+    float hMacdL   = hE12 - hE26
+    float hSig     = ta.ema(hMacdL, 9)
+    float hHist    = hMacdL - hSig
+    [hHi12, hRng12, hDistL5, hE20Prev, hE12[1], hE26[1], hSig[1], hHist[1]]
+
+[h1Hi12, h1Rng12, h1DistL5, h1E20Prev, h1E12Prev, h1E26Prev, h1SigPrev, h1HistPrev] = request.security(syminfo.tickerid, htfBaseTf, f_1hBaseState(), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+
+h1E20Alpha   = 2.0 / (emaLen + 1.0)
+h1LiveE20    = not na(h1E20Prev) ? (maType == "EMA" ? (h1E20Alpha * close + (1.0 - h1E20Alpha) * h1E20Prev) : h1E20Prev) : na
+h1LiveE12    = not na(h1E12Prev) ? ((2.0 / 13.0) * close + (11.0 / 13.0) * h1E12Prev) : na
+h1LiveE26    = not na(h1E26Prev) ? ((2.0 / 27.0) * close + (25.0 / 27.0) * h1E26Prev) : na
+h1LiveMacd   = (not na(h1LiveE12) and not na(h1LiveE26)) ? (h1LiveE12 - h1LiveE26) : na
+h1LiveSig    = (not na(h1LiveMacd) and not na(h1SigPrev)) ? ((2.0 / 10.0) * h1LiveMacd + (8.0 / 10.0) * h1SigPrev) : na
+h1LiveHist   = (not na(h1LiveMacd) and not na(h1LiveSig)) ? (h1LiveMacd - h1LiveSig) : na
+
+h1BaseTight  = not na(h1Rng12) and h1Rng12 <= sqzAlert1hBaseMax
+h1BaseCoil   = not na(h1DistL5) and h1DistL5 <= 12.0
+h1BaseBreak  = not na(h1Hi12) and high >= h1Hi12 and close >= h1Hi12 * 0.99
+h1Bullish    = not na(h1LiveE20) and close >= h1LiveE20
+h1MacdRising = not na(h1LiveHist) and not na(h1HistPrev) and not na(h1SigPrev) and h1LiveHist > 0.0 and h1LiveHist > h1HistPrev and h1LiveSig > h1SigPrev
+
+base1hAlertOk = sqzAlert1hBaseMax <= 0.0 or timeframe.in_seconds() >= 3600 or (h1BaseTight and h1BaseCoil and h1BaseBreak and h1Bullish and h1MacdRising and chMacdHistUp and atSessHigh)
+
 // Chart quality pass (independent of session so historical AH rockets still show green on chart;
 // webhook firing still enforces `inAlertSess`).
-sqzQualityOk = distAlertOk and volXAlertOk and usdKAlertOk and offHiAlertOk and priceAlertOk
+sqzQualityOk = distAlertOk and volXAlertOk and usdKAlertOk and offHiAlertOk and priceAlertOk and base1hAlertOk
 
 // Latch a fresh squeeze crossover for up to 4 bars so a quiet 1-3% micro-cross followed 1-4 bars
 // later by the real >=2x volume ignition bar (like WNW Dec 24 / SXTC Dec 28 / CLRB Dec 24) still
@@ -282,7 +333,6 @@ if showTbl and barstate.islast
     table.cell(tbl, 1, 4, stateTxt, text_color = stateCol, text_size = size.tiny, text_halign = text.align_right)
 
 // ── Webhook Alert (pnldash POST /api/tv/webhook) ─────────────────────────────
-newDay = timeframe.change("D")
 var int sqzDayN = 0
 if newDay
     sqzDayN := 0
