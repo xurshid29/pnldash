@@ -4784,7 +4784,7 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
   const here = dirname(fileURLToPath(import.meta.url));
   const src = (f2: string) => readFileSync(resolve(here, f2), 'utf8');
   const pine = src('../../web/src/tv/bb-ema-distance.pine');
-  check('sqz: bb-ema-distance.pine v2.11 emits structured SQZ alert() on bar close with quality filters, optional 1h flat-base gate, direct squeeze-floor breakout, 4-bar ignition latch, DWM session pass & green/gray dots',
+  check('sqz: bb-ema-distance.pine v2.12 emits structured SQZ alert() on bar close with quality filters, optional flat-base gate (1h on <1h, own TF on >=1h), direct squeeze-floor breakout, 4-bar ignition latch, DWM session pass & green/gray dots',
     pine.includes('sendSqzAl       = input.bool(true, "Send SQZ webhook alert (on bar close)"')
       && pine.includes('sqzAlertMinDist = input.float(4.0, "Webhook: min distance at cross (%)"')
       && pine.includes('sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET only)"')
@@ -4793,9 +4793,10 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
       && pine.includes('sqzAlertMaxOffHi = input.float(15.0, "Webhook: max % below 40-bar high (0 = off)"')
       && pine.includes('sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)"')
       && pine.includes('sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)"')
-      && pine.includes('sqzAlert1hBaseMax = input.float(0.0, "Webhook: 1h flat-base max range % (0 = off)"')
+      && pine.includes('sqzAlert1hBaseMax = input.float(0.0, "Webhook: flat-base max range % (0 = off)"')
       && pine.includes('htfBaseTf = timeframe.in_seconds() < 3600 ? "60" : timeframe.period')
-      && pine.includes('base1hAlertOk = sqzAlert1hBaseMax <= 0.0 or timeframe.in_seconds() >= 3600')
+      && pine.includes('base1hAlertOk = sqzAlert1hBaseMax <= 0.0 or (h1BaseTight')
+      && !pine.includes('timeframe.in_seconds() >= 3600')
       && pine.includes('sqzFloorBrk = not sqzFired and xSqzFloor and bullish and emaRising')
       && pine.includes('inAlertSess  = timeframe.isdwm or')
       && pine.includes('sqzDotCol = sqzGreenRaw ? color.new(#52c41a, 0) : color.new(#b2b5be, 20)')

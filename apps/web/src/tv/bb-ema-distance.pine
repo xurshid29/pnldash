@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.11, 2027-01-02)
+// pnldash BB-EMA Distance MACD (v2.12, 2027-01-02)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -85,8 +85,8 @@ sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)", minval = 0.0, maxv
                     tooltip = "Optional price floor (0 = off; set 1.0 to skip sub-$1 stocks). Filtered dots turn gray on chart.")
 sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)", group = grpAlert,
                     tooltip = "Optional: mute Pre-Market too (04:00–09:30 ET averaged -1.67%/trade over 45d on 15m). Filtered dots turn gray on chart.")
-sqzAlert1hBaseMax = input.float(0.0, "Webhook: 1h flat-base max range % (0 = off)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpAlert,
-                    tooltip = "Optional intraday (< 1h) flat-base launch gate (0 = off; try 15–20 on 5m, auto-off on >= 1h): requires prior 12 completed 1h bars within this % range (and 1h BB-EMA Dist <= 12%), price breaking out above that 1h base high & today's session high, and both chart + live 1h MACD(12,26,9) green histograms expanding (1h signal rising). Filtered dots turn gray on chart.")
+sqzAlert1hBaseMax = input.float(0.0, "Webhook: flat-base max range % (0 = off)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpAlert,
+                    tooltip = "Optional flat-base launch gate (0 = off; try 10–12 on 5m, 12–15 on 1h, 10–15 on 2h): checks the prior 12 completed 1h bars on < 1h charts, or the chart's own prior 12 completed bars on >= 1h charts (range <= this % and BB-EMA Dist <= 12%), price breaking out above that base high & today's session high, and expanding MACD(12,26,9) green histogram with rising signal. Filtered dots turn gray on chart.")
 
 // ── Core calculations ────────────────────────────────────────────────────────
 bbBasis = bbType == "EMA" ? ta.ema(src, bbLen) : ta.sma(src, bbLen)
@@ -136,8 +136,9 @@ volXAlertOk  = sqzAlertMinVolX <= 0.0 or (not na(volRatio) and volRatio >= sqzAl
 usdKAlertOk  = sqzAlertMinUsdK <= 0.0 or (not na(barUsdK) and barUsdK >= sqzAlertMinUsdK)
 offHiAlertOk = sqzAlertMaxOffHi <= 0.0 or (not na(offHi40Pct) and offHi40Pct <= sqzAlertMaxOffHi)
 priceAlertOk = sqzAlertMinPrice <= 0.0 or close >= sqzAlertMinPrice
-// Optional 1h flat-base launch gate (for < 1h charts, e.g. 5m; non-repainting completed [1] 1h state
-// stepped forward 1 bar with current close so historical and live bars match 1-to-1).
+// Optional flat-base launch gate (prior 12 completed 1h bars on < 1h charts, or the chart's own
+// prior 12 completed bars on >= 1h charts; non-repainting completed [1] state stepped forward 1 bar
+// with current close so historical and live bars match 1-to-1).
 newDay = timeframe.change("D")
 var float sessHigh = na
 if newDay or na(sessHigh)
@@ -183,7 +184,7 @@ h1BaseBreak  = not na(h1Hi12) and high >= h1Hi12 and close >= h1Hi12 * 0.99
 h1Bullish    = not na(h1LiveE20) and close >= h1LiveE20
 h1MacdRising = not na(h1LiveHist) and not na(h1HistPrev) and not na(h1SigPrev) and h1LiveHist > 0.0 and h1LiveHist > h1HistPrev and h1LiveSig > h1SigPrev
 
-base1hAlertOk = sqzAlert1hBaseMax <= 0.0 or timeframe.in_seconds() >= 3600 or (h1BaseTight and h1BaseCoil and h1BaseBreak and h1Bullish and h1MacdRising and chMacdHistUp and atSessHigh)
+base1hAlertOk = sqzAlert1hBaseMax <= 0.0 or (h1BaseTight and h1BaseCoil and h1BaseBreak and h1Bullish and h1MacdRising and chMacdHistUp and atSessHigh)
 
 // Chart quality pass (independent of session so historical AH rockets still show green on chart;
 // webhook firing still enforces `inAlertSess`).
