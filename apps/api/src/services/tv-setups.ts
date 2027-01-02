@@ -552,14 +552,14 @@ export function popFreeOfList(sig: TvSetupSignal): boolean {
     && sig.vol_x != null && Number.isFinite(sig.vol_x) && sig.vol_x >= TV_SETUP.pp_free_vol;
 }
 
-// 2026-12-29: higher-timeframe SQZ alerts (>= 1h: 1h / 2h / 4h / D) track multi-day swing
-// structures on watchlists whose tickers are rarely on the intraday +10% Momentum screen yet,
-// so they notify off-list (still subject to the ⚙ sqz switch, sqz_cap and dup window). Intraday
-// < 1h SQZ (5m / 10m / 15m / 30m) remains strictly Momentum-only.
+// 2027-01-03: intraday / day-1-2 SQZ alerts (<= 2h: 5m / 10m / 15m / 30m / 1h / 2h) stay strictly
+// Momentum-only (45d full-watchlist test showed 85–87% of 1h/2h alerts were non-Momentum quiet days
+// at PF 0.94–0.98, while Momentum days ran PF 1.49–1.51). Multi-day swing TFs (>= 4h: 4h / D) still
+// notify off-list (subject to the ⚙ sqz switch, sqz_cap and dup window).
 export function sqzFreeOfList(sig: Pick<TvSetupSignal, 'stage' | 'candle_tf' | 'tf'>): boolean {
   if (sig.stage !== 'sqz') return false;
   const mins = tfMinutes(sig.candle_tf ?? sig.tf);
-  return mins != null && mins >= 60;
+  return mins != null && mins >= 240;
 }
 
 // The ⚙ rule "Momentum list only" in words, as the API's log lines state it (routes/tv.ts): what it
@@ -1497,7 +1497,7 @@ export class TvSetupGate {
       const quiet = !this.announced.has(sig.stage) || weakT2 || pastCap(sig) || (TV_SETUP.vb_momentum_only && !onMomentum);
       return quiet ? 'quiet' : 'notify';
     }
-    // bb-ema-distance v2.3 SQZ: Fresh Squeeze Expansion (intraday < 1h Momentum-only; >= 1h swing TFs free of list; sqz_cap 3/day, own ⚙ switch).
+    // bb-ema-distance v2.3 SQZ: Fresh Squeeze Expansion (<= 2h Momentum-only; >= 4h swing TFs free of list; sqz_cap 3/day, own ⚙ switch).
     if (isSqz) {
       const quiet = !this.announced.has('sqz') || pastCap(sig) || (TV_SETUP.vb_momentum_only && !onMomentum && !sqzFreeOfList(sig));
       return quiet ? 'quiet' : 'notify';

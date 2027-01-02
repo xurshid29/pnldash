@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.13, 2027-01-02)
+// pnldash BB-EMA Distance MACD (v2.14, 2027-01-03)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -70,7 +70,7 @@ tblPos       = input.string("Top right", "Badge position", options = ["Top right
 
 grpAlert        = "Webhook Alert"
 sendSqzAl       = input.bool(true, "Send SQZ webhook alert (on bar close)", group = grpAlert,
-                    tooltip = "Fires a pnldash webhook message via alert() when Fresh Squeeze Expansion (green dot) confirms on bar close. Pick Condition: 'Any alert() function call' in TradingView. On pnldash, < 1h alerts stay Momentum-only while >= 1h (1h/2h/4h/D) notify on any watchlist ticker.")
+                    tooltip = "Fires a pnldash webhook message via alert() when Fresh Squeeze Expansion (green dot) confirms on bar close. Pick Condition: 'Any alert() function call' in TradingView. On pnldash, <= 2h alerts (5m/15m/30m/1h/2h) stay Momentum-only while >= 4h (4h/D) notify on any watchlist ticker.")
 sqzAlertMinDist = input.float(4.0, "Webhook: min distance at cross (%)", minval = 0.0, maxval = 50.0, step = 0.5, group = grpAlert,
                     tooltip = "Skips dead flat-line micro-crosses (< 4%) on the webhook without hiding chart dots. Set 0 to send all green dots.")
 sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET only)", group = grpAlert,
@@ -87,6 +87,8 @@ sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip 
                     tooltip = "Optional: mute Pre-Market too (04:00–09:30 ET averaged -1.67%/trade over 45d on 15m). Filtered dots turn gray on chart.")
 sqzAlert1hBaseMax = input.float(0.0, "Webhook: flat-base max range % (0 = off)", minval = 0.0, maxval = 100.0, step = 1.0, group = grpAlert,
                     tooltip = "Optional flat-base launch gate (0 = off; try 10–12 on 5m, 12–15 on 1h, 10–15 on 2h): checks the prior 12 completed 1h bars on < 1h charts, or the chart's own prior 12 completed bars on >= 1h charts (range <= this % and BB-EMA Dist <= 12%), price breaking out above that base high & today's session high, and close >= HTF EMA 20. Filtered dots turn gray on chart.")
+sqzAlertMinDayGain = input.float(0.0, "Webhook: min day gain % (0 = off)", minval = 0.0, maxval = 500.0, step = 1.0, group = grpAlert,
+                    tooltip = "Optional in-play filter (0 = off; try 10 on 2h/1h — skips dead +4% sideways chop alerts while keeping real movers; avoid >= 20% which chases extended spikes). Measured vs prior trading day's official close. Filtered dots turn gray on chart.")
 
 // ── Core calculations ────────────────────────────────────────────────────────
 bbBasis = bbType == "EMA" ? ta.ema(src, bbLen) : ta.sma(src, bbLen)
@@ -172,9 +174,14 @@ h1Bullish    = not na(h1LiveE20) and close >= h1LiveE20
 
 base1hAlertOk = sqzAlert1hBaseMax <= 0.0 or (h1BaseTight and h1BaseCoil and h1BaseBreak and h1Bullish and atSessHigh)
 
+dSym         = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+prevDayClose = request.security(dSym, "D", close[1], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+dayChgPct    = (not na(prevDayClose) and prevDayClose > 0.0) ? ((close - prevDayClose) / prevDayClose) * 100.0 : na
+dayGainOk    = sqzAlertMinDayGain <= 0.0 or (not na(dayChgPct) and dayChgPct >= sqzAlertMinDayGain)
+
 // Chart quality pass (independent of session so historical AH rockets still show green on chart;
 // webhook firing still enforces `inAlertSess`).
-sqzQualityOk = distAlertOk and volXAlertOk and usdKAlertOk and offHiAlertOk and priceAlertOk and base1hAlertOk
+sqzQualityOk = distAlertOk and volXAlertOk and usdKAlertOk and offHiAlertOk and priceAlertOk and base1hAlertOk and dayGainOk
 
 // Latch a fresh squeeze crossover for up to 4 bars so a quiet 1-3% micro-cross followed 1-4 bars
 // later by the real >=2x volume ignition bar (like WNW Dec 24 / SXTC Dec 28 / CLRB Dec 24) still

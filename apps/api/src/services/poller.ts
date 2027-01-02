@@ -4226,7 +4226,7 @@ class PollerService {
         ` · dist ${sig.dist_pct ?? '?'}% > sig ${sig.sig_pct ?? '?'}% · coil ${sig.sqz_low_pct ?? '?'}%` +
         ` · ema ${sig.ema_len ?? 20} ${sig.ema ?? '?'} (${sig.ema_pct ?? '?'}%) · sqz ${sig.sqz_n ?? '?'} · tf ${sig.tf ?? '?'}` +
         `${row ? ` · on screen, grade ${row.grade ?? '?'}` : ' · off screen'}` +
-        (mode === 'notify' && row == null && sqzFreeOfList(sig) ? ' · off our Momentum list, announced (≥ 1h swing tf)' : '') +
+        (mode === 'notify' && row == null && sqzFreeOfList(sig) ? ' · off our Momentum list, announced (≥ 4h swing tf)' : '') +
         (mode === 'quiet' ? (why === 'capped' ? ` · quiet (past the cap: sqz ${sig.sqz_n} today)`
           : why === 'offlist' ? ' · quiet (off our Momentum list)' : ' · quiet (stage switched off)') : ''));
     } else if (VB_STAGES.has(sig.stage)) {
@@ -4268,7 +4268,7 @@ class PollerService {
         // A pullback's outcome (BROKEN / HELD) is never a buzzing push.
         const outcome = sig.stage === 'broken' || sig.stage === 'held';
         const text = formatTvSetupAlert(sig, tvSymbol(sig.ticker), row);
-        // v57: a TAP that is announced passed the script's strength tests, so it buzzes off the list too (v59: BRK; v60: LINE; v64: JUMP; v65: PULL; 2026-12-29: >= 1h swing SQZ).
+        // v57: a TAP that is announced passed the script's strength tests, so it buzzes off the list too (v59: BRK; v60: LINE; v64: JUMP; v65: PULL; 2027-01-03: >= 4h swing SQZ).
         const silent = outcome || (row == null && TV_SETUP.offscreen_silent && !popFreeOfList(sig) && sig.stage !== 'tap' && !BRK_STAGES.has(sig.stage) && sig.stage !== 'jump' && sig.stage !== 'pull' && !sqzFreeOfList(sig));
         // A ticker hidden on the dashboard today is skipped on the phone too (2026-10-07).
         void telegramHiddenTickers().then((hidden) => {

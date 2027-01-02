@@ -4764,19 +4764,20 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
   const s2h = parseTvMessage('SQZ CYPH 8.50 | ema 20 8.10 (+4.9%) | dist 6.5% | sig 5.1% | low 3.4% | candle 120 | sqz 1 | tf 120')!;
   const s4h = parseTvMessage('SQZ CYPH 8.50 | ema 20 8.10 (+4.9%) | dist 6.5% | sig 5.1% | low 3.4% | candle 240 | sqz 1 | tf 240')!;
   const s1d = parseTvMessage('SQZ CYPH 8.50 | ema 20 8.10 (+4.9%) | dist 6.5% | sig 5.1% | low 3.4% | candle D | sqz 1 | tf D')!;
-  check('sqz: gate is Momentum-only below 1h (5m/15m/30m), free of list at >= 1h (1h/2h/4h/D), capped at 3/day, drops 20s dups, and answers to its own ⚙ switch',
+  check('sqz: gate is Momentum-only up to 2h (5m/15m/30m/1h/2h), free of list at >= 4h (4h/D), capped at 3/day, drops 20s dups, and answers to its own ⚙ switch',
     TV_SETUP.sqz_cap === 3 && stageSwitch('sqz') === 'sqz' && DEFAULT_ANNOUNCED.includes('sqz') && TV_STAGE_LABEL.sqz === 'SQZ'
       && !sqzFreeOfList(s) && !sqzFreeOfList(s15) && !sqzFreeOfList(s30)
-      && sqzFreeOfList(s1h) && sqzFreeOfList(s2h) && sqzFreeOfList(s4h) && sqzFreeOfList(s1d)
+      && !sqzFreeOfList(s1h) && !sqzFreeOfList(s2h) && sqzFreeOfList(s4h) && sqzFreeOfList(s1d)
       && new TvSetupGate().admit(s, T, false, true) === 'notify' && new TvSetupGate().admit(s, T, false, false) === 'quiet'
       && new TvSetupGate().admit(s15, T, false, false) === 'quiet' && new TvSetupGate().admit(s30, T, false, false) === 'quiet'
-      && new TvSetupGate().admit(s1h, T, false, false) === 'notify' && new TvSetupGate().admit(s2h, T, false, false) === 'notify'
+      && new TvSetupGate().admit(s1h, T, false, false) === 'quiet' && new TvSetupGate().admit(s1h, T, false, true) === 'notify'
+      && new TvSetupGate().admit(s2h, T, false, false) === 'quiet' && new TvSetupGate().admit(s2h, T, false, true) === 'notify'
       && new TvSetupGate().admit(s4h, T, false, false) === 'notify' && new TvSetupGate().admit(s1d, T, false, false) === 'notify'
       && !pastCap({ ...s, sqz_n: 3 }) && pastCap({ ...s, sqz_n: 4 }) && new TvSetupGate().admit({ ...s, sqz_n: 4 }, T, false, true) === 'quiet'
-      && new TvSetupGate().admit({ ...s2h, sqz_n: 4 }, T, false, false) === 'quiet'
+      && new TvSetupGate().admit({ ...s4h, sqz_n: 4 }, T, false, false) === 'quiet'
       && (() => { const g = new TvSetupGate(); return g.admit(s, T, false, true) === 'notify' && g.admit(s, T + 5, false, true) === 'drop'; })()
-      && (() => { const g = new TvSetupGate(); return g.admit(s15, T, false, true) === 'notify' && g.admit(s2h, T + 5, false, false) === 'notify'; })()
-      && (() => { const g = new TvSetupGate(); g.setAnnounced(TV_STAGE_ORDER.filter((x) => x !== 'sqz')); return g.admit(s, T, false, true) === 'quiet' && g.admit(s2h, T, false, false) === 'quiet'; })());
+      && (() => { const g = new TvSetupGate(); return g.admit(s15, T, false, true) === 'notify' && g.admit(s2h, T + 5, false, true) === 'notify' && g.admit(s4h, T + 5, false, false) === 'notify'; })()
+      && (() => { const g = new TvSetupGate(); g.setAnnounced(TV_STAGE_ORDER.filter((x) => x !== 'sqz')); return g.admit(s, T, false, true) === 'quiet' && g.admit(s4h, T, false, false) === 'quiet'; })());
   const html = formatTvSetupAlert(s, 'NASDAQ:HTCR', { change_pct: 96.7, grade: 'A', float_m: 3.1 });
   check('sqz: Telegram HTML formats SQZ with dist, sig, coil, EMA, Momentum line, and links',
     html.startsWith('⭐ 📐 🟢 <b>SQZ</b>  <b>HTCR</b>  $2.30\n<i>5m fresh squeeze expansion — BB↑ − EMA 20 crossed above Signal out of a tight coil</i>\ndist <b>+6.2%</b> · sig +5.4% · coil 3.8%\n1 today (first) · EMA 20 $2.21 (+4.1%)')
@@ -4784,7 +4785,7 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
   const here = dirname(fileURLToPath(import.meta.url));
   const src = (f2: string) => readFileSync(resolve(here, f2), 'utf8');
   const pine = src('../../web/src/tv/bb-ema-distance.pine');
-  check('sqz: bb-ema-distance.pine v2.13 emits structured SQZ alert() on bar close with quality filters, optional MACD-free flat-base gate (1h on <1h, own TF on >=1h), direct squeeze-floor breakout, 4-bar ignition latch, DWM session pass & green/gray dots',
+  check('sqz: bb-ema-distance.pine v2.14 emits structured SQZ alert() on bar close with quality filters, optional MACD-free flat-base gate, optional min day gain % gate, direct squeeze-floor breakout, 4-bar ignition latch, DWM session pass & green/gray dots',
     pine.includes('sendSqzAl       = input.bool(true, "Send SQZ webhook alert (on bar close)"')
       && pine.includes('sqzAlertMinDist = input.float(4.0, "Webhook: min distance at cross (%)"')
       && pine.includes('sqzAlertNoAh    = input.bool(true, "Webhook: skip After-Hours (04:00–16:00 ET only)"')
@@ -4794,8 +4795,11 @@ console.log('SQZ: BB-EMA Distance Fresh Squeeze Expansion (bb-ema-distance.pine 
       && pine.includes('sqzAlertMinPrice = input.float(0.0, "Webhook: min price ($)"')
       && pine.includes('sqzAlertRthOnly  = input.bool(false, "Webhook: RTH only (09:30–16:00 ET, skip Pre-Market)"')
       && pine.includes('sqzAlert1hBaseMax = input.float(0.0, "Webhook: flat-base max range % (0 = off)"')
+      && pine.includes('sqzAlertMinDayGain = input.float(0.0, "Webhook: min day gain % (0 = off)"')
       && pine.includes('htfBaseTf = timeframe.in_seconds() < 3600 ? "60" : timeframe.period')
       && pine.includes('base1hAlertOk = sqzAlert1hBaseMax <= 0.0 or (h1BaseTight and h1BaseCoil and h1BaseBreak and h1Bullish and atSessHigh)')
+      && pine.includes('prevDayClose = request.security(dSym, "D", close[1], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)')
+      && pine.includes('dayGainOk    = sqzAlertMinDayGain <= 0.0 or (not na(dayChgPct) and dayChgPct >= sqzAlertMinDayGain)')
       && !pine.includes('timeframe.in_seconds() >= 3600')
       && !pine.includes('ta.macd(')
       && pine.includes('sqzFloorBrk = not sqzFired and xSqzFloor and bullish and emaRising')
