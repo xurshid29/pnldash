@@ -1,5 +1,5 @@
 //@version=6
-// pnldash BB-EMA Distance MACD (v2.10, 2027-01-02)
+// pnldash BB-EMA Distance MACD (v2.11, 2027-01-02)
 // Measures the distance between the Upper Bollinger Band and a configurable EMA (default 20 EMA)
 // in a MACD-style lower pane — tuned for fast stair-step momentum runners:
 //   - Oscillator defaults: BB 10 EMA (mult 2.0) vs 20 EMA, Signal 7 EMA (eliminates the 20-bar SMA
@@ -192,9 +192,15 @@ sqzQualityOk = distAlertOk and volXAlertOk and usdKAlertOk and offHiAlertOk and 
 // Latch a fresh squeeze crossover for up to 4 bars so a quiet 1-3% micro-cross followed 1-4 bars
 // later by the real >=2x volume ignition bar (like WNW Dec 24 / SXTC Dec 28 / CLRB Dec 24) still
 // fires ONE green dot + webhook — while dead-volume chop (CLRB 17:30, WNW 19:30) stays gray.
+// Also tracks `sqzFired` across the continuous (dist > sig) expansion wave so a crossover dot and
+// the v2.11 direct squeeze-floor breakout (APVO fix) never double-fire on the same move.
 var int   sqzArmBars = -1
 var bool  sqzFired   = false
 var float sqzArmLow  = na
+
+if na(dist) or na(sig) or dist <= sig
+    sqzFired  := false
+    sqzArmLow := na
 
 if bullExpand
     sqzArmBars := 0
@@ -203,15 +209,23 @@ if bullExpand
 else if sqzArmBars >= 0
     if not bullish or not emaRising or dist <= sig or sqzArmBars >= 4
         sqzArmBars := -1
-        sqzFired   := false
+        sqzArmLow  := na
     else
         sqzArmBars += 1
 
+// Direct squeeze-floor breakout (v2.11): catches flat-base launches like APVO where `dist` crept
+// above `sig` inside the quiet <=4% coil (>4 bars early or while EMA 20 was still sloping down)
+// and then bursts out above the squeeze floor on volume. Bar-0 only (no extra latch).
+sqzFloorVal = math.max(sqzLvl, sqzAlertMinDist)
+xSqzFloor   = isPct and sqzFloorVal > 0.0 and not na(distPct) and not na(distPct[1]) and distPct[1] <= sqzFloorVal and distPct > sqzFloorVal
+sqzFloorBrk = not sqzFired and xSqzFloor and bullish and emaRising and not na(dist) and not na(sig) and dist > sig
+
 prevStillTight = not na(distPct[1]) and distPct[1] <= 20.0
-sqzGreenRaw    = sqzArmBars >= 0 and not sqzFired and sqzQualityOk and (sqzArmBars == 0 or prevStillTight)
+sqzGreenRaw    = not sqzFired and sqzQualityOk and ((sqzArmBars >= 0 and (sqzArmBars == 0 or prevStillTight)) or sqzFloorBrk)
 if sqzGreenRaw and barstate.isconfirmed
     sqzFired   := true
     sqzArmBars := -1
+    sqzArmLow  := na
 
 // Separate Chart BB (default 20 SMA) for Climax / Full-Body Blow-Off detection
 cBbBasis     = climaxBbType == "EMA" ? ta.ema(src, climaxBbLen) : ta.sma(src, climaxBbLen)

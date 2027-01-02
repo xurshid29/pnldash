@@ -238,8 +238,8 @@ function stdevSeries(vals: number[], len: number): Array<number | null> {
 }
 
 /**
- * Pure detector matching `apps/web/src/tv/bb-ema-distance.pine` v2.9 (`SQZ` alert, including
- * the 4-bar ignition latch and RTH-only session gate).
+ * Pure detector matching `apps/web/src/tv/bb-ema-distance.pine` v2.11 (`SQZ` alert, including
+ * the 4-bar ignition latch, direct squeeze-floor breakout, and RTH-only session gate).
  * Returns the latest closed bar state plus all `SQZ` alerts across the supplied bars.
  */
 export function detectSqzBars(
@@ -292,7 +292,13 @@ export function detectSqzBars(
     if (d0 == null || d1 == null || s0 == null || s1 == null || r0 == null || r1 == null) {
       sqzArmBars = -1;
       sqzFired = false;
+      sqzArmLow = null;
       continue;
+    }
+
+    if (d0 <= s0) {
+      sqzFired = false;
+      sqzArmLow = null;
     }
 
     const xUp = d1 <= s1 && d0 > s0;
@@ -320,15 +326,23 @@ export function detectSqzBars(
     } else if (sqzArmBars >= 0) {
       if (!bullish || !emaRising || d0 <= s0 || sqzArmBars >= 4) {
         sqzArmBars = -1;
-        sqzFired = false;
+        sqzArmLow = null;
       } else {
         sqzArmBars += 1;
       }
     }
 
-    if (sqzArmBars < 0 || sqzFired) continue;
+    // Direct squeeze-floor breakout (Pine v2.11): catches flat-base launches where `dist` crept
+    // above `sig` inside the <=4% coil (>4 bars early or while EMA 20 was sloping down) and then
+    // bursts out above the squeeze floor on volume. Bar-0 only (no extra latch).
+    const sqzFloorVal = Math.max(4.0, cfg.minDistPct);
+    const xSqzFloor = d1 <= sqzFloorVal && d0 > sqzFloorVal;
+    const sqzFloorBrk = !sqzFired && xSqzFloor && bullish && emaRising && d0 > s0;
+
+    if (sqzFired) continue;
     const prevStillTight = d1 <= 20.0;
-    if (sqzArmBars > 0 && !prevStillTight) continue;
+    const viaLatch = sqzArmBars >= 0 && (sqzArmBars === 0 || prevStillTight);
+    if (!viaLatch && !sqzFloorBrk) continue;
 
     const distOk = cfg.minDistPct <= 0 || d0 >= cfg.minDistPct;
     const priceOk = cfg.minPrice <= 0 || bar.close >= cfg.minPrice;
@@ -360,9 +374,11 @@ export function detectSqzBars(
 
     if (!distOk || !priceOk || !offHiOk || !volOk) continue;
 
-    // Consume latch on bar close (matches Pine v2.9: green dot fires once, webhook gated by session).
+    // Consume latch on bar close (matches Pine v2.11: green dot fires once per expansion wave, webhook gated by session).
     sqzFired = true;
     sqzArmBars = -1;
+    const lowForDet = sqzArmLow ?? (ok5 ? low5 : d1);
+    sqzArmLow = null;
 
     if (!inSqzAlertSession(bar.openTs, cfg.noAfterHours, cfg.rthOnly)) continue;
 
@@ -376,7 +392,7 @@ export function detectSqzBars(
       emaPct: ((bar.close / r0) - 1) * 100,
       distPct: d0,
       sigPct: s0,
-      lowPct: sqzArmLow ?? low5,
+      lowPct: lowForDet,
       volX,
       offHi40Pct,
       sqzN: sqzDayN,

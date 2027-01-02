@@ -123,6 +123,22 @@ const ET_1600 = Math.floor(Date.parse('2026-12-30T21:00:00Z') / 1000);
   assert.ok((snap.signals[0].volX ?? 0) >= 2.0);
 }
 
+// 3b. Pine v2.11 direct squeeze-floor breakout (APVO case): dist creeps above sig inside the <=4% coil
+// for 6 quiet bars (expiring the 4-bar latch), then bursts >4% on volume -> fires ONCE on the breakout bar
+{
+  // Start 6 hours before 10:00 ET with gentle creep inside <=4% coil, then 10:00 ET breakout to 2.22, then 11:00 ET follow-through
+  const creep = [2.02, 2.025, 2.03, 2.035, 2.04, 2.045, 2.22, 2.30];
+  const bars = makeEthCoilThenPop(ET_1000 - 6 * SQZ_BAR_SEC, creep, 2.0, 32).map((b, idx, arr) => ({
+    ...b,
+    // Only the 10:00 ET breakout bar (idx === arr.length - 2) and follow-through have >=2x volume
+    volume: idx >= arr.length - 2 ? 40_000 : 10_000,
+  }));
+  const snap = detectSqzBars(bars);
+  assert.equal(snap.signals.length, 1, 'APVO-style squeeze-floor breakout after >4 quiet bars should fire ONCE');
+  assert.equal(snap.signals[0].barIndex, bars.length - 2, 'should fire on the exact 4% breakout bar, not follow-through');
+  assert.ok(snap.signals[0].distPct >= 4.0);
+}
+
 // 4. parseYahoo1hFrom15mChart: aggregates 4x15m into whole-hour 1h ETH bars, sums vol, drops open/weekend/overnight
 {
   const h1 = ET_1000;
